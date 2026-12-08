@@ -98,6 +98,8 @@ fn request_from_json(value: &Value) -> TransitionRequest {
         initial_entry: bool_field(value, "initialEntry"),
         reenter: bool_field(value, "reenter"),
         to_board: opt_str_field(value, "toBoard").map(str::to_owned),
+        actor_profile: value.get("actorProfile").cloned(),
+        context: value.get("context").cloned(),
     }
 }
 
@@ -258,7 +260,7 @@ impl TransitionStore for MemoryStore {
 }
 
 /// Scenario count the captured JS fixture holds; a shorter or longer fixture is a failure.
-const EXPECTED_SCENARIOS: usize = 121;
+const EXPECTED_SCENARIOS: usize = 135;
 
 /// Placeholder both sides use for a UUID. The JS capture mints a random transition id per call and
 /// Rust mints its own, so a UUID is compared by shape, never by value.
@@ -347,10 +349,10 @@ fn audit_entry_json(entry: &AuditEntry) -> Value {
         "idempotencyKey": entry.idempotency_key,
     });
     if let Some(profile) = &entry.actor_profile {
-        out["actorProfile"] = json!(profile);
+        out["actorProfile"] = profile.clone();
     }
     if let Some(context) = &entry.context {
-        out["context"] = json!(context);
+        out["context"] = context.clone();
     }
     out
 }
@@ -464,6 +466,7 @@ fn run_scenario(scenario: &Value, fixture: &Value) -> Result<Option<String>, Str
     let mint_id = || "test-id".to_owned();
     let mut service = TransitionService::new(installed_boards(fixture)?, &store, &mint_id);
     service.with_audit(&audit);
+    service.with_config_version(opt_str_field(input, "configVersion").unwrap_or("1").to_owned());
     let result = service.transition(transition_call(input));
 
     let actual = json!({

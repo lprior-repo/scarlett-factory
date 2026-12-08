@@ -20,7 +20,6 @@ pub fn pull_request_card_rejection(
     to_stage: &str,
 ) -> Option<String> {
     let flow = board_flow(board);
-    #[allow(dead_code)]
     let review = flow.pull_request_review.as_deref()?;
     let review_name = board
         .phase(review)
@@ -54,7 +53,6 @@ fn build_exit_keys(board: &TransitionBoard, review: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::collapsible_if)]
 mod tests {
     use super::*;
     // Value unused
@@ -113,11 +111,10 @@ mod tests {
             has_pull_request: false,
         };
         let rejection = pull_request_card_rejection(&board, card, "review");
-        assert!(rejection.is_some());
         assert!(
             rejection
-                .unwrap()
-                .contains("holds only cards with a pull request")
+                .as_deref()
+                .is_some_and(|m| m.contains("holds only cards with a pull request"))
         );
     }
 
@@ -151,8 +148,11 @@ mod tests {
             has_pull_request: true,
         };
         let rejection = pull_request_card_rejection(&board, card, "working");
-        assert!(rejection.is_some());
-        assert!(rejection.unwrap().contains("only reviewed on the"));
+        assert!(
+            rejection
+                .as_deref()
+                .is_some_and(|m| m.contains("only reviewed on the"))
+        );
     }
 
     #[test]

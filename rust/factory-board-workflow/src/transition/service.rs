@@ -19,7 +19,6 @@ use super::store::{
     TransitionStore, WorkItem,
 };
 
-
 /// The rejection reason for a move whose work item the store does not hold.
 const ITEM_NOT_FOUND: &str = "Work item not found.";
 
@@ -54,6 +53,7 @@ pub struct TransitionService<'s> {
     store: &'s dyn TransitionStore,
     mint_id: &'s dyn Fn() -> String,
     audit: Option<&'s dyn AuditRecorder>,
+    config_version: Option<String>,
 }
 
 impl<'s> TransitionService<'s> {
@@ -69,12 +69,20 @@ impl<'s> TransitionService<'s> {
             store,
             mint_id,
             audit: None,
+            config_version: None,
         }
     }
 
     /// Sets an optional audit recorder.
     pub fn with_audit(&mut self, audit: &'s dyn AuditRecorder) -> &mut Self {
         self.audit = Some(audit);
+        self
+    }
+
+    /// Sets the config version the service runs under (`configVersion`), recorded on each audit
+    /// entry's metadata.
+    pub fn with_config_version(&mut self, version: String) -> &mut Self {
+        self.config_version = Some(version);
         self
     }
 
@@ -172,7 +180,12 @@ impl<'s> TransitionService<'s> {
     }
 
     /// Commits a refusal, which carries no consent.
-    fn refused(&self, call: &TransitionCall, transition_id: &str, refusal: Refusal) -> TransitionResult {
+    fn refused(
+        &self,
+        call: &TransitionCall,
+        transition_id: &str,
+        refusal: Refusal,
+    ) -> TransitionResult {
         let evaluation = Evaluation::Rejected {
             code: refusal.code,
             reason: refusal.reason,
@@ -239,8 +252,8 @@ impl<'s> TransitionService<'s> {
             factory_project_id: call.factory_project_id.to_owned(),
             actor_id: actor_info.actor_id,
             actor_type: actor_info.actor_type,
-            actor_profile: None,
-            context: None,
+            actor_profile: call.request.actor_profile.clone(),
+            context: call.request.context.clone().filter(is_truthy),
             action: action.to_owned(),
             idempotency_key: transition_id.to_owned(),
             targets: vec![AuditTarget {
@@ -248,7 +261,13 @@ impl<'s> TransitionService<'s> {
                 id: call.work_item_id.clone(),
                 name: item.map(|i| i.title.clone()),
             }],
-            metadata: transition_metadata(call, result, transition_id, item),
+            metadata: transition_metadata(
+                call,
+                result,
+                transition_id,
+                item,
+                self.config_version.as_deref(),
+            ),
         }
     }
 
@@ -301,6 +320,17 @@ fn single_stage(stages: &[String]) -> Option<&str> {
     }
 }
 
+/// JavaScript truthiness of a request value: `null`, `false`, `0`, and `""` are falsy.
+fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 /// Moves a human's card-board request onto the card's own board (`isHumanTransition` branch of
 /// `transition`): the request asked for the board it was on, the card lives on another.
 fn adopt_card_board(request: &mut TransitionRequest, item: &WorkItem) {
@@ -320,13 +350,16 @@ fn transition_metadata(
     result: &TransitionResult,
     transition_id: &str,
     item: Option<&WorkItem>,
+    config_version: Option<&str>,
 ) -> Map<String, Value> {
     let request = &call.request;
     let mut metadata = Map::new();
     metadata.insert("transitionId".to_owned(), json!(transition_id));
     metadata.insert("ingressType".to_owned(), json!(request.ingress.kind));
     metadata.insert("cause".to_owned(), json!(request.cause));
-    metadata.insert("configVersion".to_owned(), json!("1"));
+    if let Some(version) = config_version {
+        metadata.insert("configVersion".to_owned(), json!(version));
+    }
     if let Some(from) = item.and_then(|i| single_stage(&i.stages)) {
         metadata.insert("from".to_owned(), json!(from));
     }

@@ -1,6 +1,6 @@
 # Transition Service Replay - Branch Coverage
 
-Scenarios: 121
+Scenarios: 135
 Status: All pass
 
 ## Covered branches
@@ -60,16 +60,24 @@ Status: All pass
 | 51 | Causal chain depth 8 | causal_chain_depth_8 |
 | 52 | PR card cross-board busy | pr_card_cross_board_busy |
 | 53 | PR card has_pull_request check | pr_card_has_pull_request |
+| 54 | Config version carried to audit metadata | cfg_* (`configVersion` 'factory-config-v7', '2026.06.01', 'cfg-é-2', '9') |
+| 55 | Actor profile carried to audit (object, string, array, null) | cfg_* (`actorProfile`) |
+| 56 | Context carried to audit only when truthy (object/string kept; '', 0, false omitted) | cfg_* (`context`) |
 
-## Uncovered branches
+## Ported in code, not exercised by replay
 
 | Branch | Reason |
 |--------|--------|
-| Policy rejection | No custom policy installed in test |
-| Rule timeout | Cannot easily trigger in unit test |
-| Rule error | Requires actual rule evaluation |
-| startsRun + runAlreadyUnderway filter | Complex interaction with binding |
-| onTerminalStage hook | Hook not wired in test |
-| onContextLeft hook | Hook not wired in test |
-| onAccepted hook | Hook not wired in test |
-| onTransitionCommitted notification | Hook not wired in test |
+| Custom policy rejection | `check_policy` ported; no replay scenario installs a policy |
+| Rule timeout / rule error | `check_policy` maps `RuleFailure::Timeout` / `Error`; no replay scenario triggers them |
+| runAlreadyUnderway filter on starting decisions | `run_decisions` filters via `run_already_underway`; only row 34 exercises it |
+
+## Unported
+
+| Branch | Reason |
+|--------|--------|
+| onTerminalStage hook | Not ported; no code path |
+| onContextLeft hook | Not ported; no code path |
+| onAccepted hook | Not ported; no code path |
+| onTransitionCommitted hook | Not ported; only the audit event type's doc comment names it |
+| In-flight-run handling beyond the `cardBusy` / `runInterrupted` flags | `runInFlight` callback is not ported; busy state comes from the request and seeded store |

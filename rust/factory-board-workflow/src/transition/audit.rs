@@ -58,9 +58,9 @@ pub struct AuditEntry {
     pub actor_id: String,
     pub actor_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub actor_profile: Option<String>,
+    pub actor_profile: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub context: Option<String>,
+    pub context: Option<Value>,
     pub action: String,
     pub idempotency_key: String,
     pub targets: Vec<AuditTarget>,

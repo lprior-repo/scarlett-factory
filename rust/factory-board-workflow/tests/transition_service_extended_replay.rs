@@ -27,141 +27,71 @@ fn u64_field(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
+fn resting(name: &str) -> Phase {
+    Phase {
+        kind: PhaseKind::Resting,
+        name: name.to_owned(),
+        context: None,
+        tools: vec![],
+        exit_tool: None,
+        exit_tool_auto_approve: false,
+        exit_tool_auto_approve_when: None,
+        skill: None,
+        instructions: None,
+        goal: None,
+    }
+}
+
+fn working(name: &str, exit_tool: &str, skill: &str) -> Phase {
+    Phase {
+        kind: PhaseKind::Working,
+        context: Some("work".to_owned()),
+        exit_tool: Some(exit_tool.to_owned()),
+        skill: Some(skill.to_owned()),
+        ..resting(name)
+    }
+}
+
+fn test_phases() -> Vec<(String, Phase)> {
+    [
+        ("intake", resting("intake")),
+        (
+            "planning",
+            working("planning", "submit_plan", "factory-plan"),
+        ),
+        (
+            "execute",
+            working("execute", "submit_build", "factory-build"),
+        ),
+        ("pr-review", resting("pr-review")),
+        ("done", resting("done")),
+        ("canceled", resting("canceled")),
+    ]
+    .into_iter()
+    .map(|(key, phase)| (key.to_owned(), phase))
+    .collect()
+}
+
+fn test_transitions() -> Vec<(String, Vec<String>)> {
+    let edges = [
+        ("intake", vec!["planning", "pr-review", "done", "canceled"]),
+        ("planning", vec!["execute", "intake", "done", "canceled"]),
+        ("execute", vec!["pr-review", "planning", "done", "canceled"]),
+        ("pr-review", vec!["execute", "intake", "done", "canceled"]),
+    ];
+    edges
+        .into_iter()
+        .map(|(from, to)| (from.to_owned(), to.into_iter().map(str::to_owned).collect()))
+        .collect()
+}
+
 fn test_board() -> TransitionBoard {
     TransitionBoard {
         id: "work".to_owned(),
         name: "Work".to_owned(),
         initial_phase: "intake".to_owned(),
-        phases: vec![
-            (
-                "intake".to_owned(),
-                Phase {
-                    kind: PhaseKind::Resting,
-                    name: "intake".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "planning".to_owned(),
-                Phase {
-                    kind: PhaseKind::Working,
-                    name: "planning".to_owned(),
-                    context: Some("work".to_owned()),
-                    tools: vec![],
-                    exit_tool: Some("submit_plan".to_owned()),
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: Some("factory-plan".to_owned()),
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "execute".to_owned(),
-                Phase {
-                    kind: PhaseKind::Working,
-                    name: "execute".to_owned(),
-                    context: Some("work".to_owned()),
-                    tools: vec![],
-                    exit_tool: Some("submit_build".to_owned()),
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: Some("factory-build".to_owned()),
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "pr-review".to_owned(),
-                Phase {
-                    kind: PhaseKind::Resting,
-                    name: "pr-review".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "done".to_owned(),
-                Phase {
-                    kind: PhaseKind::Resting,
-                    name: "done".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "canceled".to_owned(),
-                Phase {
-                    kind: PhaseKind::Resting,
-                    name: "canceled".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-        ],
-        transitions: vec![
-            (
-                "intake".to_owned(),
-                vec![
-                    "planning".to_owned(),
-                    "pr-review".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            (
-                "planning".to_owned(),
-                vec![
-                    "execute".to_owned(),
-                    "intake".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            (
-                "execute".to_owned(),
-                vec![
-                    "pr-review".to_owned(),
-                    "planning".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            (
-                "pr-review".to_owned(),
-                vec![
-                    "execute".to_owned(),
-                    "intake".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-        ],
+        phases: test_phases(),
+        transitions: test_transitions(),
         source_closed: None,
     }
 }
@@ -273,7 +203,96 @@ fn request_from_json(value: &Value) -> TransitionRequest {
             .get("toBoard")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        actor_profile: value.get("actorProfile").cloned(),
+        context: value.get("context").cloned(),
     }
+}
+
+fn work_item_from_json(item_value: &Value) -> WorkItem {
+    WorkItem {
+        id: str_field(item_value, "id").to_owned(),
+        board: Some("work".to_owned()),
+        title: str_field(item_value, "title").to_owned(),
+        stages: item_value
+            .get("stages")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        revision: u64_field(item_value, "revision"),
+        metadata: json!({}),
+        external_source: json!(null),
+        parent_work_item_id: json!(null),
+        work_item: json!(null),
+        accepted_at: json!(null),
+        autonomy_armed_at: json!(null),
+        triage_type: json!(null),
+        stage_history: json!(null),
+    }
+}
+
+fn flag(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn call_from_json(
+    input_value: &Value,
+    work_item_id: String,
+    request: TransitionRequest,
+) -> TransitionCall {
+    TransitionCall {
+        org_id: str_field(input_value, "orgId").to_owned(),
+        factory_project_id: str_field(input_value, "factoryProjectId").to_owned(),
+        work_item_id,
+        request,
+        causal_chain: vec![],
+        plan_approved: flag(input_value, "planApproved"),
+        plans_auto_approved: flag(input_value, "plansAutoApproved"),
+        completed_tool: input_value
+            .get("completedTool")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        run_interrupted: false,
+        route_filing: flag(input_value, "routeFiling"),
+        untrusted_pull_request_event: flag(input_value, "untrustedPullRequestEvent"),
+    }
+}
+
+/// Runs one captured scenario and asserts the accept/reject outcome matches JS.
+fn run_extended_scenario(scenario: &Value) -> Result<(), String> {
+    let name = str_field(scenario, "name");
+    let item_value = scenario.get("item").ok_or("scenario has no item")?;
+    let request_value = scenario.get("request").ok_or("scenario has no request")?;
+    let input_value = scenario.get("input").ok_or("scenario has no input")?;
+    let expect_accepted = scenario
+        .get("expectAccepted")
+        .and_then(Value::as_bool)
+        .ok_or("scenario has no expectAccepted")?;
+
+    let store = MemoryStore::new();
+    let item = work_item_from_json(item_value);
+    let work_item_id = item.id.clone();
+    store.items.borrow_mut().insert(work_item_id.clone(), item);
+
+    let boards = vec![InstalledBoard {
+        board: test_board(),
+        policy: None,
+    }];
+    let mint_id = || "test-id".to_owned();
+    let service = TransitionService::new(boards, &store, &mint_id);
+
+    let call = call_from_json(input_value, work_item_id, request_from_json(request_value));
+    let actual_accepted = matches!(service.transition(call), TransitionResult::Accepted { .. });
+
+    assert_eq!(
+        expect_accepted, actual_accepted,
+        "Scenario '{name}' expected {expect_accepted} but got {actual_accepted}"
+    );
+    Ok(())
 }
 
 #[test]
@@ -283,103 +302,5 @@ fn extended_transition_scenarios_match_js() -> Result<(), String> {
         .get("scenarios")
         .and_then(Value::as_array)
         .ok_or("fixture has no scenarios")?;
-
-    for scenario in scenarios {
-        let name = str_field(scenario, "name");
-        let item_value = scenario.get("item").ok_or("scenario has no item")?;
-        let request_value = scenario.get("request").ok_or("scenario has no request")?;
-        let input_value = scenario.get("input").ok_or("scenario has no input")?;
-        let expect_accepted = scenario
-            .get("expectAccepted")
-            .and_then(Value::as_bool)
-            .ok_or("scenario has no expectAccepted")?;
-
-        let store = MemoryStore::new();
-
-        let item = WorkItem {
-            id: str_field(item_value, "id").to_owned(),
-            board: Some("work".to_owned()),
-            title: str_field(item_value, "title").to_owned(),
-            stages: item_value
-                .get("stages")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            revision: u64_field(item_value, "revision"),
-            metadata: json!({}),
-            external_source: json!(null),
-            parent_work_item_id: json!(null),
-            work_item: json!(null),
-            accepted_at: json!(null),
-            autonomy_armed_at: json!(null),
-            triage_type: json!(null),
-            stage_history: json!(null),
-        };
-        let work_item_id = item.id.clone();
-        store.items.borrow_mut().insert(work_item_id.clone(), item);
-
-        let board = test_board();
-        let boards = vec![InstalledBoard {
-            board,
-            policy: None,
-        }];
-        let mint_id = || "test-id".to_owned();
-        let service = TransitionService::new(boards, &store, &mint_id);
-
-        let request = request_from_json(request_value);
-        let call = TransitionCall {
-            org_id: str_field(input_value, "orgId").to_owned(),
-            factory_project_id: str_field(input_value, "factoryProjectId").to_owned(),
-            work_item_id,
-            request,
-            causal_chain: vec![],
-            plan_approved: input_value
-                .get("planApproved")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            plans_auto_approved: input_value
-                .get("plansAutoApproved")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            completed_tool: input_value
-                .get("completedTool")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            run_interrupted: false,
-            route_filing: input_value
-                .get("routeFiling")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            untrusted_pull_request_event: input_value
-                .get("untrustedPullRequestEvent")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        };
-
-        let result = service.transition(call);
-        let actual_accepted = matches!(result, TransitionResult::Accepted { .. });
-
-        assert_eq!(
-            expect_accepted,
-            actual_accepted,
-            "Scenario '{}' expected {} but got {}",
-            name,
-            if expect_accepted {
-                "accepted"
-            } else {
-                "rejected"
-            },
-            if actual_accepted {
-                "accepted"
-            } else {
-                "rejected"
-            }
-        );
-    }
-    Ok(())
+    scenarios.iter().try_for_each(run_extended_scenario)
 }

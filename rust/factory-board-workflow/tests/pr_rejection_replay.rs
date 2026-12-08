@@ -1,7 +1,3 @@
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::panic)]
-#![allow(clippy::unnecessary_unwrap)]
-#![allow(clippy::vec_init_then_push)]
 //! Replays `pullRequestCardRejection` captured from the original (Node 20) against
 //! the Rust port. Each case is a board, a card shape, a target phase, and whether
 //! the move is valid.
@@ -16,88 +12,50 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/pr_rejection.json");
 
+fn phase(kind: PhaseKind, name: &str, context: Option<&str>) -> Phase {
+    Phase {
+        kind,
+        name: name.to_owned(),
+        context: context.map(str::to_owned),
+        tools: vec![],
+        exit_tool: None,
+        exit_tool_auto_approve: false,
+        exit_tool_auto_approve_when: None,
+        skill: None,
+        instructions: None,
+        goal: None,
+    }
+}
+
 fn test_board() -> TransitionBoard {
-    let mut phases = Vec::new();
-    phases.push((
-        "intake".to_owned(),
-        Phase {
-            kind: PhaseKind::Resting,
-            name: "Intake".to_owned(),
-            context: None,
-            tools: vec![],
-            exit_tool: None,
-            exit_tool_auto_approve: false,
-            exit_tool_auto_approve_when: None,
-            skill: None,
-            instructions: None,
-            goal: None,
-        },
-    ));
-    phases.push((
-        "planning".to_owned(),
-        Phase {
-            kind: PhaseKind::Working,
-            name: "Planning".to_owned(),
-            context: Some("agent".to_owned()),
-            tools: vec![],
-            exit_tool: Some("submit_plan".to_owned()),
-            exit_tool_auto_approve: false,
-            exit_tool_auto_approve_when: None,
-            skill: Some("factory-plan".to_owned()),
-            instructions: None,
-            goal: None,
-        },
-    ));
-    phases.push((
-        "execute".to_owned(),
-        Phase {
-            kind: PhaseKind::Working,
-            name: "Execute".to_owned(),
-            context: Some("agent".to_owned()),
-            tools: vec![],
-            exit_tool: Some("report_complete".to_owned()),
-            exit_tool_auto_approve: false,
-            exit_tool_auto_approve_when: None,
-            skill: Some("factory-execute".to_owned()),
-            instructions: None,
-            goal: None,
-        },
-    ));
-    phases.push((
-        "pr-review".to_owned(),
-        Phase {
-            kind: PhaseKind::Working,
-            name: "PR Review".to_owned(),
-            context: Some("review".to_owned()),
-            tools: vec!["factory_review_source".to_owned()],
-            exit_tool: None,
-            exit_tool_auto_approve: false,
-            exit_tool_auto_approve_when: None,
-            skill: Some("factory-review".to_owned()),
-            instructions: None,
-            goal: None,
-        },
-    ));
-    phases.push((
-        "done".to_owned(),
-        Phase {
-            kind: PhaseKind::Terminal,
-            name: "Done".to_owned(),
-            context: None,
-            tools: vec![],
-            exit_tool: None,
-            exit_tool_auto_approve: false,
-            exit_tool_auto_approve_when: None,
-            skill: None,
-            instructions: None,
-            goal: None,
-        },
-    ));
+    let intake = phase(PhaseKind::Resting, "Intake", None);
+    let planning = Phase {
+        exit_tool: Some("submit_plan".to_owned()),
+        skill: Some("factory-plan".to_owned()),
+        ..phase(PhaseKind::Working, "Planning", Some("agent"))
+    };
+    let execute = Phase {
+        exit_tool: Some("report_complete".to_owned()),
+        skill: Some("factory-execute".to_owned()),
+        ..phase(PhaseKind::Working, "Execute", Some("agent"))
+    };
+    let pr_review = Phase {
+        tools: vec!["factory_review_source".to_owned()],
+        skill: Some("factory-review".to_owned()),
+        ..phase(PhaseKind::Working, "PR Review", Some("review"))
+    };
+    let done = phase(PhaseKind::Terminal, "Done", None);
     TransitionBoard {
         id: "work".to_owned(),
         name: "Work".to_owned(),
         initial_phase: "intake".to_owned(),
-        phases,
+        phases: vec![
+            ("intake".to_owned(), intake),
+            ("planning".to_owned(), planning),
+            ("execute".to_owned(), execute),
+            ("pr-review".to_owned(), pr_review),
+            ("done".to_owned(), done),
+        ],
         source_closed: None,
         transitions: Vec::new(),
     }
