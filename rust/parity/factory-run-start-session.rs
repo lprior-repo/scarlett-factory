@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use dev::session_runtime::{LiveSession, SessionError, SessionRegistry, SessionSpec};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use sqlx::PgPool;
 use sqlx::types::Json;
 
@@ -17,24 +17,9 @@ pub(super) struct CreateSession<'a> {
     pub(super) session: &'a str,
     pub(super) resource: &'a str,
     pub(super) project: &'a str,
-    pub(super) source_link: &'a str,
 }
 
 impl CreateSession<'_> {
-    /// The request as the journal records it.
-    pub(super) fn json(&self) -> Value {
-        json!({
-            "id": self.session,
-            "ownerId": self.owner,
-            "resourceId": self.resource,
-            "threadId": self.session,
-            "tags": {
-                "factoryProjectId": self.project,
-                "projectRepositoryId": self.source_link,
-            },
-        })
-    }
-
     fn spec(&self) -> SessionSpec {
         SessionSpec {
             id: self.session.to_owned(),

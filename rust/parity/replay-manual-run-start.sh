@@ -98,5 +98,5 @@ chmod +x "$native"
     jq '{total,passed,fallback,groups}' "$root/replay.json"; exit 1;
 }
 jq -e '.total == 4 and .passed == .total and .fallback.names == []' "$root/replay.json"
-test -s "$root/home/.local/share/mastracode/run-start-controller.journal"
+test ! -e "$root/home/.local/share/mastracode/run-start-controller.journal"
 printf 'Four kickoff starts matched the original, including an unloaded kickoff and same-kickoff replay. Evidence: %s\n' "$root"

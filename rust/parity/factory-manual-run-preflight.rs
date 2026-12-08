@@ -16,7 +16,7 @@ use super::factory_feed_events::Feed;
 use super::factory_intake_registry::RegistryError;
 use super::factory_js_text::is_whitespace;
 use super::factory_manual_run_start::{
-    self, Accepted, JournalController, SourceSession, StartRequest, Started,
+    self, Accepted, LiveController, SourceSession, StartRequest, Started,
 };
 use super::factory_projects::is_uuid;
 use super::factory_run_review_scope::is_pull_request_review;
@@ -227,8 +227,7 @@ pub(super) async fn handle(
             );
         }
     }
-    // The live controller journal records the coordinator's boundary calls for replay.
-    let controller = JournalController::new(&storage.pool, Arc::clone(&storage.sessions));
+    let controller = LiveController::new(&storage.pool, Arc::clone(&storage.sessions));
     let request = StartRequest {
         project: &project,
         session: start.session,

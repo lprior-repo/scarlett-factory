@@ -2,8 +2,6 @@
 //! (rules/start-coordinator.js:118-282, storage/domains/work-items/base.js:2715-2885), with the
 //! live agent controller behind [`RunStartController`].
 
-use std::io::Write as _;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
@@ -24,7 +22,6 @@ use super::factory_work_item_split_migration::{
 };
 
 const LOCAL: &str = "local";
-const JOURNAL_FILE: &str = "run-start-controller.journal";
 /// Scarlett's `contextModels` (src/mastra/index.ts:149).
 const REVIEW_MODEL: &str = "openai/gpt-6-luna";
 /// Scarlett's `workItemModelIds` (src/mastra/work-models.ts:4).
@@ -37,8 +34,6 @@ const UNNAMED_INSTRUCTION: &str = "This card names no repository.";
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ControllerError {
-    #[error(transparent)]
-    Journal(#[from] std::io::Error),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -90,56 +85,29 @@ pub(super) trait RunStartController {
     ) -> Result<(), ControllerError>;
     /// `hydrateFactorySession(session, ..)`: the model the session settled on.
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError>;
-    /// A call whose result the coordinator does not read.
-    async fn call(&self, name: &'static str, args: Vec<Value>) -> Result<(), ControllerError>;
 }
 
-/// Records every boundary call as one JSON line, so a replay compares them with the calls the
-/// shipped coordinator made. Memory threads are read from the controller's Postgres store.
-pub(super) struct JournalController {
-    /// `None` when no app data directory resolves; recording then fails the start.
-    path: Option<PathBuf>,
+/// The live agent controller behind the coordinator's boundary calls: each call runs against the
+/// session registry and the controller's Postgres store.
+pub(super) struct LiveController {
     pool: PgPool,
     sessions: Arc<SessionRegistry>,
 }
 
-impl JournalController {
+impl LiveController {
     pub(super) fn new(pool: &PgPool, sessions: Arc<SessionRegistry>) -> Self {
         Self {
-            path: crate::catalog_environment::app_data_dir().map(|dir| dir.join(JOURNAL_FILE)),
             pool: pool.clone(),
             sessions,
         }
     }
-
-    fn record(&self, call: &str, args: Vec<Value>) -> Result<(), ControllerError> {
-        let path = self.path.as_ref().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "no app data directory for the run-start controller journal",
-            )
-        })?;
-        let mut line = serde_json::to_vec(&json!({"call": call, "args": args}))
-            .map_err(std::io::Error::other)?;
-        line.push(b'\n');
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?
-            .write_all(&line)?;
-        Ok(())
-    }
 }
 
-impl RunStartController for JournalController {
+impl RunStartController for LiveController {
     async fn thread_resource(
         &self,
         thread_id: &str,
     ) -> Result<Option<Option<String>>, ControllerError> {
-        self.record("queryThreadById", vec![json!({"threadId": thread_id})])?;
         Ok(
             sqlx::query_scalar("SELECT \"resourceId\" FROM mastra_threads WHERE id = $1")
                 .bind(thread_id)
@@ -152,20 +120,12 @@ impl RunStartController for JournalController {
         &self,
         request: &CreateSession<'_>,
     ) -> Result<Vec<String>, ControllerError> {
-        self.record("createSession", vec![request.json()])?;
         let session = factory_run_start_session::seed(&self.sessions, request)?;
-        self.record("state.get", Vec::new())?;
         Ok(factory_run_start_session::plugin_instructions(&session))
     }
 
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError> {
-        let model = request["defaultModelId"].as_str().map(str::to_owned);
-        self.record("hydrateFactorySession", vec![request])?;
-        Ok(model)
-    }
-
-    async fn call(&self, name: &'static str, args: Vec<Value>) -> Result<(), ControllerError> {
-        self.record(name, args)
+        Ok(request["defaultModelId"].as_str().map(str::to_owned))
     }
 
     async fn set_state(
@@ -173,7 +133,6 @@ impl RunStartController for JournalController {
         session: &str,
         state: Map<String, Value>,
     ) -> Result<(), ControllerError> {
-        self.record("state.set", vec![Value::Object(state.clone())])?;
         let live = self
             .sessions
             .get_session(session)
@@ -188,10 +147,6 @@ impl RunStartController for JournalController {
         tool: &str,
         policy: &str,
     ) -> Result<(), ControllerError> {
-        self.record(
-            "permissions.setForTool",
-            vec![json!({"toolName": tool, "policy": policy})],
-        )?;
         let live = self
             .sessions
             .get_session(session)
@@ -206,7 +161,6 @@ impl RunStartController for JournalController {
         title: &str,
         pin: bool,
     ) -> Result<(), ControllerError> {
-        self.record("thread.rename", vec![json!({"title": title, "pin": pin})])?;
         factory_run_start_session::rename_thread(&self.pool, thread, title, pin).await?;
         Ok(())
     }
@@ -217,10 +171,6 @@ impl RunStartController for JournalController {
         key: &str,
         value: &Value,
     ) -> Result<(), ControllerError> {
-        self.record(
-            "thread.setSetting",
-            vec![json!({"key": key, "value": value})],
-        )?;
         factory_run_start_session::set_thread_setting(&self.pool, thread, key, value).await?;
         Ok(())
     }
@@ -316,7 +266,6 @@ pub(super) async fn start(
             session: request.session,
             resource: &resource,
             project: request.project,
-            source_link: &source.link,
         })
         .await?;
     let mut instructions = existing_instructions
@@ -380,7 +329,6 @@ pub(super) async fn start(
         .set_thread_setting(request.session, "factorySessionId", &json!(request.session))
         .await?;
 
-    controller.call("prepareRunStart", Vec::new()).await?;
     let prepared = match prepare_with_retry(pool, window, request, source, &resource).await? {
         Ok(prepared) => prepared,
         Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
@@ -393,7 +341,6 @@ pub(super) async fn start(
     controller
         .set_thread_setting(request.session, "factoryWorkItemId", &json!(prepared.item))
         .await?;
-    controller.call("markPendingStart", Vec::new()).await?;
     // markPendingStart (base.js:2879-2885).
     sqlx::query(
         "UPDATE factory_pending_starts SET status = 'sent', \
