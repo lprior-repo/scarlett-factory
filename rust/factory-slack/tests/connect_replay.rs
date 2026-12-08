@@ -5,9 +5,9 @@
     reason = "test helpers fail loudly on malformed fixtures"
 )]
 //! Replays `fixtures/slack_connect.jsonl`, captured from the original JS
-//! (`integrations/slack/connect-route.js`, `createSlackConnectRoutes`). The
-//! capture pinned `Date.now()` to `NOW_MS`. Capture method: rust/MAP.md
-//! ("factory-slack").
+//! (`integrations/slack/connect-route.js`, `createSlackConnectRoutes`) by
+//! `tests/capture/connect.mjs`. Each step pins `Date.now()` to its `nowMs`
+//! (default `NOW_MS`). Every mismatch is collected before the test fails.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,11 +21,14 @@ use serde_json::{Map, Value, json};
 
 const FIXTURES: &str = include_str!("fixtures/slack_connect.jsonl");
 const NOW_MS: f64 = 1_800_000_000_000.0;
+const CASE_COUNT: usize = 69;
 
 #[derive(Default)]
 struct Env {
     tenant: Option<Tenant>,
-    verify: Option<VerifiedState>,
+    verify: RefCell<Option<VerifiedState>>,
+    project_get_error: bool,
+    project_list_error: bool,
     link_default: Option<String>,
     accounts: Vec<AccountLink>,
     deleted: bool,
@@ -54,7 +57,7 @@ impl TenantStateSigner for Env {
         )
     }
     fn verify(&self, _state: Option<&str>) -> Option<VerifiedState> {
-        self.verify.clone()
+        self.verify.borrow().clone()
     }
 }
 
@@ -102,9 +105,15 @@ impl AccountLinkStore for Env {
 
 impl ProjectDirectory for Env {
     fn get(&self, _org_id: &str, id: &Value) -> Result<bool, StoreError> {
+        if self.project_get_error {
+            return Err(StoreError("project store down".to_owned()));
+        }
         Ok(self.project_ids.contains(id))
     }
     fn list_ids(&self, _org_id: &str) -> Result<Vec<String>, StoreError> {
+        if self.project_list_error {
+            return Err(StoreError("project list down".to_owned()));
+        }
         Ok(self.factories.clone())
     }
 }
@@ -114,7 +123,7 @@ impl TokenEndpoint for Env {
         &self,
         url: &str,
         form: &[(&str, &str)],
-        _timeout_ms: u64,
+        timeout_ms: u64,
     ) -> Result<TokenHttpResponse, StoreError> {
         let body = Value::Object(
             form.iter()
@@ -123,7 +132,7 @@ impl TokenEndpoint for Env {
         );
         self.fetches
             .borrow_mut()
-            .push(json!({ "url": url, "body": body }));
+            .push(json!({ "url": url, "body": body, "timeoutMs": timeout_ms }));
         self.next_token
             .borrow_mut()
             .take()
@@ -191,10 +200,9 @@ fn env_from(input: &Value) -> Env {
             .get("tenant")
             .filter(|t| t.is_object())
             .map(tenant_from),
-        verify: input
-            .get("verify")
-            .filter(|v| v.is_object())
-            .map(verified_from),
+        verify: RefCell::new(verify_from(input)),
+        project_get_error: input.get("projectsGetError") == Some(&json!(true)),
+        project_list_error: input.get("projectsListError") == Some(&json!(true)),
         link_default: input
             .get("link")
             .and_then(|link| text(link, "defaultFactoryProjectId")),
@@ -215,6 +223,14 @@ fn env_from(input: &Value) -> Env {
         factories: string_list(input.get("factories")),
         ..Env::default()
     }
+}
+
+/// The step's own `verify` (null → no state) overrides the case's verify.
+fn verify_from(value: &Value) -> Option<VerifiedState> {
+    value
+        .get("verify")
+        .filter(|v| v.is_object())
+        .map(verified_from)
 }
 
 fn string_list(value: Option<&Value>) -> Vec<String> {
@@ -250,7 +266,9 @@ fn token_response(step: &Value) -> Result<TokenHttpResponse, StoreError> {
             ok: true,
             json: None,
         }),
-        Some(Value::String(mode)) if mode == "throw" => Err(StoreError("network".to_owned())),
+        Some(Value::String(mode)) if mode == "throw" || mode == "timeout" => {
+            Err(StoreError("transport".to_owned()))
+        }
         Some(fetch) => Ok(TokenHttpResponse {
             ok: fetch.get("ok").and_then(Value::as_bool).unwrap_or(false),
             json: fetch.get("body").filter(|body| !body.is_null()).cloned(),
@@ -276,55 +294,79 @@ fn reply_value(reply: Reply) -> Value {
 
 #[test]
 fn replays_connect_fixtures() {
+    let mut mismatches = Vec::new();
+    let mut checked = 0;
     for line in FIXTURES.lines().filter(|line| !line.trim().is_empty()) {
+        checked += 1;
         let case: Value = serde_json::from_str(line).unwrap();
         let name = case["name"].as_str().unwrap();
-        let input = &case["input"];
-        let env = env_from(input);
-        let oidc = oidc_from(input);
-        let projects: Option<&dyn ProjectDirectory> = if input["noProjects"] == json!(true) {
-            None
-        } else {
-            Some(&env)
-        };
-        let mut connect = SlackConnect::new(&env, &env, Some(&env), &env, projects, oidc);
-
-        let mut results = Vec::new();
-        for step in input["steps"].as_array().unwrap() {
-            *env.next_token.borrow_mut() = Some(token_response(step));
-            let query: HashMap<String, String> = step
-                .get("query")
-                .and_then(Value::as_object)
-                .map(|pairs| {
-                    pairs
-                        .iter()
-                        .map(|(key, value)| (key.clone(), value.as_str().unwrap().to_owned()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            // A body the JS could not parse arrives as the harness's "invalid" marker.
-            let body = step
-                .get("body")
-                .filter(|body| !body.is_null() && body.as_str() != Some("invalid"));
-            let request = Request {
-                method: method_from(step.get("method").and_then(Value::as_str).unwrap_or("GET")),
-                path: step["path"].as_str().unwrap(),
-                query: &query,
-                body,
-            };
-            let reply = connect
-                .handle(&request, NOW_MS)
-                .unwrap()
-                .expect("fixture route is owned by the connect module");
-            results.push(reply_value(reply));
+        let actual = replay_case(&case["input"]);
+        if actual != case["expected"] {
+            mismatches.push(format!(
+                "case {name}:\n  expected {}\n  actual   {actual}",
+                case["expected"]
+            ));
         }
-
-        let actual = json!({
-            "results": results,
-            "saves": env.saves.borrow().clone(),
-            "defaults": env.defaults.borrow().clone(),
-            "fetches": env.fetches.borrow().clone(),
-        });
-        assert_eq!(actual, case["expected"], "case: {name}");
     }
+    assert_eq!(checked, CASE_COUNT, "fixture case count");
+    assert!(
+        mismatches.is_empty(),
+        "{} of {checked} connect cases mismatched:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+}
+
+fn replay_case(input: &Value) -> Value {
+    let env = env_from(input);
+    let oidc = oidc_from(input);
+    let projects: Option<&dyn ProjectDirectory> = if input["noProjects"] == json!(true) {
+        None
+    } else {
+        Some(&env)
+    };
+    let mut connect = SlackConnect::new(&env, &env, Some(&env), &env, projects, oidc);
+
+    let mut results = Vec::new();
+    for step in input["steps"].as_array().unwrap() {
+        let verify = if step.get("verify").is_some() {
+            verify_from(step)
+        } else {
+            verify_from(input)
+        };
+        *env.verify.borrow_mut() = verify;
+        *env.next_token.borrow_mut() = Some(token_response(step));
+        let now_ms = step.get("nowMs").and_then(Value::as_f64).unwrap_or(NOW_MS);
+        let query: HashMap<String, String> = step
+            .get("query")
+            .and_then(Value::as_object)
+            .map(|pairs| {
+                pairs
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.as_str().unwrap().to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // A body the JS could not parse arrives as the harness's "invalid" marker.
+        let body = step
+            .get("body")
+            .filter(|body| !body.is_null() && body.as_str() != Some("invalid"));
+        let request = Request {
+            method: method_from(step.get("method").and_then(Value::as_str).unwrap_or("GET")),
+            path: step["path"].as_str().unwrap(),
+            query: &query,
+            body,
+        };
+        results.push(match connect.handle(&request, now_ms) {
+            Ok(Some(reply)) => reply_value(reply),
+            other => json!({ "unhandled": format!("{other:?}") }),
+        });
+    }
+
+    json!({
+        "results": results,
+        "saves": env.saves.borrow().clone(),
+        "defaults": env.defaults.borrow().clone(),
+        "fetches": env.fetches.borrow().clone(),
+    })
 }

@@ -37,7 +37,7 @@ fn verify_slack_request_matches_captured_js() {
             mismatches.push(case["name"].as_str().unwrap().to_owned());
         }
     }
-    assert_eq!(cases, 12, "fixture count");
+    assert_eq!(cases, 14, "fixture count");
     assert!(mismatches.is_empty(), "mismatched cases: {mismatches:?}");
 }
 
@@ -52,6 +52,17 @@ fn missing_headers_are_refused_before_verification() {
         verify_request("s", Some("1700000000"), "b", Some(""), now),
         Err(SignatureRefusal::MissingHeaders)
     );
+    assert_eq!(
+        verify_request("s", Some(""), "b", Some("v0=x"), now),
+        Err(SignatureRefusal::MissingHeaders)
+    );
+}
+
+#[test]
+fn wrong_secret_is_refused_as_invalid_not_missing() {
+    let now = 1_700_000_000.0;
+    let signature = verify_request("s", Some("1700000000"), "b", Some("v0=x"), now);
+    assert_eq!(signature, Err(SignatureRefusal::Invalid));
 }
 
 #[test]
