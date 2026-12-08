@@ -7,6 +7,7 @@ pub mod factory_dispatch_leases;
 pub mod factory_dispatch_settle;
 pub mod factory_run_bindings;
 pub mod factory_rule_commit;
+pub mod factory_work_item_rows;
 pub mod workflow_append;
 pub mod workflow_delete;
 pub mod workflow_execution_lease;

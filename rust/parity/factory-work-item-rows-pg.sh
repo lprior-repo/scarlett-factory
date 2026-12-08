@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Private PostgreSQL proof for the shared Work card column writers (mastra-pg factory_work_item_rows).
+# A disposable cluster is initialised, started on a private Unix socket only (no TCP, never
+# port 54339, never the live service), and the mastra-pg test runs against the shipped schema.
+# Everything runs inside one `bwrap --unshare-net --unshare-pid` namespace.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CRATE="$ROOT/mastra-pg"
+CARGO_HOME_DIR=${CARGO_HOME:-$HOME/.cargo}
+# Rustup default toolchain, called directly: the ~/.cargo/bin shims re-enter a systemd scope.
+CARGO_REAL=${CARGO_REAL:-$HOME/.rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/bin/cargo}
+
+if [[ ${1:-} == --inner ]]; then
+  LAB=$2
+  initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 20 -l "$LAB/pg.log" \
+    -o "-c listen_addresses= -k $LAB/pgsock -c fsync=off" start >/dev/null
+  trap 'pg_ctl -D "$LAB/pgdata" -w -m fast stop >/dev/null 2>&1 || true' EXIT
+  createdb -h "$LAB/pgsock" -U factory workrows
+  cd "$CRATE"
+  # The global config sets rustc-wrapper to rustc-scoped, which re-enters systemd-run and
+  # would escape the namespace. Override it on the command line.
+  env -u RUSTC_WRAPPER -u RUSTC RUSTC="${CARGO_REAL%/cargo}/rustc" \
+    SCARLETT_PG_WORK_ROWS_DISPOSABLE=yes \
+    SCARLETT_PG_WORK_ROWS_TEST_URL="postgres://factory@localhost/workrows?host=$LAB/pgsock" \
+    "$CARGO_REAL" --config 'build.rustc-wrapper=""' test --offline \
+    --test factory_work_item_rows_pg -- --nocapture
+  exit
+fi
+
+for tool in bwrap initdb pg_ctl createdb; do
+  command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
+done
+[[ -x $CARGO_REAL ]] || { printf 'Missing cargo: %s\n' "$CARGO_REAL" >&2; exit 2; }
+
+LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-work-item-rows-pg.XXXXXX")
+chmod 700 "$LAB"
+mkdir -p "$LAB/pgsock"
+
+bwrap --unshare-net --unshare-pid --die-with-parent \
+  --ro-bind / / --proc /proc --dev /dev \
+  --bind "$LAB" "$LAB" --bind "$CRATE" "$CRATE" --bind "$CARGO_HOME_DIR" "$CARGO_HOME_DIR" \
+  "$0" --inner "$LAB"
+status=$?
+rm -rf "$LAB"
+exit "$status"

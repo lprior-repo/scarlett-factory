@@ -1,6 +1,7 @@
 //! Persist a Work card, then commit its governed Intake entry.
 
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
+use mastra_pg::factory_work_item_rows::{BoardItemRow, WorkItemRow, insert_board_item, insert_work_item};
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, types::Json};
 use thiserror::Error;
@@ -134,17 +135,17 @@ async fn file_once(
         }
     }
     let now = Utc::now().trunc_subsecs(3);
-    let work_id: String = sqlx::query_scalar(
-        "INSERT INTO factory_work_items \
-           (id, org_id, factory_project_id, title, description, revision, created_at, updated_at) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, 1, $5, $5) RETURNING id::text",
+    let work_id = insert_work_item(
+        &mut tx,
+        &WorkItemRow {
+            org_id: org,
+            factory_project_id: project,
+            title: input.get("title").and_then(Value::as_str),
+            description: input.get("description").and_then(Value::as_str),
+            created_at: now,
+            updated_at: now,
+        },
     )
-    .bind(org)
-    .bind(project)
-    .bind(input.get("title").and_then(Value::as_str))
-    .bind(input.get("description").and_then(Value::as_str))
-    .bind(now)
-    .fetch_one(&mut *tx)
     .await?;
     if let Some(issue) = &issue {
         let metadata = input.get("metadata").and_then(Value::as_object);
@@ -161,7 +162,7 @@ async fn file_once(
         let mut metadata = take_object(metadata);
         metadata.shift_remove("__proto__");
         metadata.insert("cardNumber".into(), number);
-        Some(Json(metadata))
+        Some(metadata)
     } else {
         metadata.and_then(|value| match value {
             Value::Object(mut fields) => {
@@ -169,29 +170,30 @@ async fn file_once(
                 if let Some(issue) = input.get("externalSource").and_then(Issue::parse) {
                     issue.split_board(&mut fields);
                 }
-                Some(Json(fields))
+                Some(fields)
             }
             _ => None,
         })
     };
-    sqlx::query(
-        "INSERT INTO factory_board_items \
-           (id, org_id, factory_project_id, work_item_id, board, parent_board_item_id, stages, \
-            stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at) \
-         VALUES ($1::uuid, $2, $3, $4, 'work', $5, '[\"intake\"]', $6, $7, $8, 1, $9, $10, $10, \
-            date_trunc('milliseconds', clock_timestamp()))",
+    insert_board_item(
+        &mut tx,
+        &BoardItemRow {
+            id: &id,
+            org_id: org,
+            factory_project_id: project,
+            work_item_id: &work_id,
+            board: "work",
+            parent_board_item_id: input.get("parentWorkItemId").and_then(Value::as_str),
+            stages: json!(["intake"]),
+            stage_history: json!([{"stage": "intake", "enteredAt": now.to_rfc3339_opts(SecondsFormat::Millis, true), "by": user}]),
+            sessions,
+            metadata: board_metadata,
+            revision: 1,
+            created_by: user,
+            created_at: now,
+            updated_at: now,
+        },
     )
-    .bind(&id)
-    .bind(org)
-    .bind(project)
-    .bind(&work_id)
-    .bind(input.get("parentWorkItemId").and_then(Value::as_str))
-    .bind(Json(json!([{"stage":"intake", "enteredAt":now.to_rfc3339_opts(SecondsFormat::Millis, true), "by":user}])))
-    .bind(Json(sessions))
-    .bind(board_metadata)
-    .bind(user)
-    .bind(now)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(Placement::Written(Filing::New(id)))
