@@ -3,12 +3,15 @@
 
 use std::sync::Arc;
 
+use dev::session_runtime::model_resolution::ModelCredentials;
 use dev::session_runtime::{
     LiveSession, SessionError, SessionRegistry, SessionSpec, StartupPrompt, harness_runtime,
     send_message,
 };
 use factory_live_sessions::live_runs::LiveRunRegistry;
 use factory_turn::models_dev;
+use factory_turn::ports::CredentialScope;
+use factory_turn::provider_resolution::ResolvedCredential;
 use mastra_harness::messages::UserTurn;
 use mastra_harness::request::{Model, Wire};
 use serde_json::{Map, Value};
@@ -46,16 +49,35 @@ pub(crate) fn session_model_id() -> Option<String> {
     Some(pack.models.get("build")?.as_str()?.to_owned())
 }
 
+/// The authenticated principal a turn's credential is resolved for. Taken from the caller's
+/// session, never from the request body.
+pub(crate) struct TurnPrincipal {
+    pub org_id: String,
+    pub user_id: String,
+    pub scope: CredentialScope,
+}
+
 /// Runs `turn` as one turn on `session` in the background; the caller has already acknowledged
 /// the request, as the original's `ackBackgroundSessionWork` does.
 pub(crate) fn dispatch_message(
     session: Arc<LiveSession>,
     runs: Arc<LiveRunRegistry>,
+    credentials: Arc<ModelCredentials>,
+    principal: TurnPrincipal,
     model_id: String,
     turn: UserTurn,
 ) {
     tokio::spawn(async move {
-        if let Err(error) = run_message(&session, &runs, &model_id, &turn).await {
+        if let Err(error) = run_message(
+            &session,
+            &runs,
+            &credentials,
+            &principal,
+            &model_id,
+            &turn,
+        )
+        .await
+        {
             eprintln!("agent controller sendMessage failed: {error}");
         }
     });
@@ -64,14 +86,29 @@ pub(crate) fn dispatch_message(
 async fn run_message(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
+    credentials: &ModelCredentials,
+    principal: &TurnPrincipal,
     model_id: &str,
     turn: &UserTurn,
 ) -> Result<(), String> {
     let (provider, model) = model_id
         .split_once('/')
         .ok_or_else(|| format!("model id {model_id:?} has no provider"))?;
-    let api_key = models_dev::api_key(provider)
-        .ok_or_else(|| format!("no API key configured for provider {provider:?}"))?;
+    let resolved = credentials
+        .resolve(
+            &principal.org_id,
+            &principal.user_id,
+            principal.scope,
+            model_id,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    let api_key = match resolved.credential {
+        ResolvedCredential::ApiKey(key) => key,
+        ResolvedCredential::Deployment => models_dev::api_key(provider).ok_or_else(|| {
+            format!("no deployment API key configured for provider {provider:?}")
+        })?,
+    };
     let base_url = models_dev::model_base_url(provider, model)
         .ok_or_else(|| format!("no base URL for provider {provider:?}"))?;
     let wire = if models_dev::uses_responses(provider, model) {

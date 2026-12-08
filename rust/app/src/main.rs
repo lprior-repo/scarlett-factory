@@ -492,6 +492,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             async move { units::run_route_again(&pool, &feed, &wake, worker_shutdown).await },
         )
     });
+    let credentials = Arc::new(dev::session_runtime::model_resolution::ModelCredentials::new(
+        pool.clone(),
+        Arc::new(sandbox_env_key.clone()),
+        Vec::new(),
+    ));
     let app = units::router(
         units::ProjectReads {
             pool,
@@ -559,7 +564,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )
     .layer(axum::Extension(route_again_wake))
     .layer(axum::Extension(live_runs))
-    .layer(axum::Extension(Arc::clone(&custom_providers)));
+    .layer(axum::Extension(Arc::clone(&custom_providers)))
+    .layer(axum::Extension(credentials));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());

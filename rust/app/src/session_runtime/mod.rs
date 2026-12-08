@@ -3,6 +3,7 @@
 
 mod harness_runner;
 mod display_state;
+pub mod model_resolution;
 mod live;
 mod prompt_context;
 mod registry;

@@ -14,12 +14,21 @@ use crate::default_model::ProviderDefaults;
 use crate::provider_ids::get_auth_provider_id;
 
 /// One decrypted `model_provider_credentials` row, as the resolver needs it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum StoredCredential {
     ApiKey { key: String },
     /// An OAuth credential. Refresh and token exchange are not ported, so this never
     /// resolves to a key; it is reported as `ResolveError::OAuthUnavailable`.
     OAuth,
+}
+
+impl std::fmt::Debug for StoredCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ApiKey { .. } => formatter.write_str("StoredCredential::ApiKey([redacted])"),
+            Self::OAuth => formatter.write_str("StoredCredential::OAuth"),
+        }
+    }
 }
 
 /// Exact-row access to the tenant's stored provider credentials. An adapter over the
@@ -35,11 +44,20 @@ pub trait CredentialRows {
 }
 
 /// The credential a provider call authenticates with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ResolvedCredential {
     ApiKey(String),
     /// The server process's own credentials, for a provider the operator opted into.
     Deployment,
+}
+
+impl std::fmt::Debug for ResolvedCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ApiKey(_) => formatter.write_str("ResolvedCredential::ApiKey([redacted])"),
+            Self::Deployment => formatter.write_str("ResolvedCredential::Deployment"),
+        }
+    }
 }
 
 /// The provider a turn runs on and the credential it authenticates with.

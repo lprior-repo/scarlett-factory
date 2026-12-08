@@ -505,7 +505,7 @@ async fn parked_call_declined_replays_through_continuation() -> TestResult {
 
     let declining = runtime(&exchanges[1..], model_of(case), &ends, &begun);
     let continued = declining
-        .decline_parked("r1", THREAD, "r1", RECORDED_INSTRUCTIONS, &prompt, &parked)
+        .decline_parked(&mastra_harness::run::NoSink, "r1", THREAD, "r1", RECORDED_INSTRUCTIONS, &prompt, &parked)
         .await?;
 
     let seen = declining
@@ -558,6 +558,7 @@ async fn parked_call_approved_after_restart_reparks_without_a_model_call() -> Te
     let reparking = runtime(&[], model_of(case), &ends, &begun);
     let turn = reparking
         .follow_up_persisted(
+            &mastra_harness::run::NoSink,
             "r1",
             THREAD,
             "r1",
