@@ -242,23 +242,53 @@ fn response_text(request: &Value) -> String {
     "oracle:".to_string()
 }
 
+// `FAKE_TOOL_CALL <name> <json>` on a line of the last user message asks for that tool call with
+// those exact arguments. Without the marker the first function tool is called with the prompt as
+// its `input`, as before.
+fn marked_tool_call(text: &str) -> Option<(&str, &str)> {
+    if !text.contains("[tool]") {
+        return None;
+    }
+    let rest = text.lines().find_map(|line| line.strip_prefix("FAKE_TOOL_CALL "))?;
+    rest.split_once(' ')
+}
+
+fn function_name(tool: &Value) -> Option<&str> {
+    if tool["function"].is_object() {
+        tool["function"]["name"].as_str()
+    } else {
+        tool["name"].as_str()
+    }
+}
+
 fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
     if !text.contains("[tool]") {
         return None;
     }
     let tools = request["tools"].as_array()?;
-    let tool = tools.iter().find(|t| t["type"] == "function" || t["function"].is_object())?;
-    let fn_obj = if tool["function"].is_object() {
-        &tool["function"]
-    } else {
-        tool
+    let marked = marked_tool_call(text);
+    let tool = match marked {
+        Some((name, _)) => tools.iter().find(|t| function_name(t) == Some(name))?,
+        None => tools.iter().find(|t| t["type"] == "function" || t["function"].is_object())?,
     };
-    let name = fn_obj["name"].as_str().unwrap_or("oracle_tool");
+    let name = function_name(tool).unwrap_or("oracle_tool");
+    let arguments = match marked {
+        Some((_, args)) => args.to_string(),
+        None => json!({"input": text}).to_string(),
+    };
     Some(json!({
         "id": format!("call_{request_id}"),
         "name": name,
-        "arguments": json!({"input": text}).to_string(),
+        "arguments": arguments,
     }))
+}
+
+// Anthropic Messages tool_use block for a marked call; the marked arguments become its object input.
+fn anthropic_tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
+    let (name, args) = marked_tool_call(text)?;
+    request["tools"].as_array()?.iter().find(|t| t["name"] == name)?;
+    let input = serde_json::from_str::<Value>(args).unwrap_or_else(|_| Value::String(args.to_string()));
+    Some(json!({"id": format!("toolu_{request_id}"), "name": name, "input": input}))
 }
 
 fn model_of(request: &Value) -> &str {
@@ -335,6 +365,14 @@ fn message_object(request: &Value, request_id: &str, text: &str) -> Value {
     })
 }
 
+// Anthropic Messages answer carrying one marked tool_use block instead of text.
+fn message_tool_object(request: &Value, request_id: &str, call: &Value) -> Value {
+    let mut message = message_object(request, request_id, "");
+    message["content"] = json!([{"type": "tool_use", "id": call["id"], "name": call["name"], "input": call["input"]}]);
+    message["stop_reason"] = json!("tool_use");
+    message
+}
+
 // Gemini generateContent answer: one candidate whose single text part carries the model text.
 fn gemini_object(text: &str) -> Value {
     json!({
@@ -368,6 +406,43 @@ fn sse_response(events: String) -> Response {
 // One named server-sent event whose data is the JSON value.
 fn sse_event(events: &mut String, name: &str, data: &Value) {
     events.push_str(&format!("event: {name}\ndata: {data}\n\n"));
+}
+
+fn messages_stream(mut message: Value, text: &str) -> String {
+    message["content"] = json!([]);
+    message["stop_reason"] = Value::Null;
+    message["usage"]["output_tokens"] = json!(0);
+    let mut events = String::new();
+    for (name, value) in [
+        ("message_start", json!({"type":"message_start","message":message})),
+        ("content_block_start", json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}})),
+        ("content_block_delta", json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}})),
+        ("content_block_stop", json!({"type":"content_block_stop","index":0})),
+        ("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":2}})),
+        ("message_stop", json!({"type":"message_stop"})),
+    ] {
+        sse_event(&mut events, name, &value);
+    }
+    events
+}
+
+// Streamed Anthropic tool_use: the block opens empty, its input arrives as one input_json_delta.
+fn messages_tool_stream(mut message: Value, call: &Value) -> String {
+    message["content"] = json!([]);
+    message["stop_reason"] = Value::Null;
+    message["usage"]["output_tokens"] = json!(0);
+    let mut events = String::new();
+    for (name, value) in [
+        ("message_start", json!({"type":"message_start","message":message})),
+        ("content_block_start", json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":call["id"],"name":call["name"],"input":{}}})),
+        ("content_block_delta", json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":call["input"].to_string()}})),
+        ("content_block_stop", json!({"type":"content_block_stop","index":0})),
+        ("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":2}})),
+        ("message_stop", json!({"type":"message_stop"})),
+    ] {
+        sse_event(&mut events, name, &value);
+    }
+    events
 }
 
 fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
@@ -624,7 +699,28 @@ async fn respond(
     if path.ends_with(":generateContent") {
         json_response(StatusCode::OK, gemini_object(&text))
     } else if path.ends_with("/messages") {
-        json_response(StatusCode::OK, message_object(&body, &request_id, &text))
+        let latest = body["messages"].as_array()
+            .and_then(|messages| messages.iter().rev().find(|message| message["role"] == "user"))
+            .and_then(|message| message["content"].as_array())
+            .and_then(|parts| parts.iter().rev().find_map(|part| part["text"].as_str()));
+        let last_user = body["messages"].as_array().and_then(|messages| messages.iter().rev().find(|message| message["role"] == "user"));
+        let user_text = match last_user.map(|message| &message["content"]) {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Array(parts)) => parts.iter().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"),
+            _ => String::new(),
+        };
+        if let Some(call) = anthropic_tool_call(&body, &request_id, &user_text) {
+            if body["stream"] == true {
+                sse_response(messages_tool_stream(message_object(&body, &request_id, ""), &call))
+            } else {
+                json_response(StatusCode::OK, message_tool_object(&body, &request_id, &call))
+            }
+        } else if body["stream"] == true && let Some(prompt) = latest.filter(|text| text.contains("[anthropic-sse]")) {
+            let answer = format!("oracle:{prompt}");
+            sse_response(messages_stream(message_object(&body, &request_id, &answer), &answer))
+        } else {
+            json_response(StatusCode::OK, message_object(&body, &request_id, &text))
+        }
     } else if path.ends_with("/responses") {
         if body["stream"] == true {
             sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
