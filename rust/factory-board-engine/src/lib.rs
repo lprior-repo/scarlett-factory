@@ -8,6 +8,7 @@ pub mod phase_automation;
 pub mod phase_outcome_move;
 pub mod pull_requests;
 pub mod relocate;
+pub mod requested_decision;
 pub mod rule_group;
 pub mod store;
 pub mod transition_policy;
