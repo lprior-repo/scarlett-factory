@@ -1,19 +1,67 @@
+use factory_processors::js::{length_prefixed, number_to_string};
 use factory_processors::process_input::{ProcessInputError, process_input};
-use factory_processors::task_state::{
-    DeltaOp, Task, TaskSignal, TaskSignalInput, TaskStatus, compute_signal, diff_tasks,
-    effective_prior_tasks,
-};
+use factory_processors::task_state::{TaskSignal, TaskSignalInput, compute_signal};
 use serde_json::{Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/task-state-missing-list.json");
+const VECTORS: &str = include_str!("fixtures/task-state-vectors.json");
 
-fn task(id: &str, content: &str, status: TaskStatus) -> Task {
-    Task {
-        id: id.to_owned(),
-        content: content.to_owned(),
-        status,
-        active_form: format!("doing {content}"),
+fn signal_json(signal: &TaskSignal) -> Value {
+    let (cache_key, mode, contents) = match signal {
+        TaskSignal::Snapshot {
+            cache_key,
+            contents,
+            ..
+        } => (cache_key, "snapshot", contents),
+        TaskSignal::Delta {
+            cache_key,
+            contents,
+            ..
+        } => (cache_key, "delta", contents),
+    };
+    json!({
+        "cacheKey": cache_key,
+        "mode": mode,
+        "contents": contents,
+        "metadata": signal.metadata(),
+    })
+}
+
+/// Runs one oracle vector. A JS TypeError from the dist maps to `{"error": "TypeError"}`.
+fn run_vector(input: &Value) -> Value {
+    let deltas = input
+        .get("deltas")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let last_snapshot = input.get("snapshot").filter(|value| !value.is_null());
+    let signal = compute_signal(&TaskSignalInput {
+        last_snapshot,
+        deltas_since_snapshot: &deltas,
+        carried: input.get("carried"),
+        stored: input.get("store"),
+        context_has_snapshot: input["hasSnapshot"].as_bool() == Some(true),
+    });
+    match signal {
+        Ok(None) => Value::Null,
+        Ok(Some(signal)) => signal_json(&signal),
+        Err(_) => json!({"error": "TypeError"}),
     }
+}
+
+#[test]
+fn task_state_vectors_match_dist_output() -> Result<(), String> {
+    let vectors: Vec<Value> = serde_json::from_str(VECTORS).map_err(|error| error.to_string())?;
+    assert_eq!(vectors.len(), 20);
+    for vector in vectors {
+        let name = vector["name"].as_str().unwrap_or_default().to_owned();
+        let actual = run_vector(&vector["input"]);
+        let expected = &vector["output"];
+        if actual != *expected {
+            return Err(format!("{name}: expected {expected}, got {actual}"));
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -35,90 +83,25 @@ fn input_phase_fails_closed_on_non_empty_messages() {
 }
 
 #[test]
-fn first_turn_without_base_emits_snapshot_with_rendered_list() -> Result<(), String> {
-    let current = [task("a", "Write tests", TaskStatus::InProgress)];
-    let signal = compute_signal(&TaskSignalInput {
-        prior_tasks: &[],
-        carried: Some(&current),
-        stored: None,
-        has_base: false,
-        deltas_since_snapshot: 0,
-    });
-    let Some(TaskSignal::Snapshot { contents, .. }) = signal else {
-        return Err(format!("expected snapshot, got {signal:?}"));
-    };
-    assert_eq!(contents, "\n  \u{25B8} [in_progress] {id: a} Write tests\n");
+fn cache_key_counts_utf16_units_not_bytes() -> Result<(), String> {
+    // U+1F600 is 2 UTF-16 units and 4 UTF-8 bytes.
+    assert_eq!(
+        length_prefixed(Some(&json!("\u{1F600}"))).map_err(|error| error.0.to_owned())?,
+        "2:\u{1F600}"
+    );
     Ok(())
 }
 
 #[test]
-fn unchanged_list_with_base_emits_nothing() {
-    let tasks = [task("a", "Write tests", TaskStatus::Pending)];
-    let signal = compute_signal(&TaskSignalInput {
-        prior_tasks: &tasks,
-        carried: Some(&tasks),
-        stored: None,
-        has_base: true,
-        deltas_since_snapshot: 0,
-    });
-    assert_eq!(signal, None);
-}
-
-#[test]
-fn status_change_with_base_emits_delta_update() -> Result<(), String> {
-    let before = [task("a", "Write tests", TaskStatus::Pending)];
-    let after = [task("a", "Write tests", TaskStatus::Completed)];
-    let signal = compute_signal(&TaskSignalInput {
-        prior_tasks: &before,
-        carried: Some(&after),
-        stored: None,
-        has_base: true,
-        deltas_since_snapshot: 0,
-    });
-    let Some(TaskSignal::Delta { contents, ops, .. }) = signal else {
-        return Err(format!("expected delta, got {signal:?}"));
-    };
-    assert_eq!(contents, "\n  \u{2713} {id: a} [completed] Write tests\n");
-    assert_eq!(ops.len(), 1);
-    Ok(())
-}
-
-#[test]
-fn tenth_delta_forces_a_fresh_snapshot() {
-    let before = [task("a", "Write tests", TaskStatus::Pending)];
-    let after = [task("a", "Write tests", TaskStatus::Completed)];
-    let signal = compute_signal(&TaskSignalInput {
-        prior_tasks: &before,
-        carried: Some(&after),
-        stored: None,
-        has_base: true,
-        deltas_since_snapshot: 10,
-    });
-    assert!(matches!(signal, Some(TaskSignal::Snapshot { .. })));
-}
-
-#[test]
-fn diff_reports_removal_of_missing_task() {
-    let before = [task("a", "Write tests", TaskStatus::Pending)];
-    let ops = diff_tasks(&before, &[]);
-    assert_eq!(ops, vec![DeltaOp::Remove("a".to_owned())]);
-}
-
-#[test]
-fn cache_key_counts_utf16_units_not_bytes() {
-    // U+1F600 is 2 UTF-16 units and 4 UTF-8 bytes; the fingerprint length must be 2.
-    let emoji = [task("a", "\u{1F600}", TaskStatus::Pending)];
-    let key = factory_processors::task_state::cache_key(&emoji);
-    assert_eq!(key, "tasks:1:a7:pending2:\u{1F600}8:doing \u{1F600}");
-}
-
-#[test]
-fn effective_prior_applies_deltas_in_order() {
-    let snapshot = [task("a", "one", TaskStatus::Pending)];
-    let deltas = vec![
-        vec![DeltaOp::Add(task("b", "two", TaskStatus::Pending))],
-        vec![DeltaOp::Remove("a".to_owned())],
-    ];
-    let prior = effective_prior_tasks(&snapshot, &deltas);
-    assert_eq!(prior, vec![task("b", "two", TaskStatus::Pending)]);
+fn js_number_strings_match_number_to_string() {
+    assert_eq!(number_to_string(7.0), "7");
+    assert_eq!(number_to_string(-0.0), "0");
+    assert_eq!(number_to_string(1.5), "1.5");
+    assert_eq!(number_to_string(0.000001), "0.000001");
+    assert_eq!(number_to_string(1e-7), "1e-7");
+    assert_eq!(number_to_string(1e21), "1e+21");
+    assert_eq!(
+        number_to_string(123456789012345680000.0),
+        "123456789012345680000"
+    );
 }
