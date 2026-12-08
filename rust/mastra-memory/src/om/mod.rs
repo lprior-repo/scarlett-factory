@@ -4,5 +4,6 @@ pub mod degenerate;
 pub mod observation_groups;
 pub mod prompts;
 pub mod reflector;
+pub mod reflector_output;
 pub mod thresholds;
 pub mod tokens;
