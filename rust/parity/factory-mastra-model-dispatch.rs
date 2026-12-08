@@ -388,7 +388,7 @@ fn anthropic_text(response: &Value) -> Option<String> {
 }
 
 /// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
-fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
+pub(super) fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
     const LIMITS: &[(&[&str], u64)] = &[
         (
             &[
