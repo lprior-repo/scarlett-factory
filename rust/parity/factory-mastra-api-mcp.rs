@@ -23,7 +23,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::factory_mastra_api_builder::plain_not_found;
-use super::{factory_health, local_auth_host, native_json};
+use super::{factory_health, factory_js_text, local_auth_host, native_json, native_raw_json};
 
 fn a2a_agent_id(path: &str) -> Option<&str> {
     path.strip_prefix("/api/.well-known/")?
@@ -423,16 +423,25 @@ async fn post_server_not_found(request: Request) -> Response {
     };
     let body = if bytes.is_empty() {
         json!({})
+    } else if let Some(message) = factory_js_text::json_parse_error(&bytes) {
+        return native_raw_json(
+            StatusCode::BAD_REQUEST,
+            format!(
+                r#"{{"error":"Invalid request body","issues":[{{"field":"body","message":{}}}]}}"#,
+                factory_js_text::json_string_literal(&message)
+            ),
+            &parts.headers,
+        );
     } else {
-        match serde_json::from_slice::<Value>(&bytes) {
+        let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes));
+        match serde_json::from_str::<Value>(&text) {
             Ok(body) => body,
             Err(error) => {
                 return native_json(
                     StatusCode::BAD_REQUEST,
                     json!({
                         "error": "Invalid request body",
-                        "issues": [{"field": "body", "message": super::factory_js_text::json_parse_error(&bytes)
-                            .map_or_else(|| error.to_string(), |units| String::from_utf16_lossy(&units))}],
+                        "issues": [{"field": "body", "message": error.to_string()}],
                     }),
                     &parts.headers,
                 );
