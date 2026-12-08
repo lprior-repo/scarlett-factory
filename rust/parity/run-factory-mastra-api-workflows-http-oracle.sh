@@ -1,25 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
+PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
 
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $SOCK" -l "$LAB/pg.log" start >/dev/null
+  local server='' database_url=postgres://factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p ${PG_PORT} -k $SOCK" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || { printf "oracle: own cluster at %s is not running; aborting\n" "$LAB/pgdata" >&2; exit 1; }
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=${PG_PORT} PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
         "$BINARY" >"$log" 2>&1 &
@@ -40,7 +42,7 @@ run_inner() {
     server=''
   }
   seed_snapshot() {
-    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 <<'SQL'
+    psql -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 <<'SQL'
 TRUNCATE mastra_workflow_snapshot;
 INSERT INTO mastra_workflow_snapshot
   (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -57,21 +59,23 @@ VALUES
 SQL
   }
   capture_snapshots() {
-    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -XAt -v ON_ERROR_STOP=1 \
+    psql -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity -XAt -v ON_ERROR_STOP=1 \
       -c "SELECT COALESCE(jsonb_agg(jsonb_build_object('workflowName', workflow_name, 'runId', run_id, 'resourceId', \"resourceId\", 'snapshot', snapshot) ORDER BY workflow_name, run_id), '[]'::jsonb) FROM mastra_workflow_snapshot"
   }
   normalize_json() {
-    # The only intentionally ignored values are generated workflow timestamps:
-    # startedAt, endedAt, and the run snapshot's timestamp (including per-step times); stream records also carry a generated stepCallId.
+    # The only intentionally ignored values are generated workflow clock readings: startedAt, endedAt, resumedAt, and the run snapshot's timestamp (including per-step times).
+    # Each is masked only where the key is present with a number or ISO-8601 string value, so a missing key or a type change still diffs. Stream records also carry a generated stepCallId.
     jq -cS '
       def norm:
         if type == "object" then
           with_entries(if (.key == "startedAt" or .key == "endedAt" or .key == "timestamp")
             then .value = "<generated-timestamp>"
+            elif .key == "resumedAt" and (.value | type) == "number" then .value = "<generated-clock:number>"
+            elif .key == "resumedAt" and (.value | type) == "string" and (.value | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) then .value = "<generated-clock:iso-string>"
             elif .key == "stepCallId" then .value = "<generated-step-call-id>"
             else .value |= norm end)
         elif type == "array" then map(norm)
-        elif type == "string" and contains("\u001e") then split("\u001e") | map(fromjson | norm | tojson) | join("\u001e")
+        elif type == "string" and contains("\u001e") then split("\u001e") | map(if . == "" then . else (try (fromjson | norm | tojson) catch .) end) | join("\u001e")
         else . end;
       if type == "object" and has("body") then .body |= norm else norm end
     ' "$1"
@@ -158,13 +162,14 @@ else
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-workflows.XXXXXX")
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/mastra"
-  SOCK=$(mktemp -d /tmp/wfpg.XXXXXX)
+  SOCK="$LAB/sock"
+  mkdir -p "$SOCK"
   trap 'rm -rf -- "$SOCK"' EXIT
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" --bind "$SOCK" "$SOCK" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv ORACLE_RECORD_ONLY "${ORACLE_RECORD_ONLY:-}" --setenv INPUTS "${INPUTS:-factory-mastra-api-workflows-inputs.jsonl}" \
-    --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv SOCK "$SOCK" --setenv ROOT "$ROOT" \
+    --setenv PG_PORT "$PG_PORT" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv SOCK "$SOCK" --setenv ROOT "$ROOT" \
     /bin/bash "$ROOT/run-factory-mastra-api-workflows-http-oracle.sh" --inner
 fi

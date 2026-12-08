@@ -36,7 +36,7 @@ fn framed(event: &str) -> String {
     framed
 }
 
-fn frame(events: &[String]) -> String {
+pub(super) fn frame(events: &[String]) -> String {
     events.iter().map(|event| framed(event)).collect()
 }
 
@@ -161,7 +161,7 @@ fn legacy_events(run_id: &str, run: &Value) -> Vec<String> {
     events
 }
 
-fn respond(body: Body, headers: &HeaderMap) -> Response {
+pub(super) fn respond(body: Body, headers: &HeaderMap) -> Response {
     let mut response =
         (StatusCode::OK, [(header::CONTENT_TYPE, "text/plain")], body).into_response();
     super::factory_health::add_cors(headers, response.headers_mut());

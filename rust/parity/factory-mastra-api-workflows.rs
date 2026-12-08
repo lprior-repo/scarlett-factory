@@ -56,6 +56,7 @@ pub(crate) async fn run_exists(
     Ok(exists || ephemeral_run_exists(workflow_id, run_id))
 }
 
+use super::factory_mastra_api_workflow_resume;
 use super::factory_mastra_api_workflow_stream;
 use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
@@ -120,6 +121,44 @@ fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
         json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
         headers,
     )
+}
+
+/// Validates a time-travel body: a JSON object whose `step` is a string or a string list.
+fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<Value, Response> {
+    let body = if is_json {
+        serde_json::from_slice::<Value>(bytes).ok()
+    } else {
+        None
+    };
+    let Some(body) = body.filter(Value::is_object) else {
+        return Err(invalid_body(
+            "root",
+            "Invalid input: expected object, received undefined",
+            headers,
+        ));
+    };
+    let valid_step = body.get("step").is_some_and(|step| {
+        step.is_string()
+            || step
+                .as_array()
+                .is_some_and(|steps| steps.iter().all(Value::is_string))
+    });
+    if !valid_step {
+        return Err(invalid_body("step", "Invalid input", headers));
+    }
+    Ok(body)
+}
+
+async fn snapshot_for(pool: &PgPool, workflow_id: &str, run_id: &str) -> Option<Value> {
+    sqlx::query_scalar::<_, Value>(
+        "SELECT snapshot FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
@@ -1027,26 +1066,8 @@ pub(super) async fn handle(
                     Ok(bytes) => bytes,
                     Err(_) => return invalid_body("root", "Invalid input", headers),
                 };
-                let body = if is_json {
-                    serde_json::from_slice::<Value>(&bytes).ok()
-                } else {
-                    None
-                };
-                let Some(body) = body.filter(Value::is_object) else {
-                    return invalid_body(
-                        "root",
-                        "Invalid input: expected object, received undefined",
-                        headers,
-                    );
-                };
-                let valid_step = body.get("step").is_some_and(|step| {
-                    step.is_string()
-                        || step
-                            .as_array()
-                            .is_some_and(|steps| steps.iter().all(Value::is_string))
-                });
-                if !valid_step {
-                    return invalid_body("step", "Invalid input", headers);
+                if let Err(response) = time_travel_body(&bytes, is_json, headers) {
+                    return response;
                 }
                 let exists = run_exists(&storage.pool, workflow_id, run_id).await;
                 return match exists {
@@ -1152,6 +1173,48 @@ pub(super) async fn handle(
                         .await
                         {
                             return response;
+                        }
+                        if let Some(
+                            route @ ("resume-async" | "resume-stream" | "time-travel-async"
+                            | "time-travel-stream" | "restart-async"),
+                        ) = segments.get(1).copied()
+                            && let Some(snapshot) =
+                                snapshot_for(&storage.pool, workflow_id, run_id).await
+                            && factory_mastra_api_workflow_resume::handles(route, &snapshot)
+                        {
+                            let is_json = request
+                                .headers()
+                                .get(header::CONTENT_TYPE)
+                                .and_then(|value| value.to_str().ok())
+                                .is_some_and(|value| value.starts_with("application/json"));
+                            let bytes = match to_bytes(request.into_body(), 1_048_576).await {
+                                Ok(bytes) => bytes,
+                                Err(_) => return invalid_body("root", "Invalid input", headers),
+                            };
+                            let body = match route {
+                                "time-travel-async" | "time-travel-stream" => {
+                                    match time_travel_body(&bytes, is_json, headers) {
+                                        Ok(body) => Some(body),
+                                        Err(response) => return response,
+                                    }
+                                }
+                                "resume-async" | "resume-stream" if !bytes.is_empty() => {
+                                    match serde_json::from_slice::<Value>(&bytes) {
+                                        Ok(body) if body.is_object() => Some(body),
+                                        _ => return invalid_body("root", "Invalid input", headers),
+                                    }
+                                }
+                                _ => None,
+                            };
+                            return factory_mastra_api_workflow_resume::native_response(
+                                route,
+                                workflow_id,
+                                run_id,
+                                &snapshot,
+                                body.as_ref(),
+                                Utc::now().timestamp_millis(),
+                                headers,
+                            );
                         }
                         if let Some("start-async" | "stream" | "stream-legacy") =
                             segments.get(1).copied()
