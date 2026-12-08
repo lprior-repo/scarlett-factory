@@ -3,18 +3,28 @@
 //! visibility route performs on the controller: `getSession`, `deleteSession` and
 //! `setResourceId`.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// A blocking run on a thread, as `blocking_run_on` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockingRun {
+    pub run_id: String,
+    pub suspended: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Run {
     thread_id: String,
     blocking: bool,
+    suspended: bool,
 }
 
 /// The runs executing in this process, keyed by run id.
 #[derive(Debug, Default)]
 pub struct LiveRunRegistry {
     runs: Mutex<HashMap<String, Run>>,
+    reservations: AtomicU64,
 }
 
 impl LiveRunRegistry {
@@ -25,8 +35,47 @@ impl LiveRunRegistry {
             Run {
                 thread_id: thread_id.to_owned(),
                 blocking,
+                suspended: false,
             },
         );
+    }
+
+    /// `agent_end` with `suspended`: the run stays registered, parked on a prompt.
+    pub fn mark_suspended(&self, run_id: &str) {
+        if let Some(run) = self.runs().get_mut(run_id) {
+            run.suspended = true;
+        }
+    }
+
+    /// The blocking run on `thread_id` with the lowest run id, and whether it is parked.
+    pub fn blocking_run_on(&self, thread_id: &str) -> Option<BlockingRun> {
+        blocking_run_in(&self.runs(), thread_id)
+    }
+
+    /// Admit a run on `thread_id`. Fails with the blocking run when one holds the thread;
+    /// otherwise the thread is held until the reservation drops, so two admissions racing
+    /// on one thread cannot both pass.
+    pub fn reserve(self: &Arc<Self>, thread_id: &str) -> Result<Reservation, BlockingRun> {
+        let mut runs = self.runs();
+        if let Some(blocking) = blocking_run_in(&runs, thread_id) {
+            return Err(blocking);
+        }
+        let run_id = format!(
+            "pending:{}",
+            self.reservations.fetch_add(1, Ordering::Relaxed)
+        );
+        runs.insert(
+            run_id.clone(),
+            Run {
+                thread_id: thread_id.to_owned(),
+                blocking: true,
+                suspended: false,
+            },
+        );
+        Ok(Reservation {
+            registry: Arc::clone(self),
+            run_id,
+        })
     }
 
     /// Abort of one run: it is no longer executing, parked or not.
@@ -76,6 +125,30 @@ impl LiveRunRegistry {
     }
 }
 
+/// A thread's admission hold, from `reserve`. It ends when dropped; the run it admitted is
+/// registered by `register_run` or `begin_run` in the meantime.
+#[derive(Debug)]
+pub struct Reservation {
+    registry: Arc<LiveRunRegistry>,
+    run_id: String,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.registry.finish_run(&self.run_id);
+    }
+}
+
+fn blocking_run_in(runs: &HashMap<String, Run>, thread_id: &str) -> Option<BlockingRun> {
+    runs.iter()
+        .filter(|(_, run)| run.blocking && run.thread_id == thread_id)
+        .min_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(run_id, run)| BlockingRun {
+            run_id: run_id.clone(),
+            suspended: run.suspended,
+        })
+}
+
 /// One run's registration, from `begin_run`. A run that `agent_end` reports as suspended stays
 /// registered and keeps blocking its thread until it is finished through the registry.
 #[derive(Debug)]
@@ -89,7 +162,9 @@ impl RunGuard {
     /// `agent_end`: `suspended` is `reason === "suspended"`. Any other reason ends the run.
     pub fn agent_end(&mut self, suspended: bool) {
         self.parked = suspended;
-        if !suspended {
+        if suspended {
+            self.registry.mark_suspended(&self.run_id);
+        } else {
             self.registry.finish_run(&self.run_id);
         }
     }
