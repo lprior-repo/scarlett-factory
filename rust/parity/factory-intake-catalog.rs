@@ -12,6 +12,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 
 use super::{
     Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
@@ -110,6 +111,20 @@ pub(super) async fn handle(
                     json!({"sources":[], "failures":[]}),
                     request.headers(),
                 )
+            } else if matches!(storage.integrations, ["github"])
+                && github_only_query(request.uri().query())
+            {
+                match github_sources(&storage.pool).await {
+                    Ok(sources) => native_json(
+                        StatusCode::OK,
+                        json!({"sources":sources, "failures":[]}),
+                        request.headers(),
+                    ),
+                    Err(error) => {
+                        eprintln!("Native intake sources read failed: {error}");
+                        original::proxy(State(original_state), request).await
+                    }
+                }
             } else {
                 original::proxy(State(original_state), request).await
             }
@@ -118,7 +133,16 @@ pub(super) async fn handle(
             if storage.integrations.is_empty() || fake_intake_provider_enabled() {
                 empty_items(request.headers(), request.uri().query())
             } else {
-                original::proxy(State(original_state), request).await
+                match items_without_provider_reads(
+                    &storage,
+                    request.headers(),
+                    request.uri().query(),
+                )
+                .await
+                {
+                    Some(response) => response,
+                    None => original::proxy(State(original_state), request).await,
+                }
             }
         }
         _ => original::proxy(State(original_state), request).await,
@@ -139,32 +163,117 @@ fn removed_label_routes(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
-fn empty_items(headers: &axum::http::HeaderMap, query: Option<&str>) -> Response {
+fn items_cursor_error(headers: &axum::http::HeaderMap, query: Option<&str>) -> Option<Response> {
     let cursor = match query {
         None => None,
         Some(query) => match query_pairs_from_query(query) {
             Some(cursor) => cursor,
-            None => {
-                return native_json(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"invalid_cursor"}),
-                    headers,
-                );
-            }
+            None => return Some(invalid_cursor(headers)),
         },
     };
-    if cursor.as_ref().is_some_and(|value| !valid_cursor(value)) {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"invalid_cursor"}),
-            headers,
-        );
-    }
+    cursor
+        .as_ref()
+        .is_some_and(|value| !valid_cursor(value))
+        .then(|| invalid_cursor(headers))
+}
+
+fn invalid_cursor(headers: &axum::http::HeaderMap) -> Response {
     native_json(
-        StatusCode::OK,
-        json!({"items":[],"nextCursor":null,"failures":[]}),
+        StatusCode::BAD_REQUEST,
+        json!({"error":"invalid_cursor"}),
         headers,
     )
+}
+
+fn empty_items(headers: &axum::http::HeaderMap, query: Option<&str>) -> Response {
+    items_cursor_error(headers, query).unwrap_or_else(|| {
+        native_json(
+            StatusCode::OK,
+            json!({"items":[],"nextCursor":null,"failures":[]}),
+            headers,
+        )
+    })
+}
+
+/// Items when no integration selection can reach a provider: the original reads a provider only
+/// for an enabled selection with source ids (`routes/intake.js:404`), otherwise answers an empty
+/// page. `None` defers to the original (any unexpected config shape or a provider read).
+async fn items_without_provider_reads(
+    storage: &ProjectReads,
+    headers: &axum::http::HeaderMap,
+    query: Option<&str>,
+) -> Option<Response> {
+    if let Some(error) = items_cursor_error(headers, query) {
+        return Some(error);
+    }
+    if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await {
+        eprintln!("Native intake items init failed: {error}");
+        return None;
+    }
+    let config = match super::factory_intake_config::get_config(
+        &storage.pool,
+        "local",
+        storage.integrations,
+        true,
+    )
+    .await
+    {
+        Ok(Some(config)) => config,
+        Ok(None) => return None,
+        Err(error) => {
+            eprintln!("Native intake items config read failed: {error}");
+            return None;
+        }
+    };
+    for integration in storage.integrations {
+        let Some(selection) = config.get(*integration) else {
+            continue;
+        };
+        match selection.get("enabled") {
+            Some(Value::Bool(false)) => continue,
+            Some(Value::Bool(true)) => {}
+            _ => return None,
+        }
+        match selection.get("sourceIds") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(ids)) if ids.is_empty() => {}
+            _ => return None,
+        }
+    }
+    Some(empty_items(headers, query))
+}
+
+/// The GitHub-only listing: every stored repository of every GitHub installation of the org,
+/// in the original's table order (`source-control/base.js` `installations.list` and
+/// `repositories.list`, flattened by `github/integration.js` `listSources`).
+const GITHUB_SOURCES_SQL: &str = "\
+SELECT r.id::text, r.slug, r.default_branch \
+FROM source_control_installations i \
+JOIN source_control_repositories r ON r.installation_id = i.id::text \
+WHERE i.integration_id = 'github' AND i.org_id = $1 \
+ORDER BY i.ctid, r.ctid";
+
+async fn github_sources(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(GITHUB_SOURCES_SQL)
+        .bind("local")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, slug, default_branch)| {
+            json!({
+                "integrationId":"github",
+                "id":id,
+                "name":slug,
+                "type":"repository",
+                "metadata":{"defaultBranch":default_branch}
+            })
+        })
+        .collect())
+}
+
+fn github_only_query(query: Option<&str>) -> bool {
+    matches!(query, None | Some("integrationId=github"))
 }
 
 fn query_pairs_from_query(query: &str) -> Option<Option<String>> {
