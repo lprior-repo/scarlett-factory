@@ -25,6 +25,7 @@ const MIN_GAP_MS: f64 = 600_000.0;
 const MAX_TIME_MS: f64 = 8.64e15;
 const REMINDER_TYPE: &str = "temporal-gap";
 const MARKER_PREFIX: &str = "__temporal_";
+const GAP_ID_PREFIX: &str = "__temporal_gap_";
 
 /// A message as the planner reads it.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +41,12 @@ pub struct TemporalMessage {
 /// A reminder to emit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TemporalGapSignal {
+    /// `__temporal_gap_`. The dist appends `crypto.randomUUID()`, which the caller supplies.
+    pub id_prefix: &'static str,
+    /// `reactive`, the dist's `type`.
+    pub signal_type: &'static str,
+    /// `system-reminder`, the dist's `tagName`.
+    pub tag_name: &'static str,
     pub contents: String,
     /// Raw JS numbers; the caller builds `new Date(x)` from them, which clips per [`time_clip`].
     pub created_at_ms: f64,
@@ -223,6 +230,9 @@ pub fn plan_temporal_gap(
         },
     });
     Some(TemporalGapSignal {
+        id_prefix: GAP_ID_PREFIX,
+        signal_type: "reactive",
+        tag_name: "system-reminder",
         contents,
         created_at_ms: timestamp - 1.0,
         accepted_at_ms: timestamp,

@@ -263,6 +263,24 @@ fn temporal_gap_signals_match_dist() -> TestResult {
                     "{name}"
                 );
                 assert_eq!(Some(&signal.metadata), expected.get("metadata"), "{name}");
+                assert_eq!(
+                    Some(signal.signal_type),
+                    expected.get("type").and_then(Value::as_str),
+                    "{name}"
+                );
+                assert_eq!(
+                    Some(signal.tag_name),
+                    expected.get("tagName").and_then(Value::as_str),
+                    "{name}"
+                );
+                assert_eq!(
+                    Some(signal.id_prefix),
+                    expected
+                        .get("idPrefix")
+                        .and_then(Value::as_str)
+                        .map(|prefix| prefix.trim_end_matches("<uuid>")),
+                    "{name}"
+                );
             }
             (got, expected) => {
                 return Err(format!("{name}: got {got:?}, expected {expected:?}").into());
