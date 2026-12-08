@@ -48,12 +48,13 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     // Labels: stored or normalized
     let labels = if let Some(normalized) = &normalized {
         let (_, _, norm) = normalized;
-        if let Some(stored_labels) = stored
-            .and_then(|s| s.get("labels"))
-            .and_then(Value::as_array)
-        {
-            // Use stored labels directly (no filtering)
-            Value::Array(stored_labels.to_vec())
+        if stored.and_then(|s| s.get("labels")).is_some() {
+            // Use stored labels directly (may be null, but original JS returns [])
+            match stored.and_then(|s| s.get("labels")) {
+                Some(Value::Array(arr)) => Value::Array(arr.to_vec()),
+                Some(_) => Value::Array(Vec::new()),
+                None => Value::Array(Vec::new()),
+            }
         } else {
             Value::Array(norm.labels.clone().into_iter().map(|l| json!(l)).collect())
         }
@@ -156,9 +157,6 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
                 .as_ref()
                 .and_then(|(_, _, norm)| norm.key.as_deref().map(|s| json!(s)))
         });
-    if key.is_some() {
-        eprintln!("DEBUG: key={:?}", key);
-    }
 
     // State: stored or normalized
     let state = stored
