@@ -503,6 +503,9 @@ pub struct ProjectReads {
     pub integrations: &'static [&'static str],
     /// Whether `sessionRepository` is registered (`surface.js` needs a source-control registration).
     pub session_repository_registered: bool,
+    /// Whether a version-control integration is configured. The shipped workspace only has a
+    /// sandbox when one is, so a session without one answers sandbox start with a 409.
+    pub version_control_configured: bool,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
     pub absent_integration_status: bool,

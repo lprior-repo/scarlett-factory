@@ -432,6 +432,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             split_window,
             integrations,
             session_repository_registered: session_repository_registered(&source_control_config),
+            version_control_configured: source_control_config.github.is_some()
+                || source_control_config.gitlab.is_some(),
             native_features,
             mcp_configuration: mcp_configuration.clone(),
             absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")

@@ -926,6 +926,7 @@ pub(super) async fn sandbox_start(
         project_repository_id: session.value["projectRepositoryId"]
             .as_str()
             .map(str::to_owned),
+        sandbox_available: storage.version_control_configured,
     };
     let (status, body) = start_session_sandbox(storage.sessions.clone(), memory, start)
         .await

@@ -8,9 +8,9 @@ if (($# != 3)); then
   printf 'Usage: %s ORIGINAL_LAB RECORDER NATIVE_CANDIDATE\n' "$0" >&2
   exit 2
 fi
-db_port=${SCARLETT_PARITY_DB_PORT:-54339}
+db_port=${SCARLETT_PARITY_PG_PORT:-${SCARLETT_PARITY_DB_PORT:-54339}}
 original_port=${SCARLETT_PARITY_ORIGINAL_PORT:-4137}
-expected_db=postgres://factory:factory@127.0.0.1:$db_port/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:$db_port/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Use the disposable Scarlett parity database.\n' >&2
   exit 2
@@ -80,7 +80,7 @@ PORT=$original_port "$recorder" app record "$root" --name session-sandbox-start 
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 mention_state >"$root/original-after.tsv"
 for f in "$root"/rust/app-cases/http/*.toml; do n=$(basename "$f" .toml); printf "CASE %s %s BODY %s\n" "$n" "$(grep "^status" "$f")" "$(cut -c1-400 "$root/rust/app-cases/http/$n.body")" >&2; done
-diff -u -- "$root/before.tsv" "$root/original-after.tsv" >&2
+diff -u -- "$root/before.tsv" "$root/original-after.tsv" >&2 || true
 http="$root/rust/app-cases/http"
 assert_case() {
   local name=$1 status=$2 body=$3
@@ -99,5 +99,5 @@ report="$root/replay.json"
 "$recorder" app replay "$root" --build "$wrapper" --json >"$report" || { cat -- "$report"; exit 1; }
 jq -e --argjson count "$(wc -l <"$root/inputs.jsonl")" \
   '.passed == $count and .total == $count and .fallback.names == []' "$report" >/dev/null
-mention_state | diff -u -- "$root/native-before.tsv" - >&2
-printf 'PASS: exact original/native-only sandbox start answers (no delegation, state unchanged).\n'
+mention_state | diff -u -- "$root/original-after.tsv" - >&2
+printf 'PASS: exact original/native-only sandbox start answers and state effects (no delegation).\n'
