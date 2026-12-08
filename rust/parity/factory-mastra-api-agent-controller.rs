@@ -23,7 +23,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
-use mastra_pg::thread_session_store::load_thread;
+use mastra_pg::thread_session_store::{load_thread, load_thread_resource_id};
 use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::PgPool;
@@ -417,9 +417,8 @@ async fn owner_transfer(
             json!({"error":"Authentication required"}),
         ));
     };
-    let resource_id = match load_thread(&storage.pool, session_id).await {
-        Ok(Some(thread)) => thread
-            .resource_id
+    let resource_id = match load_thread_resource_id(&storage.pool, session_id).await {
+        Ok(Some(resource)) => resource
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| session_id.to_owned()),
         Ok(None) => session_id.to_owned(),
@@ -428,8 +427,8 @@ async fn owner_transfer(
             return None;
         }
     };
-    match load_thread(&storage.pool, thread_id).await {
-        Ok(Some(thread)) if thread.resource_id.as_deref() == Some(resource_id.as_str()) => {}
+    match load_thread_resource_id(&storage.pool, thread_id).await {
+        Ok(Some(resource)) if resource.as_deref() == Some(resource_id.as_str()) => {}
         Ok(_) => return Some((StatusCode::NOT_FOUND, json!({"error":"Thread not found"}))),
         Err(error) => {
             eprintln!("Native controller owner fallback: {error}");

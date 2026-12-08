@@ -72,6 +72,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
       psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" -v ON_ERROR_STOP=1 -q -f "$ROOT/factory-mastra-api-owner-transfer-fixtures.sql"
       seeded=$(psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" -At -c "select count(*) from mastra_threads where id like \$\$owner-t-%\$\$")
       [[ $seeded == 6 ]] || { printf "owner-transfer seed produced %s rows\n" "$seeded" >&2; exit 1; }
+      psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" -v ON_ERROR_STOP=1 -q -f "$ROOT/factory-mastra-api-owner-read-fault-fixtures.sql"
       replay >"$LAB/$kind.jsonl"
       stop_app
       psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" -At -c "select to_jsonb(t) from (select id, \"resourceId\", title, metadata, (\"createdAt\" is not null) as has_created_at, (\"updatedAt\" is not null) as has_updated_at from mastra_threads order by id) t" >"$LAB/$kind.threads"

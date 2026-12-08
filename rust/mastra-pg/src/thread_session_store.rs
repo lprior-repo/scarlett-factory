@@ -52,6 +52,19 @@ pub async fn load_thread(pool: &PgPool, thread_id: &str) -> Result<Option<Thread
     .transpose()
 }
 
+/// The `resourceId` of the stored thread under this id, read without its timestamps: `None` when no thread
+/// exists, `Some(None)` when the thread's resource is NULL. `transferOwnership` reads only the resource.
+pub async fn load_thread_resource_id(
+    pool: &PgPool,
+    thread_id: &str,
+) -> Result<Option<Option<String>>, sqlx::Error> {
+    let row = sqlx::query("SELECT \"resourceId\" FROM mastra_threads WHERE id = $1")
+        .bind(thread_id)
+        .fetch_optional(pool)
+        .await?;
+    row.map(|row| row.try_get("resourceId")).transpose()
+}
+
 /// A candidate row as read from storage, before the run-level rules apply.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuspendedRow {
