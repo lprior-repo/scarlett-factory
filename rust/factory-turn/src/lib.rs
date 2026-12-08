@@ -25,6 +25,7 @@ pub mod rig_boundary;
 pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod step_observer;
+pub mod tool_call;
 pub mod turn_loop;
 pub mod turn_messages;
 pub mod turn_registry;
