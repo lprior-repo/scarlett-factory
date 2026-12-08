@@ -1,0 +1,355 @@
+//! Byte-equal checks of the native registry refresh against files recorded from the shipped `@mastra/core` refresh
+//! (mastra-contracts/tests/fixtures/provider_registry/record-original.mjs), served by a local HTTP fixture server.
+
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::Router;
+use axum::http::StatusCode;
+use axum::routing::get;
+use dev::provider_registry_sync::{
+    Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled, read_refresh_time,
+    run_auto_refresh, sync_once,
+};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mastra-contracts/tests/fixtures/provider_registry")
+}
+
+#[derive(Clone)]
+struct Served {
+    status: StatusCode,
+    body: Arc<Vec<u8>>,
+    hits: Arc<AtomicUsize>,
+}
+
+impl Served {
+    fn ok(body: Vec<u8>) -> Self {
+        Self {
+            status: StatusCode::OK,
+            body: Arc::new(body),
+            hits: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn respond(&self) -> (StatusCode, Vec<u8>) {
+        self.hits.fetch_add(1, Ordering::SeqCst);
+        (self.status, self.body.to_vec())
+    }
+
+    fn hits(&self) -> usize {
+        self.hits.load(Ordering::SeqCst)
+    }
+}
+
+fn route(served: Served) -> impl Fn() -> std::future::Ready<(StatusCode, Vec<u8>)> + Clone {
+    move || std::future::ready(served.respond())
+}
+
+/// Starts the fixture server and returns upstream URLs that point at it.
+async fn serve(models: Served, netlify: Served) -> Result<Upstreams, Box<dyn Error>> {
+    let app = Router::new()
+        .route("/models-dev", get(route(models)))
+        .route("/netlify", get(route(netlify)));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok(Upstreams {
+        models_dev_url: format!("http://{addr}/models-dev"),
+        netlify_url: format!("http://{addr}/netlify"),
+    })
+}
+
+fn fixture_upstreams_body() -> Result<(Vec<u8>, Vec<u8>), std::io::Error> {
+    Ok((
+        std::fs::read(fixtures().join("models-dev-api.json"))?,
+        std::fs::read(fixtures().join("netlify-providers.json"))?,
+    ))
+}
+
+fn targets(root: &Path) -> Targets {
+    Targets {
+        global_json: root.join("global/provider-registry.json"),
+        global_types: root.join("global/provider-types.generated.d.ts"),
+        dist_json: root.join("dist/provider-registry.json"),
+        dist_types: root.join("dist/llm/model/provider-types.generated.d.ts"),
+        refresh_time: root.join("global/gateway-refresh-time"),
+    }
+}
+
+fn expected(name: &str) -> Result<Vec<u8>, std::io::Error> {
+    std::fs::read(fixtures().join("expected").join(name))
+}
+
+/// Every file in `dir` must equal the recorded capability file of the same name, and no file may be missing or extra.
+fn assert_capabilities_match(dir: &Path) -> TestResult {
+    let recorded = fixtures().join("expected/capabilities");
+    let mut recorded_names: Vec<String> = std::fs::read_dir(&recorded)?
+        .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<_, _>>()?;
+    let mut actual_names: Vec<String> = std::fs::read_dir(dir)?
+        .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<_, _>>()?;
+    recorded_names.sort();
+    actual_names.sort();
+    assert_eq!(actual_names, recorded_names);
+    for name in &recorded_names {
+        assert_eq!(
+            std::fs::read(dir.join(name))?,
+            std::fs::read(recorded.join(name))?,
+            "capability {name}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sync_writes_the_recorded_original_files_byte_for_byte() -> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let upstreams = serve(Served::ok(models_body), Served::ok(netlify_body)).await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+
+    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
+
+    assert_eq!(
+        outcome,
+        Outcome::Written {
+            refresh_time_saved: true
+        }
+    );
+    let global = expected("global-provider-registry.json")?;
+    let dist = expected("dist-provider-registry.json")?;
+    let types = expected("provider-types.generated.d.ts")?;
+    assert_eq!(std::fs::read(&targets.global_json)?, global);
+    assert_eq!(std::fs::read(&targets.global_types)?, types);
+    assert_eq!(std::fs::read(&targets.dist_json)?, dist);
+    assert_eq!(std::fs::read(&targets.dist_types)?, types);
+    assert_capabilities_match(&targets.global_json.with_file_name("capabilities"))?;
+    assert_capabilities_match(&targets.dist_json.with_file_name("capabilities"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sync_stamps_the_refresh_time_as_bare_milliseconds() -> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let upstreams = serve(Served::ok(models_body), Served::ok(netlify_body)).await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+
+    sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
+
+    let raw = std::fs::read_to_string(&targets.refresh_time)?;
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    let stamped: u128 = raw.parse()?;
+    assert!(
+        now_ms.abs_diff(stamped) < 60_000,
+        "stamp {stamped} is not near now {now_ms}"
+    );
+    assert_eq!(
+        raw,
+        stamped.to_string(),
+        "stamp must be bare digits with no newline"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_gateway_retries_three_times_and_writes_nothing() -> TestResult {
+    let (_, netlify_body) = fixture_upstreams_body()?;
+    let models = Served {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        ..Served::ok(Vec::new())
+    };
+    let netlify = Served::ok(netlify_body);
+    let upstreams = serve(models.clone(), netlify).await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+
+    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
+
+    assert_eq!(outcome, Outcome::SkippedGatewayFailed);
+    assert_eq!(models.hits(), 3);
+    assert!(!targets.global_json.exists());
+    assert!(!targets.dist_json.exists());
+    assert_eq!(
+        read_refresh_time(&targets.refresh_time).await,
+        StoredRefresh::Missing
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn transform_failure_is_retried_then_skips_the_whole_write() -> TestResult {
+    let (_, netlify_body) = fixture_upstreams_body()?;
+    let models = Served::ok(b"null".to_vec());
+    let upstreams = serve(models.clone(), Served::ok(netlify_body)).await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+
+    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
+
+    assert_eq!(outcome, Outcome::SkippedGatewayFailed);
+    assert_eq!(models.hits(), 3);
+    assert!(!targets.global_json.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn dist_write_failure_propagates_and_skips_the_stamp() -> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let upstreams = serve(Served::ok(models_body), Served::ok(netlify_body)).await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+    // `dist` is a file, so the dist directory cannot be created.
+    std::fs::write(dir.path().join("dist"), b"blocked")?;
+
+    let result = sync_once(&reqwest::Client::new(), &upstreams, &targets).await;
+
+    assert!(matches!(result, Err(SyncError::DistWrite(_))));
+    assert!(
+        targets.global_json.exists(),
+        "the global cache write still happens before the dist failure"
+    );
+    assert_eq!(
+        read_refresh_time(&targets.refresh_time).await,
+        StoredRefresh::Missing
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unwritable_stamp_reports_unsaved_and_stops_auto_refresh_later() -> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let upstreams = serve(Served::ok(models_body), Served::ok(netlify_body)).await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+    // The stamp path is a directory, so the stamp cannot be written and later reads fail.
+    std::fs::create_dir_all(&targets.refresh_time)?;
+
+    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
+
+    assert_eq!(
+        outcome,
+        Outcome::Written {
+            refresh_time_saved: false
+        }
+    );
+    assert_eq!(
+        read_refresh_time(&targets.refresh_time).await,
+        StoredRefresh::ReadFailed
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn auto_refresh_runs_an_initial_sync_when_no_stamp_exists() -> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let upstreams = serve(Served::ok(models_body), Served::ok(netlify_body)).await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+    let written = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&written);
+    let client = reqwest::Client::new();
+    let task = tokio::spawn(async move {
+        run_auto_refresh(
+            &client,
+            &upstreams,
+            &targets,
+            Duration::from_secs(3600),
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+    });
+
+    let waited = tokio::time::timeout(Duration::from_secs(10), async {
+        while written.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    task.abort();
+
+    waited?;
+    assert!(written.load(Ordering::SeqCst) >= 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn auto_refresh_does_not_sync_on_an_unparseable_stamp() -> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let models = Served::ok(models_body);
+    let upstreams = serve(models.clone(), Served::ok(netlify_body)).await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+    std::fs::create_dir_all(dir.path().join("global"))?;
+    std::fs::write(&targets.refresh_time, "not-a-time")?;
+    let client = reqwest::Client::new();
+    let task = tokio::spawn(async move {
+        run_auto_refresh(
+            &client,
+            &upstreams,
+            &targets,
+            Duration::from_secs(3600),
+            || {},
+        )
+        .await;
+    });
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    task.abort();
+
+    assert_eq!(models.hits(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_stamp_parses_like_parse_int() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("stamp");
+    let cases: [(&str, StoredRefresh); 4] = [
+        ("1700000000000", StoredRefresh::At(1_700_000_000_000)),
+        ("  -5\n", StoredRefresh::At(-5)),
+        ("123abc", StoredRefresh::At(123)),
+        ("abc", StoredRefresh::Invalid),
+    ];
+    for (text, expected) in cases {
+        std::fs::write(&path, text)?;
+        assert_eq!(read_refresh_time(&path).await, expected, "stamp {text:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn auto_refresh_gate_matches_the_original_environment_rules() {
+    assert!(
+        auto_refresh_enabled(None, None, Some("1")),
+        "dev enables it by default"
+    );
+    assert!(
+        !auto_refresh_enabled(None, None, None),
+        "production does not"
+    );
+    assert!(
+        !auto_refresh_enabled(None, Some("false"), Some("true")),
+        "AUTO=false wins over dev"
+    );
+    assert!(
+        auto_refresh_enabled(None, Some("true"), None),
+        "AUTO=true enables outside dev"
+    );
+    assert!(
+        !auto_refresh_enabled(Some("1"), Some("true"), Some("true")),
+        "offline wins over everything"
+    );
+}
