@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use futures_executor::block_on;
 use mastra_contracts::goal::{AgentGoalSettings, GoalRecord};
 use rig_agent::run::{
-    AgentRun, AgentRunStep, ModelTurn, ModelTurnOutcome, PendingToolCall, PromptError, TurnPolicy,
+    AgentRun, AgentRunStep, ModelTurn, ModelTurnOutcome, PendingToolCall, PromptError,
+    RetryRequest, TurnPolicy,
 };
 use rig_core::completion::AssistantMessage;
 use rig_core::completion::Usage;
@@ -24,7 +25,7 @@ use crate::goal_step::{
 };
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
 use crate::reply_source::ReplySource;
-use crate::state_signal::{NoSignals, StateSignals};
+use crate::state_signal::{DrainPoint, NoSignals, StateSignals};
 use crate::turn_messages::{Message, Part, ToolOutput, to_outcome};
 use crate::turn_registry::TurnTools;
 use crate::turn_tools::unknown_tool_message;
@@ -332,7 +333,18 @@ where
                 });
                 wire.record_step(&mut transcript, &request, &reply.body, step);
                 match run.model_response(turn).map_err(run_error)? {
-                    ModelTurnOutcome::Continue { .. } => {}
+                    ModelTurnOutcome::Continue { .. } => {
+                        let stops = step_records.last().is_some_and(|r| r.tool_calls.is_empty());
+                        if stops
+                            && let Some(feedback) = signals
+                                .drain(DrainPoint::BeforeStop, &mut transcript)
+                                .map_err(TurnFailure::Other)?
+                        {
+                            run.retry_model_turn(RetryRequest::Feedback(feedback))
+                                .map_err(run_error)?;
+                            lifecycle.checkpoint(step_records.len(), W::messages(&transcript));
+                        }
+                    }
                     ModelTurnOutcome::NeedsResolution(_) | ModelTurnOutcome::TurnRetried => {
                         return Err(TurnFailure::Other(FactoryError::new(
                             "tool-call resolution is not used by this turn",
@@ -399,6 +411,9 @@ where
                     record.tool_results.clone_from(&parts);
                 }
                 wire.record_results(&mut transcript, parts);
+                signals
+                    .drain(DrainPoint::AfterTools, &mut transcript)
+                    .map_err(TurnFailure::Other)?;
                 lifecycle.checkpoint(step_records.len(), W::messages(&transcript));
             }
             Ok(AgentRunStep::Done(_)) => {

@@ -1,14 +1,30 @@
-//! State signals: tagged XML blocks the turn loop carries as user messages
-//! before a model call. `StateSignals` is the hook the loop calls; `NoSignals`
-//! is the default that leaves the transcript untouched.
+//! State signals: tagged XML blocks the turn loop carries as user messages.
+//! `StateSignals` is the hook the loop calls: `before_call` before each model call,
+//! and `drain` at the points where queued signals may enter the transcript.
+//! `NoSignals` is the default that leaves the transcript untouched.
 
 use std::collections::BTreeMap;
 
 use crate::FactoryError;
 
+/// Where the turn loop lets pending signals enter the transcript.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrainPoint {
+    /// Right after a step's tool results are recorded, before the next model call.
+    AfterTools,
+    /// A plain-text reply that would end the turn; delivering signals forces another call.
+    BeforeStop,
+}
+
 /// Called right before each model call with the transcript that call will carry.
 pub trait StateSignals<T> {
     fn before_call(&self, transcript: &mut T) -> Result<(), FactoryError>;
+
+    /// Delivers the signals pending at `point` into `transcript`. Returns the rendered
+    /// text of what was added, or `None` when nothing was pending.
+    fn drain(&self, _point: DrainPoint, _transcript: &mut T) -> Result<Option<String>, FactoryError> {
+        Ok(None)
+    }
 }
 
 /// The default hook: no signals are added.

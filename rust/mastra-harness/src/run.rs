@@ -11,7 +11,7 @@ use factory_turn::provider::{ProviderReply, WireRequest};
 use factory_turn::reply_source::ReplySource;
 use factory_turn::responses_stream::StreamReducer;
 use factory_turn::responses_wire::parse_responses_step;
-use factory_turn::signal_queue::{QueuedSignals, SignalQueue};
+use factory_turn::signal_queue::{QueuedSignal, QueuedSignals, SignalDelivery, SignalQueue};
 use factory_turn::step_observer::StepObserver;
 use factory_turn::turn_loop::{
     Authorization, ParkedCall, ToolAuthorizer, TurnCall, TurnFailure, Unrestricted,
@@ -24,7 +24,7 @@ use factory_turn::turn_wire::{ModelStep, TurnWire, parse_step as parse_anthropic
 use serde_json::{Value, json};
 
 use crate::env::Env;
-use crate::messages::{UserTurn, provider_error_row, user_row, user_signal_event};
+use crate::messages::{UserTurn, provider_error_row, signal_event, signal_row, user_row, user_signal_event};
 use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
 use crate::request::{Model, Wire, turn_body};
 use crate::resume::{DECLINED_OUTPUT, PersistedFollowUp, approved_output, persisted_follow_up};
@@ -587,7 +587,14 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             },
             TurnCall::new(&prompt.text, &tools),
             seed,
-            &QueuedSignals { queue },
+            &QueuedSignals {
+                queue,
+                delivery: &RecorderDelivery {
+                    recorder: &recorder,
+                    thread,
+                    resource,
+                },
+            },
         )
         .await;
         let failure = adapter.failure.take();
@@ -704,4 +711,21 @@ fn continued_transcript(parked: &ParkedCall, output: ToolOutput) -> Vec<Message>
             }],
         },
     ]
+}
+
+/// Delivers drained signals into the run's event stream and transcript, in drain order.
+struct RecorderDelivery<'a, 'r, E: Env> {
+    recorder: &'a Recorder<'r, E>,
+    thread: &'a str,
+    resource: &'a str,
+}
+
+impl<E: Env> SignalDelivery for RecorderDelivery<'_, '_, E> {
+    fn deliver(&self, signals: &[QueuedSignal]) -> Result<(), FactoryError> {
+        for signal in signals {
+            self.recorder.emit(signal_event(signal));
+            self.recorder.store(signal_row(signal, self.thread, self.resource));
+        }
+        Ok(())
+    }
 }

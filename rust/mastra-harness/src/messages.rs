@@ -1,6 +1,7 @@
 //!
 //! Key order follows the recorded fixture; `serde_json` keeps insertion order.
 
+use crate::env::iso_from_unix_ms;
 use crate::request::Model;
 use serde_json::{Value, json};
 
@@ -95,6 +96,52 @@ pub fn user_row(id: &str, thread_id: &str, resource_id: &str, turn: &UserTurn, t
             "metadata": { "signal": signal }
         },
         "role": "signal"
+    })
+}
+
+/// The `data-signal` stream event a drained signal emits, before the step finishes.
+pub fn signal_event(signal: &factory_turn::signal_queue::QueuedSignal) -> Value {
+    json!({
+        "type": "data-signal",
+        "data": signal_data(signal),
+        "transient": true
+    })
+}
+
+/// The transcript row a drained signal stores: a `signal` role message with one text part.
+pub fn signal_row(
+    signal: &factory_turn::signal_queue::QueuedSignal,
+    thread_id: &str,
+    resource_id: &str,
+) -> Value {
+    json!({
+        "id": signal.id,
+        "type": signal.signal_type,
+        "createdAt": iso_from_unix_ms(signal.created_at_ms),
+        "threadId": thread_id,
+        "resourceId": resource_id,
+        "content": {
+            "format": 2,
+            "parts": [{
+                "type": "text",
+                "text": signal.signal.contents,
+                "createdAt": signal.created_at_ms
+            }],
+            "metadata": { "signal": signal_data(signal) }
+        },
+        "role": "signal"
+    })
+}
+
+fn signal_data(signal: &factory_turn::signal_queue::QueuedSignal) -> Value {
+    json!({
+        "id": signal.id,
+        "type": signal.signal_type,
+        "tagName": signal.signal.tag_name,
+        "contents": signal.signal.contents,
+        "createdAt": iso_from_unix_ms(signal.created_at_ms),
+        "acceptedAt": iso_from_unix_ms(signal.accepted_at_ms),
+        "attributes": signal.signal.attributes
     })
 }
 
