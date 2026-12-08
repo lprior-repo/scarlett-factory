@@ -242,15 +242,15 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     if is_stream {
         return match http.send_stream(&wire).await {
             Ok(response) if (200..300).contains(&response.status) => {
-                stream::relay(
+                stream::relay(stream::RelayInput {
                     provider,
-                    (response.headers, response.body),
+                    upstream: response,
                     agent_id,
                     model_id,
-                    &turns,
-                    &headers,
-                    matches!(provider, Provider::OpenAi).then_some((http, wire)),
-                )
+                    turns: &turns,
+                    headers: &headers,
+                    retry: matches!(provider, Provider::OpenAi).then_some((http, wire)),
+                })
                 .await
             }
             Ok(response) => provider_status_error(response.status, &headers),
