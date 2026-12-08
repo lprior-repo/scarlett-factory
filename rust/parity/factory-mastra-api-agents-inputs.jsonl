@@ -90,3 +90,12 @@
 {"name":"tool-execute-nonlocal-post","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"data\":{}}"}
 {"name":"enhance-instructions-get","method":"GET","path":"/api/agents/code-agent/instructions/enhance"}
 {"name":"enhance-instructions-put","method":"PUT","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
+{"name":"tool-execute-list-agents-get","method":"GET","path":"/api/tools/list-available-agents/execute"}
+{"name":"tool-execute-list-agents-put","method":"PUT","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-other-get","method":"GET","path":"/api/tools/view/execute"}
+{"name":"tool-execute-other-post-unknown","method":"POST","path":"/api/tools/view/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-other-post-unknown-no-data","method":"POST","path":"/api/tools/view/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"plan-file-no-capability-agent","method":"GET","path":"/api/agents/unknown-agent/plans/file?path=.mastracode%2Fplans%2Fexample.md"}
+{"name":"plan-file-missing-path","method":"GET","path":"/api/agents/code-agent/plans/file"}
+{"name":"plan-file-traversal","method":"GET","path":"/api/agents/code-agent/plans/file?path=..%2F..%2Fetc%2Fpasswd"}
+{"name":"plan-file-absolute","method":"GET","path":"/api/agents/code-agent/plans/file?path=%2Fetc%2Fpasswd"}

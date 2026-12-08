@@ -994,10 +994,7 @@ pub(super) async fn execute_tool(
         );
     }
     if request.method() != Method::POST {
-        return original::proxy(State(original), request).await;
-    }
-    if tool_id != "list-available-agents" {
-        return original::proxy(State(original), request).await;
+        return plain_not_found(request.headers());
     }
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
@@ -1039,6 +1036,9 @@ pub(super) async fn execute_tool(
             json!({"error": "Argument \"data\" is required"}),
             request.headers(),
         );
+    }
+    if tool_id != "list-available-agents" {
+        return original::proxy(State(original), request).await;
     }
     native_json(
         StatusCode::OK,
@@ -1198,6 +1198,22 @@ pub(super) async fn get_agent_plan(
     request: Request,
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {
+        return response;
+    }
+    let query = normalized_query(&request);
+    let issues = optional_execution_enum_issue(
+        "status",
+        query.get("status"),
+        &["draft", "published"],
+    )
+    .into_iter()
+    .chain(optional_string_schema_issue(
+        "versionId",
+        query.get("versionId"),
+    ))
+    .chain(string_schema_issue("path", query.get("path")))
+    .collect();
+    if let Some(response) = invalid_query(issues, &request) {
         return response;
     }
     let registry = registry();
