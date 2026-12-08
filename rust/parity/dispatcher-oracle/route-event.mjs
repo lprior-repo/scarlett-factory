@@ -100,3 +100,42 @@ emit({
     contract.testsField({ operator: "AND", conditions: [leaf("item.labels", "contains", "bug")] }, "item.title"),
   ],
 });
+
+// Event-side intake helpers from boards/intake-routing.js, one record per case, under "eventRouting".
+const intakeRouting = await import(pathToFileURL(path.join(labDir, "dist/boards/intake-routing.js")).href);
+const withDefined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== null));
+const boolOrNull = [null, true, false];
+const sourceKinds = [null, "issue", "pull_request"];
+const eventKinds = ["pull_request.opened", "pull_request.updated", "pull_request.merged", "pull_request.closed", "pull_request_review.submitted", "work_item.updated"];
+for (const type of eventKinds) {
+  for (const actorTrusted of boolOrNull) {
+    for (const pullRequestTrusted of boolOrNull) {
+      for (const sourceKind of sourceKinds) {
+        const event = withDefined({ type, actorTrusted, pullRequestTrusted });
+        const cardFacts = sourceKind === null ? {} : { "source.kind": sourceKind };
+        emit({
+          eventRouting: "untrusted",
+          input: { type, actorTrusted, pullRequestTrusted, sourceKind },
+          untrustedPullRequest: intakeRouting.untrustedPullRequestEvent(event),
+          untrustedLinkedPullRequest: intakeRouting.untrustedLinkedPullRequestEvent(event, cardFacts),
+          isPullRequestEvent: contract.isPullRequestEvent(type),
+        });
+      }
+    }
+  }
+}
+const routeTable = [
+  { id: "a", enabled: true, on: ["pull_request.opened"], target: { boardKey: "delivery" } },
+  { id: "b", enabled: false, on: ["work_item.updated"], target: { boardKey: "intake" } },
+  { id: "c", enabled: true, on: ["pull_request.merged", "work_item.closed"], target: { boardKey: "intake" } },
+];
+for (const type of [...eventKinds, "work_item.closed"]) {
+  for (const boardId of ["delivery", "intake", "other"]) {
+    emit({
+      eventRouting: "routes",
+      input: { type, boardId },
+      routes: routeTable,
+      routesHandle: intakeRouting.routesHandleEvent(routeTable, { type }, { id: boardId }),
+    });
+  }
+}

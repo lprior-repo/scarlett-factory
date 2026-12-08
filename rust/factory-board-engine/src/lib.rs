@@ -1,5 +1,6 @@
 pub mod board;
 pub mod board_events;
+pub mod event_routing;
 pub mod factory_contract;
 pub mod intake_routes;
 pub mod phase_automation;
