@@ -6,7 +6,7 @@
 //! `encoding_format`, which the original always sends. Only construction and
 //! parsing live here; the HTTP call belongs to the caller.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Error {
@@ -18,16 +18,57 @@ pub enum Error {
     InvalidEmbedding,
 }
 
-/// JSON body of a `/embeddings` request. Key order is `model`, `input`,
-/// `encoding_format`; the original's `dimensions` and `user` are `undefined`
-/// unless configured, and `JSON.stringify` drops them, so they are omitted.
-pub fn request_body(model: &str, input: &[String]) -> String {
-    json!({
-        "model": model,
-        "input": input,
-        "encoding_format": "float",
-    })
-    .to_string()
+/// JSON body of a `/embeddings` request, serialized as `JSON.stringify` does. Key
+/// order is `model`, `input`, `encoding_format`; the original's `dimensions` and
+/// `user` are `undefined` unless configured, and `JSON.stringify` drops them.
+/// Inputs are UTF-16: an unpaired surrogate is written as a `\uXXXX` escape, as
+/// `JSON.stringify` does, instead of being lost to UTF-8 conversion.
+pub fn request_body(model: &str, input: &[&[u16]]) -> String {
+    let mut out = String::from("{\"model\":");
+    push_json_str(&mut out, model.encode_utf16());
+    out.push_str(",\"input\":[");
+    for (i, text) in input.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(&mut out, text.iter().copied());
+    }
+    out.push_str("],\"encoding_format\":\"float\"}");
+    out
+}
+
+/// Appends `units` as a quoted JSON string with `JSON.stringify`'s escapes: `"`,
+/// `\`, the short escapes `\b \f \n \r \t`, other C0 controls and unpaired
+/// surrogates as lowercase `\uXXXX`. Everything else, including U+2028 and DEL,
+/// is written as is.
+fn push_json_str(out: &mut String, units: impl Iterator<Item = u16>) {
+    out.push('"');
+    for decoded in char::decode_utf16(units) {
+        match decoded {
+            Ok(c) => match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if c < '\u{20}' => push_u_escape(out, c as u16),
+                c => out.push(c),
+            },
+            Err(lone) => push_u_escape(out, lone.unpaired_surrogate()),
+        }
+    }
+    out.push('"');
+}
+
+/// Appends `\uXXXX` with four lowercase hex digits.
+fn push_u_escape(out: &mut String, unit: u16) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push_str("\\u");
+    for shift in [12, 8, 4, 0] {
+        out.push(char::from(HEX[usize::from((unit >> shift) & 0xF)]));
+    }
 }
 
 /// Headers the original sends with every embedding call before any extra

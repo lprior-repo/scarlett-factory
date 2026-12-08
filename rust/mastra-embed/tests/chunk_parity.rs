@@ -14,7 +14,7 @@ fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
 fn units(value: &Value) -> Result<Vec<u16>, Box<dyn std::error::Error>> {
     value
         .as_array()
-        .ok_or("chunk must be an array of code units")?
+        .ok_or("units must be an array of code units")?
         .iter()
         .map(|n| {
             let n = n.as_u64().ok_or("code unit must be an unsigned integer")?;
@@ -29,7 +29,7 @@ fn chunking_matches_original_for_every_case() -> TestResult {
     let cases = doc["chunk"].as_array().ok_or("chunk must be an array")?;
     assert!(cases.len() > 400, "oracle must include the fuzz corpus");
     for case in cases {
-        let text = case["text"].as_str().ok_or("text")?;
+        let input = units(&case["units"])?;
         let max = usize::try_from(case["max"].as_u64().ok_or("max")?)?;
         let want: Vec<Vec<u16>> = case["chunks"]
             .as_array()
@@ -38,9 +38,9 @@ fn chunking_matches_original_for_every_case() -> TestResult {
             .map(units)
             .collect::<Result<_, _>>()?;
         assert_eq!(
-            chunk_message_text(text, max),
+            chunk_message_text(&input, max),
             want,
-            "text={text:?} max={max}"
+            "units={input:?} max={max}"
         );
     }
     Ok(())
@@ -49,7 +49,7 @@ fn chunking_matches_original_for_every_case() -> TestResult {
 #[test]
 fn chunk_boundary_inside_surrogate_pair_is_preserved() -> TestResult {
     // "😀" is two code units; a 1-unit ceiling splits it, as the original does.
-    let chunks = chunk_message_text("😀", 1);
+    let chunks = chunk_message_text(&[0xD83D, 0xDE00], 1);
     assert_eq!(chunks, vec![vec![0xD83D], vec![0xDE00]]);
     Ok(())
 }
@@ -76,8 +76,12 @@ fn resolve_matches_original_including_errors() -> TestResult {
 fn hash64_matches_xxhash_wasm() -> TestResult {
     let doc = oracle()?;
     for case in doc["hash"].as_array().ok_or("hash")? {
-        let text = case["text"].as_str().ok_or("text")?;
-        assert_eq!(hash64(text), case["hex"].as_str().ok_or("hex")?, "{text:?}");
+        let input = units(&case["units"])?;
+        assert_eq!(
+            hash64(&input),
+            case["hex"].as_str().ok_or("hex")?,
+            "{input:?}"
+        );
     }
     Ok(())
 }

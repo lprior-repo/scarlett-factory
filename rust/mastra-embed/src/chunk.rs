@@ -4,8 +4,8 @@
 //!
 //! The original works in UTF-16 code units: lengths, slices and `split(/\s+/)`
 //! all count code units, and a chunk boundary can fall inside a surrogate pair.
-//! Chunks are therefore returned as `Vec<u16>` so a split pair survives unchanged
-//! instead of being lost to UTF-8 conversion.
+//! Text is therefore taken and returned as `[u16]`, so a split pair or a lone
+//! surrogate survives unchanged instead of being lost to UTF-8 conversion.
 
 use sha2::{Digest, Sha256};
 
@@ -29,7 +29,7 @@ pub enum Error {
 /// JavaScript `\s` over UTF-16 code units: the ECMAScript WhiteSpace and
 /// LineTerminator sets. Differs from Rust's `char::is_whitespace`: it includes
 /// U+FEFF and excludes U+0085.
-const fn is_js_space(unit: u16) -> bool {
+pub(crate) const fn is_js_space(unit: u16) -> bool {
     matches!(
         unit,
         0x09..=0x0D
@@ -73,12 +73,11 @@ fn split_js_whitespace(units: &[u16]) -> Vec<&[u16]> {
 /// trailing separator is kept as a single space on the current chunk.
 ///
 /// `max_chars` must be at least 1; the caller enforces this via [`resolve_max_chunk_chars`].
-pub fn chunk_message_text(text: &str, max_chars: usize) -> Vec<Vec<u16>> {
-    let units: Vec<u16> = text.encode_utf16().collect();
+pub fn chunk_message_text(units: &[u16], max_chars: usize) -> Vec<Vec<u16>> {
     let mut chunks: Vec<Vec<u16>> = Vec::new();
     let mut current: Vec<u16> = Vec::new();
 
-    for word in split_js_whitespace(&units) {
+    for word in split_js_whitespace(units) {
         if word.len() > max_chars {
             if !current.is_empty() {
                 chunks.push(std::mem::take(&mut current));
@@ -133,9 +132,11 @@ fn is_js_safe_integer(value: f64) -> bool {
     value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER as f64
 }
 
-/// 64-bit XXH64 (seed 0) of the UTF-8 bytes of `text`, as lowercase hex without
-/// padding: the original's `hash64`, which uses `xxhash-wasm` `h64(text).toString(16)`.
-pub fn hash64(text: &str) -> String {
+/// 64-bit XXH64 (seed 0), as lowercase hex without padding: the original's `hash64`,
+/// `xxhash-wasm` `h64(text).toString(16)`. The hash runs over the UTF-8 bytes that
+/// `TextEncoder` produces, so each unpaired surrogate hashes as U+FFFD.
+pub fn hash64(units: &[u16]) -> String {
+    let text = String::from_utf16_lossy(units);
     format!("{:x}", xxhash_rust::xxh64::xxh64(text.as_bytes(), 0))
 }
 

@@ -65,7 +65,10 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
             .zip(&exp)
             .map(|(a, b)| (a - b).abs())
             .fold(0.0_f64, f64::max);
-        assert!(max_abs < 1e-5, "max abs diff {max_abs} >= 1e-5 for {text:?}");
+        assert!(
+            max_abs < 1e-5,
+            "max abs diff {max_abs} >= 1e-5 for {text:?}"
+        );
     }
     Ok(())
 }

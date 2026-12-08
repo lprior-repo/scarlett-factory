@@ -9,6 +9,10 @@ const { createOpenAICompatible } = await import(`${nm}/@ai-sdk/openai-compatible
 const { createOpenAI } = await import(`${nm}/@ai-sdk/openai/dist/index.js`);
 
 const values = ["alpha", "beta gamma"];
+// Lone surrogates, control characters, quotes, backslashes and U+2028: the original's
+// JSON.stringify escapes the controls and lone surrogates and leaves the rest raw.
+const escapedValues = ["x\ud800y\udc00\u0000\u001f\"\\/\u2028", "😀\ud83d\b\f\n\r\t\u007f"];
+const units = (s) => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
 const reply = {
   data: [
     { embedding: [0.25, -0.5, 1], index: 0 },
@@ -17,7 +21,7 @@ const reply = {
   usage: { prompt_tokens: 3, total_tokens: 3 },
 };
 
-async function capture(factory, modelId, apiKey) {
+async function capture(factory, modelId, apiKey, inputs = values) {
   let seen;
   const fetch = async (url, init) => {
     const headers = {};
@@ -32,8 +36,11 @@ async function capture(factory, modelId, apiKey) {
   };
   const provider = factory({ apiKey, baseURL: "https://fixture.invalid/v1", fetch });
   const model = provider.embeddingModel(modelId);
-  const result = await model.doEmbed({ values });
-  return { request: seen, embeddings: result.embeddings };
+  const result = await model.doEmbed({ values: inputs });
+  return {
+    request: { ...seen, model: modelId, inputUnits: inputs.map(units) },
+    embeddings: result.embeddings,
+  };
 }
 
 const compat = await capture(
@@ -42,14 +49,28 @@ const compat = await capture(
   "sk-fixture",
 );
 const openai = await capture(createOpenAI, "text-embedding-3-small", "sk-openai-fixture");
+const compatEscaped = await capture(
+  (o) => createOpenAICompatible({ name: "fixture", ...o }),
+  "embed-small",
+  "sk-fixture",
+  escapedValues,
+);
 
 // The header set the original sends is recorded verbatim; the body is the exact bytes.
-for (const side of [compat, openai]) {
+for (const side of [compat, openai, compatEscaped]) {
   if (side.request.body === undefined) throw new Error("no body captured");
 }
 
-const out = {
-  compat: { request: { method: compat.request.method, url: compat.request.url, headers: compat.request.headers, body: compat.request.body }, embeddings: compat.embeddings },
-  openai: { request: { method: openai.request.method, url: openai.request.url, headers: openai.request.headers, body: openai.request.body }, embeddings: openai.embeddings },
-};
+const pick = (side) => ({
+  request: {
+    method: side.request.method,
+    url: side.request.url,
+    headers: side.request.headers,
+    body: side.request.body,
+    model: side.request.model,
+    inputUnits: side.request.inputUnits,
+  },
+  embeddings: side.embeddings,
+});
+const out = { compat: pick(compat), openai: pick(openai), compatEscaped: pick(compatEscaped) };
 process.stdout.write(JSON.stringify(out, null, 1) + "\n");

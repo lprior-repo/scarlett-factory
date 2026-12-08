@@ -19,21 +19,35 @@ fn str_field<'a>(value: &'a Value, what: &str) -> Result<&'a str, Box<dyn std::e
         .ok_or_else(|| format!("{what} must be a string").into())
 }
 
+fn units(value: &Value) -> Result<Vec<u16>, Box<dyn std::error::Error>> {
+    value
+        .as_array()
+        .ok_or("inputUnits entry must be an array of code units")?
+        .iter()
+        .map(|n| {
+            let n = n.as_u64().ok_or("code unit must be an unsigned integer")?;
+            Ok(u16::try_from(n)?)
+        })
+        .collect()
+}
+
 #[test]
 fn request_body_matches_recorded_wire_bytes() -> TestResult {
+    // The plain captures and the escaped capture (lone surrogates, controls,
+    // quotes, U+2028, DEL) must all reproduce the original's bytes exactly.
     let doc = oracle()?;
-    for provider in ["compat", "openai"] {
+    for provider in ["compat", "openai", "compatEscaped"] {
         let recorded = &doc[provider]["request"];
         let body = str_field(&recorded["body"], "body")?;
-        let parsed: Value = serde_json::from_str(body)?;
-        let model = str_field(&parsed["model"], "model")?;
-        let input: Vec<String> = parsed["input"]
+        let model = str_field(&recorded["model"], "model")?;
+        let inputs: Vec<Vec<u16>> = recorded["inputUnits"]
             .as_array()
-            .ok_or("input must be an array")?
+            .ok_or("inputUnits must be an array")?
             .iter()
-            .map(|v| str_field(v, "input entry").map(str::to_owned))
+            .map(units)
             .collect::<Result<_, _>>()?;
-        assert_eq!(request_body(model, &input), body, "{provider} body bytes");
+        let refs: Vec<&[u16]> = inputs.iter().map(Vec::as_slice).collect();
+        assert_eq!(request_body(model, &refs), body, "{provider} body bytes");
     }
     Ok(())
 }

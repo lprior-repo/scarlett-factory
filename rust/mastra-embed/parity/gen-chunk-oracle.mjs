@@ -1,5 +1,7 @@
 // Generates parity/chunk.json by running the ORIGINAL functions from the installed
 // @mastra/core dist (run-registry-CCh16a_c.js) and xxhash-wasm, not reimplementations.
+// Texts are recorded as UTF-16 code units so lone surrogates survive the JSON file;
+// `text` is kept alongside for readability when the string is well-formed.
 // usage: node gen-chunk-oracle.mjs <node_modules dir> > parity/chunk.json
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -48,8 +50,8 @@ const messageVectorId = new Function(
 
 const xxhashMod = await import(pathToFileURL(`${nm}/xxhash-wasm/esm/xxhash-wasm.js`).href);
 const xxhash = await (xxhashMod.default ?? xxhashMod)();
-// Deterministic PRNG so the fuzz cases are reproducible.
 
+// Deterministic PRNG so the fuzz cases are reproducible.
 let seed = 0x9e3779b9;
 function rnd(n) {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -59,6 +61,7 @@ const ALPHABET = [
   "a", "b", "Z", "7", " ", " ", "\t", "\n", "\r", "\v", "\f",
   "\u00a0", "\u1680", "\u2000", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f",
   "\u3000", "\ufeff", "\u0085", "\u200b", "\u00e9", "中", "文", "😀", "🎉",
+  "\ud800", "\udc00", "\ud83d", "\ude00",
 ];
 function fuzzText() {
   const len = rnd(60);
@@ -67,7 +70,12 @@ function fuzzText() {
   return out;
 }
 
-const chunkCases = [
+const units = (s) => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
+// JSON cannot carry lone surrogates losslessly as text, so the record keeps units
+// and adds `text` only when the string is well-formed.
+const record = (s) => (s.isWellFormed() ? { text: s, units: units(s) } : { units: units(s) });
+
+const chunkTexts = [
   "",
   "hello world",
   "  leading and trailing  ",
@@ -77,13 +85,18 @@ const chunkCases = [
   "abcdefghijkl",
   "😀😀😀😀😀",
   "中文字符很长很长",
-].flatMap((text) => [1, 3, 5, 8].map((max) => ({ text, max })));
+  "lone\ud800 high and\udc00 low",
+  "\ud83d alone",
+  "pair\ud83d\ude00then\ud800",
+  "\udc00\udc00 \ud800\ud800",
+];
+const chunkCases = chunkTexts.flatMap((text) => [1, 3, 5, 8].map((max) => ({ text, max })));
 for (let i = 0; i < 400; i++) chunkCases.push({ text: fuzzText(), max: 1 + rnd(14) });
 
 const chunk = chunkCases.map(({ text, max }) => ({
-  text,
+  ...record(text),
   max,
-  chunks: chunkMessageText(text, max).map((c) => Array.from({ length: c.length }, (_, i) => c.charCodeAt(i))),
+  chunks: chunkMessageText(text, max).map(units),
 }));
 
 const resolveCases = [
@@ -109,12 +122,12 @@ const resolveCases = [
   }
 });
 
-const hashTexts = ["", "hello", "héllo 😀", "a b c", "中文"];
+const hashTexts = ["", "hello", "héllo 😀", "a b c", "中文", "x\ud800y", "\udc00", "\ud83d\ude00\ud83d"];
 for (let i = 0; i < 40; i++) hashTexts.push(fuzzText());
-const hash = [];
-for (const text of hashTexts) {
-  hash.push({ text, hex: xxhash.h64(text).toString(16) });
-}
+const hash = hashTexts.map((text) => ({
+  ...record(text),
+  hex: xxhash.h64(text).toString(16),
+}));
 
 const vectorIds = [
   ["550e8400-e29b-41d4-a716-446655440000", 0],

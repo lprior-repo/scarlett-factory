@@ -8,7 +8,29 @@
     "content-type": "application/json",
     "user-agent": "ai-sdk-openai-compatible/3.0.97 ai-sdk-provider-utils/5.0.86 node.js/24"
    },
-   "body": "{\"model\":\"embed-small\",\"input\":[\"alpha\",\"beta gamma\"],\"encoding_format\":\"float\"}"
+   "body": "{\"model\":\"embed-small\",\"input\":[\"alpha\",\"beta gamma\"],\"encoding_format\":\"float\"}",
+   "model": "embed-small",
+   "inputUnits": [
+    [
+     97,
+     108,
+     112,
+     104,
+     97
+    ],
+    [
+     98,
+     101,
+     116,
+     97,
+     32,
+     103,
+     97,
+     109,
+     109,
+     97
+    ]
+   ]
   },
   "embeddings": [
    [
@@ -32,7 +54,79 @@
     "content-type": "application/json",
     "user-agent": "ai-sdk-openai/4.0.126 ai-sdk-provider-utils/5.0.86 node.js/24"
    },
-   "body": "{\"model\":\"text-embedding-3-small\",\"input\":[\"alpha\",\"beta gamma\"],\"encoding_format\":\"float\"}"
+   "body": "{\"model\":\"text-embedding-3-small\",\"input\":[\"alpha\",\"beta gamma\"],\"encoding_format\":\"float\"}",
+   "model": "text-embedding-3-small",
+   "inputUnits": [
+    [
+     97,
+     108,
+     112,
+     104,
+     97
+    ],
+    [
+     98,
+     101,
+     116,
+     97,
+     32,
+     103,
+     97,
+     109,
+     109,
+     97
+    ]
+   ]
+  },
+  "embeddings": [
+   [
+    0.25,
+    -0.5,
+    1
+   ],
+   [
+    0.5,
+    -0.5,
+    1
+   ]
+  ]
+ },
+ "compatEscaped": {
+  "request": {
+   "method": "POST",
+   "url": "/v1/embeddings",
+   "headers": {
+    "authorization": "Bearer sk-fixture",
+    "content-type": "application/json",
+    "user-agent": "ai-sdk-openai-compatible/3.0.97 ai-sdk-provider-utils/5.0.86 node.js/24"
+   },
+   "body": "{\"model\":\"embed-small\",\"input\":[\"x\\ud800y\\udc00\\u0000\\u001f\\\"\\\\/ \",\"😀\\ud83d\\b\\f\\n\\r\\t\"],\"encoding_format\":\"float\"}",
+   "model": "embed-small",
+   "inputUnits": [
+    [
+     120,
+     55296,
+     121,
+     56320,
+     0,
+     31,
+     34,
+     92,
+     47,
+     8232
+    ],
+    [
+     55357,
+     56832,
+     55357,
+     8,
+     12,
+     10,
+     13,
+     9,
+     127
+    ]
+   ]
   },
   "embeddings": [
    [
