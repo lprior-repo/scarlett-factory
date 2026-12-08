@@ -3,7 +3,7 @@ set -euo pipefail
 
 run_inner() {
   local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $SOCK" -l "$LAB/pg.log" start >/dev/null
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
@@ -136,7 +136,7 @@ SQL
 }
 
 if [[ ${1:-} == --inner ]]; then
-  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
+  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} SOCK=${SOCK:?} ROOT=${ROOT:?} run_inner
 else
   app=${1:?usage: run-factory-mastra-api-workflows-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   binary=${2:?usage: run-factory-mastra-api-workflows-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
@@ -152,12 +152,14 @@ else
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-workflows.XXXXXX")
   chmod 700 "$LAB"
-  mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
+  mkdir -p "$LAB/home" "$LAB/mastra"
+  SOCK=$(mktemp -d /tmp/wfpg.XXXXXX)
+  trap 'rm -rf -- "$SOCK"' EXIT
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" --bind "$SOCK" "$SOCK" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv ORACLE_RECORD_ONLY "${ORACLE_RECORD_ONLY:-}" \
-    --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
+    --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv SOCK "$SOCK" --setenv ROOT "$ROOT" \
     /bin/bash "$ROOT/run-factory-mastra-api-workflows-http-oracle.sh" --inner
 fi
