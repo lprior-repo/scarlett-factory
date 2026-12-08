@@ -3,9 +3,13 @@
 
 pub mod attachments;
 pub mod commit;
+pub mod degenerate;
 pub mod index;
 pub mod js_text;
+pub mod observation_lines;
+pub mod observer_output;
 pub mod prompt;
 pub mod prompt_consts;
+pub mod section;
 pub mod temporal;
 pub mod thread_title;

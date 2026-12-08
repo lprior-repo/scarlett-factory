@@ -6,6 +6,11 @@ use mastra_om::observe::attachments::{
     AttachmentFilter, ObserverFilePart, PartKind, parse_observe_attachments,
     resolve_attachment_filter, resolve_mime_type, should_include_attachment,
 };
+use mastra_om::observe::degenerate::detect_degenerate_repetition;
+use mastra_om::observe::observation_lines::sanitize_observation_lines;
+use mastra_om::observe::observer_output::{
+    ParsedObserverOutput, parse_multi_thread_observer_output, parse_observer_output,
+};
 use mastra_om::observe::prompt::{PromptExtractor, build_observer_system_prompt};
 use mastra_om::observe::temporal::{TemporalMessage, format_temporal_gap, plan_temporal_gap};
 use mastra_om::observe::thread_title::{
@@ -305,6 +310,160 @@ fn observer_system_prompt_matches_dist() -> TestResult {
             case["multiThread"], case["instructionName"], case["extractorSet"]
         );
         assert!(actual == expected, "observer prompt differs: {label}");
+    }
+    Ok(())
+}
+
+fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing string {key}"))
+}
+
+fn opt_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+/// Extractor sets as the dump named them: `observerPrompts` carries each set's extractors, and
+/// `batchRequired` is `withoutRequiredSections(requiredCurrentTask)`.
+fn extractor_set<'a>(vectors: &'a Value, name: &str) -> Result<Vec<PromptExtractor<'a>>, String> {
+    if name == "batchRequired" {
+        let mut list = extractor_set(vectors, "requiredCurrentTask")?;
+        for extractor in &mut list {
+            extractor.required = false;
+        }
+        return Ok(list);
+    }
+    array(vectors, "observerPrompts")?
+        .iter()
+        .find(|case| {
+            case.get("extractorSet").and_then(Value::as_str) == Some(name)
+                && case.get("extractors").is_some_and(Value::is_array)
+        })
+        .and_then(|case| case.get("extractors").and_then(Value::as_array))
+        .ok_or_else(|| format!("no extractor set {name}"))?
+        .iter()
+        .map(|value| prompt_extractor(value).map_err(str::to_owned))
+        .collect()
+}
+
+fn assert_parsed(actual: &ParsedObserverOutput, expected: &Value, label: &str) -> TestResult {
+    assert_eq!(
+        actual.observations,
+        str_field(expected, "observations")?,
+        "observations: {label}"
+    );
+    assert_eq!(
+        actual.current_task.as_deref(),
+        opt_str(expected, "currentTask"),
+        "currentTask: {label}"
+    );
+    assert_eq!(
+        actual.suggested_continuation.as_deref(),
+        opt_str(expected, "suggestedContinuation"),
+        "suggestedContinuation: {label}"
+    );
+    assert_eq!(
+        actual.thread_title.as_deref(),
+        opt_str(expected, "threadTitle"),
+        "threadTitle: {label}"
+    );
+    let values = array(expected, "extractedValues")?
+        .iter()
+        .map(|pair| -> Result<(String, String), String> {
+            let items = pair.as_array().ok_or("extracted pair")?;
+            let slug = items
+                .first()
+                .and_then(Value::as_str)
+                .ok_or("extracted slug")?;
+            let value = items
+                .get(1)
+                .and_then(Value::as_str)
+                .ok_or("extracted value")?;
+            Ok((slug.to_owned(), value.to_owned()))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    assert_eq!(actual.extracted_values, values, "extractedValues: {label}");
+    let failures = array(expected, "extractionFailures")?;
+    assert_eq!(
+        actual.extraction_failures.len(),
+        failures.len(),
+        "failure count: {label}"
+    );
+    for (got, want) in actual.extraction_failures.iter().zip(failures) {
+        let want_slug = str_field(want, "slug")?;
+        let want_error = str_field(want, "error")?;
+        assert_eq!(got.slug, want_slug, "failure slug: {label}");
+        // The dist's JSON.parse message is V8 text; serde_json words the same failure differently.
+        if !want_error.contains("in JSON at position") {
+            assert_eq!(got.error, want_error, "failure error: {label}");
+        }
+    }
+    let degenerate = expected
+        .get("degenerate")
+        .and_then(Value::as_bool)
+        .ok_or("degenerate")?;
+    assert_eq!(actual.degenerate, degenerate, "degenerate: {label}");
+    Ok(())
+}
+
+#[test]
+fn observer_output_parsing_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    let cases = array(&vectors, "observerParse")?;
+    assert!(!cases.is_empty());
+    for case in cases {
+        let output = str_field(case, "output")?;
+        let set = str_field(case, "extractorSet")?;
+        let extractors = extractor_set(&vectors, set)?;
+        let actual = parse_observer_output(output, &extractors);
+        let expected = case.get("result").ok_or("result")?;
+        assert_parsed(&actual, expected, &format!("single/{set}: {output:?}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn multi_thread_observer_output_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    let cases = array(&vectors, "observerParseMulti")?;
+    assert!(!cases.is_empty());
+    for case in cases {
+        let output = str_field(case, "output")?;
+        let set = str_field(case, "extractorSet")?;
+        let extractors = extractor_set(&vectors, set)?;
+        let actual = parse_multi_thread_observer_output(output, &extractors);
+        let label = format!("multi/{set}: {output:?}");
+        let degenerate = case
+            .get("degenerate")
+            .and_then(Value::as_bool)
+            .ok_or("degenerate")?;
+        assert_eq!(actual.degenerate, degenerate, "degenerate: {label}");
+        let threads = array(case, "threads")?;
+        assert_eq!(actual.threads.len(), threads.len(), "thread count: {label}");
+        for ((id, parsed), want) in actual.threads.iter().zip(threads) {
+            let items = want.as_array().ok_or("thread entry")?;
+            let want_id = items.first().and_then(Value::as_str).ok_or("thread id")?;
+            let want_parsed = items.get(1).ok_or("thread parsed")?;
+            assert_eq!(id, want_id, "thread id: {label}");
+            assert_parsed(parsed, want_parsed, &format!("{label} thread {id}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn degenerate_detection_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "degenerateDescriptions")? {
+        let text = str_field(entry, "text")?;
+        let expected = entry
+            .get("degenerate")
+            .and_then(Value::as_bool)
+            .ok_or("degenerate")?;
+        let actual = detect_degenerate_repetition(&sanitize_observation_lines(text));
+        assert_eq!(actual, expected, "detection: {text:?}");
     }
     Ok(())
 }
