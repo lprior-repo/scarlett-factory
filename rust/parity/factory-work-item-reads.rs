@@ -18,12 +18,15 @@ use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_intake_registry::{RegistryError, registry_snapshot, review_board_in_use};
 use super::factory_js_fault::{JsFault, keys_len};
 use super::factory_js_text::is_whitespace;
+use super::factory_legacy_work_items;
 use super::factory_metrics_storage::{
     MetricsStorageError, require_seeded_work, require_stored_work,
 };
 use super::factory_projects::is_uuid;
 use super::factory_session_cards;
-use super::factory_work_item_wire::{CardWireError, joined_card_wire, stored_on_review};
+use super::factory_work_item_wire::{
+    CardWireError, joined_card_wire, stored_on_review, to_wire_work_item,
+};
 
 const MAX_FILTER_VALUES: usize = 100;
 const BOARD_ORDER: &str = "b.created_at DESC, b.id DESC";
@@ -846,14 +849,15 @@ pub(super) async fn scoped_project_exists(
 }
 
 /// Read a project's complete card list (`#listWithOps`, base.js:1381-1385) in the caller's
-/// transaction. `None` only in split dry-run, which serves the legacy table.
+/// transaction. Split dry-run serves the legacy table (base.js:906, 1006); `None` is never returned.
 pub(super) async fn project_cards(
     connection: &mut PgConnection,
     org_id: &str,
     project_id: &str,
 ) -> Result<Option<Vec<Value>>, WorkItemReadError> {
     if split_dry_run() {
-        return Ok(None);
+        let cards = factory_legacy_work_items::list(&mut *connection, org_id, project_id).await?;
+        return Ok(Some(cards.into_iter().map(to_wire_work_item).collect()));
     }
     let scope = (org_id, project_id);
     missing_work(connection, scope, None).await?;
