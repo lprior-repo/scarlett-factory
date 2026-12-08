@@ -154,7 +154,7 @@ impl LiveSession {
         Ok(())
     }
 
-    fn apply_org_updates(&self, updates: &OrgUpdates) {
+    pub(super) fn apply_org_updates(&self, updates: &OrgUpdates) {
         if let Some(org_id) = &updates.factory_org_id {
             self.state.set("factoryOrgId", Value::from(org_id.as_str()));
         }
@@ -162,6 +162,11 @@ impl LiveSession {
             self.state
                 .set("factoryOrgUnresolved", Value::from(unresolved));
         }
+    }
+
+    /// Merge `updates` into the session state, as `live.state.set` does.
+    pub(super) fn merge_state(&self, updates: Map<String, Value>) {
+        self.state.merge(updates);
     }
 }
 

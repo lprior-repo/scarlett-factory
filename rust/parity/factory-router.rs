@@ -1485,6 +1485,10 @@ pub fn router(
             any(factory_session_mutations::sandbox_recreate),
         )
         .route(
+            "/web/user-sessions/{session_id}/sandbox/start",
+            any(factory_session_mutations::sandbox_start),
+        )
+        .route(
             "/web/user-sessions/{session_id}/visibility",
             any(factory_session_mutations::visibility),
         )

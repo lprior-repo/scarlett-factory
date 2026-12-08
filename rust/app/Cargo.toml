@@ -28,6 +28,7 @@ factory-github = { path = "../factory-github" }
 factory-turn = { path = "../factory-turn" }
 factory-live-sessions = { path = "../factory-live-sessions" }
 mastra-sandbox = { path = "../mastra-sandbox" }
+mastra-sessions = { path = "../mastra-sessions" }
 flate2 = "1"
 form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
