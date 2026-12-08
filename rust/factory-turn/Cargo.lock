@@ -262,6 +262,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "futures-executor",
+ "futures-util",
  "http",
  "rig-agent",
  "rig-core",
