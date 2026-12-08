@@ -384,6 +384,8 @@ mod factory_work_item_working_pr;
 mod factory_workspace_fs;
 #[path = "github-collaborator.rs"]
 pub(crate) mod github_collaborator;
+#[path = "github-intake-ports.rs"]
+pub(crate) mod github_intake_ports;
 #[path = "factory-gitlab.rs"]
 pub(crate) mod gitlab;
 

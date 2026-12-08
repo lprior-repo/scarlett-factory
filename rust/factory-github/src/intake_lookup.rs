@@ -6,7 +6,7 @@
 use std::sync::LazyLock;
 
 use factory_board_engine::card_facts::card_rule_facts;
-use factory_integration_core::Failure;
+pub use factory_integration_core::Failure;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
@@ -20,23 +20,29 @@ const NOT_A_SLUG_STRING: &str = "repository?.slug.toLowerCase is not a function"
 const TRUSTED_PERMISSIONS: [&str; 2] = ["write", "admin"];
 
 /// The GitHub reads the lookup needs. The adapter behind them owns the store and the API client.
-pub trait GitHubIntakePorts {
+pub trait GitHubIntakePorts: Sync {
     /// Connections with their repositories for the factory project; `None` when the factory has
-    /// no source control.
+    /// no source control. Prefetched once per lookup, before any provider read.
     fn connections_with_repositories(
         &self,
         org_id: &str,
         factory_project_id: &str,
-    ) -> Result<Option<Vec<Value>>, Failure>;
-    fn fetch_issue_state(&self, read: &Read) -> Result<Option<Value>, Failure>;
-    fn fetch_pull_request_state(&self, read: &Read) -> Result<Option<Value>, Failure>;
+    ) -> impl Future<Output = Result<Option<Vec<Value>>, Failure>> + Send;
+    fn fetch_issue_state(
+        &self,
+        read: &Read,
+    ) -> impl Future<Output = Result<Option<Value>, Failure>> + Send;
+    fn fetch_pull_request_state(
+        &self,
+        read: &Read,
+    ) -> impl Future<Output = Result<Option<Value>, Failure>> + Send;
     /// The login's permission on the repository, `None` when GitHub reports none.
     fn collaborator_permission(
         &self,
         installation_id: f64,
         repository: &str,
         login: &Value,
-    ) -> Result<Option<String>, Failure>;
+    ) -> impl Future<Output = Result<Option<String>, Failure>> + Send;
 }
 
 /// The arguments of a GitHub issue or pull request read.
@@ -77,7 +83,7 @@ struct Link {
 }
 
 /// Runs the intake lookup. `Ok(None)` means the URL is not a GitHub item URL (JS `undefined`).
-pub fn lookup_github_intake(
+pub async fn lookup_github_intake(
     ports: &impl GitHubIntakePorts,
     org_id: &str,
     factory_project_id: &str,
@@ -86,7 +92,7 @@ pub fn lookup_github_intake(
     let Some(item) = parse_item_url(url) else {
         return Ok(None);
     };
-    let Some(link) = find_link(ports, org_id, factory_project_id, &item.slug)? else {
+    let Some(link) = find_link(ports, org_id, factory_project_id, &item.slug).await? else {
         return Ok(Some(json!({ "status": "not_linked" })));
     };
     let installation_id = js_number_of(read_property(link.installation.as_ref(), "externalId")?);
@@ -97,7 +103,7 @@ pub fn lookup_github_intake(
         number: item.number,
     };
     let issue = if item.issues {
-        ports.fetch_issue_state(&read)?
+        ports.fetch_issue_state(&read).await?
     } else {
         None
     };
@@ -105,7 +111,7 @@ pub fn lookup_github_intake(
     let as_pull_request = if js_truthy(issue.as_ref()) {
         None
     } else {
-        ports.fetch_pull_request_state(&read)?
+        ports.fetch_pull_request_state(&read).await?
     };
     // `issue ?? asPullRequest`: a falsy non-nullish issue is the item and reads as not found.
     let (work_item, pull_request) = match issue {
@@ -126,6 +132,7 @@ pub fn lookup_github_intake(
             pull_request,
         },
     )
+    .await
     .map(Some)
 }
 
@@ -161,14 +168,15 @@ fn slug_text(repository: &Value) -> &str {
 
 /// The first linked repository whose slug equals `slug` (case-insensitively). Every connection's
 /// repositories are read before the search, as the original flattens them first.
-fn find_link(
+async fn find_link(
     ports: &impl GitHubIntakePorts,
     org_id: &str,
     factory_project_id: &str,
     slug: &str,
 ) -> Result<Option<Link>, Failure> {
     let connections = ports
-        .connections_with_repositories(org_id, factory_project_id)?
+        .connections_with_repositories(org_id, factory_project_id)
+        .await?
         .ok_or_else(|| Failure(SOURCE_CONTROL_MISSING.to_owned()))?;
     let mut linked: Vec<Link> = Vec::new();
     for connection in &connections {
@@ -223,7 +231,7 @@ struct Found<'a> {
     pull_request: bool,
 }
 
-fn found(
+async fn found(
     ports: &impl GitHubIntakePorts,
     item: &ItemUrl,
     link: &Link,
@@ -237,6 +245,7 @@ fn found(
     let trusted = match author {
         Some(login) => ports
             .collaborator_permission(resolved.installation_id, resolved.repository, login)
+            .await
             .ok()
             .flatten()
             .is_some_and(|permission| TRUSTED_PERMISSIONS.contains(&permission.as_str())),

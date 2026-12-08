@@ -132,6 +132,7 @@ for _ in $(seq 100); do
   sleep .2
 done
 (( ready )) || { cat "$LAB/pg.log" >&2; exit 1; }
+pg_ctl status -D "$LAB/pgdata" >/dev/null || { cat "$LAB/pg.log" >&2; exit 1; }
 
 # App lab: uid 0 in its own userns+netns (binds 443 for the fixture), PG reached via socket.
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --uid 0 --gid 0 --cap-add ALL \

@@ -3,7 +3,7 @@
 //! `externalSourceForWorkItem` as their computed output, and wires the ports to each case's
 //! connections, item and flags.
 
-use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
 
 use factory_github::intake_lookup::{GitHubIntakePorts, Read, lookup_github_intake};
 use factory_integration_core::Failure;
@@ -20,7 +20,7 @@ fn whole(value: f64) -> Value {
 
 struct Fake<'a> {
     case: &'a Value,
-    calls: RefCell<Vec<Value>>,
+    calls: Mutex<Vec<Value>>,
 }
 
 impl Fake<'_> {
@@ -30,7 +30,8 @@ impl Fake<'_> {
 
     fn record(&self, op: &str, args: Value) {
         self.calls
-            .borrow_mut()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .push(json!({ "op": op, "args": args }));
     }
 
@@ -43,7 +44,7 @@ impl Fake<'_> {
 }
 
 impl GitHubIntakePorts for Fake<'_> {
-    fn connections_with_repositories(
+    async fn connections_with_repositories(
         &self,
         org_id: &str,
         factory_project_id: &str,
@@ -64,7 +65,7 @@ impl GitHubIntakePorts for Fake<'_> {
         ))
     }
 
-    fn fetch_issue_state(&self, read: &Read) -> Result<Option<Value>, Failure> {
+    async fn fetch_issue_state(&self, read: &Read) -> Result<Option<Value>, Failure> {
         self.record(
             "fetchIssueState",
             json!({
@@ -77,7 +78,7 @@ impl GitHubIntakePorts for Fake<'_> {
         Ok(self.case.get("issue").cloned())
     }
 
-    fn fetch_pull_request_state(&self, read: &Read) -> Result<Option<Value>, Failure> {
+    async fn fetch_pull_request_state(&self, read: &Read) -> Result<Option<Value>, Failure> {
         self.record(
             "fetchPullRequestState",
             json!({
@@ -90,7 +91,7 @@ impl GitHubIntakePorts for Fake<'_> {
         Ok(self.case.get("pullRequest").cloned())
     }
 
-    fn collaborator_permission(
+    async fn collaborator_permission(
         &self,
         installation_id: f64,
         repository: &str,
@@ -105,10 +106,10 @@ impl GitHubIntakePorts for Fake<'_> {
     }
 }
 
-fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {
+async fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {
     let fake = Fake {
         case,
-        calls: RefCell::new(Vec::new()),
+        calls: Mutex::new(Vec::new()),
     };
     let scope = &case["scope"];
     let got = lookup_github_intake(
@@ -117,19 +118,25 @@ fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {
         scope["factoryProjectId"].as_str().unwrap_or_default(),
         case["url"].as_str().unwrap_or_default(),
     )
+    .await
     .map_err(|failure| failure.0);
-    (got, fake.calls.into_inner())
+    (
+        got,
+        fake.calls
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner),
+    )
 }
 
-#[test]
-fn intake_lookup_matches_captured_cases() {
+#[tokio::test]
+async fn intake_lookup_matches_captured_cases() {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/intake_lookup.json")).unwrap_or_default();
     let cases = fixture["cases"].as_array().cloned().unwrap_or_default();
     assert_eq!(cases.len(), 38);
     for case in &cases {
         let name = case["name"].as_str().unwrap_or_default();
-        let (got, calls) = replay(case);
+        let (got, calls) = replay(case).await;
         let want_calls = case["calls"].as_array().cloned().unwrap_or_default();
         assert_eq!(calls, want_calls, "calls for case {name}");
         let expected = &case["result"];
