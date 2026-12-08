@@ -27,6 +27,8 @@ const CARD: &str = "SELECT b.id::text AS id, COALESCE(b.board, 'work') AS board,
     FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
       AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid";
+const LEGACY_CARD: &str = "SELECT w.id::text AS id, COALESCE(w.board, 'work') AS board, w.title \
+    FROM work_items w WHERE w.org_id = $1 AND w.factory_project_id = $2 AND w.id = $3::uuid";
 
 #[derive(sqlx::FromRow)]
 struct Card {
@@ -98,7 +100,9 @@ async fn prepare(
     role: &str,
 ) -> Result<Prepared, PrepareError> {
     let mut connection = pool.acquire().await?;
-    let card_row = sqlx::query_as::<_, Card>(CARD)
+    // Dry-run serves cards from the legacy work_items table (Cards.findOne).
+    let legacy = std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run");
+    let card_row = sqlx::query_as::<_, Card>(if legacy { LEGACY_CARD } else { CARD })
         .bind(LOCAL)
         .bind(project)
         .bind(card)
