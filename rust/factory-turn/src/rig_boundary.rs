@@ -65,7 +65,14 @@ pub fn anthropic_body(
         .filter(|turn| turn.speaker != Speaker::System)
         .collect();
     let blanks = BlankUsers::new(exchange.turns);
-    let request = completion_request(merged_messages(&conversation, &blanks), exchange.max_tokens)?;
+    // Rig needs a prompt. A system-only exchange has no conversation, so its
+    // system turns are the prompt; rig then encodes `messages: []` as the original does.
+    let messages = if conversation.is_empty() {
+        exchange.turns.iter().map(to_rig).collect()
+    } else {
+        merged_messages(&conversation, &blanks)
+    };
+    let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
         if !system.is_empty() {
             body["system"] = Value::Array(

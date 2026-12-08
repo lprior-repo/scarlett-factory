@@ -1,4 +1,4 @@
-//! Replays `fixtures/rig_boundary_oracle.jsonl`, the 19 provider requests the
+//! Replays `fixtures/rig_boundary_oracle.jsonl`, the 21 provider requests the
 //! shipped Mastra original sent (captured from its outbound HTTP). Each line's
 //! body is taken apart into the conversation it carries, rebuilt through the
 //! rig-backed `rig_boundary` bodies, and must encode to exactly the captured
@@ -118,7 +118,7 @@ fn replay_line(line: &str) -> TestResult {
 #[test]
 fn every_captured_request_is_reproduced() -> TestResult {
     let lines: Vec<&str> = FIXTURE.lines().collect();
-    assert_eq!(lines.len(), 19, "fixture holds the 19 captured requests");
+    assert_eq!(lines.len(), 21, "fixture holds the 21 captured requests");
     for (index, line) in lines.iter().enumerate() {
         replay_line(line).map_err(|error| format!("line {}: {error}", index + 1))?;
     }
