@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool};
 
+use super::factory_board_phase_related::is_pull_request;
 use super::factory_card_decisions::{CardDecision, waiting_cards};
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
@@ -56,6 +57,8 @@ pub(super) enum Read {
     Native(String),
     ProjectNotFound,
     InvalidQuery,
+    /// The original throws while indexing a null session reference; the payload is V8's message.
+    ServerError(&'static str),
     Delegate,
 }
 
@@ -337,6 +340,9 @@ pub(super) async fn activity(
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
     tx.commit().await?;
+    if cards.iter().any(has_null_session_ref) {
+        return Ok(null_session_read(&cards));
+    }
     let Some(activity) = cold_activity(&sessions, &cards, &awaiting) else {
         return Ok(Read::Delegate);
     };
@@ -425,6 +431,25 @@ fn cold_activity<'a>(
         },
         card_statuses,
     })
+}
+
+fn has_null_session_ref(card: &Value) -> bool {
+    card.get("sessions")
+        .and_then(Value::as_object)
+        .is_some_and(|refs| refs.values().any(Value::is_null))
+}
+
+/// The original indexes non-pull-request cards before any others, so the first null reference
+/// there is the one it reports. Pull-request-only null references stay delegated: no replay covers them.
+fn null_session_read(cards: &[Value]) -> Read {
+    if cards
+        .iter()
+        .any(|card| !is_pull_request(card) && has_null_session_ref(card))
+    {
+        Read::ServerError("Cannot read properties of null (reading 'branch')")
+    } else {
+        Read::Delegate
+    }
 }
 
 impl Session {
