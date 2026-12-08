@@ -7,775 +7,6 @@
       "sendError": null,
       "parkedRows": [
         {
-          "workflowName": "executionWorkflow",
-          "runId": "id-1",
-          "snapshot": {
-            "runId": "id-1",
-            "parentWorkflow": {
-              "workflowId": "agentic-loop",
-              "runId": "id-1",
-              "stepId": "executionWorkflow"
-            },
-            "status": "suspended",
-            "value": {},
-            "context": {
-              "input": {
-                "messageId": "id-2",
-                "output": {
-                  "steps": [],
-                  "usage": {
-                    "inputTokens": 0,
-                    "outputTokens": 0,
-                    "totalTokens": 0
-                  }
-                },
-                "metadata": {},
-                "stepResult": {
-                  "reason": "undefined",
-                  "warnings": [],
-                  "isContinued": true,
-                  "totalUsage": {
-                    "inputTokens": 0,
-                    "outputTokens": 0,
-                    "totalTokens": 0
-                  }
-                }
-              },
-              "llm-execution": {
-                "payload": {
-                  "messageId": "id-2",
-                  "output": {
-                    "steps": [],
-                    "usage": {
-                      "inputTokens": 0,
-                      "outputTokens": 0,
-                      "totalTokens": 0
-                    }
-                  },
-                  "metadata": {},
-                  "stepResult": {
-                    "reason": "undefined",
-                    "warnings": [],
-                    "isContinued": true,
-                    "totalUsage": {
-                      "inputTokens": 0,
-                      "outputTokens": 0,
-                      "totalTokens": 0
-                    }
-                  }
-                },
-                "startedAt": 1796733453160,
-                "status": "success",
-                "output": {
-                  "messageId": "id-2",
-                  "stepResult": {
-                    "reason": "tool-calls",
-                    "isContinued": true
-                  },
-                  "metadata": {
-                    "providerMetadata": {
-                      "openai": {
-                        "responseId": "resp_6d63b77f348be2df829e"
-                      }
-                    },
-                    "id": "resp_6d63b77f348be2df829e",
-                    "timestamp": "<ts>",
-                    "modelId": "gpt-4o-mini",
-                    "headers": {
-                      "cache-control": "no-cache",
-                      "connection": "keep-alive",
-                      "content-length": "1960",
-                      "content-type": "text/event-stream",
-                      "date": "<http-date>"
-                    },
-                    "modelMetadata": {
-                      "modelId": "gpt-4o-mini",
-                      "modelVersion": "v2",
-                      "modelProvider": "openai"
-                    }
-                  },
-                  "output": {
-                    "text": "",
-                    "toolCalls": [
-                      {
-                        "toolCallId": "call_6d63b77f348be2df829e",
-                        "toolName": "submit_plan",
-                        "args": {
-                          "path": "plans/a.md",
-                          "plan": "Do the thing"
-                        },
-                        "providerMetadata": {
-                          "openai": {
-                            "itemId": "fc_6d63b77f348be2df829e"
-                          }
-                        }
-                      }
-                    ],
-                    "usage": {
-                      "inputTokens": 4,
-                      "outputTokens": 2,
-                      "totalTokens": 6,
-                      "reasoningTokens": 0,
-                      "cachedInputTokens": 0,
-                      "raw": {
-                        "inputTokens": {
-                          "total": 4,
-                          "noCache": 4,
-                          "cacheRead": 0
-                        },
-                        "outputTokens": {
-                          "total": 2,
-                          "text": 2,
-                          "reasoning": 0
-                        },
-                        "raw": {
-                          "input_tokens": 4,
-                          "output_tokens": 2,
-                          "total_tokens": 6
-                        }
-                      }
-                    },
-                    "steps": [
-                      {
-                        "content": [
-                          {
-                            "type": "tool-call",
-                            "toolCallId": "call_6d63b77f348be2df829e",
-                            "toolName": "submit_plan",
-                            "input": {
-                              "path": "plans/a.md",
-                              "plan": "Do the thing"
-                            },
-                            "providerOptions": {
-                              "openai": {
-                                "itemId": "fc_6d63b77f348be2df829e"
-                              },
-                              "mastra": {
-                                "createdAt": "<ts>"
-                              }
-                            }
-                          }
-                        ],
-                        "usage": {
-                          "inputTokens": 4,
-                          "outputTokens": 2,
-                          "totalTokens": 6,
-                          "reasoningTokens": 0,
-                          "cachedInputTokens": 0,
-                          "raw": {
-                            "inputTokens": {
-                              "total": 4,
-                              "noCache": 4,
-                              "cacheRead": 0
-                            },
-                            "outputTokens": {
-                              "total": 2,
-                              "text": 2,
-                              "reasoning": 0
-                            },
-                            "raw": {
-                              "input_tokens": 4,
-                              "output_tokens": 2,
-                              "total_tokens": 6
-                            }
-                          }
-                        },
-                        "warnings": [],
-                        "request": {},
-                        "response": {
-                          "id": "resp_6d63b77f348be2df829e",
-                          "timestamp": "<ts>",
-                          "modelId": "gpt-4o-mini",
-                          "headers": {
-                            "cache-control": "no-cache",
-                            "connection": "keep-alive",
-                            "content-length": "1960",
-                            "content-type": "text/event-stream",
-                            "date": "<http-date>"
-                          },
-                          "messages": [
-                            {
-                              "role": "assistant",
-                              "content": [
-                                {
-                                  "type": "tool-call",
-                                  "toolCallId": "call_6d63b77f348be2df829e",
-                                  "toolName": "submit_plan",
-                                  "input": {
-                                    "path": "plans/a.md",
-                                    "plan": "Do the thing"
-                                  },
-                                  "providerOptions": {
-                                    "openai": {
-                                      "itemId": "fc_6d63b77f348be2df829e"
-                                    },
-                                    "mastra": {
-                                      "createdAt": "<ts>"
-                                    }
-                                  }
-                                }
-                              ]
-                            },
-                            {
-                              "role": "tool",
-                              "content": []
-                            }
-                          ]
-                        },
-                        "providerMetadata": {
-                          "openai": {
-                            "responseId": "resp_6d63b77f348be2df829e"
-                          }
-                        }
-                      }
-                    ]
-                  },
-                  "processorRetryCount": 0
-                },
-                "endedAt": 1796733453173
-              },
-              "map-tool-calls": {
-                "payload": {
-                  "messageId": "id-2",
-                  "stepResult": {
-                    "reason": "tool-calls",
-                    "isContinued": true
-                  },
-                  "metadata": {
-                    "providerMetadata": {
-                      "openai": {
-                        "responseId": "resp_6d63b77f348be2df829e"
-                      }
-                    },
-                    "id": "resp_6d63b77f348be2df829e",
-                    "timestamp": "<ts>",
-                    "modelId": "gpt-4o-mini",
-                    "headers": {
-                      "cache-control": "no-cache",
-                      "connection": "keep-alive",
-                      "content-length": "1960",
-                      "content-type": "text/event-stream",
-                      "date": "<http-date>"
-                    },
-                    "modelMetadata": {
-                      "modelId": "gpt-4o-mini",
-                      "modelVersion": "v2",
-                      "modelProvider": "openai"
-                    }
-                  },
-                  "output": {
-                    "text": "",
-                    "toolCalls": [
-                      {
-                        "toolCallId": "call_6d63b77f348be2df829e",
-                        "toolName": "submit_plan",
-                        "args": {
-                          "path": "plans/a.md",
-                          "plan": "Do the thing"
-                        },
-                        "providerMetadata": {
-                          "openai": {
-                            "itemId": "fc_6d63b77f348be2df829e"
-                          }
-                        }
-                      }
-                    ],
-                    "usage": {
-                      "inputTokens": 4,
-                      "outputTokens": 2,
-                      "totalTokens": 6,
-                      "reasoningTokens": 0,
-                      "cachedInputTokens": 0,
-                      "raw": {
-                        "inputTokens": {
-                          "total": 4,
-                          "noCache": 4,
-                          "cacheRead": 0
-                        },
-                        "outputTokens": {
-                          "total": 2,
-                          "text": 2,
-                          "reasoning": 0
-                        },
-                        "raw": {
-                          "input_tokens": 4,
-                          "output_tokens": 2,
-                          "total_tokens": 6
-                        }
-                      }
-                    },
-                    "steps": []
-                  },
-                  "processorRetryCount": 0
-                },
-                "startedAt": 1796733453173,
-                "status": "success",
-                "output": [
-                  {
-                    "toolCallId": "call_6d63b77f348be2df829e",
-                    "toolName": "submit_plan",
-                    "args": {
-                      "path": "plans/a.md",
-                      "plan": "Do the thing"
-                    },
-                    "providerMetadata": {
-                      "openai": {
-                        "itemId": "fc_6d63b77f348be2df829e"
-                      }
-                    }
-                  }
-                ],
-                "endedAt": 1796733453173
-              },
-              "toolCallStep": {
-                "payload": [
-                  {
-                    "toolCallId": "call_6d63b77f348be2df829e",
-                    "toolName": "submit_plan",
-                    "args": {
-                      "path": "plans/a.md",
-                      "plan": "Do the thing"
-                    },
-                    "providerMetadata": {
-                      "openai": {
-                        "itemId": "fc_6d63b77f348be2df829e"
-                      }
-                    }
-                  }
-                ],
-                "startedAt": 1796733453175,
-                "suspendedAt": 1796733453177,
-                "status": "suspended",
-                "suspendPayload": {
-                  "requireToolApproval": {
-                    "toolCallId": "call_6d63b77f348be2df829e",
-                    "toolName": "submit_plan",
-                    "args": {
-                      "path": "plans/a.md",
-                      "plan": "Do the thing"
-                    }
-                  },
-                  "__agentId": "oracle-agent",
-                  "__resolvedScopes": [],
-                  "__workflow_meta": {
-                    "foreachIndex": 0,
-                    "foreachOutput": [
-                      {
-                        "payload": {
-                          "toolCallId": "call_6d63b77f348be2df829e",
-                          "toolName": "submit_plan",
-                          "args": {
-                            "path": "plans/a.md",
-                            "plan": "Do the thing"
-                          },
-                          "providerMetadata": {
-                            "openai": {
-                              "itemId": "fc_6d63b77f348be2df829e"
-                            }
-                          }
-                        },
-                        "startedAt": 1796733453175,
-                        "status": "suspended",
-                        "suspendPayload": {
-                          "requireToolApproval": {
-                            "toolCallId": "call_6d63b77f348be2df829e",
-                            "toolName": "submit_plan",
-                            "args": {
-                              "path": "plans/a.md",
-                              "plan": "Do the thing"
-                            }
-                          },
-                          "__streamState": {
-                            "status": "suspended",
-                            "bufferedSteps": [],
-                            "bufferedReasoningDetails": {},
-                            "bufferedByStepReasoningDetails": {},
-                            "bufferedByStep": {
-                              "text": "",
-                              "reasoning": [],
-                              "sources": [],
-                              "files": [],
-                              "toolCalls": [
-                                {
-                                  "type": "tool-call",
-                                  "runId": "id-1",
-                                  "from": "AGENT",
-                                  "payload": {
-                                    "toolCallId": "call_6d63b77f348be2df829e",
-                                    "toolName": "submit_plan",
-                                    "args": {
-                                      "path": "plans/a.md",
-                                      "plan": "Do the thing"
-                                    },
-                                    "providerMetadata": {
-                                      "openai": {
-                                        "itemId": "fc_6d63b77f348be2df829e"
-                                      }
-                                    }
-                                  }
-                                }
-                              ],
-                              "toolResults": [],
-                              "dynamicToolCalls": [],
-                              "dynamicToolResults": [],
-                              "staticToolCalls": [],
-                              "staticToolResults": [],
-                              "content": [],
-                              "usage": {},
-                              "warnings": [],
-                              "request": {},
-                              "response": {
-                                "id": "",
-                                "timestamp": "<ts>",
-                                "modelId": "",
-                                "messages": [],
-                                "uiMessages": []
-                              },
-                              "reasoningText": ""
-                            },
-                            "bufferedText": [],
-                            "bufferedTextAtStepStart": 0,
-                            "bufferedTextChunks": {},
-                            "bufferedSources": [],
-                            "bufferedReasoning": [],
-                            "bufferedFiles": [],
-                            "toolCallArgsDeltas": {},
-                            "toolCallDeltaIdNameMap": {},
-                            "toolCallStreamingMeta": {},
-                            "pendingToolCalls": {},
-                            "replaceableToolCallIds": [],
-                            "attemptToolCallIds": [
-                              "call_6d63b77f348be2df829e"
-                            ],
-                            "toolCalls": [
-                              {
-                                "type": "tool-call",
-                                "runId": "id-1",
-                                "from": "AGENT",
-                                "payload": {
-                                  "toolCallId": "call_6d63b77f348be2df829e",
-                                  "toolName": "submit_plan",
-                                  "args": {
-                                    "path": "plans/a.md",
-                                    "plan": "Do the thing"
-                                  },
-                                  "providerMetadata": {
-                                    "openai": {
-                                      "itemId": "fc_6d63b77f348be2df829e"
-                                    }
-                                  }
-                                }
-                              }
-                            ],
-                            "toolResults": [],
-                            "warnings": [],
-                            "request": {},
-                            "usageCount": {},
-                            "usageCountMissing": [],
-                            "suspendedStepUsage": {
-                              "inputTokens": 4,
-                              "outputTokens": 2,
-                              "totalTokens": 6,
-                              "reasoningTokens": 0,
-                              "cachedInputTokens": 0,
-                              "raw": {
-                                "inputTokens": {
-                                  "total": 4,
-                                  "noCache": 4,
-                                  "cacheRead": 0
-                                },
-                                "outputTokens": {
-                                  "total": 2,
-                                  "text": 2,
-                                  "reasoning": 0
-                                },
-                                "raw": {
-                                  "input_tokens": 4,
-                                  "output_tokens": 2,
-                                  "total_tokens": 6
-                                }
-                              }
-                            },
-                            "generationReportedUsage": {
-                              "inputTokens": 4,
-                              "outputTokens": 2,
-                              "totalTokens": 6,
-                              "reasoningTokens": 0,
-                              "cachedInputTokens": 0,
-                              "raw": {
-                                "inputTokens": {
-                                  "total": 4,
-                                  "noCache": 4,
-                                  "cacheRead": 0
-                                },
-                                "outputTokens": {
-                                  "total": 2,
-                                  "text": 2,
-                                  "reasoning": 0
-                                },
-                                "raw": {
-                                  "input_tokens": 4,
-                                  "output_tokens": 2,
-                                  "total_tokens": 6
-                                }
-                              }
-                            },
-                            "generationReportedStepCount": 1,
-                            "wasSuspended": true,
-                            "messageList": {
-                              "messages": [
-                                {
-                                  "id": "id-3",
-                                  "role": "signal",
-                                  "createdAt": "<ts>",
-                                  "threadId": "id-4",
-                                  "resourceId": "r1",
-                                  "type": "user",
-                                  "content": {
-                                    "format": 2,
-                                    "parts": [
-                                      {
-                                        "type": "text",
-                                        "text": "Plan it.",
-                                        "createdAt": "<ts>"
-                                      }
-                                    ],
-                                    "metadata": {
-                                      "signal": {
-                                        "id": "id-3",
-                                        "type": "user",
-                                        "tagName": "user",
-                                        "createdAt": "<ts>",
-                                        "acceptedAt": "<ts>"
-                                      }
-                                    }
-                                  }
-                                },
-                                {
-                                  "id": "id-2",
-                                  "role": "assistant",
-                                  "content": {
-                                    "format": 2,
-                                    "parts": [
-                                      {
-                                        "type": "tool-invocation",
-                                        "toolInvocation": {
-                                          "state": "call",
-                                          "toolCallId": "call_6d63b77f348be2df829e",
-                                          "toolName": "submit_plan",
-                                          "args": {
-                                            "path": "plans/a.md",
-                                            "plan": "Do the thing"
-                                          }
-                                        },
-                                        "providerMetadata": {
-                                          "openai": {
-                                            "itemId": "fc_6d63b77f348be2df829e"
-                                          }
-                                        },
-                                        "createdAt": "<ts>"
-                                      }
-                                    ],
-                                    "metadata": {
-                                      "modelId": "gpt-4o-mini",
-                                      "provider": "openai",
-                                      "pendingToolApprovals": {
-                                        "call_6d63b77f348be2df829e": {
-                                          "toolCallId": "call_6d63b77f348be2df829e",
-                                          "toolName": "submit_plan",
-                                          "args": {
-                                            "path": "plans/a.md",
-                                            "plan": "Do the thing"
-                                          },
-                                          "type": "approval",
-                                          "runId": "id-1",
-                                          "resumeSchema": "{\"$schema\":\"http://json-schema.org/draft-07/schema#\",\"type\":\"object\",\"properties\":{\"approved\":{\"type\":\"boolean\",\"description\":\"Controls if the tool call is approved or not, should be true when approved and false when declined\"},\"reason\":{\"description\":\"Optional explanation for the decision, surfaced to the model when the tool call is declined\",\"type\":\"string\"}},\"required\":[\"approved\"],\"additionalProperties\":false}"
-                                        }
-                                      }
-                                    }
-                                  },
-                                  "createdAt": "<ts>",
-                                  "threadId": "id-4",
-                                  "resourceId": "r1"
-                                }
-                              ],
-                              "systemMessages": [
-                                {
-                                  "role": "system",
-                                  "content": "Be helpful"
-                                }
-                              ],
-                              "taggedSystemMessages": {},
-                              "memoryInfo": {
-                                "threadId": "id-4",
-                                "resourceId": "r1"
-                              },
-                              "_agentNetworkAppend": false,
-                              "memoryMessages": [],
-                              "newUserMessages": [],
-                              "newResponseMessages": [],
-                              "userContextMessages": [],
-                              "memoryMessagesPersisted": [],
-                              "newUserMessagesPersisted": [
-                                "id-3"
-                              ],
-                              "newResponseMessagesPersisted": [
-                                "id-2"
-                              ],
-                              "userContextMessagesPersisted": []
-                            }
-                          },
-                          "__agentId": "oracle-agent",
-                          "__resolvedScopes": []
-                        },
-                        "suspendedAt": 1796733453176
-                      }
-                    ],
-                    "resumeLabels": {
-                      "call_6d63b77f348be2df829e": {
-                        "stepId": "toolCallStep",
-                        "foreachIndex": 0
-                      }
-                    }
-                  }
-                }
-              }
-            },
-            "activePaths": [
-              2
-            ],
-            "stepExecutionPath": [
-              "llm-execution",
-              "map-tool-calls"
-            ],
-            "activeStepsPath": {},
-            "serializedStepGraph": [
-              {
-                "type": "step",
-                "step": {
-                  "id": "llm-execution",
-                  "canSuspend": false
-                }
-              },
-              {
-                "type": "mapping",
-                "id": "map-tool-calls",
-                "mapConfig": "async ({ inputData, requestContext }) => {\n\t\t\tconst typedInputData = inputData;\n\t\t\tconst toolCalls = typedInputData.output.toolCalls || [];\n\t\t\tconst scopeCtx = {\n\t\t\t\tmastra: rest.mastra,\n\t\t\t\trunId: rest.runId,\n\t\t\t\t_internal\n\t\t\t};\n\t\t\tconst stepActiveTools = readScoped(scopeCtx, STEP_ACTIVE_TOOLS_KEY, \"stepActiveTools\");\n\t\t\tconst approvalVerdicts = /* @__PURE__ */ new Map();\n\t\t\ttoolCallForeachOptions.concurrency = await resolveEmittedToolCallConcurrency({\n\t\t\t\trequireToolApproval: resolveRunToolApprovalPolicy(rest.requireToolApproval, requestContext),\n\t\t\t\ttools: readScoped(scopeCtx, STEP_TOOLS_KEY, \"stepTools\") ?? rest.tools,\n\t\t\t\tactiveTools: stepActiveTools,\n\t\t\t\tconfiguredConcurrency: configuredToolCallConcurrency,\n\t\t\t\tstrategy: toolCallConcurrencyStrategy,\n\t\t\t\ttoolCalls,\n\t\t\t\tapprovalVerdicts,\n\t\t\t\trequestContext,\n\t\t\t\tworkspace: readScoped(scopeCtx, STEP_WORKSPACE_KEY, \"stepWorkspace\"),\n\t\t\t\tlogger: rest.logger\n\t\t\t});\n\t\t\temittedConcurrencyResolved = true;\n\t\t\tconst keepVerdicts = toolCalls....\n}"
-              },
-              {
-                "type": "foreach",
-                "step": {
-                  "type": "step",
-                  "step": {
-                    "id": "toolCallStep",
-                    "canSuspend": false
-                  }
-                },
-                "opts": {
-                  "fn": "({ inputData }) => {\n\t\t\tif (emittedConcurrencyResolved) return toolCallForeachOptions.concurrency;\n\t\t\tconst scopeCtx = {\n\t\t\t\tmastra: rest.mastra,\n\t\t\t\trunId: rest.runId,\n\t\t\t\t_internal\n\t\t\t};\n\t\t\twriteScoped(scopeCtx, TOOL_APPROVAL_VERDICTS_KEY, \"toolApprovalVerdicts\", void 0);\n\t\t\tconst toolCalls = Array.isArray(inputData) ? inputData : [];\n\t\t\treturn resolveToolCallConcurrency({\n\t\t\t\trequireToolApproval: resolveRunToolApprovalPolicy(rest.requireToolApproval, rest.requestContext),\n\t\t\t\ttools: readScoped(scopeCtx, STEP_TOOLS_KEY, \"stepTools\") ?? rest.tools,\n\t\t\t\tactiveTools: readScoped(scopeCtx, STEP_ACTIVE_TOOLS_KEY, \"stepActiveTools\") ?? rest.activeTools,\n\t\t\t\tconfiguredConcurrency: configuredToolCallConcurrency,\n\t\t\t\tstrategy: toolCallConcurrencyStrategy,\n\t\t\t\tcalledToolNames: toolCalls.flatMap((call) => typeof call?.toolName === \"string\" ? [call.toolName] : [])\n\t\t\t});\n\t\t}"
-                }
-              },
-              {
-                "type": "step",
-                "step": {
-                  "id": "llmExecutionMappingStep",
-                  "canSuspend": false
-                }
-              },
-              {
-                "type": "step",
-                "step": {
-                  "id": "backgroundTaskCheckStep",
-                  "canSuspend": false
-                }
-              },
-              {
-                "type": "step",
-                "step": {
-                  "id": "signalDrainStep",
-                  "canSuspend": false
-                }
-              },
-              {
-                "type": "step",
-                "step": {
-                  "id": "isTaskCompleteStep",
-                  "canSuspend": false
-                }
-              },
-              {
-                "type": "step",
-                "step": {
-                  "id": "goalStep",
-                  "canSuspend": false
-                }
-              }
-            ],
-            "suspendedPaths": {
-              "toolCallStep": [
-                2
-              ]
-            },
-            "waitingPaths": {},
-            "resumeLabels": {
-              "call_6d63b77f348be2df829e": {
-                "stepId": "toolCallStep",
-                "foreachIndex": 0
-              }
-            },
-            "requestContext": {
-              "controller": {
-                "controllerId": "oracle",
-                "harnessId": "oracle",
-                "state": {},
-                "threadId": "id-4",
-                "threadOwnerId": "u1",
-                "resourceId": "r1",
-                "sessionId": "r1",
-                "session": {
-                  "id": "r1",
-                  "ownerId": "u1",
-                  "modeId": "build",
-                  "modelId": "",
-                  "state": {}
-                },
-                "abortSignal": {}
-              },
-              "mastra__agentControllerThreadOwnerId": "u1",
-              "mastra__agentControllerRunModeId": "build",
-              "mastra__resourceId": "r1",
-              "mastra__threadId": "id-4",
-              "mastra__controllerRunBinding": {
-                "controllerId": "oracle",
-                "agentId": "oracle-agent",
-                "sessionId": "r1",
-                "ownerId": "u1",
-                "resourceId": "r1",
-                "threadId": "id-4",
-                "modeId": "build"
-              },
-              "MastraMemory": {
-                "thread": {
-                  "id": "id-4",
-                  "resourceId": "r1",
-                  "title": "",
-                  "createdAt": "<ts>",
-                  "updatedAt": "<ts>",
-                  "metadata": {
-                    "currentModeId": "build",
-                    "ownerId": "u1",
-                    "createdBy": "u1"
-                  }
-                },
-                "resourceId": "r1"
-              },
-              "__mastra_requireToolApprovalFallback": true
-            },
-            "timestamp": "<ts>",
-            "tracingContext": {}
-          }
-        },
-        {
           "workflowName": "agentic-loop",
           "runId": "id-1",
           "snapshot": {
@@ -828,7 +59,7 @@
                     }
                   }
                 },
-                "startedAt": 1796733453158,
+                "startedAt": 1796740971804,
                 "status": "suspended",
                 "metadata": {
                   "iterationCount": 1
@@ -1101,7 +332,7 @@
                             }
                           }
                         },
-                        "startedAt": 1796733453175,
+                        "startedAt": 1796740971812,
                         "status": "suspended",
                         "suspendPayload": {
                           "requireToolApproval": {
@@ -1115,7 +346,7 @@
                           "__agentId": "oracle-agent",
                           "__resolvedScopes": []
                         },
-                        "suspendedAt": 1796733453176
+                        "suspendedAt": 1796740971813
                       }
                     ],
                     "resumeLabels": {
@@ -1131,7 +362,7 @@
                     ]
                   }
                 },
-                "suspendedAt": 1796733453177
+                "suspendedAt": 1796740971813
               }
             },
             "activePaths": [
@@ -1225,6 +456,775 @@
             "resumeLabels": {
               "call_6d63b77f348be2df829e": {
                 "stepId": "executionWorkflow"
+              }
+            },
+            "requestContext": {
+              "controller": {
+                "controllerId": "oracle",
+                "harnessId": "oracle",
+                "state": {},
+                "threadId": "id-4",
+                "threadOwnerId": "u1",
+                "resourceId": "r1",
+                "sessionId": "r1",
+                "session": {
+                  "id": "r1",
+                  "ownerId": "u1",
+                  "modeId": "build",
+                  "modelId": "",
+                  "state": {}
+                },
+                "abortSignal": {}
+              },
+              "mastra__agentControllerThreadOwnerId": "u1",
+              "mastra__agentControllerRunModeId": "build",
+              "mastra__resourceId": "r1",
+              "mastra__threadId": "id-4",
+              "mastra__controllerRunBinding": {
+                "controllerId": "oracle",
+                "agentId": "oracle-agent",
+                "sessionId": "r1",
+                "ownerId": "u1",
+                "resourceId": "r1",
+                "threadId": "id-4",
+                "modeId": "build"
+              },
+              "MastraMemory": {
+                "thread": {
+                  "id": "id-4",
+                  "resourceId": "r1",
+                  "title": "",
+                  "createdAt": "<ts>",
+                  "updatedAt": "<ts>",
+                  "metadata": {
+                    "currentModeId": "build",
+                    "ownerId": "u1",
+                    "createdBy": "u1"
+                  }
+                },
+                "resourceId": "r1"
+              },
+              "__mastra_requireToolApprovalFallback": true
+            },
+            "timestamp": "<ts>",
+            "tracingContext": {}
+          }
+        },
+        {
+          "workflowName": "executionWorkflow",
+          "runId": "id-1",
+          "snapshot": {
+            "runId": "id-1",
+            "parentWorkflow": {
+              "workflowId": "agentic-loop",
+              "runId": "id-1",
+              "stepId": "executionWorkflow"
+            },
+            "status": "suspended",
+            "value": {},
+            "context": {
+              "input": {
+                "messageId": "id-2",
+                "output": {
+                  "steps": [],
+                  "usage": {
+                    "inputTokens": 0,
+                    "outputTokens": 0,
+                    "totalTokens": 0
+                  }
+                },
+                "metadata": {},
+                "stepResult": {
+                  "reason": "undefined",
+                  "warnings": [],
+                  "isContinued": true,
+                  "totalUsage": {
+                    "inputTokens": 0,
+                    "outputTokens": 0,
+                    "totalTokens": 0
+                  }
+                }
+              },
+              "llm-execution": {
+                "payload": {
+                  "messageId": "id-2",
+                  "output": {
+                    "steps": [],
+                    "usage": {
+                      "inputTokens": 0,
+                      "outputTokens": 0,
+                      "totalTokens": 0
+                    }
+                  },
+                  "metadata": {},
+                  "stepResult": {
+                    "reason": "undefined",
+                    "warnings": [],
+                    "isContinued": true,
+                    "totalUsage": {
+                      "inputTokens": 0,
+                      "outputTokens": 0,
+                      "totalTokens": 0
+                    }
+                  }
+                },
+                "startedAt": 1796740971804,
+                "status": "success",
+                "output": {
+                  "messageId": "id-2",
+                  "stepResult": {
+                    "reason": "tool-calls",
+                    "isContinued": true
+                  },
+                  "metadata": {
+                    "providerMetadata": {
+                      "openai": {
+                        "responseId": "resp_6d63b77f348be2df829e"
+                      }
+                    },
+                    "id": "resp_6d63b77f348be2df829e",
+                    "timestamp": "<ts>",
+                    "modelId": "gpt-4o-mini",
+                    "headers": {
+                      "cache-control": "no-cache",
+                      "connection": "keep-alive",
+                      "content-length": "1960",
+                      "content-type": "text/event-stream",
+                      "date": "<http-date>"
+                    },
+                    "modelMetadata": {
+                      "modelId": "gpt-4o-mini",
+                      "modelVersion": "v2",
+                      "modelProvider": "openai"
+                    }
+                  },
+                  "output": {
+                    "text": "",
+                    "toolCalls": [
+                      {
+                        "toolCallId": "call_6d63b77f348be2df829e",
+                        "toolName": "submit_plan",
+                        "args": {
+                          "path": "plans/a.md",
+                          "plan": "Do the thing"
+                        },
+                        "providerMetadata": {
+                          "openai": {
+                            "itemId": "fc_6d63b77f348be2df829e"
+                          }
+                        }
+                      }
+                    ],
+                    "usage": {
+                      "inputTokens": 4,
+                      "outputTokens": 2,
+                      "totalTokens": 6,
+                      "reasoningTokens": 0,
+                      "cachedInputTokens": 0,
+                      "raw": {
+                        "inputTokens": {
+                          "total": 4,
+                          "noCache": 4,
+                          "cacheRead": 0
+                        },
+                        "outputTokens": {
+                          "total": 2,
+                          "text": 2,
+                          "reasoning": 0
+                        },
+                        "raw": {
+                          "input_tokens": 4,
+                          "output_tokens": 2,
+                          "total_tokens": 6
+                        }
+                      }
+                    },
+                    "steps": [
+                      {
+                        "content": [
+                          {
+                            "type": "tool-call",
+                            "toolCallId": "call_6d63b77f348be2df829e",
+                            "toolName": "submit_plan",
+                            "input": {
+                              "path": "plans/a.md",
+                              "plan": "Do the thing"
+                            },
+                            "providerOptions": {
+                              "openai": {
+                                "itemId": "fc_6d63b77f348be2df829e"
+                              },
+                              "mastra": {
+                                "createdAt": "<ts>"
+                              }
+                            }
+                          }
+                        ],
+                        "usage": {
+                          "inputTokens": 4,
+                          "outputTokens": 2,
+                          "totalTokens": 6,
+                          "reasoningTokens": 0,
+                          "cachedInputTokens": 0,
+                          "raw": {
+                            "inputTokens": {
+                              "total": 4,
+                              "noCache": 4,
+                              "cacheRead": 0
+                            },
+                            "outputTokens": {
+                              "total": 2,
+                              "text": 2,
+                              "reasoning": 0
+                            },
+                            "raw": {
+                              "input_tokens": 4,
+                              "output_tokens": 2,
+                              "total_tokens": 6
+                            }
+                          }
+                        },
+                        "warnings": [],
+                        "request": {},
+                        "response": {
+                          "id": "resp_6d63b77f348be2df829e",
+                          "timestamp": "<ts>",
+                          "modelId": "gpt-4o-mini",
+                          "headers": {
+                            "cache-control": "no-cache",
+                            "connection": "keep-alive",
+                            "content-length": "1960",
+                            "content-type": "text/event-stream",
+                            "date": "<http-date>"
+                          },
+                          "messages": [
+                            {
+                              "role": "assistant",
+                              "content": [
+                                {
+                                  "type": "tool-call",
+                                  "toolCallId": "call_6d63b77f348be2df829e",
+                                  "toolName": "submit_plan",
+                                  "input": {
+                                    "path": "plans/a.md",
+                                    "plan": "Do the thing"
+                                  },
+                                  "providerOptions": {
+                                    "openai": {
+                                      "itemId": "fc_6d63b77f348be2df829e"
+                                    },
+                                    "mastra": {
+                                      "createdAt": "<ts>"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "role": "tool",
+                              "content": []
+                            }
+                          ]
+                        },
+                        "providerMetadata": {
+                          "openai": {
+                            "responseId": "resp_6d63b77f348be2df829e"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "processorRetryCount": 0
+                },
+                "endedAt": 1796740971812
+              },
+              "map-tool-calls": {
+                "payload": {
+                  "messageId": "id-2",
+                  "stepResult": {
+                    "reason": "tool-calls",
+                    "isContinued": true
+                  },
+                  "metadata": {
+                    "providerMetadata": {
+                      "openai": {
+                        "responseId": "resp_6d63b77f348be2df829e"
+                      }
+                    },
+                    "id": "resp_6d63b77f348be2df829e",
+                    "timestamp": "<ts>",
+                    "modelId": "gpt-4o-mini",
+                    "headers": {
+                      "cache-control": "no-cache",
+                      "connection": "keep-alive",
+                      "content-length": "1960",
+                      "content-type": "text/event-stream",
+                      "date": "<http-date>"
+                    },
+                    "modelMetadata": {
+                      "modelId": "gpt-4o-mini",
+                      "modelVersion": "v2",
+                      "modelProvider": "openai"
+                    }
+                  },
+                  "output": {
+                    "text": "",
+                    "toolCalls": [
+                      {
+                        "toolCallId": "call_6d63b77f348be2df829e",
+                        "toolName": "submit_plan",
+                        "args": {
+                          "path": "plans/a.md",
+                          "plan": "Do the thing"
+                        },
+                        "providerMetadata": {
+                          "openai": {
+                            "itemId": "fc_6d63b77f348be2df829e"
+                          }
+                        }
+                      }
+                    ],
+                    "usage": {
+                      "inputTokens": 4,
+                      "outputTokens": 2,
+                      "totalTokens": 6,
+                      "reasoningTokens": 0,
+                      "cachedInputTokens": 0,
+                      "raw": {
+                        "inputTokens": {
+                          "total": 4,
+                          "noCache": 4,
+                          "cacheRead": 0
+                        },
+                        "outputTokens": {
+                          "total": 2,
+                          "text": 2,
+                          "reasoning": 0
+                        },
+                        "raw": {
+                          "input_tokens": 4,
+                          "output_tokens": 2,
+                          "total_tokens": 6
+                        }
+                      }
+                    },
+                    "steps": []
+                  },
+                  "processorRetryCount": 0
+                },
+                "startedAt": 1796740971812,
+                "status": "success",
+                "output": [
+                  {
+                    "toolCallId": "call_6d63b77f348be2df829e",
+                    "toolName": "submit_plan",
+                    "args": {
+                      "path": "plans/a.md",
+                      "plan": "Do the thing"
+                    },
+                    "providerMetadata": {
+                      "openai": {
+                        "itemId": "fc_6d63b77f348be2df829e"
+                      }
+                    }
+                  }
+                ],
+                "endedAt": 1796740971812
+              },
+              "toolCallStep": {
+                "payload": [
+                  {
+                    "toolCallId": "call_6d63b77f348be2df829e",
+                    "toolName": "submit_plan",
+                    "args": {
+                      "path": "plans/a.md",
+                      "plan": "Do the thing"
+                    },
+                    "providerMetadata": {
+                      "openai": {
+                        "itemId": "fc_6d63b77f348be2df829e"
+                      }
+                    }
+                  }
+                ],
+                "startedAt": 1796740971812,
+                "suspendedAt": 1796740971813,
+                "status": "suspended",
+                "suspendPayload": {
+                  "requireToolApproval": {
+                    "toolCallId": "call_6d63b77f348be2df829e",
+                    "toolName": "submit_plan",
+                    "args": {
+                      "path": "plans/a.md",
+                      "plan": "Do the thing"
+                    }
+                  },
+                  "__agentId": "oracle-agent",
+                  "__resolvedScopes": [],
+                  "__workflow_meta": {
+                    "foreachIndex": 0,
+                    "foreachOutput": [
+                      {
+                        "payload": {
+                          "toolCallId": "call_6d63b77f348be2df829e",
+                          "toolName": "submit_plan",
+                          "args": {
+                            "path": "plans/a.md",
+                            "plan": "Do the thing"
+                          },
+                          "providerMetadata": {
+                            "openai": {
+                              "itemId": "fc_6d63b77f348be2df829e"
+                            }
+                          }
+                        },
+                        "startedAt": 1796740971812,
+                        "status": "suspended",
+                        "suspendPayload": {
+                          "requireToolApproval": {
+                            "toolCallId": "call_6d63b77f348be2df829e",
+                            "toolName": "submit_plan",
+                            "args": {
+                              "path": "plans/a.md",
+                              "plan": "Do the thing"
+                            }
+                          },
+                          "__streamState": {
+                            "status": "suspended",
+                            "bufferedSteps": [],
+                            "bufferedReasoningDetails": {},
+                            "bufferedByStepReasoningDetails": {},
+                            "bufferedByStep": {
+                              "text": "",
+                              "reasoning": [],
+                              "sources": [],
+                              "files": [],
+                              "toolCalls": [
+                                {
+                                  "type": "tool-call",
+                                  "runId": "id-1",
+                                  "from": "AGENT",
+                                  "payload": {
+                                    "toolCallId": "call_6d63b77f348be2df829e",
+                                    "toolName": "submit_plan",
+                                    "args": {
+                                      "path": "plans/a.md",
+                                      "plan": "Do the thing"
+                                    },
+                                    "providerMetadata": {
+                                      "openai": {
+                                        "itemId": "fc_6d63b77f348be2df829e"
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "toolResults": [],
+                              "dynamicToolCalls": [],
+                              "dynamicToolResults": [],
+                              "staticToolCalls": [],
+                              "staticToolResults": [],
+                              "content": [],
+                              "usage": {},
+                              "warnings": [],
+                              "request": {},
+                              "response": {
+                                "id": "",
+                                "timestamp": "<ts>",
+                                "modelId": "",
+                                "messages": [],
+                                "uiMessages": []
+                              },
+                              "reasoningText": ""
+                            },
+                            "bufferedText": [],
+                            "bufferedTextAtStepStart": 0,
+                            "bufferedTextChunks": {},
+                            "bufferedSources": [],
+                            "bufferedReasoning": [],
+                            "bufferedFiles": [],
+                            "toolCallArgsDeltas": {},
+                            "toolCallDeltaIdNameMap": {},
+                            "toolCallStreamingMeta": {},
+                            "pendingToolCalls": {},
+                            "replaceableToolCallIds": [],
+                            "attemptToolCallIds": [
+                              "call_6d63b77f348be2df829e"
+                            ],
+                            "toolCalls": [
+                              {
+                                "type": "tool-call",
+                                "runId": "id-1",
+                                "from": "AGENT",
+                                "payload": {
+                                  "toolCallId": "call_6d63b77f348be2df829e",
+                                  "toolName": "submit_plan",
+                                  "args": {
+                                    "path": "plans/a.md",
+                                    "plan": "Do the thing"
+                                  },
+                                  "providerMetadata": {
+                                    "openai": {
+                                      "itemId": "fc_6d63b77f348be2df829e"
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "toolResults": [],
+                            "warnings": [],
+                            "request": {},
+                            "usageCount": {},
+                            "usageCountMissing": [],
+                            "suspendedStepUsage": {
+                              "inputTokens": 4,
+                              "outputTokens": 2,
+                              "totalTokens": 6,
+                              "reasoningTokens": 0,
+                              "cachedInputTokens": 0,
+                              "raw": {
+                                "inputTokens": {
+                                  "total": 4,
+                                  "noCache": 4,
+                                  "cacheRead": 0
+                                },
+                                "outputTokens": {
+                                  "total": 2,
+                                  "text": 2,
+                                  "reasoning": 0
+                                },
+                                "raw": {
+                                  "input_tokens": 4,
+                                  "output_tokens": 2,
+                                  "total_tokens": 6
+                                }
+                              }
+                            },
+                            "generationReportedUsage": {
+                              "inputTokens": 4,
+                              "outputTokens": 2,
+                              "totalTokens": 6,
+                              "reasoningTokens": 0,
+                              "cachedInputTokens": 0,
+                              "raw": {
+                                "inputTokens": {
+                                  "total": 4,
+                                  "noCache": 4,
+                                  "cacheRead": 0
+                                },
+                                "outputTokens": {
+                                  "total": 2,
+                                  "text": 2,
+                                  "reasoning": 0
+                                },
+                                "raw": {
+                                  "input_tokens": 4,
+                                  "output_tokens": 2,
+                                  "total_tokens": 6
+                                }
+                              }
+                            },
+                            "generationReportedStepCount": 1,
+                            "wasSuspended": true,
+                            "messageList": {
+                              "messages": [
+                                {
+                                  "id": "id-3",
+                                  "role": "signal",
+                                  "createdAt": "<ts>",
+                                  "threadId": "id-4",
+                                  "resourceId": "r1",
+                                  "type": "user",
+                                  "content": {
+                                    "format": 2,
+                                    "parts": [
+                                      {
+                                        "type": "text",
+                                        "text": "Plan it.",
+                                        "createdAt": "<ts>"
+                                      }
+                                    ],
+                                    "metadata": {
+                                      "signal": {
+                                        "id": "id-3",
+                                        "type": "user",
+                                        "tagName": "user",
+                                        "createdAt": "<ts>",
+                                        "acceptedAt": "<ts>"
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "id-2",
+                                  "role": "assistant",
+                                  "content": {
+                                    "format": 2,
+                                    "parts": [
+                                      {
+                                        "type": "tool-invocation",
+                                        "toolInvocation": {
+                                          "state": "call",
+                                          "toolCallId": "call_6d63b77f348be2df829e",
+                                          "toolName": "submit_plan",
+                                          "args": {
+                                            "path": "plans/a.md",
+                                            "plan": "Do the thing"
+                                          }
+                                        },
+                                        "providerMetadata": {
+                                          "openai": {
+                                            "itemId": "fc_6d63b77f348be2df829e"
+                                          }
+                                        },
+                                        "createdAt": "<ts>"
+                                      }
+                                    ],
+                                    "metadata": {
+                                      "modelId": "gpt-4o-mini",
+                                      "provider": "openai",
+                                      "pendingToolApprovals": {
+                                        "call_6d63b77f348be2df829e": {
+                                          "toolCallId": "call_6d63b77f348be2df829e",
+                                          "toolName": "submit_plan",
+                                          "args": {
+                                            "path": "plans/a.md",
+                                            "plan": "Do the thing"
+                                          },
+                                          "type": "approval",
+                                          "runId": "id-1",
+                                          "resumeSchema": "{\"$schema\":\"http://json-schema.org/draft-07/schema#\",\"type\":\"object\",\"properties\":{\"approved\":{\"type\":\"boolean\",\"description\":\"Controls if the tool call is approved or not, should be true when approved and false when declined\"},\"reason\":{\"description\":\"Optional explanation for the decision, surfaced to the model when the tool call is declined\",\"type\":\"string\"}},\"required\":[\"approved\"],\"additionalProperties\":false}"
+                                        }
+                                      }
+                                    }
+                                  },
+                                  "createdAt": "<ts>",
+                                  "threadId": "id-4",
+                                  "resourceId": "r1"
+                                }
+                              ],
+                              "systemMessages": [
+                                {
+                                  "role": "system",
+                                  "content": "Be helpful"
+                                }
+                              ],
+                              "taggedSystemMessages": {},
+                              "memoryInfo": {
+                                "threadId": "id-4",
+                                "resourceId": "r1"
+                              },
+                              "_agentNetworkAppend": false,
+                              "memoryMessages": [],
+                              "newUserMessages": [],
+                              "newResponseMessages": [],
+                              "userContextMessages": [],
+                              "memoryMessagesPersisted": [],
+                              "newUserMessagesPersisted": [
+                                "id-3"
+                              ],
+                              "newResponseMessagesPersisted": [
+                                "id-2"
+                              ],
+                              "userContextMessagesPersisted": []
+                            }
+                          },
+                          "__agentId": "oracle-agent",
+                          "__resolvedScopes": []
+                        },
+                        "suspendedAt": 1796740971813
+                      }
+                    ],
+                    "resumeLabels": {
+                      "call_6d63b77f348be2df829e": {
+                        "stepId": "toolCallStep",
+                        "foreachIndex": 0
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "activePaths": [
+              2
+            ],
+            "stepExecutionPath": [
+              "llm-execution",
+              "map-tool-calls"
+            ],
+            "activeStepsPath": {},
+            "serializedStepGraph": [
+              {
+                "type": "step",
+                "step": {
+                  "id": "llm-execution",
+                  "canSuspend": false
+                }
+              },
+              {
+                "type": "mapping",
+                "id": "map-tool-calls",
+                "mapConfig": "async ({ inputData, requestContext }) => {\n\t\t\tconst typedInputData = inputData;\n\t\t\tconst toolCalls = typedInputData.output.toolCalls || [];\n\t\t\tconst scopeCtx = {\n\t\t\t\tmastra: rest.mastra,\n\t\t\t\trunId: rest.runId,\n\t\t\t\t_internal\n\t\t\t};\n\t\t\tconst stepActiveTools = readScoped(scopeCtx, STEP_ACTIVE_TOOLS_KEY, \"stepActiveTools\");\n\t\t\tconst approvalVerdicts = /* @__PURE__ */ new Map();\n\t\t\ttoolCallForeachOptions.concurrency = await resolveEmittedToolCallConcurrency({\n\t\t\t\trequireToolApproval: resolveRunToolApprovalPolicy(rest.requireToolApproval, requestContext),\n\t\t\t\ttools: readScoped(scopeCtx, STEP_TOOLS_KEY, \"stepTools\") ?? rest.tools,\n\t\t\t\tactiveTools: stepActiveTools,\n\t\t\t\tconfiguredConcurrency: configuredToolCallConcurrency,\n\t\t\t\tstrategy: toolCallConcurrencyStrategy,\n\t\t\t\ttoolCalls,\n\t\t\t\tapprovalVerdicts,\n\t\t\t\trequestContext,\n\t\t\t\tworkspace: readScoped(scopeCtx, STEP_WORKSPACE_KEY, \"stepWorkspace\"),\n\t\t\t\tlogger: rest.logger\n\t\t\t});\n\t\t\temittedConcurrencyResolved = true;\n\t\t\tconst keepVerdicts = toolCalls....\n}"
+              },
+              {
+                "type": "foreach",
+                "step": {
+                  "type": "step",
+                  "step": {
+                    "id": "toolCallStep",
+                    "canSuspend": false
+                  }
+                },
+                "opts": {
+                  "fn": "({ inputData }) => {\n\t\t\tif (emittedConcurrencyResolved) return toolCallForeachOptions.concurrency;\n\t\t\tconst scopeCtx = {\n\t\t\t\tmastra: rest.mastra,\n\t\t\t\trunId: rest.runId,\n\t\t\t\t_internal\n\t\t\t};\n\t\t\twriteScoped(scopeCtx, TOOL_APPROVAL_VERDICTS_KEY, \"toolApprovalVerdicts\", void 0);\n\t\t\tconst toolCalls = Array.isArray(inputData) ? inputData : [];\n\t\t\treturn resolveToolCallConcurrency({\n\t\t\t\trequireToolApproval: resolveRunToolApprovalPolicy(rest.requireToolApproval, rest.requestContext),\n\t\t\t\ttools: readScoped(scopeCtx, STEP_TOOLS_KEY, \"stepTools\") ?? rest.tools,\n\t\t\t\tactiveTools: readScoped(scopeCtx, STEP_ACTIVE_TOOLS_KEY, \"stepActiveTools\") ?? rest.activeTools,\n\t\t\t\tconfiguredConcurrency: configuredToolCallConcurrency,\n\t\t\t\tstrategy: toolCallConcurrencyStrategy,\n\t\t\t\tcalledToolNames: toolCalls.flatMap((call) => typeof call?.toolName === \"string\" ? [call.toolName] : [])\n\t\t\t});\n\t\t}"
+                }
+              },
+              {
+                "type": "step",
+                "step": {
+                  "id": "llmExecutionMappingStep",
+                  "canSuspend": false
+                }
+              },
+              {
+                "type": "step",
+                "step": {
+                  "id": "backgroundTaskCheckStep",
+                  "canSuspend": false
+                }
+              },
+              {
+                "type": "step",
+                "step": {
+                  "id": "signalDrainStep",
+                  "canSuspend": false
+                }
+              },
+              {
+                "type": "step",
+                "step": {
+                  "id": "isTaskCompleteStep",
+                  "canSuspend": false
+                }
+              },
+              {
+                "type": "step",
+                "step": {
+                  "id": "goalStep",
+                  "canSuspend": false
+                }
+              }
+            ],
+            "suspendedPaths": {
+              "toolCallStep": [
+                2
+              ]
+            },
+            "waitingPaths": {},
+            "resumeLabels": {
+              "call_6d63b77f348be2df829e": {
+                "stepId": "toolCallStep",
+                "foreachIndex": 0
               }
             },
             "requestContext": {
