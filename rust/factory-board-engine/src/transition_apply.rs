@@ -116,6 +116,12 @@ pub struct MoveRequest {
     pub reenter: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub untrusted_pull_request_event: bool,
+    /// `initialEntry`: the card is entering its board's initial phase (`createWorkItem`, materialised cards).
+    #[serde(skip_serializing_if = "is_false")]
+    pub initial_entry: bool,
+    /// `routeFiling`: the move files a card an intake route placed; its move past the edges is allowed.
+    #[serde(skip_serializing_if = "is_false")]
+    pub route_filing: bool,
 }
 
 /// Builds `requestMove`'s argument from the decision and the extended chain `executeDecision` made.
@@ -139,5 +145,7 @@ pub fn move_request(input: &TransitionInput<'_>, next_chain: &[ChainLink]) -> Mo
         causal_chain: next_chain.to_vec(),
         reenter: input.reenter,
         untrusted_pull_request_event: untrusted,
+        initial_entry: false,
+        route_filing: false,
     }
 }

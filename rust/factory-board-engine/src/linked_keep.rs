@@ -155,5 +155,7 @@ pub fn reconcile_kept(
         causal_chain: ctx.causal_chain.to_vec(),
         reenter: false,
         untrusted_pull_request_event: false,
+        initial_entry: false,
+        route_filing: false,
     })))
 }

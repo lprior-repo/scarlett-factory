@@ -203,6 +203,15 @@ const SEEDS = {
     );
     return { clock: [0] };
   },
+  // A linked-card decision for a source with no card yet: the dispatcher creates the card, files it on
+  // the board's initial phase (`linked_item_materialized`), then moves it to the decision's stage.
+  "create-linked": async () => {
+    await commitDecision(
+      { type: "upsertLinkedWorkItem", idempotencyKey: "k-create", board: "work", stage: "planning", source: "github-issue", sourceKey: "acme/widgets#9", title: "Created issue", url: null },
+      ACTOR_SYSTEM,
+    );
+    return { clock: [0] };
+  },
   // A retry of the decision that filed a card an intake route placed: the dispatcher resumes the card on
   // its own board at the route's phase (`#resumeRoutedCard`), keeping the route id in its metadata.
   "resume-routed": () => resumeRouted({ enabled: true }),
