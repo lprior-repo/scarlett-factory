@@ -1,6 +1,6 @@
 # Verbatim SQL from session-title-fixtures.sql. Usage: . sql/session-title-fixtures.sh; session_title_fixtures_sql | psql ...
 session_title_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Synthetic local session-title fixtures; load after project-storage and session-row fixtures.
 -- The guarded replay is the only intended caller. Fixed rows are safely replaceable.
 BEGIN;

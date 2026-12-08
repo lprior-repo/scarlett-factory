@@ -1,6 +1,6 @@
 # Verbatim SQL from factory-session-reads-project-fixtures.sql. Usage: . sql/factory-session-reads-project-fixtures.sh; factory_session_reads_project_fixtures_sql | psql ...
 factory_session_reads_project_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Disposable local-profile session-list subscription fixture.
 BEGIN;
 DO $$

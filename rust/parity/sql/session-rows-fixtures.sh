@@ -1,6 +1,6 @@
 # Verbatim SQL from session-rows-fixtures.sql. Usage: . sql/session-rows-fixtures.sh; session_rows_fixtures_sql | psql ...
 session_rows_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Disposable-lab fixtures for GET /web/factory/projects/:id/session-rows.
 -- Load only through the guarded lab runner, after the server has created its schema once.
 -- Re-runnable: fixed ids are deleted and inserted again. All data is synthetic and non-production.

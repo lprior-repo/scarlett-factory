@@ -1,6 +1,6 @@
 # Verbatim SQL from transcript-fixtures.sql. Usage: . sql/transcript-fixtures.sh; transcript_fixtures_sql | psql ...
 transcript_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Synthetic read-only transcript history for the guarded Rust browser runner.
 BEGIN;
 DO $$

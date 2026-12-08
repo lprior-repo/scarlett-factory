@@ -1,6 +1,6 @@
 # Verbatim SQL from project-delete-fixtures.sql. Usage: . sql/project-delete-fixtures.sh; project_delete_fixtures_sql | psql ...
 project_delete_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Disposable-lab fixtures for the project delete replay. Run only through replay-project-delete.sh.
 -- Requires the server to have created its schema once. Re-runnable: fixed rows are restored on each run.
 -- d1 has no source-control link; d2 has one connection, one repository link and no sessions.

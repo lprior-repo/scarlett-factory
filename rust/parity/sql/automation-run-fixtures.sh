@@ -1,6 +1,6 @@
 # Verbatim SQL from automation-run-fixtures.sql. Usage: . sql/automation-run-fixtures.sh; automation_run_fixtures_sql | psql ...
 automation_run_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Deterministic project, cards, and claim guard for automation-run HTTP parity.
 -- Run only in the explicitly disposable loopback database after schema migration.
 BEGIN;

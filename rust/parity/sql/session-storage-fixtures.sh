@@ -1,6 +1,6 @@
 # Verbatim SQL from session-storage-fixtures.sql. Usage: . sql/session-storage-fixtures.sh; session_storage_fixtures_sql | psql ...
 session_storage_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Disposable-lab fixtures for the native GET .../threads/:threadId/messages guard and paging cases.
 -- Load after transcript-fixtures.sql and project-storage-fixtures.sql, through the guarded lab
 -- runner only. Re-runnable: fixed ids are deleted and inserted again.

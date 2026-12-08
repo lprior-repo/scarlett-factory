@@ -1,6 +1,6 @@
 # Verbatim SQL from audit-fixtures.sql. Usage: . sql/audit-fixtures.sh; audit_fixtures_sql | psql ...
 audit_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Disposable-lab fixtures for the GET /web/factory/projects/:id/audit differential.
 -- Run only through the Rust parity harness, which guards the database.
 -- Requires project-storage-fixtures.sql to have been loaded first (projects a1000000-...-0001/0002/0007).

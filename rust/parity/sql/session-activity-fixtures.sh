@@ -1,6 +1,6 @@
 # Verbatim SQL from session-activity-fixtures.sql. Usage: . sql/session-activity-fixtures.sh; session_activity_fixtures_sql | psql ...
 session_activity_fixtures_sql() {
-  cat <<'SQL'
+  sed "s|\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g" <<'SQL'
 -- Synthetic local cold GET /web/factory/projects/:id/session-activity fixtures.
 -- Load only after project-storage-fixtures.sql and session-rows-fixtures.sql in the
 -- disposable parity database.
