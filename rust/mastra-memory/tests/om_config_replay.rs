@@ -7,13 +7,40 @@ use std::cell::RefCell;
 use std::error::Error;
 
 use mastra_memory::om::config_routes::{
-    AuthState, CatalogModel, OmAddress, OmConfigPorts, OmSettingsStore, Outcome, get_om_config,
+    AuthState, CatalogModel, OmAddress, OmConfigPorts, OmSettingsStore, Outcome, TenantIdentity,
+    get_om_config,
 };
 use mastra_memory::om::config_writes::{
     JsonBody, put_model, put_observe_attachments, put_thresholds,
 };
 use mastra_memory::om::local_credentials::AuthEntries;
+use mastra_memory::om::tenant_access::{CredentialScope, TenantCredential, TenantCredentialKind};
 use serde_json::{Map, Value, json};
+
+/// The case's stored credential rows (`listCredentials`): `scope`, `provider`, and a `credential`
+/// whose `type` is `"oauth"` or `"api_key"` (with `key`).
+fn parse_tenant_credentials(rows: &Value) -> Vec<TenantCredential> {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| TenantCredential {
+            scope: match row["scope"].as_str() {
+                Some("org") => CredentialScope::Org,
+                _ => CredentialScope::User,
+            },
+            provider: row["provider"].as_str().unwrap_or_default().to_owned(),
+            kind: match row["credential"]["type"].as_str() {
+                Some("oauth") => TenantCredentialKind::OAuth,
+                _ => TenantCredentialKind::ApiKey(
+                    row["credential"]["key"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                ),
+            },
+        })
+        .collect()
+}
 
 const FIXTURE: &str = include_str!("fixtures/om-config-vectors.json");
 
@@ -110,16 +137,43 @@ fn run_case(case: &Value) -> Result<Run, String> {
         .flatten()
         .find_map(|mode| mode["defaultModelId"].as_str())
         .map(str::to_owned);
+    let tenant_credentials = parse_tenant_credentials(&input["tenantCredentials"]);
+    let deployment_providers: Vec<String> = input["deploymentProviders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let gateway_models: Vec<CatalogModel> = input["gatewayModels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|model| CatalogModel {
+            provider: model["provider"].as_str().unwrap_or_default().to_owned(),
+            has_api_key: model["hasApiKey"].as_bool() == Some(true),
+        })
+        .collect();
+    let auth_state = match input.get("tenant").filter(|t| !t.is_null()) {
+        Some(tenant) => AuthState::EnabledTenant(TenantIdentity {
+            org_id: tenant["orgId"].as_str().map(str::to_owned),
+            user_id: tenant["userId"].as_str().unwrap_or_default().to_owned(),
+        }),
+        None if input["authEnabled"] == json!(true) => AuthState::EnabledNoTenant,
+        None => AuthState::Disabled,
+    };
     let ports = OmConfigPorts {
         local: &auth,
         store,
-        auth: AuthState::Disabled,
+        auth: auth_state,
         catalog: &catalog,
         gateway_key: false,
         custom_providers: &[],
         session_model: &session_model,
         factory_default: input["factoryDefault"].as_str().map(str::to_owned),
         mode_default,
+        tenant_credentials: &tenant_credentials,
+        deployment_providers: &deployment_providers,
+        tenant_gateway_models: &gateway_models,
     };
 
     let outcome = match case["method"].as_str() {

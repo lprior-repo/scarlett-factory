@@ -1,8 +1,9 @@
 //! Port of the observational-memory config read route `GET /web/config/om` in
 //! `@mastra/factory` `routes/config.js`, plus the memory-settings and response-context
-//! resolution the write routes share. This is the local path: no tenant, so provider
-//! availability comes from the local catalog and the stored row is the caller's `local` row
-//! (or the factory project's settings row when `factoryId` is given).
+//! resolution the write routes share. Provider availability comes from the local catalog and
+//! local auth storage, or from the tenant's stored credential rows for a signed-in tenant.
+//! The stored row is the caller's `local` row (or the factory project's settings row when
+//! `factoryId` is given), or the tenant's row under its org.
 
 use std::collections::HashSet;
 
@@ -12,11 +13,12 @@ use super::config::{
     MASTRA_GATEWAY_PROVIDER, StoredOmRecord, auth_provider_id, read_stored_om_config,
 };
 use super::local_credentials::LocalCredentials;
+use super::tenant_access::{CredentialScope, TenantAccess, TenantCredential};
 
 pub const MEMORY_SETTINGS_UNAVAILABLE_MESSAGE: &str = "Memory settings storage is unavailable — the app database is not configured or failed to start.";
-const MASTRA_PROVIDER: &str = "mastra";
+pub(super) const MASTRA_PROVIDER: &str = "mastra";
 /// Providers whose access `accessLevel` checks regardless of the catalog.
-const FIXED_ACCESS_PROVIDERS: [&str; 6] = [
+pub(super) const FIXED_ACCESS_PROVIDERS: [&str; 6] = [
     "anthropic",
     "openai",
     "cerebras",
@@ -41,13 +43,29 @@ pub struct CatalogModel {
     pub has_api_key: bool,
 }
 
-/// Whether the request is authenticated, and whether its tenant is one this local port can serve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether the request is authenticated, and whom it acts for.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthState {
     Disabled,
     EnabledNoTenant,
-    /// Tenant-scoped settings and model resolution, which this port does not model.
-    EnabledTenant,
+    EnabledTenant(TenantIdentity),
+}
+
+/// The signed-in tenant: `tenant.orgId` (absent for personal accounts) and `tenant.userId`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantIdentity {
+    pub org_id: Option<String>,
+    pub user_id: String,
+}
+
+impl TenantIdentity {
+    /// `tenantOrgId` (provider-credentials.js l84): the org, else the caller's personal `user:` org.
+    fn org(&self) -> String {
+        match &self.org_id {
+            Some(org) => org.clone(),
+            None => format!("user:{}", self.user_id),
+        }
+    }
 }
 
 /// The collaborators a request reads. `store: None` is an absent settings store.
@@ -61,6 +79,12 @@ pub struct OmConfigPorts<'a> {
     pub factory_default: Option<String>,
     pub mode_default: Option<String>,
     pub local: &'a dyn LocalCredentials,
+    /// The tenant's stored credential rows (`listCredentials`); empty without a tenant.
+    pub tenant_credentials: &'a [TenantCredential],
+    /// The operator's `deploymentProviders`.
+    pub deployment_providers: &'a [String],
+    /// The Mastra Gateway's models, listed for a tenant whose catalog has no `mastra` model.
+    pub tenant_gateway_models: &'a [CatalogModel],
 }
 
 /// What a route returned, or that the handler threw (the original's uncaught exception).
@@ -71,8 +95,8 @@ pub enum Outcome {
         body: Value,
     },
     Threw(&'static str),
-    /// A session plus thread address needs the tenant-scoped session model resolution,
-    /// which this local path does not port.
+    /// A request needing a path this port does not model: the session plus thread model context,
+    /// or a tenant's factory project.
     TenantPathRequired(&'static str),
 }
 
@@ -134,28 +158,31 @@ pub fn unavailable_settings() -> Outcome {
     }
 }
 
-/// `resolveMemorySettingsContext` without a tenant: the settings store and the user row.
+/// `resolveMemorySettingsContext`: the settings store, and the org and user the row is keyed by.
 pub fn settings_row<'a>(
     ports: &OmConfigPorts<'a>,
     addr: &OmAddress,
-) -> Result<(&'a dyn OmSettingsStore, String), Outcome> {
-    match ports.auth {
-        AuthState::Disabled => {}
+) -> Result<(&'a dyn OmSettingsStore, String, String), Outcome> {
+    let (org, user) = match &ports.auth {
+        AuthState::Disabled => (
+            LOCAL_ORG.to_owned(),
+            match addr.factory() {
+                Some(id) => format!("factory-project:{id}"),
+                None => LOCAL_USER.to_owned(),
+            },
+        ),
         AuthState::EnabledNoTenant => return Err(json_error(401, "unauthorized")),
-        AuthState::EnabledTenant => {
-            return Err(Outcome::TenantPathRequired("tenant-scoped settings"));
+        AuthState::EnabledTenant(_) if addr.factory().is_some() => {
+            return Err(Outcome::TenantPathRequired("tenant factory settings"));
         }
-    }
+        AuthState::EnabledTenant(tenant) => (tenant.org(), tenant.user_id.clone()),
+    };
     let store = ports.store.ok_or_else(unavailable_settings)?;
     store.ensure_ready().map_err(|_| unavailable_settings())?;
-    let user = match addr.factory() {
-        Some(id) => format!("factory-project:{id}"),
-        None => LOCAL_USER.to_owned(),
-    };
-    Ok((store, user))
+    Ok((store, org, user))
 }
 
-/// `resolveOMResponseContext` without a tenant: providers the local catalog can use.
+/// `resolveOMResponseContext`: the providers the caller's access grants.
 pub fn available_providers(
     ports: &OmConfigPorts<'_>,
     addr: &OmAddress,
@@ -173,24 +200,52 @@ pub fn available_providers(
             "session plus thread model context",
         ));
     }
+    let mut available = match &ports.auth {
+        AuthState::EnabledTenant(_) => {
+            if addr.factory().is_some() {
+                return Err(Outcome::TenantPathRequired("tenant factory model context"));
+            }
+            tenant_providers(ports)
+        }
+        AuthState::Disabled | AuthState::EnabledNoTenant => local_providers(ports),
+    };
+    if available.contains(MASTRA_PROVIDER) || ports.gateway_key {
+        available.insert(MASTRA_GATEWAY_PROVIDER.to_owned());
+    }
+    available.extend(ports.custom_providers.iter().cloned());
+    Ok(available)
+}
+
+/// The local path's `accessLevel`: the catalog's keyed providers, plus local auth storage.
+fn local_providers(ports: &OmConfigPorts<'_>) -> HashSet<String> {
     let keyed: HashSet<&str> = ports
         .catalog
         .iter()
         .filter(|model| model.has_api_key)
         .map(|model| model.provider.as_str())
         .collect();
-    let candidates = FIXED_ACCESS_PROVIDERS
+    FIXED_ACCESS_PROVIDERS
         .into_iter()
-        .chain(ports.catalog.iter().map(|model| model.provider.as_str()));
-    let mut available: HashSet<String> = candidates
+        .chain(ports.catalog.iter().map(|model| model.provider.as_str()))
         .filter(|provider| keyed.contains(provider) || local_access(ports.local, provider))
         .map(str::to_owned)
-        .collect();
-    if available.contains(MASTRA_PROVIDER) || ports.gateway_key {
-        available.insert(MASTRA_GATEWAY_PROVIDER.to_owned());
+        .collect()
+}
+
+/// The tenant's `accessLevel` over its user-scoped rows (`resolveOMResponseContext`, l781).
+fn tenant_providers(ports: &OmConfigPorts<'_>) -> HashSet<String> {
+    TenantAccess {
+        records: ports
+            .tenant_credentials
+            .iter()
+            .filter(|record| record.scope == CredentialScope::User)
+            .collect(),
+        deployment_providers: ports.deployment_providers,
+        catalog: ports.catalog,
+        gateway_models: ports.tenant_gateway_models,
+        gateway_key: ports.gateway_key,
     }
-    available.extend(ports.custom_providers.iter().cloned());
-    Ok(available)
+    .reachable_providers()
 }
 
 /// `accessLevel` without a tenant: a credential the local auth storage holds for the provider.
@@ -243,11 +298,11 @@ pub fn internal_error(message: String) -> Outcome {
 
 /// `GET /web/config/om`.
 pub fn get_om_config(ports: &OmConfigPorts<'_>, addr: &OmAddress) -> Outcome {
-    let (store, user) = match settings_row(ports, addr) {
+    let (store, org, user) = match settings_row(ports, addr) {
         Ok(row) => row,
         Err(outcome) => return outcome,
     };
-    let record = match store.get(LOCAL_ORG, &user) {
+    let record = match store.get(&org, &user) {
         Ok(record) => record,
         Err(message) => return internal_error(message),
     };
