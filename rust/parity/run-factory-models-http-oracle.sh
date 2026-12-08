@@ -320,6 +320,7 @@ else
     --bind "$LAB/mastra" "$APP/.mastra" \
     --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
+    --setenv SCARLETT_PARITY_PG_PORT "${SCARLETT_PARITY_PG_PORT:?}" --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv MODE "$MODE" --setenv PROBE "$PROBE" \
     /bin/bash "$ROOT/run-factory-models-http-oracle.sh" --inner
