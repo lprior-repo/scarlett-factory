@@ -684,7 +684,7 @@ In the isolated lab with the original stopped and `project-storage-fixtures.sql`
 bash rust/parity/replay-project-delete.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay compares the empty 204 response, subsequent reads and repeat deletes, and the final PostgreSQL rows for linked and unlinked projects. A late project-delete failure rolls back intake release but keeps the earlier repository-link cleanup, as in the original. Native deletion requires the quiescent, native-only lab with `SCARLETT_PARITY_COLD_PROJECT_DELETES=yes`; live session retirement still uses the original.
+The replay compares the empty 204 response, subsequent reads and repeat deletes, and the final PostgreSQL rows for linked and unlinked projects. A late project-delete failure rolls back intake release but keeps the earlier repository-link cleanup, as in the original. Projects with source-control sessions retire each session natively (board references cleared, session rows removed) before the connection is removed, as in the original; the `with-sessions` scenarios cover this, including a late failure after it. Native deletion requires the quiescent, native-only lab with `SCARLETT_PARITY_COLD_PROJECT_DELETES=yes`.
 
 ### Project settings writes
 
