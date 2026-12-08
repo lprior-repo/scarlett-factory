@@ -107,7 +107,11 @@ fn responses_items(message: &Message, input: &mut Vec<Value>) {
                 "content": [{ "text": text, "type": "output_text" }],
                 "role": "assistant"
             })),
-            Part::ToolCall { id, name, input: args } => input.push(json!({
+            Part::ToolCall {
+                id,
+                name,
+                input: args,
+            } => input.push(json!({
                 "arguments": args.to_string(),
                 "call_id": id,
                 "name": name,
