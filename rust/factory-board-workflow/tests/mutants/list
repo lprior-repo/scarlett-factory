@@ -1,0 +1,45 @@
+credential-snapshot-never-fresh @@@ src/start_coordinator/credentials.rs @@@ const SNAPSHOT_TTL_MS: i64 = 15_000; @@@ const SNAPSHOT_TTL_MS: i64 = 0;
+credential-init-always-retried @@@ src/start_coordinator/credentials.rs @@@ const INIT_RETRY_MS: i64 = 15_000; @@@ const INIT_RETRY_MS: i64 = 0;
+credential-factory-scope-reads-user @@@ src/start_coordinator/credentials.rs @@@ == Some\("factory"\) @@@ == Some("never")
+credential-usable-check-dropped @@@ src/start_coordinator/credentials.rs @@@ && self\.usable\(model\) @@@ && false
+credential-gateway-default-dropped @@@ src/start_coordinator/credentials.rs @@@ \.contains_key\(MASTRA_GATEWAY_PROVIDER\) @@@ .contains_key("no-gateway")
+credential-anthropic-default-changed @@@ src/start_coordinator/credentials.rs @@@ "anthropic/claude-fable-5" @@@ "anthropic/claude-other-5"
+credential-openai-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "openai" => "openai-codex", @@@ "openai" => "openai",
+credential-kimi-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "kimi-code-plan-cn" => "kimi-for-coding", @@@ "kimi-code-plan-cn" => "kimi-code-plan-cn",
+credential-mastra-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "mastra" => MASTRA_GATEWAY_PROVIDER, @@@ "mastra" => "mastra",
+credential-prime-warn-drops-scope @@@ src/start_coordinator/credentials.rs @@@ \s*\("credentialScope", self\.scope\.clone\(\)\), @@@ 
+credential-deployment-providers-ignored @@@ src/start_coordinator/credentials.rs @@@ \|\| self\.deployment_providers\.iter\(\)\.any\(\|p\| p == provider\) @@@ || false
+credential-failed-init-forgotten @@@ src/start_coordinator/credentials.rs @@@ self\.failed_init_at = Some\(self\.now_ms\); @@@ self.failed_init_at = None;
+credential-stored-before-failure-kept @@@ src/start_coordinator/credentials.rs @@@ self\.fetched_at = self\.now_ms; @@@ self.fetched_at = 0;
+hydration-hybrid-scope-is-user @@@ src/start_coordinator/hydration.rs @@@ scope == "factory" \|\| scope == "hybrid" @@@ scope == "factory"
+hydration-user-default-model-dropped @@@ src/start_coordinator/hydration.rs @@@ model_id: truthy\(model_id\)\.then\(\|\| model_id\.clone\(\)\), @@@ model_id: None,
+hydration-org-not-trimmed @@@ src/start_coordinator/hydration.rs @@@ org_id\.trim_matches\(is_js_whitespace\) @@@ org_id
+hydration-unresolved-org-never-marked @@@ src/start_coordinator/hydration.rs @@@ != &Value::Bool\(true\) \{ @@@ != &Value::Bool(true) && false {
+hydration-subagent-execute-skipped @@@ src/start_coordinator/hydration.rs @@@ \["explore", "plan", "execute"\] @@@ ["explore", "plan"]
+hydration-falsy-default-model-kept @@@ src/start_coordinator/hydration.rs @@@ args\.default_model_id\.filter\(truthy\) @@@ args.default_model_id
+hydration-switch-warning-text @@@ src/start_coordinator/hydration.rs @@@ Failed to apply scoped default model @@@ Failed to apply default model
+semantics-pull-request-source-inverted @@@ src/start_coordinator/semantics.rs @@@ str_of\(get\(s, "sourceType"\)\) == "pull-request" @@@ str_of(get(s, "sourceType")) != "pull-request"
+semantics-review-seat-inverted @@@ src/start_coordinator/semantics.rs @@@ str_of\(get\(runner, "context"\)\) != "review" @@@ str_of(get(runner, "context")) == "review"
+semantics-factory-authored-ignored @@@ src/start_coordinator/semantics.rs @@@ \|\| get\(metadata, "factoryAuthored"\) == &Value::Bool\(true\) @@@ || false
+semantics-default-board @@@ src/start_coordinator/semantics.rs @@@ Value::String\("work"\.to_string\(\)\) @@@ Value::String("main".to_string())
+repository-environment-duplicate-not-preferred @@@ src/start_coordinator/repository.rs @@@ \.filter\(\|m\| m\.in_environment\) @@@ .filter(|m| !m.in_environment)
+repository-candidates-duplicated @@@ src/start_coordinator/repository.rs @@@ slugs\.dedup\(\); @@@ 
+repository-environment-unordered @@@ src/start_coordinator/repository.rs @@@ links\.sort_by\(link_order\); @@@ 
+repository-url-dash-segment @@@ src/start_coordinator/repository.rs @@@ tail\.strip_prefix\("/-"\)\.unwrap_or\(tail\) @@@ tail
+repository-run-instruction-prefix @@@ src/start_coordinator/repository.rs @@@ instruction\.starts_with\("Target repository: "\) @@@ false
+repository-unnamed-instruction-prefix @@@ src/start_coordinator/repository.rs @@@ \|\| instruction\.starts_with\(UNNAMED_REPOSITORY_INSTRUCTION\) @@@ || false
+repository-elsewhere-hint-dropped @@@ src/start_coordinator/repository.rs @@@ if repository\.slug == own_slug \{ @@@ if true {
+session-untrusted-existing-allowed @@@ src/start_coordinator/session.rs @@@ if truthy\(&existing\) \{\s*let message @@@ if false { let message
+session-trusted-resource-ignores-existing @@@ src/start_coordinator/session.rs @@@ if resource\.is_null\(\) \{ @@@ if true {
+session-user-context-always-replaced @@@ src/start_coordinator/session.rs @@@ let has_user = matches!\(\s*entries\.get\("user"\),\s*Some\(Value::Object\(_\) \| Value::Array\(_\)\)\s*\); @@@ let has_user = false;
+coordinator-mismatch-always-refused @@@ src/start_coordinator.rs @@@ if !same && !repository_chosen_by_run\(&run\.item, &repository\.slug\) \{ @@@ if !same {
+coordinator-system-actor-dropped @@@ src/start_coordinator.rs @@@ Value::Null if str_of\(user_id\)\.starts_with\("factory-project:"\) => kind\("system"\), @@@ Value::Null if false => kind("system"),
+coordinator-rejection-status @@@ src/start_coordinator.rs @@@ == "rejected" @@@ == "denied"
+coordinator-non-review-role-reviews @@@ src/start_coordinator.rs @@@ != "review"\s*\|\| @@@ == "review" ||
+coordinator-board-load-skipped @@@ src/start_coordinator.rs @@@ if !self\.config\.has_boards \{ @@@ if true {
+coordinator-base-ref-non-string @@@ src/start_coordinator.rs @@@ \(metadata\.is_string\(\) && truthy\(metadata\)\) @@@ truthy(metadata)
+coordinator-stored-metadata-trust @@@ src/start_coordinator.rs @@@ externally_authored\(get\(stored, "externalSource"\), get\(stored, "metadata"\)\) @@@ false
+semantics-dependabot-is-issue @@@ src/start_coordinator/semantics.rs @@@ => "github-dependabot-alert" @@@ => "github-issue"
+semantics-linear-is-issue @@@ src/start_coordinator/semantics.rs @@@ "linear" => "linear-issue", @@@ "linear" => "github-issue",
+semantics-gitlab-issue-is-manual @@@ src/start_coordinator/semantics.rs @@@ "gitlab" => "gitlab-issue", @@@ "gitlab" => "manual",
+semantics-github-issue-is-manual @@@ src/start_coordinator/semantics.rs @@@ "github" => "github-issue", @@@ "github" => "manual",

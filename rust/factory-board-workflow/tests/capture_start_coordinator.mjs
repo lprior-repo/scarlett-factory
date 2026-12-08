@@ -519,6 +519,9 @@ const SCENARIOS = [
   ["storage_get_fails", (ctx) => { ctx.i.workItem.id = "item-9"; failOn(ctx.w, "storage.get", "storage down"); }],
   ["storage_get_empty_id_skips_lookup", ({ i }) => { i.workItem.id = ""; }],
   ["session_row_id_differs_from_request", ({ w }) => { w.session = { ...w.session, sessionId: "session-row" }; }],
+  ["single_slug_linked_twice_both_in_environment", ({ w }) => { w.links = { "repo-1": link("repo-1", "gh-1"), "repo-3": link("repo-3", "gh-1", { createdAt: T1 }) }; }],
+  ["single_slug_linked_twice_one_in_environment", ({ w }) => { w.links = { "repo-1": link("repo-1", "gh-1", { inEnvironment: false }), "repo-3": link("repo-3", "gh-1", { createdAt: T1 }) }; w.session.projectRepositoryId = "repo-3"; }],
+  ["model_deployment_provider_beats_connected_default", ({ c, w, i }) => { i.defaultModelId = null; c.credentials.deploymentProviders = ["acme"]; w.modeDefault = "acme/model"; w.credentials = [{ provider: "anthropic", scope: "user", credential: { type: "api_key", key: "k" } }]; }],
   ["boards_load_fails", (ctx) => { withStored(ctx, storedItem({ stages: ["pr-review"], workItem: { metadata: {}, sources: [{ sourceType: "pull-request" }] } })); ctx.i.workItem.role = "review"; ctx.c.hasBoards = true; failOn(ctx.w, "boards.load", "boards down"); }],
 ];
 

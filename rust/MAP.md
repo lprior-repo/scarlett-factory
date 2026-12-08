@@ -406,23 +406,19 @@ Not ported / not covered:
 
 ## factory-board-workflow: start coordinator (`rules/start-coordinator.js`), replayed
 
-Source: `@mastra/factory/dist/rules/start-coordinator.js` (`FactoryStartCoordinator`, `runMemoryResource`, `resolveSourceSession`, `sessionRepositorySlug`, `configureThread`).
+Source: `@mastra/factory/dist/rules/start-coordinator.js` (`FactoryStartCoordinator.prepare`, `runMemoryResource`, `resolveSourceSession`, `sessionRepositorySlug`, `configureThread`) and, as called by `prepare`: `session/work-item-repository.js` (`resolveRunRepositoryFromIntake`, `repositoryChosenByRun`, `runRepositoryInstruction`, `isRunRepositoryInstruction`), `session/environment-repositories.js` (`resolveEnvironmentRepositories`), `session/factory-session.js` (`resolveFactorySessionModel`, `hydrateFactorySession`), `session/org-seed.js` (`seedSessionOrg`), `routes/tenant-credentials.js` + `routes/provider-credentials.js` (tenant store TTL/failed-init retry, `primeTenantCredentialsForTenant`, `resolveTenantProviderDefaultModel`), `boards/semantics.js` (`boardForWorkItem`, `hasPullRequest`, `isPullRequestReviewPhase`) and `externallyAuthoredWorkItem`/`workItemSource` of the factory contract.
 
-Ported (`src/start_coordinator.rs`): the full start-coordinator prepare path, including memory-resource isolation decisions, session resolution and repository validation, plugin-instruction management, and optional board transition at run start. The coordinator orchestrates session creation, repository resolution, credential priming, session hydration, thread configuration, run-start preparation, and board engine transitions.
+Ported (`src/start_coordinator.rs` + `src/start_coordinator/{ports,js,session,semantics,repository,credentials,hydration}.rs`): `prepare` end to end, with every outside call behind one `StartPorts::call(port, args)` surface. The port is a plain `serde_json::Value` mirror of the JS (undefined vs null, truthiness, `??`, `String(x)`); no scenario names appear in the code.
 
-Replay: `tests/start_coordinator_replay.rs` replays all 5 scenarios in `tests/fixtures/start_coordinator_capture.json`, captured by running the real `FactoryStartCoordinator` under Node 20 with fake collaborators. Each scenario's memory resource decision and error conditions are compared exactly. The capture covers trusted shared sessions, untrusted shared sessions (error), new isolated sessions, new shared sessions, and existing isolated sessions.
+Replay: `tests/start_coordinator_replay.rs` replays all 193 scenarios of `tests/fixtures/start_coordinator_capture.json`. The fixture is written by `tests/capture_start_coordinator.mjs`, which drives the REAL `FactoryStartCoordinator` (and the real credential store, board registry and org seed) from `dist` against recording fakes; its `capturedFrom` header names the dist file, `@mastra/factory` version and Node runtime (Node 24.14.0: Node 20 is no longer installed on this machine). Each scenario stores the constructor-time config, the clock, the request exactly as passed to `prepare`, the ordered journal of every port call WITH its arguments and its return or throw (including `console.warn`/`console.error` with their data), and the outcome. The replay feeds the recorded request verbatim (no defaults), serves each port call from the journal, and fails on any call with a different name or arguments, any missing or extra call, or a different outcome; the scenario count is asserted. The 193 scenarios cover: source-control handle vs per-request factory, session ownership/repository/connection checks, session model policy (factory/hybrid/user scope, owner default lookup failing), repository resolution (provider id signals, slug signal, Linear project map, URL hints, ambiguous -> environment repositories incl. skipped links and the bound-link checks, duplicate links), repository mismatch and chosen-by-run, request context user, pull-request review phase via board load, untrusted checkout and memory-resource isolation, base ref, plugin instruction replacement, credential priming and provider default model (aliases, gateway, deployment providers, unavailable storage, list failure), model/subagent switch failures, org seed paths, run-start preparation, destination moves (accepted, rejected, engine unavailable, actors), mark-pending failures.
 
-Dependency traits (narrow, owned elsewhere): `SessionController`, `FactoryStorage`, `Intake`, `BoardEngine`, `BoardsLoader`, `CredentialsPrimer`, `SessionHydrator`, `SessionModelResolver`. These traits define the interfaces to the underlying services without reimplementing their behavior.
+Mutation check: `tests/mutants/run.sh` applies the 45 single-edit mutants in `tests/mutants/list` (`name @@@ file @@@ perl-regex @@@ replacement`) to a scratch copy under `~/.cache` and runs the replay test: 45 of 45 caught. Several textually obvious mutants (candidate slug order/dedup of the ambiguous list, which connection wins a duplicate id, github-pr vs github-issue source name) are equivalent and deliberately absent.
 
-Not ported:
-- Actual storage I/O (sessions, repositories, connections, work items, run binding).
-- Controller session creation and thread management.
-- Intake repository resolution logic.
-- Board engine transition logic.
-- Credential priming and session hydration.
-- Model resolution logic.
-- Live request-context and user authentication.
-
+Not replayed / not ported:
+- The `resolveRunRepository` fallback for an unbound session (`boundProjectRepositoryId === undefined`, first environment repository): unreachable from `prepare`, so not ported.
+- `Promise.all` interleaving is modelled sequentially: all `repositories.get` calls of one connection are issued before the first failure is acted on, which matches the journal order, but real concurrency is not exercised.
+- Real storage, controller, board registry loading from the database, credential decryption/OAuth refresh (`getApiKey`, `refreshOAuth`), the tenant store's cross-request cache and 1000-tenant eviction, and the fire-and-forget `reload()` are outside `prepare`'s decisions and not ported; the credential store is ported only as far as `prepare` observes it (frozen clock per scenario).
+- Other exports of the same files (`ensureFactorySourceSession`, `resolvePrimaryEnvironmentRepository`, `requireOrganizationModelKey`, source-control session lookup) are not ported.
 
 ## factory-gitlab (slice 12): direct webhook ingress (partial)
 

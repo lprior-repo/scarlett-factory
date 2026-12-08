@@ -14,7 +14,7 @@ use factory_board_workflow::{
 use serde_json::{Map, Value};
 
 const FIXTURE: &str = include_str!("fixtures/start_coordinator_capture.json");
-const CAPTURED_SCENARIOS: usize = 190;
+const CAPTURED_SCENARIOS: usize = 193;
 
 struct Scripted {
     journal: RefCell<VecDeque<Value>>,
