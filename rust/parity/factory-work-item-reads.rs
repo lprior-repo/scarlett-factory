@@ -39,7 +39,7 @@ const ORPHAN_ACTIVITY_CARD: &str = "SELECT b.id::text, b.work_item_id \
     ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
 const NON_ITERABLE_STAGES: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-      AND jsonb_typeof(b.stages::jsonb) NOT IN ('array', 'string'))";
+      AND COALESCE(jsonb_typeof(b.stages::jsonb), 'null') NOT IN ('array', 'string'))";
 
 // The original joins the whole project before applying read filters, so the first board row
 // without its work row fails the read (`joinCard`, cards.js:57); a delta read joins only the rows
@@ -328,12 +328,18 @@ async fn read(
             Ok(()) => false,
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
             Err(_) => {
+                // The board migrations throw on a non-iterable `stages` after the seed step
+                // (project-boards.js:326-328), and the original's activity read then fails in
+                // its own code. Serve the read from the original.
                 let blocked: bool = sqlx::query_scalar(NON_ITERABLE_STAGES)
                     .bind(org_id)
                     .bind(project_id)
                     .fetch_one(&mut *tx)
                     .await?;
-                !blocked
+                if blocked {
+                    return Ok(WorkItemRead::Delegate);
+                }
+                true
             }
         };
         // A failed seed is logged and the rows still stored compile (project-boards.js:328-330,
@@ -362,15 +368,10 @@ async fn read(
             // non-iterable one throws inside their transaction, which rolls back and leaves the
             // marker unset, so the stored Work board answers (project-boards.js:318-322).
             Err(_) => {
-                let blocked: bool = sqlx::query_scalar(NON_ITERABLE_STAGES)
-                    .bind(org_id)
-                    .bind(project_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                if !blocked && !seed_failed {
+                if !seed_failed {
                     return Ok(WorkItemRead::Delegate);
                 }
-                if seed_failed && !work_stored {
+                if !work_stored {
                     activity_work_done = false;
                 } else {
                     match require_stored_work(&mut *tx, org_id, project_id).await {
