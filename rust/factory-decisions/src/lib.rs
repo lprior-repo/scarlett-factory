@@ -10,4 +10,6 @@ pub mod applicability;
 pub mod automation_run;
 pub mod consent;
 pub mod decision;
+mod js_compat;
+mod js_date;
 pub mod query;

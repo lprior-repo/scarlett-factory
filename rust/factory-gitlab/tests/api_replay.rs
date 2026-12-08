@@ -7,8 +7,7 @@ use std::error::Error;
 use factory_gitlab::api::{
     CommitStatus, CommitStatusState, CreateDiscussion, CreateMergeRequest, GitLabApiClient,
     GitLabClientError, HttpRequest, HttpResponse, HttpTransport, IssueStateEvent, MergeOptions,
-    MergeRequestListState, MergeRequestStateEvent, PlatformProxy, ProxyError, ProxyRequest,
-    UpdateMergeRequest,
+    MergeRequestStateEvent, PlatformProxy, ProxyError, ProxyRequest, UpdateMergeRequest,
 };
 use serde_json::{Map, Value, json};
 
@@ -98,10 +97,8 @@ fn opt_bool(args: &Value, key: &str) -> Option<bool> {
     args[key].as_bool()
 }
 
-fn page_arg(args: &Value) -> Option<u32> {
-    args["page"]
-        .as_u64()
-        .and_then(|page| u32::try_from(page).ok())
+fn page_arg(args: &Value) -> Option<i64> {
+    args["page"].as_i64()
 }
 
 fn int_list(args: &Value, key: &str) -> Option<Vec<i64>> {
@@ -119,16 +116,6 @@ fn str_list<'a>(args: &'a Value, key: &str) -> Vec<&'a str> {
 
 fn unknown(what: &str, value: &str) -> GitLabClientError {
     GitLabClientError::Config(format!("fixture has unknown {what} {value}"))
-}
-
-fn list_state(value: &str) -> Result<MergeRequestListState, GitLabClientError> {
-    match value {
-        "opened" => Ok(MergeRequestListState::Opened),
-        "closed" => Ok(MergeRequestListState::Closed),
-        "merged" => Ok(MergeRequestListState::Merged),
-        "all" => Ok(MergeRequestListState::All),
-        other => Err(unknown("state", other)),
-    }
 }
 
 fn issue_event(value: &str) -> Result<IssueStateEvent, GitLabClientError> {
@@ -169,13 +156,26 @@ fn dispatch(
     op: &str,
     args: &Value,
 ) -> Result<Option<Value>, GitLabClientError> {
+    let mut handled = dispatch_project_issue(client, op, args)?;
+    if handled.is_none() {
+        handled = dispatch_merge_request(client, op, args)?;
+    }
+    if handled.is_none() {
+        handled = dispatch_merge_request_notes(client, op, args)?;
+    }
+    handled.ok_or_else(|| unknown("op", op))
+}
+
+/// Project, issue and issue-note endpoints. `Ok(None)` when `op` is not one of them.
+fn dispatch_project_issue(
+    client: &GitLabApiClient<'_>,
+    op: &str,
+    args: &Value,
+) -> Result<Option<Option<Value>>, GitLabClientError> {
     let project = str_arg(args, "projectId");
-    let mr = int_arg(args, "mergeRequestIid");
     let issue = int_arg(args, "issueIid");
-    let discussion = str_arg(args, "discussionId");
-    let note = int_arg(args, "noteId");
     let body = str_arg(args, "body");
-    Ok(match op {
+    Ok(Some(match op {
         "getCurrentUser" => client.get_current_user()?,
         "getProject" => client.get_project(project)?,
         "listProjects" => client.list_projects(page_arg(args))?,
@@ -196,46 +196,59 @@ fn dispatch(
         "updateIssueState" => {
             client.update_issue_state(project, issue, issue_event(str_arg(args, "stateEvent"))?)?
         }
+        _ => return Ok(None),
+    }))
+}
+
+/// Merge request endpoints. `Ok(None)` when `op` is not one of them.
+fn dispatch_merge_request(
+    client: &GitLabApiClient<'_>,
+    op: &str,
+    args: &Value,
+) -> Result<Option<Option<Value>>, GitLabClientError> {
+    let project = str_arg(args, "projectId");
+    let mr = int_arg(args, "mergeRequestIid");
+    Ok(Some(match op {
         "listMergeRequests" => {
-            let state = opt_str(args, "state").map(list_state).transpose()?;
-            client.list_merge_requests(project, page_arg(args), state)?
+            client.list_merge_requests(project, args["page"].as_i64(), opt_str(args, "state"))?
         }
         "getMergeRequest" => client.get_merge_request(project, mr)?,
         "createMergeRequest" => {
-            let input = &args["input"];
-            let input = CreateMergeRequest {
-                source_branch: str_arg(input, "sourceBranch"),
-                target_branch: str_arg(input, "targetBranch"),
-                title: str_arg(input, "title"),
-                description: opt_str(input, "description"),
-                remove_source_branch: opt_bool(input, "removeSourceBranch"),
-                squash: opt_bool(input, "squash"),
-            };
-            client.create_merge_request(project, &input)?
+            client.create_merge_request(project, &create_mr_input(&args["input"]))?
         }
         "updateMergeRequest" => {
-            let input = &args["input"];
-            let input = UpdateMergeRequest {
-                title: opt_str(input, "title"),
-                description: opt_str(input, "description"),
-                target_branch: opt_str(input, "targetBranch"),
-                state_event: opt_str(input, "stateEvent").map(mr_event).transpose()?,
-                remove_source_branch: opt_bool(input, "removeSourceBranch"),
-                squash: opt_bool(input, "squash"),
-                reviewer_ids: int_list(input, "reviewerIds"),
-            };
-            client.update_merge_request(project, mr, &input)?
+            client.update_merge_request(project, mr, &update_mr_input(&args["input"])?)?
         }
         "mergeMergeRequest" => {
-            let options = &args["options"];
-            let options = MergeOptions {
-                squash: opt_bool(options, "squash"),
-                merge_commit_message: opt_str(options, "mergeCommitMessage"),
-                squash_commit_message: opt_str(options, "squashCommitMessage"),
-                should_remove_source_branch: opt_bool(options, "shouldRemoveSourceBranch"),
-            };
-            client.merge_merge_request(project, mr, &options)?
+            client.merge_merge_request(project, mr, &merge_options(&args["options"]))?
         }
+        "getMergeRequestApprovals" => client.get_merge_request_approvals(project, mr)?,
+        "approveMergeRequest" => client.approve_merge_request(project, mr, opt_str(args, "sha"))?,
+        "unapproveMergeRequest" => client.unapprove_merge_request(project, mr)?,
+        "setMergeRequestReviewers" => {
+            let reviewers = int_list(args, "reviewerIds").unwrap_or_default();
+            client.set_merge_request_reviewers(project, mr, &reviewers)?
+        }
+        "setCommitStatus" => {
+            let status = commit_status(&args["status"])?;
+            client.set_commit_status(project, str_arg(args, "sha"), &status)?
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// Merge request note and discussion endpoints. `Ok(None)` when `op` is not one of them.
+fn dispatch_merge_request_notes(
+    client: &GitLabApiClient<'_>,
+    op: &str,
+    args: &Value,
+) -> Result<Option<Option<Value>>, GitLabClientError> {
+    let project = str_arg(args, "projectId");
+    let mr = int_arg(args, "mergeRequestIid");
+    let note = int_arg(args, "noteId");
+    let body = str_arg(args, "body");
+    let discussion = str_arg(args, "discussionId");
+    Ok(Some(match op {
         "listMergeRequestNotes" => client.list_merge_request_notes(project, mr, page_arg(args))?,
         "createMergeRequestNote" => client.create_merge_request_note(project, mr, body)?,
         "getMergeRequestNote" => client.get_merge_request_note(project, mr, note)?,
@@ -254,24 +267,8 @@ fn dispatch(
             let resolved = opt_bool(args, "resolved").unwrap_or_default();
             client.resolve_merge_request_discussion(project, mr, discussion, resolved)?
         }
-        "setCommitStatus" => {
-            let status = &args["status"];
-            let status = CommitStatus {
-                state: commit_state(str_arg(status, "state"))?,
-                name: str_arg(status, "name"),
-                git_ref: opt_str(status, "ref"),
-                description: opt_str(status, "description"),
-                target_url: opt_str(status, "targetUrl"),
-            };
-            client.set_commit_status(project, str_arg(args, "sha"), &status)?
-        }
         "createMergeRequestDiscussion" => {
-            let input = &args["input"];
-            let input = CreateDiscussion {
-                body: str_arg(input, "body"),
-                commit_id: opt_str(input, "commitId"),
-                position: input.get("position").cloned(),
-            };
+            let input = create_discussion(&args["input"]);
             client.create_merge_request_discussion(project, mr, &input)?
         }
         "addMergeRequestDiscussionNote" => {
@@ -284,15 +281,58 @@ fn dispatch(
             client.delete_merge_request_discussion_note(project, mr, discussion, note)?;
             None
         }
-        "getMergeRequestApprovals" => client.get_merge_request_approvals(project, mr)?,
-        "approveMergeRequest" => client.approve_merge_request(project, mr, opt_str(args, "sha"))?,
-        "unapproveMergeRequest" => client.unapprove_merge_request(project, mr)?,
-        "setMergeRequestReviewers" => {
-            let reviewers = int_list(args, "reviewerIds").unwrap_or_default();
-            client.set_merge_request_reviewers(project, mr, &reviewers)?
-        }
-        other => return Err(unknown("op", other)),
+        _ => return Ok(None),
+    }))
+}
+
+fn create_mr_input(input: &Value) -> CreateMergeRequest<'_> {
+    CreateMergeRequest {
+        source_branch: str_arg(input, "sourceBranch"),
+        target_branch: str_arg(input, "targetBranch"),
+        title: str_arg(input, "title"),
+        description: opt_str(input, "description"),
+        remove_source_branch: opt_bool(input, "removeSourceBranch"),
+        squash: opt_bool(input, "squash"),
+    }
+}
+
+fn update_mr_input(input: &Value) -> Result<UpdateMergeRequest<'_>, GitLabClientError> {
+    Ok(UpdateMergeRequest {
+        title: opt_str(input, "title"),
+        description: opt_str(input, "description"),
+        target_branch: opt_str(input, "targetBranch"),
+        state_event: opt_str(input, "stateEvent").map(mr_event).transpose()?,
+        remove_source_branch: opt_bool(input, "removeSourceBranch"),
+        squash: opt_bool(input, "squash"),
+        reviewer_ids: int_list(input, "reviewerIds"),
     })
+}
+
+fn merge_options(options: &Value) -> MergeOptions<'_> {
+    MergeOptions {
+        squash: opt_bool(options, "squash"),
+        merge_commit_message: opt_str(options, "mergeCommitMessage"),
+        squash_commit_message: opt_str(options, "squashCommitMessage"),
+        should_remove_source_branch: opt_bool(options, "shouldRemoveSourceBranch"),
+    }
+}
+
+fn commit_status(status: &Value) -> Result<CommitStatus<'_>, GitLabClientError> {
+    Ok(CommitStatus {
+        state: commit_state(str_arg(status, "state"))?,
+        name: str_arg(status, "name"),
+        git_ref: opt_str(status, "ref"),
+        description: opt_str(status, "description"),
+        target_url: opt_str(status, "targetUrl"),
+    })
+}
+
+fn create_discussion(input: &Value) -> CreateDiscussion<'_> {
+    CreateDiscussion {
+        body: str_arg(input, "body"),
+        commit_id: opt_str(input, "commitId"),
+        position: input.get("position").cloned(),
+    }
 }
 
 /// The outcome in the fixture's shape. Malformed-response errors are reduced to a name,
@@ -418,7 +458,13 @@ fn direct_reply(response: &Value) -> Result<HttpResponse, String> {
 #[test]
 fn api_fixtures_replay_original_outputs() -> Result<(), Box<dyn Error>> {
     let fixture: Value = serde_json::from_str(FIXTURE)?;
+    replay_ctor_cases(&fixture)?;
+    replay_direct_cases(&fixture)?;
+    replay_direct_error_cases(&fixture)?;
+    replay_platform_cases(&fixture)
+}
 
+fn replay_ctor_cases(fixture: &Value) -> Result<(), Box<dyn Error>> {
     for case in fixture["ctor"].as_array().ok_or("ctor")? {
         let name = case["name"].as_str().unwrap_or_default();
         let transport = ScriptedTransport::default();
@@ -434,7 +480,10 @@ fn api_fixtures_replay_original_outputs() -> Result<(), Box<dyn Error>> {
         };
         assert_eq!(actual, case["outcome"], "ctor {name}");
     }
+    Ok(())
+}
 
+fn replay_direct_cases(fixture: &Value) -> Result<(), Box<dyn Error>> {
     for case in fixture["direct"].as_array().ok_or("direct")? {
         let name = case["name"].as_str().unwrap_or_default();
         let transport = ScriptedTransport::default();
@@ -449,7 +498,10 @@ fn api_fixtures_replay_original_outputs() -> Result<(), Box<dyn Error>> {
         let client = GitLabApiClient::direct(base, token, &transport)?;
         replay_direct(name, case, &transport, &client);
     }
+    Ok(())
+}
 
+fn replay_direct_error_cases(fixture: &Value) -> Result<(), Box<dyn Error>> {
     for case in fixture["directErrors"].as_array().ok_or("directErrors")? {
         let name = case["name"].as_str().unwrap_or_default();
         let transport = ScriptedTransport::default();
@@ -457,7 +509,10 @@ fn api_fixtures_replay_original_outputs() -> Result<(), Box<dyn Error>> {
         let client = GitLabApiClient::direct(DIRECT_ERROR_BASE, DIRECT_ERROR_TOKEN, &transport)?;
         replay_direct(name, case, &transport, &client);
     }
+    Ok(())
+}
 
+fn replay_platform_cases(fixture: &Value) -> Result<(), Box<dyn Error>> {
     for case in fixture["platform"].as_array().ok_or("platform")? {
         let name = case["name"].as_str().unwrap_or_default();
         let confirm = match case["confirm"].as_str() {
@@ -483,6 +538,5 @@ fn api_fixtures_replay_original_outputs() -> Result<(), Box<dyn Error>> {
             "{name}: events"
         );
     }
-
     Ok(())
 }

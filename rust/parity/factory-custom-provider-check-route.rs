@@ -2,23 +2,24 @@
 
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use reqwest::Client;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::super::factory_catalog_custom_reads::url_problem;
 use super::check_client::{self, Failure};
 use super::draft::{self, CheckRequest, ConnectionDraft, Draft, InputError, Refusal, Resolved};
+use super::hosted_on_platform;
 use super::persist::{self, SaveError, SecretError, VerifiedSave};
-use super::{
-    BODY_LIMIT, Original, ProjectReads, ProviderRow, SecretKey, mutation_key, native_json,
-    original, save_error,
-};
+use super::{BODY_LIMIT, ProjectReads, ProviderRow, SecretKey, native_json, save_error};
+use crate::factory_spa::percent_decode;
 
 pub(super) enum CheckError {
     Input(InputError),
+    UrlRefused(&'static str),
     Save(SaveError),
     Failed(Failure),
 }
@@ -40,6 +41,11 @@ impl CheckError {
         match self {
             Self::Input(error) => native_json(StatusCode::BAD_REQUEST, error.body(), headers),
             Self::Save(error) => save_error(error, headers),
+            Self::UrlRefused(message) => native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "custom_endpoint_url_refused", "message": message}),
+                headers,
+            ),
             Self::Failed(failure) => native_json(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({
@@ -53,17 +59,32 @@ impl CheckError {
     }
 }
 
+/// Hono matches the decoded path, so `ch%65ck` is the check route; an undecodable segment is not.
+fn is_check_path(path: &str) -> bool {
+    let mut segments = path.split('/');
+    ["", "web", "config", "custom-providers", "check"]
+        .iter()
+        .all(|expected| {
+            segments
+                .next()
+                .and_then(percent_decode)
+                .is_some_and(|segment| segment == *expected)
+        })
+        && segments.next().is_none()
+}
+
 pub(in super::super) async fn check(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some((key, client)) = mutation_key(&original, &storage, &request)
-        .zip(storage.provider_check_client.as_ref())
-        .filter(|_| request.uri().path() == "/web/config/custom-providers/check")
-    else {
-        return original::proxy(State(original), request).await;
-    };
+    if !is_check_path(request.uri().path()) {
+        return super::super::factory_request_gate::not_found(&request);
+    }
+    if !super::super::factory_request_gate::local_request(&request) {
+        return super::unauthorized(&request);
+    }
+    let key = &storage.sandbox_env_key;
+    let client = &storage.provider_check_client;
     let (parts, body) = request.into_parts();
     let reply = |status, body| native_json(status, body, &parts.headers);
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
@@ -101,6 +122,9 @@ async fn run_check(
         None => ConnectionDraft::stored(&row.as_ref().ok_or(Refusal::NotFound)?.url)
             .map_err(CheckError::Input)?,
     };
+    if let Some(problem) = url_problem(connection.url, hosted_on_platform()) {
+        return Err(CheckError::UrlRefused(problem));
+    }
     let decoded = decode(row.as_ref(), key)?;
     let saved = decoded
         .as_ref()

@@ -3,15 +3,16 @@
 use std::borrow::Cow;
 
 use axum::Extension;
-use axum::body::{Body, to_bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::body::to_bytes;
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
+use super::factory_catalog_custom_reads::url_problem;
 use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
-use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+use super::{ProjectReads, native_json};
 
 #[path = "factory-custom-provider-check-client.rs"]
 mod check_client;
@@ -49,30 +50,27 @@ fn reserved_id(id: &str) -> bool {
     ) || BUILT_IN_PROVIDERS.lines().any(|built_in| built_in == id)
 }
 
-fn mutation_key<'a>(
-    original: &Original,
-    storage: &'a ProjectReads,
-    request: &Request,
-) -> Option<&'a SecretKey> {
-    storage.sandbox_env_key.as_ref().filter(|_| {
-        // Do not modify rows behind an original controller's in-memory cache.
-        matches!(original, Original::Disabled)
-            && storage.native_features
-            && storage.local_factory_settings
-            && local_mutation_request(request)
-    })
+pub(super) fn hosted_on_platform() -> bool {
+    std::env::var("MASTRA_DEPLOYMENT_ID").is_ok_and(|id| !id.trim().is_empty())
+}
+
+/// No Factory user exists for a non-loopback request, so the original's context lookup answers 401.
+pub(super) fn unauthorized(request: &Request) -> Response {
+    native_json(
+        StatusCode::UNAUTHORIZED,
+        json!({"error": "unauthorized"}),
+        request.headers(),
+    )
 }
 
 pub(super) async fn save(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(key) =
-        mutation_key(&original, &storage, &request).filter(|_| storage.cold_model_catalog)
-    else {
-        return original::proxy(State(original), request).await;
-    };
+    if !super::factory_request_gate::local_request(&request) {
+        return unauthorized(&request);
+    }
+    let key = &storage.sandbox_env_key;
     let (parts, body) = request.into_parts();
     let reply = |status, value| native_json(status, value, &parts.headers);
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
@@ -91,6 +89,12 @@ pub(super) async fn save(
         Ok(draft) => draft,
         Err(error) => return reply(StatusCode::BAD_REQUEST, error.body()),
     };
+    if let Some(problem) = url_problem(draft.connection.url, hosted_on_platform()) {
+        return reply(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "custom_endpoint_url_refused", "message": problem}),
+        );
+    }
     if reserved_id(&draft.id) {
         return reply(
             StatusCode::CONFLICT,
@@ -101,13 +105,7 @@ pub(super) async fn save(
         );
     }
     let verified = if draft.check {
-        let Some(client) = storage.provider_check_client.as_ref() else {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
-        };
+        let client = &storage.provider_check_client;
         match check_route::verify_save(client, &storage.pool, key, &draft).await {
             Ok(verified) => Some(verified),
             Err(error) => return error.response(&parts.headers),
@@ -153,17 +151,24 @@ fn save_error(error: persist::SaveError, headers: &axum::http::HeaderMap) -> Res
 }
 
 pub(super) async fn remove(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
-    };
-    if mutation_key(&original, &storage, &request).is_none() {
-        return original::proxy(State(original), request).await;
+    if !super::factory_request_gate::local_request(&request) {
+        return unauthorized(&request);
     }
+    // Hono keeps a parameter that is not valid percent-encoded UTF-8 as its raw text.
+    let id = match path {
+        Ok(Path(id)) => id,
+        Err(_) => request
+            .uri()
+            .path()
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+    };
     let scope = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
         .find(|(name, _)| name == "scope")
         .map(|(_, value)| value);

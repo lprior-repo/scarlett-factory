@@ -13,7 +13,9 @@ mod notices;
 pub mod phase;
 pub mod project_board_cache;
 pub mod project_boards;
+mod rules;
 pub mod stored_board;
+mod work_seed;
 
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
 pub use flow::{BoardFlow, PhaseRef, board_flow};
@@ -28,5 +30,7 @@ pub use project_boards::{
     occupied_phases_of, own_review_board, to_board_source,
 };
 pub use stored_board::{
-    StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board, stored_board_config,
+    MergedBoard, StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board,
+    merge_code_behaviour, stored_board_config,
 };
+pub use work_seed::work_seed_with_triage;

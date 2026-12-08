@@ -31,3 +31,7 @@
 {"name":"scorer_activate_latest","method":"POST","path":"/api/stored/scorers/oracle-scorer/versions/@latest/activate","headers":{"Content-Type":"application/json"},"body":"{}"}
 {"name":"scorer_get_published","method":"GET","path":"/api/stored/scorers/oracle-scorer"}
 {"name":"scorer_delete","method":"DELETE","path":"/api/stored/scorers/oracle-scorer"}
+{"name":"prompt_nested_dependents","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt/dependents"}
+{"name":"prompt_nested_unknown","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt/bogus"}
+{"name":"scorer_nested_dependents","method":"GET","path":"/api/stored/scorers/oracle-scorer/dependents"}
+{"name":"scorer_nested_unknown_post","method":"POST","path":"/api/stored/scorers/oracle-scorer/bogus","headers":{"Content-Type":"application/json"},"body":"{}"}

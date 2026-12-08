@@ -75,6 +75,20 @@ SQL
 if [[ ${4:---intake} = --catalog ]]; then
     reset_catalog() {
         reset_held_out
+        # The held-out fixture also owns project 009; remove it before the catalog project is inserted.
+        psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DELETE FROM factory_work_item_sources WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
+DELETE FROM factory_board_items WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
+DELETE FROM factory_work_items WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
+DELETE FROM factory_intake_routes WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
+DELETE FROM factory_intake_route_locks WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
+DELETE FROM factory_board_phases WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
+DELETE FROM factory_boards WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
+DELETE FROM factory_board_definition_versions WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
+DELETE FROM factory_projects WHERE id = 'e3100000-0000-4000-8000-000000000009';
+COMMIT;
+SQL
         psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
