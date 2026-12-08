@@ -19,8 +19,8 @@ pub(super) struct ThreadTaskList {
 }
 
 impl ThreadTaskList {
-    pub(super) fn new(pool: PgPool, thread_id: String) -> Arc<dyn TaskListHandle> {
-        Arc::new(Self { pool, thread_id })
+    pub(super) fn new(pool: PgPool, thread_id: String) -> Self {
+        Self { pool, thread_id }
     }
 }
 
