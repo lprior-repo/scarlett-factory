@@ -283,6 +283,53 @@ fn route_memory_outcome(input: &OmRoleInput<'_>) -> RouteMemoryOutcome {
     }
 }
 
+/// `MASTRA_GATEWAY_PREFIX` from `@mastra/core/llm/reasoning`.
+const GATEWAY_PREFIX: &str = "mastra/";
+const OPENAI_PREFIX: &str = "openai/";
+
+/// `remapOpenAIModelForCodexOAuth`: the Codex ChatGPT-account endpoint serves
+/// some OpenAI models only under a `-codex` ID, so `openai/gpt-5.1` goes out as
+/// `openai/gpt-5.1-codex`. The gateway prefix is kept when present.
+pub fn remap_openai_model_for_codex_oauth(model_id: &str) -> String {
+    let normalized = model_id.strip_prefix(GATEWAY_PREFIX).unwrap_or(model_id);
+    let Some(openai_id) = normalized.strip_prefix(OPENAI_PREFIX) else {
+        return model_id.to_owned();
+    };
+    if openai_id.contains("-codex") {
+        return model_id.to_owned();
+    }
+    let Some(codex_id) = codex_model_remap(openai_id) else {
+        return model_id.to_owned();
+    };
+    let remapped = format!("{OPENAI_PREFIX}{codex_id}");
+    if model_id.starts_with(GATEWAY_PREFIX) {
+        format!("{GATEWAY_PREFIX}{remapped}")
+    } else {
+        remapped
+    }
+}
+
+/// `CODEX_OPENAI_MODEL_REMAPS`.
+fn codex_model_remap(openai_model_id: &str) -> Option<&'static str> {
+    match openai_model_id {
+        "gpt-5.3" => Some("gpt-5.3-codex"),
+        "gpt-5.2" => Some("gpt-5.2-codex"),
+        "gpt-5.1" => Some("gpt-5.1-codex"),
+        "gpt-5.1-mini" => Some("gpt-5.1-codex-mini"),
+        "gpt-5" => Some("gpt-5-codex"),
+        _ => None,
+    }
+}
+
+/// The model ID the title generator sends (`getDynamicMemory`'s `generateTitle.model`).
+/// It takes the observer role's choice. Both the chosen model and the auto
+/// branch's `resolveMemoryModel` go through `resolveModel` with
+/// remap-for-Codex, so the remap applies in every mode. `input.role` must be
+/// [`OmRole::Observer`].
+pub fn resolve_title_model_id(input: &OmRoleInput<'_>) -> String {
+    remap_openai_model_for_codex_oauth(&resolve_om_role_model(input).effective_model_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,5 +554,54 @@ mod tests {
             Some("openai/a")
         );
         assert_eq!(main_model_id(None, None), None);
+    }
+
+    // Vectors from `remapOpenAIModelForCodexOAuth` in
+    // `@mastra/code-sdk/dist/providers/model-ids.js`.
+    #[test]
+    fn codex_oauth_remap_matches_js_vectors() {
+        let cases = [
+            ("openai/gpt-5", "openai/gpt-5-codex"),
+            ("openai/gpt-5.1", "openai/gpt-5.1-codex"),
+            ("openai/gpt-5.1-mini", "openai/gpt-5.1-codex-mini"),
+            ("openai/gpt-5.2", "openai/gpt-5.2-codex"),
+            ("openai/gpt-5.3", "openai/gpt-5.3-codex"),
+            ("openai/gpt-5.4", "openai/gpt-5.4"),
+            ("openai/gpt-5-codex", "openai/gpt-5-codex"),
+            ("openai/gpt-5.3-codex", "openai/gpt-5.3-codex"),
+            ("mastra/openai/gpt-5", "mastra/openai/gpt-5-codex"),
+            (
+                "mastra/openai/gpt-5.1-mini",
+                "mastra/openai/gpt-5.1-codex-mini",
+            ),
+            ("mastra/openai/gpt-6-luna", "mastra/openai/gpt-6-luna"),
+            ("openai-codex/gpt-5", "openai-codex/gpt-5"),
+            ("anthropic/claude-haiku-4-5", "anthropic/claude-haiku-4-5"),
+            ("openai/gpt-5.1-mini:fast", "openai/gpt-5.1-mini:fast"),
+            (
+                "mastra/anthropic/claude-haiku-4-5",
+                "mastra/anthropic/claude-haiku-4-5",
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                remap_openai_model_for_codex_oauth(input),
+                expected,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn title_model_is_observer_choice_remapped_for_codex() {
+        let usable = none_usable;
+        let resolves = resolves_all;
+        // Auto: main anthropic model -> anthropic cheap model.
+        let input = base(OmRole::Observer, &usable, &resolves);
+        assert_eq!(resolve_title_model_id(&input), "anthropic/claude-haiku-4-5");
+        // Explicit observer selection goes through the Codex remap.
+        let mut input = base(OmRole::Observer, &usable, &resolves);
+        input.selection = Some(Selection::Model("openai/gpt-5.1-mini".to_owned()));
+        assert_eq!(resolve_title_model_id(&input), "openai/gpt-5.1-codex-mini");
     }
 }
