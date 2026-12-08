@@ -3,6 +3,7 @@
 use serde_json::Value;
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 
+use crate::js_value::js_stringify;
 use crate::memory_threads::{MESSAGES, MemoryThreadError, THREADS, not_found};
 
 /// Shared projection; `createdAt` prefers the timezone column, as Mastra's reader does.
@@ -40,11 +41,16 @@ pub(crate) fn message_from_row(row: &PgRow) -> Result<MemoryMessage, MemoryThrea
     })
 }
 
-/// Mastra's message-list view: string content (legacy plaintext or a JSON string) becomes the
-/// v2 document and drops `type`; object content keeps its stored `type`.
+/// Mastra's message-list view (`MessageList` on parsed rows): content that is not a `format: 2`
+/// object is rebuilt — strings as the v2 text document, other values as an empty v2 document —
+/// and a rebuilt row loses its `type`. Stored `format: 2` objects keep their stored `type`.
 pub(crate) fn listed(mut message: MemoryMessage) -> MemoryMessage {
-    if let Value::String(_) = message.content {
-        message.content = v2_view(message.content);
+    let is_v2 = matches!(&message.content, Value::Object(map) if map.get("format") == Some(&Value::from(2)));
+    if !is_v2 {
+        message.content = match message.content {
+            Value::String(text) => v2_view(Value::String(text)),
+            _ => serde_json::json!({ "format": 2, "parts": [] }),
+        };
         message.msg_type = None;
     }
     message
@@ -54,7 +60,7 @@ pub(crate) fn listed(mut message: MemoryMessage) -> MemoryMessage {
 pub(crate) fn content_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
-        other => other.to_string(),
+        other => js_stringify(other),
     }
 }
 

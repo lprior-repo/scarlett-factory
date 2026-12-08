@@ -75,7 +75,11 @@ async fn run_step(pool: &PgPool, op: &Value) -> Result<Result<Value, String>, sq
         "deleteMessages" => delete_op(pool, args).await.map(|()| Value::Null),
         other => return Err(sqlx::Error::Protocol(format!("unknown fixture op {other}"))),
     };
-    Ok(outcome.map_err(|e| e.to_string()))
+    // node-pg reports the server message itself, without sqlx's `error returned from database:`.
+    Ok(outcome.map_err(|e| match &e {
+        MemoryThreadError::Database(sqlx::Error::Database(db)) => db.message().to_owned(),
+        _ => e.to_string(),
+    }))
 }
 
 async fn save_thread_op(pool: &PgPool, args: &Value) -> Result<Value, MemoryThreadError> {
@@ -195,7 +199,7 @@ fn update_arg(m: &Value) -> MessageUpdate<'_> {
         thread_id: m["threadId"].as_str(),
         resource_id: m["resourceId"].as_str(),
         role: m["role"].as_str(),
-        content: non_null(m.get("content")),
+        content: m.get("content"),
     }
 }
 
