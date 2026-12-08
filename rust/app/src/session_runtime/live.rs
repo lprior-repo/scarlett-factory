@@ -142,6 +142,7 @@ impl LiveSession {
                                 .and_then(Value::as_str)
                                 .unwrap_or_default()
                                 .to_owned(),
+                            args: event.get("args").cloned().unwrap_or(Value::Null),
                         });
                     }
                 }

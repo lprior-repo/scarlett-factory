@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::org_seed::seed_session_org;
+use factory_live_sessions::live_sessions::{LiveSession as _, PendingSuspension};
 use factory_live_sessions::session_sandbox_start::HostError;
 use mastra_sandbox::local_sandbox::LocalFactorySandbox;
 #[cfg(test)]
@@ -90,6 +91,15 @@ impl SessionRegistry {
     /// The live session with this id, as `getSession` returns it.
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
         self.lock().get(id).cloned()
+    }
+
+    /// The suspension the live session `id` holds open for `tool_call_id`, if any. Only the
+    /// session's own pending list is read; a call that is not held here is not parked here.
+    pub fn parked_suspension_for(&self, id: &str, tool_call_id: &str) -> Option<PendingSuspension> {
+        self.get_session(id)?
+            .pending_suspensions()
+            .into_iter()
+            .find(|pending| pending.tool_call_id == tool_call_id)
     }
 
     /// Return the live session for `spec.id`, creating it when absent. The org seed runs

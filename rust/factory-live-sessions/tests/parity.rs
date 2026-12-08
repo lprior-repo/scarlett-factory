@@ -378,6 +378,7 @@ impl FakeLive {
         self.pending.push(PendingSuspension {
             tool_call_id: tool_call_id.to_owned(),
             tool_name: tool_name.to_owned(),
+            args: Value::Null,
         });
     }
 

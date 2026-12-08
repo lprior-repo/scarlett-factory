@@ -31,6 +31,8 @@ pub enum LiveEvent {
 pub struct PendingSuspension {
     pub tool_call_id: String,
     pub tool_name: String,
+    /// The call's arguments as the model sent them; the continuation replays them.
+    pub args: serde_json::Value,
 }
 
 /// The read surface of a materialized session that the registry needs.

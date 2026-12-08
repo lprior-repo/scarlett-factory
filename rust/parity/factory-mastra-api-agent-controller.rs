@@ -21,8 +21,10 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
+use mastra_harness::resume::{ApprovalReply, persisted_approval_reply};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
+use factory_live_sessions::live_sessions::LiveSession as _;
 use mastra_pg::thread_session_store::load_thread;
 use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -727,6 +729,32 @@ pub(super) async fn handle(
                     turn,
                 );
                 return native_json(StatusCode::OK, json!({"ok":true}), &parts.headers);
+            }
+        }
+    }
+    if parts.method == Method::POST && path.ends_with("/tool-approval") {
+        let live = segments.get(5).and_then(|id| storage.sessions.get_session(id));
+        if let (Some(session), Ok(auth)) = (live, &viewer) {
+            if session.owner_id() == auth.user_id.as_str() {
+                let tool_call_id = parsed_body
+                    .as_ref()
+                    .and_then(|body| body.get("toolCallId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let armed = !session.pending_suspensions().is_empty();
+                let has_persisted = storage
+                    .sessions
+                    .parked_suspension_for(session.id(), tool_call_id)
+                    .is_some();
+                if let ApprovalReply::Rejected(reason) =
+                    persisted_approval_reply(armed, has_persisted, true)
+                {
+                    return native_json(
+                        StatusCode::OK,
+                        ApprovalReply::Rejected(reason).body(),
+                        &parts.headers,
+                    );
+                }
             }
         }
     }
