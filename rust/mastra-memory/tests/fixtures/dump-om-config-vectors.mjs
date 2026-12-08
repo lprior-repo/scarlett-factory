@@ -2,10 +2,11 @@
 // `PUT /web/config/om/thresholds`, `PUT /web/config/om/observe-attachments`), executed from the shipped
 // @mastra/factory dist. Each case runs the real `ConfigRoutes` handler with stub dependencies and records
 // the response (or the thrown error), every storage patch, and the stored record afterwards.
-//   node rust/mastra-memory/tests/fixtures/dump-om-config-vectors.mjs <dist routes/config.js> > om-config-vectors.json
-import { mkdtempSync } from "node:fs";
+//   node rust/mastra-memory/tests/fixtures/dump-om-config-vectors.mjs <dist routes/config.js> [code-sdk dist/auth/storage.js] > om-config-vectors.json
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
 const configPath = process.argv[2];
@@ -18,11 +19,14 @@ delete process.env.DEFAULT_OM_MODEL_ID;
 delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 
 const { ConfigRoutes } = await import(pathToFileURL(configPath).href);
+const storagePath = process.argv[3] ?? "/home/lewis/src/Scarlett/node_modules/@mastra/code-sdk/dist/auth/storage.js";
+const { AuthStorage } = await import(pathToFileURL(storagePath).href);
 
 const google = { id: "google/gemini-x", provider: "google", modelName: "gemini-x", hasApiKey: true };
 const anthropic = { id: "anthropic/claude-x", provider: "anthropic", modelName: "claude-x", hasApiKey: true };
 const gatewayKey = { id: "mastra/openai/gpt-x", provider: "mastra", modelName: "openai/gpt-x", hasApiKey: true };
 const openai = { id: "openai/gpt-x", provider: "openai", modelName: "gpt-x", hasApiKey: true };
+const oauth = { type: "oauth", access: "a", refresh: "r", expires: 4102444800000 };
 
 // `record` is the stored camelCase row (absent = no row). `store` controls the memory-settings storage.
 // `session` is the live session's model (undefined = no live session). `threw` marks a body that fails to parse.
@@ -75,6 +79,21 @@ const CASES = [
   { name: "attachments_invalid_json", method: "PUT", path: "observe-attachments", threw: true },
   { name: "attachments_null_body_throws", method: "PUT", path: "observe-attachments", body: null },
   { name: "attachments_store_unavailable", method: "PUT", path: "observe-attachments", body: { value: true }, store: "absent" },
+  { name: "get_oauth_openai_codex_counts_as_openai", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "openai/gpt-x", auth: { "openai-codex": oauth } },
+  { name: "get_bare_openai_oauth_not_counted", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "openai/gpt-x", auth: { openai: oauth } },
+  { name: "get_stored_openai_key_counts_by_provider", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "openai/gpt-x", auth: { "apikey:openai": { type: "api_key", key: "sk-o" } } },
+  { name: "get_stored_anthropic_key_counts", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "anthropic/claude-x", auth: { "apikey:anthropic": { type: "api_key", key: "sk-a" } } },
+  { name: "get_empty_stored_deepseek_key_not_counted", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "deepseek/x", auth: { "apikey:deepseek": { type: "api_key", key: "" } } },
+  { name: "get_whitespace_stored_cerebras_key_counts", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "cerebras/x", auth: { "apikey:cerebras": { type: "api_key", key: "   " } } },
+  { name: "get_direct_google_key_counts", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "google/gemini-x", auth: { google: { type: "api_key", key: "g" } } },
+  { name: "get_blank_direct_cerebras_key_not_counted", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "cerebras/x", auth: { cerebras: { type: "api_key", key: "   " } } },
+  { name: "get_kimi_oauth_counts_as_kimi_plan", method: "GET", query: { sessionId: "s1" }, catalog: [{ id: "kimi-code-plan-cn/kimi-k", provider: "kimi-code-plan-cn", modelName: "kimi-k", hasApiKey: false }], session: "kimi-code-plan-cn/kimi-k", auth: { "kimi-for-coding": oauth } },
+  { name: "get_mastra_gateway_oauth_with_catalog_model", method: "GET", query: { sessionId: "s1" }, catalog: [gatewayKey], session: "mastra/openai/gpt-x", auth: { "mastra-gateway": oauth } },
+  { name: "get_mastra_gateway_oauth_without_catalog_model", method: "GET", query: { sessionId: "s1" }, catalog: [], session: "mastra/openai/gpt-x", auth: { "mastra-gateway": oauth } },
+  { name: "get_mastra_gateway_oauth_via_mastra_catalog_no_key", method: "GET", query: { sessionId: "s1" }, catalog: [{ id: "mastra/openai/gpt-x", provider: "mastra", modelName: "openai/gpt-x", hasApiKey: false }], session: "mastra/openai/gpt-x", auth: { "mastra-gateway": oauth } },
+  { name: "get_mastra_catalog_no_key_no_oauth_unavailable", method: "GET", query: { sessionId: "s1" }, catalog: [{ id: "mastra/openai/gpt-x", provider: "mastra", modelName: "openai/gpt-x", hasApiKey: false }], session: "mastra/openai/gpt-x", auth: {} },
+  { name: "put_model_explicit_with_stored_key", method: "PUT", path: "model", params: { role: "observer" }, body: { modelId: "anthropic/claude-x" }, catalog: [], auth: { "apikey:anthropic": { type: "api_key", key: "sk-a" } } },
+  { name: "put_model_explicit_without_any_key", method: "PUT", path: "model", params: { role: "observer" }, body: { modelId: "anthropic/claude-x" }, catalog: [] },
 ];
 
 const routePath = { model: "/web/config/om/:role/model", thresholds: "/web/config/om/thresholds", "observe-attachments": "/web/config/om/observe-attachments" };
@@ -96,6 +115,10 @@ async function runCase(c) {
             state.rec = { ...(state.rec ?? {}), ...patch };
           },
         };
+  const authDir = mkdtempSync(join(tmpdir(), "om-config-auth-"));
+  const authPath = join(authDir, "auth.json");
+  writeFileSync(authPath, JSON.stringify(c.auth ?? {}));
+  const authStorage = new AuthStorage(authPath);
   const deps = {
     controller: {
       listAvailableModels: async () => c.catalog ?? [],
@@ -110,7 +133,7 @@ async function runCase(c) {
       getById: async () => (c.factoryDefault === undefined ? undefined : { defaultModelId: c.factoryDefault }),
     },
   };
-  const routes = new ConfigRoutes(deps).routes();
+  const routes = new ConfigRoutes({ ...deps, authStorage }).routes();
   const path = c.method === "GET" ? "/web/config/om" : routePath[c.path];
   const route = routes.find((r) => r.method === c.method && r.path === path);
   const ctx = {
@@ -130,7 +153,7 @@ async function runCase(c) {
   } catch (error) {
     output = { threw: error instanceof Error ? error.constructor.name : "Error" };
   }
-  const input = { catalog: c.catalog, session: c.session, record: c.record, store: c.store, factoryDefault: c.factoryDefault, modes: c.modes, body: c.body, threw: c.threw };
+  const input = { catalog: c.catalog, session: c.session, record: c.record, store: c.store, factoryDefault: c.factoryDefault, modes: c.modes, body: c.body, threw: c.threw, ...(c.auth === undefined ? {} : { auth: c.auth }) };
   return { name: c.name, method: c.method, path, query: c.query ?? {}, params: c.params ?? {}, input, output, patches, record: state.rec ?? null };
 }
 

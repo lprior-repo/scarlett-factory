@@ -8,10 +8,22 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
-use super::config::{MASTRA_GATEWAY_PROVIDER, StoredOmRecord, read_stored_om_config};
+use super::config::{
+    MASTRA_GATEWAY_PROVIDER, StoredOmRecord, auth_provider_id, read_stored_om_config,
+};
+use super::local_credentials::LocalCredentials;
 
 pub const MEMORY_SETTINGS_UNAVAILABLE_MESSAGE: &str = "Memory settings storage is unavailable — the app database is not configured or failed to start.";
 const MASTRA_PROVIDER: &str = "mastra";
+/// Providers whose access `accessLevel` checks regardless of the catalog.
+const FIXED_ACCESS_PROVIDERS: [&str; 6] = [
+    "anthropic",
+    "openai",
+    "cerebras",
+    "google",
+    "deepseek",
+    "github-copilot",
+];
 pub const LOCAL_ORG: &str = "local";
 const LOCAL_USER: &str = "local";
 
@@ -48,6 +60,7 @@ pub struct OmConfigPorts<'a> {
     pub session_model: &'a dyn Fn(&str) -> Option<String>,
     pub factory_default: Option<String>,
     pub mode_default: Option<String>,
+    pub local: &'a dyn LocalCredentials,
 }
 
 /// What a route returned, or that the handler threw (the original's uncaught exception).
@@ -160,17 +173,31 @@ pub fn available_providers(
             "session plus thread model context",
         ));
     }
-    let mut available: HashSet<String> = ports
+    let keyed: HashSet<&str> = ports
         .catalog
         .iter()
         .filter(|model| model.has_api_key)
-        .map(|model| model.provider.clone())
+        .map(|model| model.provider.as_str())
+        .collect();
+    let candidates = FIXED_ACCESS_PROVIDERS
+        .into_iter()
+        .chain(ports.catalog.iter().map(|model| model.provider.as_str()));
+    let mut available: HashSet<String> = candidates
+        .filter(|provider| keyed.contains(provider) || local_access(ports.local, provider))
+        .map(str::to_owned)
         .collect();
     if available.contains(MASTRA_PROVIDER) || ports.gateway_key {
         available.insert(MASTRA_GATEWAY_PROVIDER.to_owned());
     }
     available.extend(ports.custom_providers.iter().cloned());
     Ok(available)
+}
+
+/// `accessLevel` without a tenant: a credential the local auth storage holds for the provider.
+fn local_access(local: &dyn LocalCredentials, provider: &str) -> bool {
+    local.oauth(auth_provider_id(provider))
+        || local.stored_api_key(provider)
+        || local.direct_api_key(provider)
 }
 
 /// The session's live model, read only for a non-empty session id.

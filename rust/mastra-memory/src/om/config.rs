@@ -17,6 +17,7 @@ const DEFAULT_REFLECTION_THRESHOLD: f64 = 40_000.0;
 pub const MASTRA_GATEWAY_PROVIDER: &str = "mastra-gateway";
 const MASTRA_GATEWAY_PREFIX: &str = "mastra/";
 const MASTRACODE_CUSTOM_PREFIX: &str = "mastracode/";
+const KIMI_CODING_CREDENTIAL_ID: &str = "kimi-for-coding";
 
 /// Own keys of `Object.prototype`. The auto table is a plain object, so a provider
 /// named after one of these resolves to the inherited member rather than to nothing.
@@ -114,6 +115,16 @@ pub fn model_provider(model_id: &str) -> &str {
         .strip_prefix(MASTRA_GATEWAY_PREFIX)
         .unwrap_or(stripped);
     stripped.split('/').next().unwrap_or("")
+}
+
+/// `getAuthProviderId`: the credential-table id a catalog provider's credentials are stored under.
+pub fn auth_provider_id(provider: &str) -> &str {
+    match provider {
+        "mastra" => MASTRA_GATEWAY_PROVIDER,
+        "openai" => "openai-codex",
+        "kimi-code-plan-cn" => KIMI_CODING_CREDENTIAL_ID,
+        other => other,
+    }
 }
 
 /// `Math.round` for a positive finite number: halves round up.
