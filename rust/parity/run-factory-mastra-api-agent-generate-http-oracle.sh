@@ -10,6 +10,9 @@ run_inner() {
     https-override) provider_env=(OPENAI_BASE_URL=https://provider.test/v1/ ANTHROPIC_BASE_URL=https://provider.test/v1/) ;;
     *) printf 'Unknown PROVIDER_ENDPOINTS: %s\n' "$PROVIDER_ENDPOINTS" >&2; return 2 ;;
   esac
+  if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
+    provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4132/v1)
+  fi
   if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
     tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
   fi
@@ -124,11 +127,16 @@ run_inner() {
     start_fake "$kind"
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then start_tls "$kind"; fi
     start_app "$kind"
-    replay >"$LAB/$kind.jsonl"
+    if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
+      node "$ROOT/factory-oracle-stream-cancel.mjs" "$kind" "$database_url" | tee "$LAB/$kind.cancel.jsonl"
+    else
+      replay >"$LAB/$kind.jsonl"
+    fi
     stop_app
     if [[ -n $tls ]]; then stop_tls; fi
     stop_fake
   done
+  [[ ${STREAM_CANCEL_ORACLE:-no} != yes ]] || return 0
   if [[ ${ORIGINAL_ONLY:-no} != yes ]]; then
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/original.jsonl" >"$LAB/original.normalized.jsonl"
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"
@@ -170,6 +178,13 @@ else
   [[ -d $APP_SOURCE/node_modules ]] || { printf 'Missing shipped app dependencies: %s/node_modules\n' "$APP_SOURCE" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node tar; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
+  if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
+    if [[ ${PROVIDER_ENDPOINTS:-loopback} != loopback || ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
+      printf 'STREAM_CANCEL_ORACLE requires loopback and cannot be combined with STREAM_MEMORY_ORACLE.\n' >&2
+      exit 2
+    fi
+    command -v psql >/dev/null || { printf 'Missing required tool: psql\n' >&2; exit 2; }
+  fi
   NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-generate.XXXXXX")
   chmod 700 "$LAB"
@@ -225,6 +240,7 @@ else
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \
+    --setenv STREAM_CANCEL_ORACLE "${STREAM_CANCEL_ORACLE:-no}" \
     --setenv PROVIDER_ENDPOINTS "$endpoint_mode" \
     /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner || oracle_status=$?
   if [[ -n ${ORACLE_ARTIFACT_DIR:-} ]]; then
