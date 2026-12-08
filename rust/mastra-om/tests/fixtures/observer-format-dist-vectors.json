@@ -1,0 +1,511 @@
+{
+ "formatObserverLines": [
+  {
+   "name": "date-time-grouping-and-always-show",
+   "lines": [
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:00 AM",
+     "title": "User",
+     "body": "hi"
+    },
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:00 AM",
+     "title": "Assistant",
+     "body": "hello"
+    },
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:05 AM",
+     "title": "Tool Call search",
+     "body": "{}",
+     "alwaysShowTime": true
+    },
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:05 AM",
+     "title": "Tool Result search",
+     "body": "ok",
+     "alwaysShowTime": true
+    },
+    {
+     "date": "Dec 9, 2026",
+     "time": "8:00 AM",
+     "title": "",
+     "body": "bare"
+    },
+    {
+     "title": "User",
+     "body": "no time or date"
+    }
+   ],
+   "context": {},
+   "text": "Dec 8, 2026:\nUser (9:00 AM): hi\nAssistant: hello\nTool Call search (9:05 AM): {}\nTool Result search (9:05 AM): ok\nDec 9, 2026:\n(8:00 AM): bare\nUser: no time or date",
+   "outContext": {
+    "previousDate": "Dec 9, 2026",
+    "previousTime": "8:00 AM"
+   }
+  },
+  {
+   "name": "carried-context-suppresses-date-and-time",
+   "lines": [
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:00 AM",
+     "title": "User",
+     "body": "x"
+    }
+   ],
+   "context": {
+    "previousDate": "Dec 8, 2026",
+    "previousTime": "9:00 AM"
+   },
+   "text": "User: x",
+   "outContext": {
+    "previousDate": "Dec 8, 2026",
+    "previousTime": "9:00 AM"
+   }
+  },
+  {
+   "name": "empty-time-keeps-previous-time",
+   "lines": [
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:10 AM",
+     "title": "A",
+     "body": "a"
+    },
+    {
+     "date": "Dec 8, 2026",
+     "time": "",
+     "title": "B",
+     "body": "b"
+    },
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:10 AM",
+     "title": "C",
+     "body": "c"
+    },
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:11 AM",
+     "title": "",
+     "body": "d"
+    }
+   ],
+   "context": {},
+   "text": "Dec 8, 2026:\nA (9:10 AM): a\nB: b\nC: c\n(9:11 AM): d",
+   "outContext": {
+    "previousDate": "Dec 8, 2026",
+    "previousTime": "9:11 AM"
+   }
+  },
+  {
+   "name": "untitled-line-with-time",
+   "lines": [
+    {
+     "date": "Dec 8, 2026",
+     "time": "9:00 AM",
+     "title": "",
+     "body": "bare body"
+    }
+   ],
+   "context": {},
+   "text": "Dec 8, 2026:\n(9:00 AM): bare body",
+   "outContext": {
+    "previousDate": "Dec 8, 2026",
+    "previousTime": "9:00 AM"
+   }
+  },
+  {
+   "name": "empty-input",
+   "lines": [],
+   "context": {},
+   "text": "",
+   "outContext": {
+    "previousDate": null,
+    "previousTime": null
+   }
+  }
+ ],
+ "toolFormattingState": [
+  {
+   "name": "call-result-error-and-non-tool-state",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "assistant",
+     "content": {
+      "format": 2,
+      "parts": [
+       {
+        "type": "text",
+        "text": "Let me search"
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "call",
+         "toolCallId": "t1",
+         "toolName": "search",
+         "args": {
+          "q": "a"
+         }
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "partial-call",
+         "toolCallId": "t2",
+         "toolName": "fetch"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": {
+      "format": 2,
+      "parts": [
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "result",
+         "toolCallId": "t1",
+         "toolName": "search",
+         "args": {
+          "q": "a"
+         },
+         "result": "found"
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "output-error",
+         "toolCallId": "t2",
+         "toolName": "fetch",
+         "errorText": "boom"
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "input-streaming",
+         "toolCallId": "t3",
+         "toolName": "x"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "plain string content"
+    }
+   ],
+   "occurrences": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     2,
+     1
+    ],
+    [
+     1,
+     0,
+     2
+    ],
+    [
+     1,
+     1,
+     3
+    ],
+    [
+     1,
+     2,
+     4
+    ]
+   ],
+   "exchanges": [
+    {
+     "toolCallId": "t1",
+     "firstOccurrence": 0,
+     "signature": {
+      "kind": "terminal"
+     },
+     "terminal": {
+      "loc": [
+       1,
+       0
+      ],
+      "occurrence": 2
+     }
+    },
+    {
+     "toolCallId": "t2",
+     "firstOccurrence": 1,
+     "signature": {
+      "kind": "call",
+      "loc": [
+       0,
+       2
+      ]
+     },
+     "terminal": {
+      "loc": [
+       1,
+       1
+      ],
+      "occurrence": 3
+     }
+    }
+   ],
+   "emittedCallCount": 0,
+   "emittedOutcomeCount": 0
+  },
+  {
+   "name": "signature-replacement-and-orphan-outcomes",
+   "messages": [
+    {
+     "id": "a",
+     "role": "assistant",
+     "content": {
+      "parts": [
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "call",
+         "toolCallId": "c1",
+         "toolName": "x",
+         "args": {
+          "v": 1
+         }
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "call",
+         "toolCallId": "c1",
+         "toolName": "x"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "b",
+     "role": "assistant",
+     "content": {
+      "parts": [
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "call",
+         "toolCallId": "c2",
+         "toolName": "y"
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "call",
+         "toolCallId": "c2",
+         "toolName": "y",
+         "args": {
+          "v": 2
+         }
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "output-denied",
+         "toolCallId": "c2",
+         "toolName": "y",
+         "approval": {
+          "reason": "no"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "c",
+     "role": "assistant",
+     "content": {
+      "parts": [
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "result",
+         "toolCallId": "o1",
+         "toolName": "orphan",
+         "result": 1
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "result",
+         "toolCallId": "c1",
+         "toolName": "x",
+         "result": 2
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "call",
+         "toolCallId": "n1",
+         "toolName": "nullargs",
+         "args": null
+        }
+       },
+       {
+        "type": "tool-invocation",
+        "toolInvocation": {
+         "state": "result",
+         "toolCallId": "n1",
+         "toolName": "nullargs",
+         "result": 3
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "occurrences": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     1
+    ],
+    [
+     1,
+     0,
+     2
+    ],
+    [
+     1,
+     1,
+     3
+    ],
+    [
+     1,
+     2,
+     4
+    ],
+    [
+     2,
+     0,
+     5
+    ],
+    [
+     2,
+     1,
+     6
+    ],
+    [
+     2,
+     2,
+     7
+    ],
+    [
+     2,
+     3,
+     8
+    ]
+   ],
+   "exchanges": [
+    {
+     "toolCallId": "c1",
+     "firstOccurrence": 0,
+     "signature": {
+      "kind": "call",
+      "loc": [
+       0,
+       0
+      ]
+     },
+     "terminal": {
+      "loc": [
+       2,
+       1
+      ],
+      "occurrence": 6
+     }
+    },
+    {
+     "toolCallId": "c2",
+     "firstOccurrence": 2,
+     "signature": {
+      "kind": "call",
+      "loc": [
+       1,
+       1
+      ]
+     },
+     "terminal": {
+      "loc": [
+       1,
+       2
+      ],
+      "occurrence": 4
+     }
+    },
+    {
+     "toolCallId": "n1",
+     "firstOccurrence": 7,
+     "signature": {
+      "kind": "call",
+      "loc": [
+       2,
+       2
+      ]
+     },
+     "terminal": {
+      "loc": [
+       2,
+       3
+      ],
+      "occurrence": 8
+     }
+    },
+    {
+     "toolCallId": "o1",
+     "firstOccurrence": 5,
+     "signature": {
+      "kind": "terminal"
+     },
+     "terminal": {
+      "loc": [
+       2,
+       0
+      ],
+      "occurrence": 5
+     }
+    }
+   ],
+   "emittedCallCount": 0,
+   "emittedOutcomeCount": 0
+  }
+ ]
+}
