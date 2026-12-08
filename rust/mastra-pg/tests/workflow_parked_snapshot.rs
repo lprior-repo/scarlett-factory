@@ -510,3 +510,58 @@ async fn storage_failure_is_an_error_not_an_absent_run() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn park_whose_execution_row_resumes_another_step_is_refused_and_writes_nothing() -> TestResult
+{
+    let (pool, schema) = fixture("text").await?;
+    let mut execution = suspended_snapshot(THREAD, CALL);
+    execution["resumeLabels"][CALL]["stepId"] = json!("toolCallStep");
+    let agentic_loop = suspended_snapshot(THREAD, CALL);
+    let result = persist_park(
+        &pool,
+        &schema,
+        &Park {
+            run_id: RUN,
+            resource_id: RESOURCE,
+            thread_id: THREAD,
+            tool_call_id: CALL,
+            execution: &execution,
+            agentic_loop: &agentic_loop,
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(ParkError::Invalid(_))));
+    assert_eq!(run_row_count(&pool, &schema, RUN).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn loop_row_parked_on_its_tool_call_step_is_accepted() -> TestResult {
+    let (pool, schema) = fixture("text").await?;
+    let execution = suspended_snapshot(THREAD, CALL);
+    let mut agentic_loop = suspended_snapshot(THREAD, CALL);
+    agentic_loop["resumeLabels"][CALL] = json!({"stepId": "toolCallStep", "foreachIndex": 0});
+    persist_park(
+        &pool,
+        &schema,
+        &Park {
+            run_id: RUN,
+            resource_id: RESOURCE,
+            thread_id: THREAD,
+            tool_call_id: CALL,
+            execution: &execution,
+            agentic_loop: &agentic_loop,
+        },
+    )
+    .await?;
+    let decision = json!({"approved": true});
+    let outcome = accept_decision(
+        &pool,
+        &schema,
+        claim(RUN, RESOURCE, THREAD, CALL, &decision),
+    )
+    .await?;
+    assert!(matches!(outcome, DecisionOutcome::Accepted(_)));
+    Ok(())
+}

@@ -180,7 +180,8 @@ pub async fn accept_decision(
         );
     }
     if !(parks_call(&agentic_loop.snapshot, claim.tool_call_id)
-        && parks_call(&execution.snapshot, claim.tool_call_id))
+        && parks_call(&execution.snapshot, claim.tool_call_id)
+        && resumes_execution_step(&execution.snapshot, claim.tool_call_id))
     {
         return Ok(DecisionOutcome::NotParked);
     }
@@ -444,6 +445,11 @@ fn validate_park(park: &Park<'_>) -> Result<(), ParkError> {
             return Err(ParkError::Invalid("a parked row must resume the tool call"));
         }
     }
+    if !resumes_execution_step(park.execution, park.tool_call_id) {
+        return Err(ParkError::Invalid(
+            "the execution row must resume the tool call through the execution step",
+        ));
+    }
     let suspended_call = park
         .execution
         .get("context")
@@ -466,6 +472,12 @@ fn parks_call(snapshot: &Value, tool_call_id: &str) -> bool {
             .get("resumeLabels")
             .and_then(|labels| labels.get(tool_call_id))
             .is_some()
+}
+
+/// The execution row resumes a call through `EXECUTION_WORKFLOW`; the agentic loop row resumes it
+/// through its own tool-call step, so only this row is pinned to the execution step.
+fn resumes_execution_step(snapshot: &Value, tool_call_id: &str) -> bool {
+    snapshot["resumeLabels"][tool_call_id]["stepId"].as_str() == Some(EXECUTION_WORKFLOW)
 }
 
 fn recorded_decision(
