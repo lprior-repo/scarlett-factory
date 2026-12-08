@@ -78,7 +78,6 @@ fn call_and_result(call: &ToolCall) -> Result<(Value, Value), FactoryError> {
     let result_part = json!({
         "input": arguments_input(call)?,
         "output": {"type": "error-text", "value": error_text(call)},
-        "providerOptions": {"openai": {"itemId": call.item_id}},
         "toolCallId": call.call_id,
         "toolName": call.name,
         "type": "tool-result",
@@ -247,7 +246,8 @@ pub fn project(steps: &[Step], ctx: &Context<'_>) -> Result<Value, FactoryError>
     let mut messages = Vec::new();
     for (index, step) in steps.iter().enumerate() {
         for call in &step.calls {
-            let (call_part, result_part) = call_and_result(call)?;
+            let (call_part, mut result_part) = call_and_result(call)?;
+            result_part["providerOptions"] = json!({"openai": {"itemId": call.item_id}});
             messages.push(json!({"content": [call_part], "role": "assistant"}));
             messages.push(json!({"content": [result_part], "role": "tool"}));
         }
@@ -294,10 +294,10 @@ pub fn project(steps: &[Step], ctx: &Context<'_>) -> Result<Value, FactoryError>
         "files": [],
         "finishReason": "tool-calls",
         "messages": [user, assistant],
-        "providerMetadata": {"openai": {"responseId": response_id(&first.response)}},
+        "providerMetadata": {"openai": {"responseId": response_id(&last.response)}},
         "reasoning": [],
         "rememberedMessages": [],
-        "request": {"body": first.request_body},
+        "request": {"body": last.request_body},
         "response": response,
         "runId": ctx.run_id,
         "sources": [],
