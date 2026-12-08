@@ -6,6 +6,7 @@ pub mod event_routing;
 pub mod factory_contract;
 pub mod intake_routes;
 pub mod linked_keep;
+pub mod linked_renamed;
 pub mod phase_automation;
 pub mod phase_outcome_move;
 pub mod pull_requests;

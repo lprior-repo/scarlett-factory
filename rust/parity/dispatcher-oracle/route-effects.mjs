@@ -172,6 +172,41 @@ const SEEDS = {
     );
     return { clock: [0] };
   },
+  "linear-renamed": async () => {
+    const { externalSourceForWorkItem } = await import(
+      new URL(`file://${labDir}/node_modules/@mastra/factory/dist/packages/_internals/factory-contract/dist/index.js`).href
+    );
+    // A Linear issue whose source key changed: the card is found by its linearIssueId, not its source.
+    await storage.upsert({
+      orgId: ORG,
+      userId: USER,
+      factoryProjectId: project.id,
+      input: {
+        externalSource: externalSourceForWorkItem("linear-issue", "LIN-OLD", undefined),
+        title: "Renamed linear issue",
+        board: "work",
+        stages: ["intake"],
+        sessions: {},
+        metadata: { linearIssueId: "lin-1" },
+      },
+      reuseMode: "preserve",
+    });
+    await commitDecision(
+      {
+        type: "upsertLinkedWorkItem",
+        idempotencyKey: "k-linear",
+        board: "work",
+        stage: "planning",
+        source: "linear-issue",
+        sourceKey: "LIN-NEW",
+        title: "Renamed linear issue",
+        url: null,
+        metadata: { linearIssueId: "lin-1" },
+      },
+      ACTOR_SYSTEM,
+    );
+    return { clock: [0] };
+  },
 };
 
 const seed = SEEDS[scenario];
