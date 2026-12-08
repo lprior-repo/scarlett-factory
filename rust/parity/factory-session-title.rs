@@ -232,7 +232,11 @@ async fn unavailable(
 
 /// The last 20 messages of a thread, oldest first, as the title transcript formats them.
 /// `Err(NoUserMessage)` when the window holds no user message to name the session from.
-pub(super) async fn title_transcript(pool: &PgPool, thread_id: &str, resource_id: &str) -> Result<String, TitleError> {
+pub(super) async fn title_transcript(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<String, TitleError> {
     let mut messages = mastra_memory::list_messages(pool, thread_id, resource_id, 0, TITLE_WINDOW, Order::Desc)
         .await
         .map_err(TitleError::Memory)?;
