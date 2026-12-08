@@ -1,0 +1,105 @@
+{
+  "zeta": {
+    "name": "Zeta AI",
+    "api": "https://zeta.example/v1",
+    "env": ["ZETA_KEY_X", "ZETA_API_KEY"],
+    "doc": "https://zeta.example/docs",
+    "models": {
+      "z-model-b": {
+        "release_date": "2025-01-02",
+        "attachment": true,
+        "temperature": true,
+        "structured_output": true,
+        "reasoning_options": [
+          {"type": "toggle"},
+          {"type": "effort", "values": ["low", "high", 3]},
+          {"type": "budget_tokens", "min": 1024, "max": 8192},
+          {"type": "budget_tokens", "min": "bad"},
+          {"type": "nope"},
+          "not-an-object"
+        ]
+      },
+      "z-model-a": {
+        "status": "deprecated",
+        "provider": {"api": "https://override.example", "shape": "openai"},
+        "temperature": true
+      },
+      "10": {"release_date": ""},
+      "2": {}
+    }
+  },
+  "openai": {
+    "npm": "@ai-sdk/openai",
+    "env": ["OPENAI_API_KEY"],
+    "models": {"gpt-x": {"release_date": "2025-05-01"}}
+  },
+  "google": {
+    "api": "https://generativelanguage.googleapis.com",
+    "env": ["GOOGLE_GENERATIVE_AI_API_KEY"],
+    "models": {"g1": {}}
+  },
+  "moonshotai": {
+    "env": [],
+    "models": {}
+  },
+  "mistral": {
+    "api": "ignored-without-models"
+  },
+  "github-copilot": {
+    "api": "https://copilot.example",
+    "env": ["COPILOT_KEY"],
+    "models": {"excluded": {}}
+  },
+  "bare": {
+    "api": "https://bare.example",
+    "models": {"b": {}}
+  },
+  "compat-empty-url": {
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "",
+    "models": {"m": {}}
+  },
+  "compat2": {
+    "npm": "@ai-sdk/gateway",
+    "api": "https://gw.example",
+    "models": {"m": {}}
+  },
+  "dup": {
+    "name": "First",
+    "api": "https://a.example",
+    "env": ["A_KEY", "A_TOKEN"],
+    "models": {"m": {}}
+  },
+  "scalar-models": {
+    "api": "https://scalar.example",
+    "env": ["SCALAR_KEY"],
+    "models": 5
+  },
+  "wide": {
+    "api": "https://wide.example/v1",
+    "env": ["WIDE_API_KEY"],
+    "models": {
+      "wide-model-alpha-000001": {},
+      "wide-model-bravo-000002": {},
+      "wide-model-charlie-00003": {},
+      "wide-model-delta-0000004": {},
+      "wide-model-echo-00000005": {}
+    }
+  },
+  "netlify": {
+    "api": "https://n.example",
+    "env": ["NETLIFY_X_KEY"],
+    "models": {"nm": {"attachment": true}}
+  },
+  "10": {
+    "api": "https://ten.example",
+    "env": ["TEN_KEY"],
+    "models": {"t1": {}}
+  },
+  "dup": {
+    "name": "Second",
+    "api": "https://a2.example",
+    "env": ["A_KEY", "A_TOKEN"],
+    "models": {"m": {}, "a": {}}
+  }
+}

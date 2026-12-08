@@ -90,6 +90,30 @@ impl CustomProviders {
         Ok((credentials, providers))
     }
 
+    /// `getTenantCredentialsStorage`: `false` while the credential domain is unavailable.
+    pub(super) async fn credentials_ready(&self) -> bool {
+        match self
+            .credential_readiness
+            .ensure_ready_soft(&self.pool, &self.key)
+            .await
+        {
+            Ok(ready) => ready,
+            Err(error) => {
+                tracing::warn!(%error, "model credential readiness failed");
+                false
+            }
+        }
+    }
+
+    /// The last credential-domain failure was a stored secret this instance's key cannot read.
+    pub(super) fn credentials_key_mismatch(&self) -> bool {
+        self.credential_readiness.secret_key_mismatch()
+    }
+
+    pub(super) fn secret_key(&self) -> &SandboxEnvKey {
+        &self.key
+    }
+
     #[tracing::instrument(skip(self))]
     async fn ensure_model_catalog_ready(&self) -> bool {
         if !self.ensure_ready().await {

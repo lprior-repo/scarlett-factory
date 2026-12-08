@@ -1,0 +1,41 @@
+{
+  "name": "xai-success",
+  "provider": "xai",
+  "nowMs": 1800000000000,
+  "credential": {
+    "type": "oauth",
+    "access": "old",
+    "refresh": "rt-old",
+    "expires": 1799999999999,
+    "idToken": "id-prev"
+  },
+  "upstream": {
+    "url": "https://auth.x.ai/oauth2/token",
+    "method": "POST",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body": "grant_type=refresh_token&client_id=b1a00492-073a-47ea-816f-4c329264a828&refresh_token=rt-old"
+  },
+  "response": {
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "access_token": "at-new",
+      "refresh_token": "rt-new",
+      "expires_in": 3600,
+      "id_token": "id-new"
+    },
+    "raw": null
+  },
+  "timeoutMs": 30000,
+  "outcome": {
+    "ok": true,
+    "value": {
+      "access": "at-new",
+      "refresh": "rt-new",
+      "expires": 1800003300000,
+      "idToken": "id-new"
+    }
+  }
+}

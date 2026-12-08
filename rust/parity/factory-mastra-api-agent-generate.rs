@@ -3,18 +3,30 @@
 #![forbid(unsafe_code)]
 
 use axum::body::{HttpBody, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
 
+use std::sync::Arc;
+
+use super::factory_catalog_routes::CustomProviders;
 use super::factory_mastra_model_dispatch::{anthropic_max_output_tokens, anthropic_text};
-use super::{Original, local_mutation_request, native_json, native_raw_json, original};
+use super::factory_oauth_credential;
+use super::factory_request_auth::resolve_request_auth;
+use super::{
+    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
+};
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    Extension(custom): Extension<Arc<CustomProviders>>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
     if !local_mutation_request(&request) {
@@ -45,6 +57,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return original::proxy(State(original), request).await;
     }
+    let auth = resolve_request_auth(&request);
     let (parts, body) = request.into_parts();
     let invalid_body = || {
         native_json(
@@ -104,6 +117,30 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     }
     if provider != "openai" || model_id.is_empty() {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+    }
+    // A stored OAuth sign-in is refreshed here and used by the original, whose OAuth transport
+    // is not native yet. A failed refresh is left to the original to report.
+    if let Ok(auth) = &auth
+        && custom.credentials_ready().await
+    {
+        let stored = factory_oauth_credential::refresh_stored_sign_in(
+            &storage.pool,
+            custom.secret_key(),
+            &auth.org_id,
+            &auth.user_id,
+            "openai-codex",
+        )
+        .await;
+        let has_sign_in = match stored {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(%error, "stored sign-in refresh failed");
+                true
+            }
+        };
+        if has_sign_in {
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
     }
     let Some(instructions) = input
         .get("instructions")
