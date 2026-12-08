@@ -1,12 +1,33 @@
 //! One agent turn: user signal, provider call with retries, stream reduction, and run end.
+//!
+//! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the Responses
+//! wire, the provider adapter that streams each reply into the recorder, and the run's events.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use factory_turn::FactoryError;
+use factory_turn::provider::{ProviderReply, WireRequest};
+use factory_turn::reply_source::ReplySource;
+use factory_turn::responses_stream::StreamReducer;
+use factory_turn::responses_wire::parse_responses_step;
+use factory_turn::turn_loop::{
+    Authorization, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_with,
+};
+use factory_turn::turn_messages::{Message, Part, Role};
+use factory_turn::turn_registry::Registry;
+use factory_turn::turn_tools::ToolSet;
+use factory_turn::turn_wire::{ModelStep, TurnWire};
+use futures_executor::block_on;
+use serde_json::{Value, json};
 
 use crate::env::Env;
 use crate::messages::{provider_error_row, user_row, user_signal_event};
 use crate::provider::{Provider, ProviderResponse, is_retryable, post_with_retry};
 use crate::request::turn_body;
-use crate::sse::data_events;
-use crate::stream::{Ctx, Outcome, reduce};
-use serde_json::{Value, json};
+use crate::stream::Recorder;
+
+const RESPONSES_PATH: &str = "/v1/responses";
 
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
@@ -33,6 +54,134 @@ pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub lifecycle: L,
 }
 
+/// The request and response of a failed provider call, kept for the stored error.
+struct HttpFailure {
+    url: String,
+    status: u16,
+    headers: BTreeMap<String, String>,
+    body: String,
+    request: Value,
+}
+
+/// Parks at the first tool call: the turn ends there and waits for an answer.
+struct ParkAll;
+
+impl ToolAuthorizer for ParkAll {
+    fn authorize(&self, _name: &str, _input: &Value) -> Authorization {
+        Authorization::Park
+    }
+}
+
+/// The Responses wire of one harness turn. A turn parks at its first tool call, so the
+/// model is called once per turn and the request carries only the prompt.
+struct HarnessWire<'p> {
+    prompt: &'p str,
+}
+
+impl TurnWire for HarnessWire<'_> {
+    type Transcript = Vec<Message>;
+
+    fn request(
+        &self,
+        _transcript: &Vec<Message>,
+        _tools: &ToolSet,
+    ) -> Result<WireRequest, FactoryError> {
+        let body = turn_body(self.prompt).map_err(|error| FactoryError::new(error.to_string()))?;
+        Ok(WireRequest {
+            path: RESPONSES_PATH.to_owned(),
+            headers: BTreeMap::new(),
+            body,
+        })
+    }
+
+    fn read(&self, reply: &Value) -> Result<ModelStep, FactoryError> {
+        parse_responses_step(reply)
+    }
+
+    fn record_step(
+        &self,
+        transcript: &mut Vec<Message>,
+        _request: &WireRequest,
+        _reply: &Value,
+        step: ModelStep,
+    ) {
+        transcript.push(Message {
+            role: Role::Assistant,
+            parts: step.parts,
+        });
+    }
+
+    fn record_results(&self, transcript: &mut Vec<Message>, results: Vec<Part>) {
+        transcript.push(Message {
+            role: Role::Tool,
+            parts: results,
+        });
+    }
+
+    fn messages(transcript: &Vec<Message>) -> &[Message] {
+        transcript.as_slice()
+    }
+}
+
+/// Serves each model request from the blocking provider and streams its body into the
+/// recorder. A non-2xx reply is stored in `failure` and returned with its parsed body.
+struct Adapter<'a, P: Provider, E: Env> {
+    provider: &'a P,
+    env: &'a E,
+    recorder: &'a Recorder<'a, E>,
+    failure: RefCell<Option<HttpFailure>>,
+}
+
+impl<P: Provider, E: Env> Adapter<'_, P, E> {
+    fn exchange(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+        match post_with_retry(self.provider, self.env, &request.body) {
+            ProviderResponse::Ok { body } => {
+                let mut reducer = StreamReducer::new();
+                reducer.push(body.as_bytes(), self.recorder)?;
+                let completed = reducer.finish()?;
+                match self.recorder.take_error() {
+                    Some(error) => Err(error),
+                    None => Ok(ProviderReply {
+                        status: 200,
+                        body: completed,
+                    }),
+                }
+            }
+            ProviderResponse::Http {
+                url,
+                status,
+                headers,
+                body,
+            } => {
+                let parsed = match serde_json::from_str(&body) {
+                    Ok(value) => value,
+                    Err(_) => Value::String(body.clone()),
+                };
+                *self.failure.borrow_mut() = Some(HttpFailure {
+                    url,
+                    status,
+                    headers,
+                    body,
+                    request: request.body.clone(),
+                });
+                Ok(ProviderReply {
+                    status,
+                    body: parsed,
+                })
+            }
+        }
+    }
+}
+
+impl<P: Provider, E: Env> ReplySource for Adapter<'_, P, E> {
+    fn reply(
+        &self,
+        request: &WireRequest,
+    ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send {
+        std::future::ready(self.exchange(request))
+    }
+}
+
 impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// Runs one user turn on a thread with no prior history.
     pub fn run_turn(
@@ -40,7 +189,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         thread: &str,
         resource: &str,
         prompt: &str,
-    ) -> Result<Turn, serde_json::Error> {
+    ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
         let mut guard = self.lifecycle.begin_run(thread, &run_id);
         let mut events = vec![json!({"type": "agent_start"})];
@@ -53,53 +202,68 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         events.push(json!({"type": "message_end", "id": user_id}));
         messages.push(user_row(&user_id, thread, resource, prompt, &ts));
 
-        let body = turn_body(prompt)?;
-        match post_with_retry(&self.provider, &self.env, &body) {
-            ProviderResponse::Ok { body: sse } => {
-                let sse = data_events(&sse)?;
-                let ctx = Ctx {
-                    thread,
-                    resource,
-                    run_id: &run_id,
-                    env: &self.env,
-                };
-                let outcome = reduce(&ctx, &sse, &mut events, &mut messages)?;
-                match outcome {
-                    Outcome::Complete => {
-                        events.push(json!({"type": "agent_end", "reason": "complete"}));
-                        guard.agent_end(false);
-                    }
-                    Outcome::Parked => guard.agent_end(true),
+        let tools = Registry::new(Vec::new())?.for_turn(None)?;
+        let recorder = Recorder::new(thread, resource, &run_id, &self.env);
+        let adapter = Adapter {
+            provider: &self.provider,
+            env: &self.env,
+            recorder: &recorder,
+            failure: RefCell::new(None),
+        };
+        let outcome = block_on(drive_turn_with(
+            &adapter,
+            &ParkAll,
+            &Unrestricted,
+            &HarnessWire { prompt },
+            prompt,
+            &tools,
+        ));
+        let failure = adapter.failure.take();
+        let (stream_events, stream_rows) = recorder.into_parts();
+        events.extend(stream_events);
+        messages.extend(stream_rows);
+
+        match outcome {
+            Ok(output) => {
+                if output.parked.is_some() {
+                    guard.agent_end(true);
+                } else {
+                    events.push(json!({"type": "agent_end", "reason": "complete"}));
+                    guard.agent_end(false);
                 }
             }
-            ProviderResponse::Http {
-                url,
-                status,
-                headers,
-                body: response_body,
-            } => {
+            Err(TurnFailure::ApiCall { .. }) => {
+                let Some(failure) = failure else {
+                    return Err(FactoryError::new(
+                        "provider call failed without a captured response",
+                    ));
+                };
                 let ts = self.env.now_iso();
                 events.push(json!({"type": "error", "error": {
                     "name": "AI_APICallError",
-                    "url": url,
-                    "requestBodyValues": body,
-                    "statusCode": status,
-                    "responseHeaders": headers,
-                    "responseBody": response_body,
-                    "isRetryable": is_retryable(status),
-                    "stack": format!("AI_APICallError: {status}"),
+                    "url": failure.url,
+                    "requestBodyValues": failure.request,
+                    "statusCode": failure.status,
+                    "responseHeaders": failure.headers,
+                    "responseBody": failure.body,
+                    "isRetryable": is_retryable(failure.status),
+                    "stack": format!("AI_APICallError: {}", failure.status),
                 }}));
                 let error_id = self.env.new_id();
                 messages.push(provider_error_row(
                     &error_id,
                     thread,
                     resource,
-                    status,
-                    &response_body,
+                    failure.status,
+                    &failure.body,
                     &ts,
                 ));
                 events.push(json!({"type": "agent_end", "reason": "error"}));
                 guard.agent_end(false);
+            }
+            Err(TurnFailure::Other(error)) => return Err(error),
+            Err(TurnFailure::MissingApiKey) => {
+                return Err(FactoryError::new("missing API key"));
             }
         }
         Ok(Turn { events, messages })
