@@ -95,19 +95,22 @@ async function runScenario(scenario) {
 		// A suspension (ask_user) never idles, so settle on agent_end or a parked suspension.
 		await settle(events, 15000);
 		void send;
-		const threadId = JSON.stringify(events).match(/"threadId":"([^"]+)"/)?.[1];
+		const threadId = session.thread.getId() ?? undefined;
 		const memory = await storage.getStore("memory");
 		const messages = threadId ? (await memory.listMessages({ threadId })).messages ?? [] : [];
-		const requests = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.body?.input);
+		const exchanges = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.body?.input);
 		await Promise.race([controller.destroy(), new Promise((r) => setTimeout(r, 2000))]);
+		// Stack traces name dist line numbers and the request body repeats every tool schema;
+		// both are checked elsewhere, so the replay compares the rest of the error verbatim.
+		const scrub = (e) => (e.type === "error" && e.error ? { ...e, error: { ...e.error, stack: "<stack>", requestBodyValues: "<request-body>" } } : e);
 		return normalize({
 			name: scenario.name,
 			prompt: scenario.prompt,
 			sendError,
-			events: events.filter((e) => e.type !== "display_state_changed"),
-			displayStates: events.filter((e) => e.type === "display_state_changed").map((e) => ({ isRunning: e.displayState.isRunning, pendingSuspensions: Object.keys(e.displayState.pendingSuspensions ?? {}).length, pendingApprovals: Object.keys(e.displayState.pendingApprovals ?? {}).length })),
+			events: events.filter((e) => e.type !== "display_state_changed").map(scrub),
 			messages,
-			providerRequests: requests.map((r) => ({ method: r.method, path: r.path, input: r.body?.input, tools: (r.body?.tools ?? []).map((t) => t.name) })),
+			providerRequests: exchanges.map((r) => ({ method: r.method, path: r.path, model: r.body?.model, stream: r.body?.stream ?? false, input: r.body?.input, tools: (r.body?.tools ?? []).map((t) => t.name) })),
+			exchanges,
 		});
 	} finally {
 		provider.kill();

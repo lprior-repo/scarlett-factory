@@ -583,20 +583,68 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
 
     let path = head.uri.path();
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
-    if let Some(log_path) = &state.log_path {
-        if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(log_path).await {
-            let user_agent: Vec<_> = head
-                .headers
-                .get_all(axum::http::header::USER_AGENT)
-                .iter()
-                .map(|value| value.as_bytes())
-                .collect();
-            let entry = json!({"method": head.method.as_str(), "path": path, "body": body, "userAgent": user_agent});
-            let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
-        }
-    }
+    let response = respond(&state, &head.method, path, &body, &request_id).await;
+    log_exchange(&state, &head, path, &body, response).await
+}
 
-    let scripted = match (&state.script, method == axum::http::Method::POST) {
+// Logs one exchange as request plus the exact response bytes, so recorders can replay it.
+async fn log_exchange(
+    state: &ProviderState,
+    head: &axum::http::request::Parts,
+    path: &str,
+    body: &Value,
+    response: Response,
+) -> Response {
+    let Some(log_path) = &state.log_path else {
+        return response;
+    };
+    let (parts, response_body) = response.into_parts();
+    let bytes = axum::body::to_bytes(response_body, MAX_BODY)
+        .await
+        .unwrap_or_default();
+    let header = |name: &str| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let user_agent: Vec<_> = head
+        .headers
+        .get_all(axum::http::header::USER_AGENT)
+        .iter()
+        .map(|value| value.as_bytes())
+        .collect();
+    let entry = json!({
+        "method": head.method.as_str(),
+        "path": path,
+        "body": body,
+        "userAgent": user_agent,
+        "response": {
+            "status": parts.status.as_u16(),
+            "headers": {"content-type": header("content-type"), "content-length": header("content-length")},
+            "body": String::from_utf8_lossy(&bytes),
+        },
+    });
+    if let Ok(mut file) = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(log_path)
+        .await
+    {
+        let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
+    }
+    Response::from_parts(parts, bytes.into())
+}
+
+async fn respond(
+    state: &ProviderState,
+    method: &axum::http::Method,
+    path: &str,
+    body: &Value,
+    request_id: &str,
+) -> Response {
+    let scripted = match (&state.script, *method == axum::http::Method::POST) {
         (Some(script), true) => match script.lock().expect("script lock").next() {
             Some(step) => Some(step),
             None => {
