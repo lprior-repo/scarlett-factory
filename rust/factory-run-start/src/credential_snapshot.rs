@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use futures_util::future::{BoxFuture, FutureExt, Shared, try_join};
+use futures_util::future::{BoxFuture, FutureExt, Shared, join};
 
 use crate::StartError;
 
@@ -130,15 +130,17 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
     }
 
     /// `primeTenantCredentials` (`tenant-credentials.js:59`): both exclusive
-    /// scopes, concurrently. The first hydrate error fails the prime, which
-    /// fails the dispatch; nothing is caught.
+    /// scopes, concurrently. Both run to completion, as `Promise.all` leaves both
+    /// `ensureFresh` calls running; the first hydrate error then fails the prime,
+    /// which fails the dispatch; nothing is caught.
     pub async fn prime(&self, org_id: &str, user_id: &str) -> Result<(), StartError> {
-        try_join(
+        let (user, factory) = join(
             self.ensure_fresh(org_id, user_id, CredentialScope::User),
             self.ensure_fresh(org_id, user_id, CredentialScope::Factory),
         )
-        .await
-        .map(|_| ())
+        .await;
+        user?;
+        factory
     }
 
     /// `TenantCredentialStore.ensureFresh` (`tenant-credentials.js:34`).
@@ -160,7 +162,7 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
                     let id = state.next_hydration;
                     state.next_hydration += 1;
                     let hydration = self.hydrate(
-                        Arc::clone(&snapshot),
+                        Arc::downgrade(&snapshot),
                         id,
                         org_id.to_owned(),
                         user_id.to_owned(),
@@ -179,7 +181,7 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
     /// `this.#hydrating` clears this hydrate's slot on every settlement.
     fn hydrate(
         &self,
-        snapshot: SharedSnapshot,
+        snapshot: Weak<Mutex<Snapshot>>,
         id: u64,
         org_id: String,
         user_id: String,
@@ -189,6 +191,11 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         let clock = Arc::clone(&self.clock);
         async move {
             let listed = lister.list_credentials(&org_id, &user_id).await;
+            // Weak, so the stored hydration never owns its own snapshot: a
+            // store dropped mid-hydrate is freed once its callers are gone.
+            let Some(snapshot) = snapshot.upgrade() else {
+                return listed.map(|_| ());
+            };
             let mut state = lock(&snapshot);
             let result = listed.map(|rows| {
                 state.records = rows
@@ -478,6 +485,37 @@ mod tests {
         h.fail_next.store(true, Ordering::SeqCst);
         let result = futures_executor::block_on(h.cache.prime(ORG, "u1"));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn failed_scope_does_not_stop_the_other_scope_hydrating() {
+        let h = harness(mixed_rows());
+        h.fail_next.store(true, Ordering::SeqCst);
+        let result = futures_executor::block_on(h.cache.prime(ORG, "u1"));
+        assert!(result.is_err());
+        assert_eq!(
+            calls(&h),
+            2,
+            "both scopes hydrate though the user scope fails"
+        );
+        assert!(
+            h.cache
+                .get(ORG, "u1", CredentialScope::Factory, "openai")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn dropped_store_with_an_in_flight_hydrate_is_freed() {
+        let h = harness(mixed_rows());
+        let weak = Arc::downgrade(&h.cache.store(ORG, "u1", CredentialScope::User));
+        let pending = h
+            .cache
+            .ensure_fresh(ORG, "u1", CredentialScope::User)
+            .now_or_never();
+        assert!(pending.is_none(), "the hydrate is still in flight");
+        h.cache.invalidate(ORG, Some("u1"));
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]
