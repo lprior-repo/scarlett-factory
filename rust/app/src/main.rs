@@ -240,6 +240,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(port) => port.parse()?,
         None => 8080,
     };
+    // Original index.js boots `loadSettings` before serving; a throw there (e.g. auth.json shapes
+    // that break `migrateFromAuth`) aborts startup, so the native boot must abort too.
+    if let Some(app_dir) = catalog_environment::app_data_dir() {
+        let settings_path = app_dir.join("settings.json");
+        if let Err(error) = mastra_settings::load_settings(&app_dir, &settings_path) {
+            eprintln!("Error: loadSettings failed at startup: {error}");
+            std::process::exit(1);
+        }
+    }
     let integrations = lab_integrations()?;
     let source_control_config = build_source_control_config()?;
     // The Factory always includes the GitHub session partition, even without a GitHub token.
