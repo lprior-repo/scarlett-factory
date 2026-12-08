@@ -371,7 +371,35 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
 }
 
 fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
-    let full = response_object(request, request_id, text, call);
+    let mut full = response_object(request, request_id, text, call);
+    let terminal = match text {
+        "oracle:[stream-token-limit]" => {
+            full["status"] = json!("incomplete");
+            full["incomplete_details"] = json!({"reason": "max_output_tokens"});
+            "response.incomplete"
+        }
+        "oracle:[stream-content-filter]" => {
+            full["status"] = json!("incomplete");
+            full["incomplete_details"] = json!({"reason": "content_filter"});
+            "response.incomplete"
+        }
+        "oracle:[stream-provider-failed]" => {
+            full["status"] = json!("failed");
+            full["error"] = json!({"code": "server_error", "message": "Provider could not finish"});
+            "response.failed"
+        }
+        "oracle:[stream-invalid-request]" => {
+            full["status"] = json!("failed");
+            full["error"] = json!({"code": "invalid_request_error", "message": "Provider rejected the input"});
+            "response.failed"
+        }
+        "oracle:[stream-failed-no-error]" => {
+            full["status"] = json!("failed");
+            "response.failed"
+        }
+        "oracle:[stream-no-terminal]" => "response.completed",
+        _ => "response.completed",
+    };
     let id = full["id"].clone();
     let created = json!({"id": id, "created_at": CREATED_AT, "model": full["model"]});
     let mut events = String::new();
@@ -399,7 +427,39 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
         }
     }
     sse_event(&mut events, "response.output_item.done", &json!({"type": "response.output_item.done", "output_index": 0, "item": item}));
-    sse_event(&mut events, "response.completed", &json!({"type": "response.completed", "response": full}));
+    let frame = match text {
+        "oracle:[stream-failed-type-only]" | "oracle:[stream-error-type-only]" =>
+            Some(json!({"type":"invalid_request_error","message":"Typed provider failure"})),
+        "oracle:[stream-failed-numeric-code]" | "oracle:[stream-error-numeric-code]" =>
+            Some(json!({"type":"invalid_request_error","code":409,"message":"Numeric provider failure"})),
+        "oracle:[stream-failed-code-and-type]" | "oracle:[stream-error-code-and-type]" =>
+            Some(json!({"type":"invalid_request_error","code":"overloaded","message":"Conflicting provider failure","unknown":"must not leak"})),
+        "oracle:[stream-failed-missing-message]" =>
+            Some(json!({"code":"invalid_request_error"})),
+        "oracle:[stream-error-flat-string-code]" =>
+            Some(json!({"code":"409","message":"Conflict","param":null,"unknown":"must not leak"})),
+        _ => None,
+    };
+    let frame = match frame {
+        Some(mut error) if text == "oracle:[stream-error-flat-string-code]" => {
+            error["type"] = json!("error");
+            error["sequence_number"] = json!(9);
+            error
+        }
+        Some(error) if text.starts_with("oracle:[stream-error-") =>
+            json!({"type":"error","sequence_number":9,"error":error}),
+        Some(error) => {
+            full["status"] = json!("failed");
+            full["error"] = error;
+            json!({"type":"response.failed","sequence_number":9,"response":full})
+        }
+        None => json!({"type":terminal,"sequence_number":9,"response":full}),
+    };
+    // A stream that is cut off after its last output item: no terminal event, no [DONE].
+    if text == "oracle:[stream-no-terminal]" {
+        return events;
+    }
+    sse_event(&mut events, frame["type"].as_str().unwrap_or(terminal), &frame);
     events.push_str("data: [DONE]\n\n");
     events
 }
