@@ -2,10 +2,11 @@
 //! a card's routes, committing a label or assignee change, and diffing an observed item.
 //!
 //! The storage backend is the consumer's; it implements [`RuleStorage`].
-//! Divergence: `Date.parse` is RFC 3339 only (chrono), not JS's wider grammar.
+//! `Date.parse` is factory-decisions' V8 port (`js_date`), so timestamps match JS's grammar.
 
 use std::fmt::Display;
 
+use factory_decisions::js_date::parse_js_date;
 use mastra_contracts::factory_contract_events::{
     event_moves_card, list_change, update_event_facts,
 };
@@ -215,21 +216,22 @@ fn names(value: Option<&Value>) -> Vec<String> {
 }
 
 fn parse_millis(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|t| t.timestamp_millis())
+    parse_js_date(text)
 }
 
+/// JS `item.metadata?.observedItem ?? item.workItem.metadata?.observedItem`: a `null` top-level
+/// value falls through, as `??` does for `null` and `undefined`.
 fn observed_item(item: &Value) -> Option<Seen> {
-    let value = item
+    let top = item
         .get("metadata")
         .and_then(|m| m.get(OBSERVED_ITEM_KEY))
-        .or_else(|| {
-            item.get("workItem")
-                .and_then(|w| w.get("metadata"))
-                .and_then(|m| m.get(OBSERVED_ITEM_KEY))
-        })?;
-    if !value.is_object() {
+        .filter(|v| !v.is_null());
+    let value = top.or_else(|| {
+        item.get("workItem")
+            .and_then(|w| w.get("metadata"))
+            .and_then(|m| m.get(OBSERVED_ITEM_KEY))
+    })?;
+    if !(value.is_object() || value.is_array()) {
         return None;
     }
     Some(Seen {

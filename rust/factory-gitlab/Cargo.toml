@@ -10,7 +10,7 @@ mastra-contracts = { path = "../mastra-contracts" }
 factory-integration-core = { path = "../factory-integration-core" }
 factory-reconcile = { path = "../factory-reconcile" }
 base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+factory-decisions = { path = "../factory-decisions" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 url = "2.5.9"

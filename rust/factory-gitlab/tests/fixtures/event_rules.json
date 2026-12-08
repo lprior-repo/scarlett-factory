@@ -4032,6 +4032,751 @@
      ]
     }
    ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "dateOnlySeenIsLater",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2026-01-02"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "dateOnlySeenIsEarlier",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2025-12-31"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "dateOnlySameInstant",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Bug"
+        ],
+        "assignees": [
+         "alice"
+        ],
+        "observedAt": "2026-01-01"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "rfc2822SeenSameInstant",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Bug"
+        ],
+        "assignees": [
+         "alice"
+        ],
+        "observedAt": "Thu, 01 Jan 2026 00:00:00 GMT"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "longFormSeenIsLater",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "January 2, 2026 00:00:00 UTC"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "offsetSeenSameInstant",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Bug"
+        ],
+        "assignees": [
+         "alice"
+        ],
+        "observedAt": "2026-01-01T01:00:00+01:00"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "unparseableInputTime",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2025-12-31T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "garbage",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "garbage"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "nullTopLevelFallsBackToWorkItem",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": null
+      },
+      "workItem": {
+       "metadata": {
+        "observedItem": {
+         "labels": [
+          "Old"
+         ],
+         "assignees": [],
+         "observedAt": "2025-12-31T00:00:00.000Z"
+        }
+       }
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "nullTopLevelNoWorkItemIsFirstSighting",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": null
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "syncCard": [
+     {}
+    ]
+   },
+   "result": "unchanged",
+   "calls": [
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "arrayObservedItemIsSighting",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": []
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": []
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
   }
  ]
 }
