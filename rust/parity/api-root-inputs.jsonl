@@ -1,0 +1,7 @@
+{"name":"api-root-default","method":"GET","path":"/api"}
+{"name":"api-root-head","method":"HEAD","path":"/api"}
+{"name":"api-root-host-alias","method":"GET","path":"/api","headers":{"Host":"Alias.Example.Invalid:8080"}}
+{"name":"api-root-default-port","method":"GET","path":"/api","headers":{"Host":"alias.example.invalid:80"}}
+{"name":"api-root-query","method":"GET","path":"/api?unused=1"}
+{"name":"api-root-trailing-slash","method":"GET","path":"/api/"}
+{"name":"api-root-post","method":"POST","path":"/api"}

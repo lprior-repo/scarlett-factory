@@ -3,6 +3,9 @@
 #[path = "factory-mastra-api-auth.rs"]
 mod factory_mastra_api_auth;
 
+#[path = "factory-api-root.rs"]
+mod factory_api_root;
+
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;
 #[path = "factory-attention-bulk.rs"]

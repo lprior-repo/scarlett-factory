@@ -819,6 +819,7 @@ pub fn router(
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     // GET implicitly handles HEAD in Axum; explicitly leave HEAD on the comparison path.
     Router::new()
+        .route("/api", any(factory_api_root::handle))
         .route(
             "/api/.well-known/{agent_id}/agent-card.json",
             any(factory_mastra_api_mcp::handle),
