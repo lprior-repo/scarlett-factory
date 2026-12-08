@@ -11,7 +11,7 @@ use crate::provider_merge::MergedRegistry;
 use crate::provider_registry::{capability_files, generate_types_content, registry_json};
 
 /// `36e5`: the hourly scheduler interval.
-pub const REFRESH_INTERVAL_MS: i64 = 36_000_000;
+pub const REFRESH_INTERVAL_MS: i64 = 3_600_000;
 /// Attempts per gateway before that gateway counts as failed.
 pub const MAX_FETCH_ATTEMPTS: u32 = 3;
 
