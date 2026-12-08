@@ -9,13 +9,17 @@ use serde_json::{Map, Value};
 pub struct LiveSessionState {
     values: Mutex<Map<String, Value>>,
     policies: Mutex<Map<String, Value>>,
+    /// `session.model`: the model the session runs on; `None` until one is switched in.
+    model: Mutex<Option<String>>,
+    /// `session.subagents.model`: the model set per agent type (`explore`, `plan`, `execute`).
+    subagent_models: Mutex<Map<String, Value>>,
 }
 
 impl LiveSessionState {
     pub fn new(initial: Map<String, Value>) -> Self {
         Self {
             values: Mutex::new(initial),
-            policies: Mutex::new(Map::new()),
+            ..Self::default()
         }
     }
 
@@ -54,7 +58,68 @@ impl LiveSessionState {
         self.policy_lock().get(tool).cloned()
     }
 
+    /// `session.model.switch(modelId)`: the session now runs on `model_id`.
+    pub fn switch_model(&self, model_id: &str) {
+        *self.model.lock().unwrap_or_else(PoisonError::into_inner) = Some(model_id.to_owned());
+    }
+
+    /// `session.model.get()`: the model the session runs on, if one was switched in.
+    pub fn model(&self) -> Option<String> {
+        self.model
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// `session.subagents.model.set({modelId, agentType})`.
+    pub fn set_subagent_model(&self, agent_type: &str, model_id: &str) {
+        self.subagent_models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(agent_type.to_owned(), Value::String(model_id.to_owned()));
+    }
+
+    /// The model set for `agent_type`, if any.
+    pub fn subagent_model(&self, agent_type: &str) -> Option<String> {
+        self.subagent_models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(agent_type)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+
     fn policy_lock(&self) -> MutexGuard<'_, Map<String, Value>> {
         self.policies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LiveSessionState;
+
+    #[test]
+    fn switched_model_is_read_back_and_replaced() {
+        let state = LiveSessionState::default();
+        assert_eq!(state.model(), None);
+        state.switch_model("openai/gpt-a");
+        state.switch_model("openai/gpt-b");
+        assert_eq!(state.model().as_deref(), Some("openai/gpt-b"));
+    }
+
+    #[test]
+    fn subagent_models_are_kept_per_agent_type() {
+        let state = LiveSessionState::default();
+        state.set_subagent_model("explore", "openai/gpt-a");
+        state.set_subagent_model("plan", "openai/gpt-b");
+        assert_eq!(
+            state.subagent_model("explore").as_deref(),
+            Some("openai/gpt-a")
+        );
+        assert_eq!(
+            state.subagent_model("plan").as_deref(),
+            Some("openai/gpt-b")
+        );
+        assert_eq!(state.subagent_model("execute"), None);
     }
 }
