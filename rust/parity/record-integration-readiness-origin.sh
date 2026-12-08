@@ -47,7 +47,7 @@ boot_app() {
 }
 
 record_variant() {
-  local variant=$1 seeded
+  local variant=$1 seeded req label origin hdr method index=0 rows=()
   boot_app bootstrap
   kill -- "-$app_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
@@ -55,38 +55,18 @@ record_variant() {
   psql "$db_url" -qc "delete from integration_settings where integration_id='github';" \
     -c "insert into integration_settings (id,integration_id,org_id,user_id,config,created_at,updated_at) values (gen_random_uuid(),'github','local','local','$seeded'::jsonb,now(),now());" >/dev/null
   boot_app "$variant"
-  local rows=() req label origin hdr method
   for req in "GET|none|" "GET|allowed|http://localhost:4173" "GET|disallowed|https://untrusted.invalid" "OPTIONS|preflight-allowed|http://localhost:4173"; do
     IFS='|' read -r method label origin <<<"$req"
+    index=$((index + 1))
     hdr=()
     [[ -n $origin ]] && hdr=(-H "Origin: $origin")
     [[ $method == OPTIONS ]] && hdr+=(-H 'Access-Control-Request-Method: GET')
-    curl -sS --max-time 30 -X "$method" -D "$work/headers" -o "$work/body" "${hdr[@]}" \
+    curl -sS --max-time 30 -X "$method" -D "$work/headers.$index" -o "$work/body.$index" "${hdr[@]}" \
       "http://127.0.0.1:$app_port/web/github/status"
     rows+=("$(jq -nc --arg variant "$variant" --arg method "$method" --arg label "$label" \
-      --arg origin "$origin" --rawfile headers "$work/headers" --rawfile body "$work/body" \
+      --arg origin "$origin" --rawfile headers "$work/headers.$index" --rawfile body "$work/body.$index" \
       '{variant:$variant,method:$method,label:$label,origin:(if $origin=="" then null else $origin end),raw_headers:$headers,body:$body}')")
   done
-  kill -- "-$app_pid" 2>/dev/null || true
-  wait "$app_pid" 2>/dev/null || true
-  seeded=$(node "$source_dir/integration-readiness-seed.mjs" "$lab" "$variant")
-  psql "$db_url" -qc "delete from integration_settings where integration_id='github';" \
-    -c "insert into integration_settings (id,integration_id,org_id,user_id,config,created_at,updated_at) values (gen_random_uuid(),'github','local','local','$seeded'::jsonb,now(),now());" >/dev/null
-  boot_app "$variant"
-  local rows=()
-  local req
-  for req in "none|" "allowed|http://localhost:4173" "disallowed|https://untrusted.invalid"; do
-    local label=${req%%|*} origin=${req#*|} hdr=()
-    [[ -n $origin ]] && hdr=(-H "Origin: $origin")
-    rows+=("$(curl -sS -D - -o "$work/body" "${hdr[@]}" "http://127.0.0.1:$app_port/web/github/status" |
-      jq -Rsc --arg variant "$variant" --arg label "$label" --arg origin "$origin" \
-        --rawfile body "$work/body" \
-        '{variant:$variant,method:"GET",label:$label,origin:(if $origin=="" then null else $origin end),raw_headers:.,body:$body}')")
-  done
-  rows+=("$(curl -sS -D - -o "$work/body" -X OPTIONS -H "Origin: http://localhost:4173" \
-    -H 'Access-Control-Request-Method: GET' "http://127.0.0.1:$app_port/web/github/status" |
-    jq -Rsc --arg variant "$variant" --rawfile body "$work/body" \
-      '{variant:$variant,method:"OPTIONS",label:"preflight-allowed",origin:"http://localhost:4173",raw_headers:.,body:$body}')")
   kill -- "-$app_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
   app_pid=
