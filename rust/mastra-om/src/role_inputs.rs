@@ -58,21 +58,34 @@ pub struct ControllerRoleState {
 }
 
 /// The controller's restore of one role from `thread.metadata` (`agent-controller-uT4kW9LT.js`
-/// L2593-2607). A string selection wins; otherwise a string legacy id seeds both fields. The
-/// restore only ever writes strings, so the live object form `{modelId}` never reaches here.
+/// L2593-2607), read the way memory reads the selection (`memory.js` L100-104): a non-empty string
+/// selection, or a `{modelId}` object with a non-empty string `modelId`, wins. Otherwise a
+/// non-empty string legacy id seeds both fields. A concrete selection is also its legacy id.
 pub fn controller_role_state(meta: &Map<String, Value>, role: OmRole) -> ControllerRoleState {
-    let string_at = |key: &str| meta.get(key).and_then(Value::as_str).map(str::to_owned);
-    if let Some(selection) = string_at(role.selection_key()) {
+    let selection = match meta.get(role.selection_key()) {
+        Some(Value::String(selection)) if !selection.is_empty() => Some(selection.clone()),
+        Some(Value::Object(object)) => object
+            .get("modelId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+        _ => None,
+    };
+    if let Some(selection) = selection {
         let legacy_model_id = (selection != "auto").then(|| selection.clone());
         return ControllerRoleState {
             selection: Some(selection),
             legacy_model_id,
         };
     }
-    match string_at(role.legacy_model_id_key()) {
+    match meta
+        .get(role.legacy_model_id_key())
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    {
         Some(model_id) => ControllerRoleState {
-            selection: Some(model_id.clone()),
-            legacy_model_id: Some(model_id),
+            selection: Some(model_id.to_owned()),
+            legacy_model_id: Some(model_id.to_owned()),
         },
         None => ControllerRoleState::default(),
     }
@@ -242,17 +255,19 @@ pub struct OmRoleInput {
     pub settings_override: Option<String>,
 }
 
-/// A role's resolved model: Memory's `auto` policy, or a concrete model id.
+/// A role's resolved model: Memory's `auto` policy, one concrete model id, or the whole route
+/// memory model list when the active route names more than one (`memory.js` L94-99).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RoleModel {
+pub enum RoleModel<'a> {
     Auto,
     Model(String),
+    Route(&'a [RouteMemoryModel]),
 }
 
 /// `resolveOmRoleModelForRequest`'s order: factory settings, then the route's memory models,
 /// then the controller selection, the settings override, and the legacy id. Anything not
 /// concrete falls back to `auto`.
-pub fn resolve_om_role_model(input: &OmRoleInput) -> RoleModel {
+pub fn resolve_om_role_model(input: &OmRoleInput) -> RoleModel<'_> {
     match &input.factory_memory {
         Some(FactoryMemory::Unavailable) => return RoleModel::Auto,
         None if input.is_factory => return RoleModel::Auto,
@@ -270,11 +285,11 @@ pub fn resolve_om_role_model(input: &OmRoleInput) -> RoleModel {
     }
     match &input.route_memory {
         RouteMemory::Auto => return RoleModel::Auto,
-        RouteMemory::Models(models) => {
-            if let Some(first) = models.first() {
-                return RoleModel::Model(first.model_id.clone());
-            }
-        }
+        RouteMemory::Models(models) => match models.as_slice() {
+            [only] => return RoleModel::Model(only.model_id.clone()),
+            [_, _, ..] => return RoleModel::Route(models),
+            [] => {}
+        },
         RouteMemory::None => {}
     }
     if let Some(selection) = input.controller.selection.as_deref() {
@@ -359,6 +374,33 @@ mod tests {
             OmRole::Observer,
         );
         assert_eq!(state, ControllerRoleState::default());
+    }
+
+    #[test]
+    fn controller_object_selection_reads_its_model_id() {
+        let state = controller_role_state(
+            &meta(
+                json!({"observerModelSelection": {"modelId": "openai/o"}, "observerModelId": "x"}),
+            ),
+            OmRole::Observer,
+        );
+        assert_eq!(
+            state,
+            ControllerRoleState {
+                selection: Some("openai/o".to_owned()),
+                legacy_model_id: Some("openai/o".to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn controller_object_selection_without_model_id_falls_back_to_legacy() {
+        let state = controller_role_state(
+            &meta(json!({"observerModelSelection": {"modelId": ""}, "observerModelId": "m"})),
+            OmRole::Observer,
+        );
+        assert_eq!(state.selection.as_deref(), Some("m"));
+        assert_eq!(state.legacy_model_id.as_deref(), Some("m"));
     }
 
     #[test]
@@ -452,9 +494,9 @@ mod tests {
     }
 
     #[test]
-    fn route_models_beat_controller_selection() {
+    fn route_with_several_models_returns_the_whole_list() {
         let mut input = base(OmRole::Observer);
-        input.route_memory = RouteMemory::Models(vec![
+        let models = vec![
             RouteMemoryModel {
                 id: "a:memory".to_owned(),
                 model_id: "first".to_owned(),
@@ -463,11 +505,26 @@ mod tests {
                 id: "b:memory".to_owned(),
                 model_id: "second".to_owned(),
             },
-        ]);
+        ];
+        input.route_memory = RouteMemory::Models(models.clone());
         input.controller.selection = Some("sel".to_owned());
         assert_eq!(
             resolve_om_role_model(&input),
-            RoleModel::Model("first".to_owned())
+            RoleModel::Route(models.as_slice())
+        );
+    }
+
+    #[test]
+    fn route_with_one_model_is_that_concrete_id() {
+        let mut input = base(OmRole::Observer);
+        input.route_memory = RouteMemory::Models(vec![RouteMemoryModel {
+            id: "a:memory".to_owned(),
+            model_id: "only".to_owned(),
+        }]);
+        input.controller.selection = Some("sel".to_owned());
+        assert_eq!(
+            resolve_om_role_model(&input),
+            RoleModel::Model("only".to_owned())
         );
     }
 
