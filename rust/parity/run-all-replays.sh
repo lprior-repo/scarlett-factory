@@ -192,7 +192,7 @@ run_case() {
       fi
       return 1
       ;;
-    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-intake-route-again-live-rules.sh|replay-factory-work-item-delete.sh)
+    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-intake-route-again-live-rules.sh|replay-factory-work-item-delete.sh|replay-factory-webhook-ingress.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
