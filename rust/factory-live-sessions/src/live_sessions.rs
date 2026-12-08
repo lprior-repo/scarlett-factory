@@ -33,12 +33,21 @@ pub struct PendingSuspension {
     pub tool_name: String,
 }
 
+/// A session's workspace as skill discovery sees it: the directory its skills live under, and
+/// whether the sandbox is running. Skills under a stopped sandbox are not served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRoot {
+    pub working_directory: std::path::PathBuf,
+    pub running: bool,
+}
+
 /// The read surface of a materialized session that the registry needs.
 pub trait LiveSession {
     fn id(&self) -> &str;
     fn is_running(&self) -> bool;
     fn thread_id(&self) -> Option<String>;
     fn project_id(&self) -> Option<String>;
+    fn workspace_root(&self) -> Option<WorkspaceRoot>;
     fn pending_suspensions(&self) -> Vec<PendingSuspension>;
 }
 

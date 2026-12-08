@@ -400,6 +400,9 @@ impl LiveSession for FakeLive {
     fn project_id(&self) -> Option<String> {
         self.project.clone()
     }
+    fn workspace_root(&self) -> Option<WorkspaceRoot> {
+        None
+    }
     fn pending_suspensions(&self) -> Vec<PendingSuspension> {
         self.pending.clone()
     }

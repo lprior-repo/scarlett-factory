@@ -255,6 +255,9 @@ mod tests {
         fn project_id(&self) -> Option<String> {
             None
         }
+        fn workspace_root(&self) -> Option<WorkspaceRoot> {
+            None
+        }
         fn pending_suspensions(&self) -> Vec<PendingSuspension> {
             Vec::new()
         }

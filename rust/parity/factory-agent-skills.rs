@@ -138,7 +138,14 @@ async fn handle(
                 Route::Prepare => {
                     let project =
                         factory_live_sessions::live_sessions::LiveSession::project_id(&*session);
-                    match find_effective_skill(&storage.pool, project.as_deref(), skill_request.name)
+                    let workspace =
+                        factory_live_sessions::live_sessions::LiveSession::workspace_root(&*session);
+                    match find_effective_skill(
+                        &storage.pool,
+                        project.as_deref(),
+                        skill_request.name,
+                        workspace.as_ref(),
+                    )
                         .await
                     {
                         Ok(Lookup::Found(skill)) => {

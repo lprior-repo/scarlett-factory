@@ -3,14 +3,14 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use sqlx::PgPool;
 
-use super::factory_skill_originals::{discover_named_original, resolve_local_root};
+use super::factory_skill_originals::{discover_named_original, entry_is_directory, resolve_local_root};
 use super::factory_skill_overrides_read::{
-    Kind, OverrideRow, Origin, js_trim, list_overrides, skill_document,
+    Kind, OverrideRow, Origin, js_trim, list_overrides, skill_document, validate_skill_markdown,
 };
 use super::factory_skill_yaml;
 
@@ -27,6 +27,8 @@ const REVIEW_ONLY: [&str; 5] = [
 ];
 
 const SUBDIRS: [&str; 3] = ["references", "scripts", "assets"];
+
+const REPO_SKILL_ROOTS: [&str; 3] = [".mastracode/skills", ".claude/skills", ".agents/skills"];
 
 /// The skill as `formatSkillActivation` reads it.
 #[derive(Debug, PartialEq, Eq)]
@@ -57,46 +59,64 @@ pub(super) enum LookupError {
     Join(#[from] tokio::task::JoinError),
 }
 
-/// Resolve `name` for a session's project. `None` means the session has no project, so no
-/// overrides apply.
+/// Resolve `name` for a session's project and workspace. `None` means the session has no project,
+/// so no overrides apply. The workspace's skill folders serve only while its sandbox runs.
 pub(super) async fn find_effective_skill(
     pool: &PgPool,
     project: Option<&str>,
     name: &str,
+    workspace: Option<&factory_live_sessions::live_sessions::WorkspaceRoot>,
 ) -> Result<Lookup, LookupError> {
     let edits = match project {
         Some(project) => list_overrides(pool, ORG, project).await?,
         None => Vec::new(),
     };
+    let workdir = workspace
+        .filter(|workspace| workspace.running)
+        .map(|workspace| workspace.working_directory.clone());
     let name = name.to_owned();
-    tokio::task::spawn_blocking(move || resolve(&name, &edits)).await?
+    tokio::task::spawn_blocking(move || resolve(&name, &edits, workdir.as_deref())).await?
 }
 
-fn resolve(name: &str, edits: &[OverrideRow]) -> Result<Lookup, LookupError> {
+fn resolve(
+    name: &str,
+    edits: &[OverrideRow],
+    workdir: Option<&Path>,
+) -> Result<Lookup, LookupError> {
     let cwd = std::env::current_dir()?;
     let root = resolve_local_root(&cwd);
     let edit = edits.iter().find(|row| row.skill_name == name);
     let record = discover_named_original(root.as_deref(), name.to_owned())?;
-    let (raw, folder) = match record {
-        Some(record) => {
-            let original = record.as_original();
-            let raw = match edit {
-                Some(row) if row.kind == Kind::Edit => row.content.clone(),
-                _ => original.raw.to_owned(),
-            };
-            let folder = match (original.origin, root.as_deref()) {
-                (Origin::Folder, Some(root)) => Some(root.join(name)),
-                _ => None,
-            };
-            (raw, folder)
-        }
-        None => match edits
-            .iter()
-            .find(|row| row.skill_name == name && row.kind == Kind::Created)
-        {
-            Some(row) => (row.content.clone(), None),
-            None if REVIEW_ONLY.contains(&name) => return Ok(Lookup::Unsupported),
-            None => return Ok(Lookup::NotFound),
+    let factory_layer = record.is_some() || edits.iter().any(|row| row.skill_name == name);
+    let repo = match workdir {
+        Some(workdir) => find_repo_skill(workdir, name)?,
+        None => RepoSkill::Absent,
+    };
+    let (raw, folder) = match repo {
+        RepoSkill::Unsupported => return Ok(Lookup::Unsupported),
+        RepoSkill::Found { .. } if factory_layer => return Ok(Lookup::Unsupported),
+        RepoSkill::Found { dir, raw } => (raw, Some(dir)),
+        RepoSkill::Absent => match record {
+            Some(record) => {
+                let original = record.as_original();
+                let raw = match edit {
+                    Some(row) if row.kind == Kind::Edit => row.content.clone(),
+                    _ => original.raw.to_owned(),
+                };
+                let folder = match (original.origin, root.as_deref()) {
+                    (Origin::Folder, Some(root)) => Some(root.join(name)),
+                    _ => None,
+                };
+                (raw, folder)
+            }
+            None => match edits
+                .iter()
+                .find(|row| row.skill_name == name && row.kind == Kind::Created)
+            {
+                Some(row) => (row.content.clone(), None),
+                None if REVIEW_ONLY.contains(&name) => return Ok(Lookup::Unsupported),
+                None => return Ok(Lookup::NotFound),
+            },
         },
     };
 
@@ -120,6 +140,57 @@ fn resolve(name: &str, edits: &[OverrideRow]) -> Result<Lookup, LookupError> {
         scripts,
         assets,
     }))
+}
+
+/// A skill folder under the workspace's project skill roots.
+enum RepoSkill {
+    Absent,
+    Found { dir: PathBuf, raw: String },
+    Unsupported,
+}
+
+/// The skill folder named `name` under the project skill roots. Two distinct folders tie on source
+/// priority, which the original fails on, so they are left to the original.
+fn find_repo_skill(workdir: &Path, name: &str) -> io::Result<RepoSkill> {
+    let mut found: Option<(PathBuf, PathBuf, String)> = None;
+    for root in REPO_SKILL_ROOTS {
+        let base = workdir.join(root);
+        if !base.is_dir() {
+            continue;
+        }
+        for entry in fs::read_dir(&base)? {
+            let entry = entry?;
+            if entry.file_name() != name || !entry_is_directory(&entry) {
+                continue;
+            }
+            let dir = entry.path();
+            let raw = match fs::read(dir.join("SKILL.md")) {
+                Ok(bytes) => match String::from_utf8(bytes) {
+                    Ok(raw) => raw,
+                    Err(_) => return Ok(RepoSkill::Unsupported),
+                },
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => return Ok(RepoSkill::Unsupported),
+            };
+            match validate_skill_markdown(name, &raw, &factory_skill_yaml::decode) {
+                Err(_) => return Ok(RepoSkill::Unsupported),
+                Ok(Some(_)) => continue,
+                Ok(None) => {}
+            }
+            let canonical = fs::canonicalize(&dir)?;
+            if let Some((seen, _, _)) = &found {
+                if *seen == canonical {
+                    continue;
+                }
+                return Ok(RepoSkill::Unsupported);
+            }
+            found = Some((canonical, dir, raw));
+        }
+    }
+    Ok(match found {
+        Some((_, dir, raw)) => RepoSkill::Found { dir, raw },
+        None => RepoSkill::Absent,
+    })
 }
 
 /// The files under each of `references`, `scripts` and `assets`, relative to that subdirectory,
@@ -190,4 +261,74 @@ pub(super) fn invocation_message(name: &str, contents: &str) -> String {
         "<skill name=\"{name}\">\n{}\n</skill>",
         contents.replace("</skill>", "&lt;/skill&gt;")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io;
+    use std::path::Path;
+
+    use tempfile::tempdir;
+
+    use super::{RepoSkill, find_repo_skill};
+
+    const SKILL: &str = "---\nname: deploy\ndescription: Ship it\n---\nRun the deploy.\n";
+
+    fn write_skill(workdir: &Path, root: &str, raw: &str) -> io::Result<()> {
+        let dir = workdir.join(root).join("deploy");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("SKILL.md"), raw)
+    }
+
+    #[test]
+    fn repo_skill_is_found_under_one_root() -> io::Result<()> {
+        let workdir = tempdir()?;
+        write_skill(workdir.path(), ".agents/skills", SKILL)?;
+        match find_repo_skill(workdir.path(), "deploy")? {
+            RepoSkill::Found { dir, raw } => {
+                assert_eq!(dir, workdir.path().join(".agents/skills/deploy"));
+                assert_eq!(raw, SKILL);
+                Ok(())
+            }
+            _ => Err(io::Error::other("expected the repo skill")),
+        }
+    }
+
+    #[test]
+    fn two_distinct_repo_skills_are_left_to_the_original() -> io::Result<()> {
+        let workdir = tempdir()?;
+        write_skill(workdir.path(), ".mastracode/skills", SKILL)?;
+        write_skill(workdir.path(), ".claude/skills", SKILL)?;
+        assert!(matches!(
+            find_repo_skill(workdir.path(), "deploy")?,
+            RepoSkill::Unsupported
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_repo_skill_is_not_a_candidate() -> io::Result<()> {
+        let workdir = tempdir()?;
+        write_skill(
+            workdir.path(),
+            ".agents/skills",
+            "---\nname: other\ndescription: Ship it\n---\nRun the deploy.\n",
+        )?;
+        assert!(matches!(
+            find_repo_skill(workdir.path(), "deploy")?,
+            RepoSkill::Absent
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn missing_repo_skill_is_absent() -> io::Result<()> {
+        let workdir = tempdir()?;
+        assert!(matches!(
+            find_repo_skill(workdir.path(), "deploy")?,
+            RepoSkill::Absent
+        ));
+        Ok(())
+    }
 }

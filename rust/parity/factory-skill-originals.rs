@@ -24,7 +24,7 @@ use super::factory_skill_overrides_read::{Origin, Original};
 
 /// The bundled originals, `factory-skill-originals-assets/<name>/SKILL.md`, byte-identical to
 /// `@mastra/factory` 0.32.0-alpha.12 `factory-skills/<name>/SKILL.md`.
-const BUNDLED: [(&str, &str); 9] = [
+pub(super) const BUNDLED: [(&str, &str); 9] = [
     (
         "configure-factory-rules",
         include_str!("factory-skill-originals-assets/configure-factory-rules/SKILL.md"),
@@ -199,7 +199,7 @@ fn read_original(
 }
 
 /// `LocalSkillSource.readdir`'s type: a symlink takes its target's type, and a broken one is a file.
-fn entry_is_directory(entry: &fs::DirEntry) -> bool {
+pub(super) fn entry_is_directory(entry: &fs::DirEntry) -> bool {
     match entry.file_type() {
         Ok(file_type) if file_type.is_symlink() => {
             fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir())

@@ -1,10 +1,9 @@
 //! One live session: identity, thread binding, and state. Mirrors the session record `createSession` builds.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use factory_live_sessions::live_sessions::PendingSuspension;
+use factory_live_sessions::live_sessions::{PendingSuspension, WorkspaceRoot};
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore, plan_org_seed};
 use factory_live_sessions::session_conversation::ConversationLive;
 use factory_live_sessions::session_sandbox_start::{HostError, StartLive};
@@ -14,14 +13,6 @@ use serde_json::{Map, Value};
 use super::start_hook::{RepoPlan, RepoStartHooks};
 use super::state::LiveSessionState;
 use super::workspace::{LocalWorkspace, NoStartHooks};
-
-/// A session's workspace as skill discovery sees it: the directory its skills live under, and
-/// whether the sandbox is running. Skills under a stopped sandbox are not served.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceRoot {
-    pub working_directory: PathBuf,
-    pub running: bool,
-}
 
 /// A session the registry tracks. Identity fields are fixed at creation; the thread, the
 /// turn count, the pending approvals and the state change through `&self`.
@@ -113,17 +104,6 @@ impl LiveSession {
         });
     }
 
-    /// The session's workspace root: its working directory and whether its sandbox is running.
-    /// None when no workspace is attached. The lock is released before the caller touches disk.
-    pub fn workspace_root(&self) -> Option<WorkspaceRoot> {
-        let slot = self.workspace_slot();
-        let attached = slot.as_ref()?;
-        Some(WorkspaceRoot {
-            working_directory: attached.workspace.working_directory().to_path_buf(),
-            running: attached.workspace.is_running(),
-        })
-    }
-
     /// Bind the session to `thread_id`, as `session.thread.switch` does.
     pub(super) fn switch_thread(&self, thread_id: &str) {
         *self.thread_slot() = Some(thread_id.to_owned());
@@ -205,6 +185,17 @@ impl factory_live_sessions::live_sessions::LiveSession for LiveSession {
 
     fn project_id(&self) -> Option<String> {
         self.project_id.clone()
+    }
+
+    /// The session's workspace root: its working directory and whether its sandbox is running.
+    /// None when no workspace is attached. The lock is released before the caller touches disk.
+    fn workspace_root(&self) -> Option<WorkspaceRoot> {
+        let slot = self.workspace_slot();
+        let attached = slot.as_ref()?;
+        Some(WorkspaceRoot {
+            working_directory: attached.workspace.working_directory().to_path_buf(),
+            running: attached.workspace.is_running(),
+        })
     }
 
     fn pending_suspensions(&self) -> Vec<PendingSuspension> {
