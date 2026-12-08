@@ -204,6 +204,12 @@ run_case() {
         createdb -h 127.0.0.1 -p $PGPORT -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
+    replay-factory-work-item-working-pr-legacy.sh)
+      # Legacy (dry-run) mode needs an empty database, as replay-factory-work-item-legacy-delete.sh does.
+      dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p $PGPORT -U factory scarlett_rust_parity &&
+        bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
     replay-custom-provider-mutations.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"

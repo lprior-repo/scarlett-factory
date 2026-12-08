@@ -35,6 +35,8 @@ enum WriteError {
     Wire(#[from] CardWireError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
+    #[error("custom-integration pull request selection is not ported")]
+    Unported,
 }
 
 #[derive(sqlx::FromRow)]
@@ -71,9 +73,7 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     // The outer gate reproduces host/origin and method misses before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
-    if !matches!(original, Original::Disabled)
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").is_ok_and(|mode| mode == "dry-run")
-    {
+    if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path((project, work_item))) = path else {
@@ -204,6 +204,50 @@ fn parse_selection(value: &Value) -> Option<Selection> {
         })
 }
 
+/// Legacy cards keep their only source in `work_items.external_source` (base.js:toWorkItem), so
+/// selection resolves from that row alone. None when the card is not a legacy card, which falls
+/// through to the split path as factory-work-item-patch-store.rs patch_legacy does.
+async fn select_legacy(
+    pool: &PgPool,
+    project: &str,
+    work_item: &str,
+) -> Result<Option<Decision>, WriteError> {
+    let table_exists: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
+        .fetch_one(pool)
+        .await?;
+    if !table_exists {
+        return Ok(None);
+    }
+    let row: Option<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(w) FROM work_items w \
+         WHERE w.org_id = $1 AND w.id = $2::uuid \
+           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id) \
+           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id)",
+    )
+    .bind(LOCAL)
+    .bind(work_item)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    if row["factory_project_id"].as_str() != Some(project) {
+        return Ok(Some(Decision::NotFound));
+    }
+    // workItemSource (factory-contract index.js:229) names github/gitlab PRs `github-pr`/`gitlab-pr`,
+    // which isPullRequestCard rejects before any open-state check (routes/work-items.js:289-297).
+    let Some(source) = row["external_source"].as_object() else {
+        return Ok(Some(Decision::NotLinked));
+    };
+    if source.get("type").and_then(Value::as_str) != Some("pull-request") {
+        return Ok(Some(Decision::NotLinked));
+    }
+    match source.get("integrationId").and_then(Value::as_str) {
+        Some("github" | "gitlab") => Ok(Some(Decision::NotLinked)),
+        _ => Err(WriteError::Unported),
+    }
+}
+
 async fn select_working_pr(
     pool: &PgPool,
     window: &SplitWindow,
@@ -213,7 +257,13 @@ async fn select_working_pr(
 ) -> Result<Decision, WriteError> {
     // base.js:1020-1025 copies a missed card on lookup while split is pending; a card that is
     // already split is a no-op there, so this runs before every select, as factory-work-item-patch-store.rs does.
-    copy_legacy_card(pool, window, LOCAL, work_item).await?;
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+        if let Some(decision) = select_legacy(pool, project, work_item).await? {
+            return Ok(decision);
+        }
+    } else {
+        copy_legacy_card(pool, window, LOCAL, work_item).await?;
+    }
     let mut conn = pool.acquire().await?;
     let Some(initial) = read_card(&mut conn, CARD, project, work_item).await? else {
         return Ok(Decision::NotFound);
