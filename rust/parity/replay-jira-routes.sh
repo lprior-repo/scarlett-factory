@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Record the original for Jira direct routes in the shipped lab, where the Jira integration is not installed.
+# Jira direct routes with the Jira integration not installed (the lab installs GitHub and GitLab only).
+# The original answers these paths as unregistered: JSON-accepting requests get its plain 404, HTML-accepting requests get the SPA shell.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -23,8 +24,16 @@ inputs=$source_dir/jira-routes-inputs.jsonl
 record() {
     mkdir -- "$1"
     "$recorder" app record "$1" --name jira-routes --http --no-traps \
-        --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+        --inputs "$2" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
 record "$recording/native" "$inputs"
-"$recorder" app replay "$recording/native"
+native=$recording/run-without-node
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
+chmod +x "$native"
+"$recorder" app replay "$recording/native" --build "$native" --json > "$recording/native.json" || {
+    cat "$recording/native.json"
+    exit 1
+}
+count=$(wc -l < "$inputs")
+jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$recording/native.json"
