@@ -56,8 +56,9 @@ pub(super) enum Outcome {
     Rejected(Value),
     Evaluated {
         result: Value,
-        from: String,
-        title: String,
+        /// `None` when the card does not exist, so the audit row has no stage or name.
+        from: Option<String>,
+        title: Option<String>,
         changed: bool,
         queued: bool,
     },
@@ -148,13 +149,7 @@ async fn commit_once(
         if exists {
             return Ok(Outcome::OutsideContract);
         }
-        let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
-            .fetch_one(&mut *tx)
-            .await?;
-        return Ok(Outcome::Rejected(
-            json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
-            "code":"invalid_transition", "reason":"Work item not found."}),
-        ));
+        return refuse_absent(tx, request).await;
     };
     let Some(from) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
@@ -211,7 +206,7 @@ async fn commit_once(
         armed,
     }) = card
     else {
-        return Ok(Outcome::OutsideContract);
+        return refuse_vanished(tx, request).await;
     };
     let Some(current) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
@@ -225,8 +220,8 @@ async fn commit_once(
         return Ok(Outcome::Evaluated {
             result: json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
                 "code":"stale", "reason":format!("The card changed (now revision {revision}, in {current}). Retry with expectedRevision {revision} if the move still applies.")}),
-            from: from.to_owned(),
-            title,
+            from: Some(from.to_owned()),
+            title: Some(title),
             changed: false,
             queued: false,
         });
@@ -294,8 +289,8 @@ async fn commit_once(
     tx.commit().await?;
     Ok(Outcome::Evaluated {
         result,
-        from: from.to_owned(),
-        title,
+        from: Some(from.to_owned()),
+        title: Some(title),
         changed,
         queued,
     })
@@ -303,12 +298,42 @@ async fn commit_once(
 
 /// Persists a refused move's receipt and evaluation before reporting it unchanged, as the original's rejection commit does.
 async fn refuse(
-    mut tx: Transaction<'_, Postgres>,
+    tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
     title: String,
     from: &str,
     reason: &str,
 ) -> Result<Outcome, sqlx::Error> {
+    let result = record_refusal(tx, request, reason).await?;
+    Ok(Outcome::Evaluated {
+        result,
+        from: Some(from.to_owned()),
+        title: Some(title),
+        changed: false,
+        queued: false,
+    })
+}
+
+/// A move for a card that does not exist is refused and recorded like any refusal, but has no stage or name for its audit row.
+async fn refuse_absent(
+    tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+) -> Result<Outcome, sqlx::Error> {
+    let result = record_refusal(tx, request, "Work item not found.").await?;
+    Ok(Outcome::Evaluated {
+        result,
+        from: None,
+        title: None,
+        changed: false,
+        queued: false,
+    })
+}
+
+async fn record_refusal(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    reason: &str,
+) -> Result<Value, sqlx::Error> {
     let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
         "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
     )
@@ -318,13 +343,43 @@ async fn refuse(
         "code":"invalid_transition", "reason":reason});
     record_evaluation(&mut tx, request, &result, now).await?;
     tx.commit().await?;
-    Ok(Outcome::Evaluated {
-        result,
-        from: from.to_owned(),
-        title,
-        changed: false,
-        queued: false,
-    })
+    Ok(result)
+}
+
+/// The original's commit finds no row once the card was deleted under its lock; it records only the receipt, with no evaluation.
+async fn refuse_vanished(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+) -> Result<Outcome, sqlx::Error> {
+    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
+        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let result = json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
+        "code":"invalid_transition", "reason":"Work item not found."});
+    record_receipt(&mut tx, request, &result, now).await?;
+    tx.commit().await?;
+    Ok(Outcome::Rejected(result))
+}
+
+async fn record_receipt(
+    connection: &mut PgConnection,
+    request: &Move<'_>,
+    result: &Value,
+    now: DateTime<Utc>,
+) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO factory_rule_ingress (id, org_id, factory_project_id, identity, result, created_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) RETURNING id::text",
+    )
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.ingress)
+    .bind(result)
+    .bind(now)
+    .fetch_one(connection)
+    .await
 }
 
 async fn record_evaluation(
@@ -333,17 +388,12 @@ async fn record_evaluation(
     result: &Value,
     now: DateTime<Utc>,
 ) -> Result<String, sqlx::Error> {
+    let ingress = record_receipt(connection, request, result, now).await?;
     sqlx::query_scalar(
-        "WITH receipt AS (INSERT INTO factory_rule_ingress
-             (id, org_id, factory_project_id, identity, result, created_at)
-             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) RETURNING id)
-         INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
-             SELECT gen_random_uuid(), id::text, $5 FROM receipt RETURNING id::text",
+        "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
+         VALUES (gen_random_uuid(), $1, $2) RETURNING id::text",
     )
-    .bind(request.org)
-    .bind(request.project)
-    .bind(request.ingress)
-    .bind(result)
+    .bind(ingress)
     .bind(now)
     .fetch_one(connection)
     .await

@@ -165,6 +165,30 @@ race_same_key() {
     post concurrent-replay 4 200 "$input"
     diff -q <(jq -cS . "$root/$mode.race-accepted.json") <(jq -cS . "$root/$mode.concurrent-replay.json")
 }
+race_card_gone() {
+    local input=$1 backend blocked
+    coproc CARD_GATE { exec psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1; }
+    local gate=$CARD_GATE_PID
+    # The caller reads the card before the delete commits, then waits on the row lock until the delete is committed.
+    printf "BEGIN; SELECT pg_backend_pid(); DELETE FROM factory_board_items WHERE id='%s7';\n" "$ids" >&"${CARD_GATE[1]}"
+    read -r -t 5 backend <&"${CARD_GATE[0]}"
+    [[ $backend =~ ^[0-9]+$ ]]
+    post card-gone 7 422 "$input" & local poster=$!
+    for ((i=0; i<100; i++)); do
+        blocked=$(sql -c "WITH RECURSIVE waiting(pid) AS (
+            VALUES ($backend) UNION SELECT a.pid FROM pg_stat_activity a
+            JOIN waiting w ON w.pid=ANY(pg_blocking_pids(a.pid))
+            WHERE a.datname=current_database() AND a.wait_event_type='Lock'
+        ) SELECT count(*) - 1 FROM waiting")
+        [[ $blocked == 1 ]] && break
+        sleep .025
+    done
+    printf 'COMMIT;\n\\q\n' >&"${CARD_GATE[1]}"
+    wait "$gate"
+    [[ $blocked == 1 ]] || { printf '%s: the concurrent caller did not reach the deleted card lock\n' "$mode" >&2; return 1; }
+    wait "$poster"
+    jq -e '.result.code=="invalid_transition" and .result.reason=="Work item not found."' "$root/$mode.card-gone.json" >/dev/null
+}
 version() { sql -c "SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id='$project'"; }
 snapshot() {
     sql <<SQL
@@ -293,7 +317,16 @@ SQL
     assert_legacy_snapshot "$root/$mode.legacy-snapshot.json"
     sql -c "UPDATE factory_board_items SET stages='[\"ghost\"]' WHERE factory_project_id='$project' AND id='${ids}5'"
     post ghost-stage 5 422 "$(body held 5 7 'ghost-stage')"
-    post absent-card 9 422 "$(body held 9 0 'absent-card')"
+    absent_body="$(body held 9 0 'absent-card')"
+    absent_before=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM factory_rule_evaluations e JOIN factory_rule_ingress i ON e.ingress_id=i.id::text WHERE i.factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
+    post absent-card 9 422 "$absent_body"
+    post absent-card-replay 9 422 "$absent_body"
+    absent_after=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM factory_rule_evaluations e JOIN factory_rule_ingress i ON e.ingress_id=i.id::text WHERE i.factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
+    IFS='|' read -r ingress_before evaluation_before audit_before <<<"$absent_before"
+    IFS='|' read -r ingress_after evaluation_after audit_after <<<"$absent_after"
+    printf '%s %s %s\n' "$((ingress_after - ingress_before))" "$((evaluation_after - evaluation_before))" "$((audit_after - audit_before))" >"$root/$mode.absent-delta"
+    [[ $(jq -r .result.transitionId "$root/$mode.absent-card.json") == "$(jq -r .result.transitionId "$root/$mode.absent-card-replay.json")" ]]
+    [[ $(cut -d' ' -f1,2 "$root/$mode.absent-delta") == "1 1" ]]
     sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-000000000097','local','$project','Fixture 7',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
         INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}7','local','$project','71000000-0000-4000-8000-000000000097','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
     # Board edits bump factory_board_definition_versions.version, the ProjectBoardCache key (storage/domains/boards/base.js:825); a bare phase UPDATE is never seen.
@@ -310,10 +343,11 @@ SQL
     printf '%s %s\n' "$((ingress_after - ingress_before))" "$((audit_after - audit_before))" >"$root/$mode.refusal-delta"
     [[ $(cut -d' ' -f1 "$root/$mode.refusal-delta") == 1 ]]
     sql -c "UPDATE factory_board_phases SET next_phases=NULL WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
+    race_card_gone "$(body held 5 a 'card-gone')"
     stop
 done
 [[ ! -s $root/native.journal ]]
-for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay ghost-stage absent-card disallowed disallowed-replay; do
+for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay ghost-stage absent-card absent-card-replay disallowed disallowed-replay card-gone; do
     for mode in original native; do
         transition=$(jq -er '.result.transitionId | select(test("^[0-9a-f-]{36}$"))' "$root/$mode.$label.json")
         sed "s/$transition/<transition>/g" "$root/$mode.$label.json" >"$root/$mode.$label.normalized"
@@ -321,6 +355,7 @@ for label in move replay stale disarm silent race-accepted race-rejected concurr
     cmp "$root/original.$label.normalized" "$root/native.$label.normalized"
 done
 cmp "$root/original.refusal-delta" "$root/native.refusal-delta"
+cmp "$root/original.absent-delta" "$root/native.absent-delta"
 normalize "$root/original.snapshot.json" >"$root/original.normalized.json"
 normalize "$root/native.snapshot.json" >"$root/native.normalized.json"
 cmp "$root/original.normalized.json" "$root/native.normalized.json"

@@ -242,7 +242,16 @@ pub(super) async fn handle(
             if changed || queued {
                 feed.touch(&project);
             }
-            audit(pool, &project, &input, &from, &title, &result, headers).await;
+            audit(
+                pool,
+                &project,
+                &input,
+                from.as_deref(),
+                title.as_deref(),
+                &result,
+                headers,
+            )
+            .await;
             respond(result, headers)
         }
         Err(failure) => internal(failure, headers),
@@ -294,8 +303,8 @@ async fn audit(
     pool: &PgPool,
     project: &str,
     input: &Input<'_>,
-    from: &str,
-    title: &str,
+    from: Option<&str>,
+    title: Option<&str>,
     result: &Value,
     headers: &HeaderMap,
 ) {
@@ -303,11 +312,14 @@ async fn audit(
         return;
     };
     let accepted = result["status"] == "accepted";
-    if accepted && result["stage"] == from && !input.reenter {
+    if accepted && from.is_some_and(|from| result["stage"] == from) && !input.reenter {
         return;
     }
     let mut metadata = json!({"transitionId":transition, "ingressType":"human", "cause":input.cause,
-        "configVersion":"factory-self-hosted-v1", "from":from, "to":input.stage});
+        "configVersion":"factory-self-hosted-v1", "to":input.stage});
+    if let Some(from) = from {
+        metadata["from"] = json!(from);
+    }
     if input.reenter {
         metadata["reenter"] = json!(true);
     }
@@ -319,12 +331,16 @@ async fn audit(
         metadata["reason"] = result["reason"].clone();
         "factory.work_item.transition_rejected"
     };
+    let mut target = json!({"type":"work_item", "id":result["itemId"]});
+    if let Some(title) = title {
+        target["name"] = json!(title);
+    }
     let event = Event {
         org: LOCAL,
         actor: LOCAL,
         project,
         action,
-        targets: json!([{"type":"work_item", "id":result["itemId"], "name":title}]),
+        targets: json!([target]),
         metadata,
     };
     if let Err(failure) =
