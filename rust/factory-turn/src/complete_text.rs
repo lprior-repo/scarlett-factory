@@ -2,75 +2,76 @@
 
 use std::collections::BTreeMap;
 
+use rig_core::wire::Mode;
 use serde_json::{Value, json};
 
 use crate::FactoryError;
+use crate::models_dev;
 use crate::provider::WireRequest;
-use crate::rig_boundary::{Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_unary};
+use crate::rig_boundary::{
+    Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_unary, responses_body,
+};
 use crate::rig_http::RigHttp;
 
-const ANTHROPIC_DEFAULT_ORIGIN: &str = "https://api.anthropic.com";
+const OPENAI_DEFAULT_BASE: &str = "https://api.openai.com/v1";
+const ANTHROPIC_DEFAULT_BASE: &str = "https://api.anthropic.com/v1";
 const GOOGLE_DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
+const MASTRA_DEFAULT_GATEWAY: &str = "https://gateway-api.mastra.ai";
 
-/// One non-streamed completion from `provider`, with `<think>…</think>` spans removed and the
-/// result trimmed. Anthropic and Google are served; any other provider is an error, not a fallback.
+/// One non-streamed completion from `provider` for `turns`, with `<think>…</think>` spans removed
+/// and the result trimmed. Each provider is called over its own wire; a provider with no
+/// registry entry is an error, not a fallback.
 pub async fn complete_text(
     provider: &str,
     model_id: &str,
-    system: &str,
-    user: &str,
+    turns: &[Turn<'_>],
 ) -> Result<String, FactoryError> {
-    match provider {
-        "anthropic" => anthropic(model_id, system, user).await,
-        "google" => google(model_id, system, user).await,
-        other => Err(FactoryError::new(format!(
-            "complete_text does not support provider {other}"
-        ))),
-    }
+    let text = match provider {
+        "openai" => openai(model_id, turns).await?,
+        "anthropic" => anthropic(model_id, turns).await?,
+        "google" => google(model_id, turns).await?,
+        "mastra" => mastra(model_id, turns).await?,
+        other => models_dev_chat(other, model_id, turns).await?,
+    };
+    Ok(strip_think(&text))
 }
 
-async fn anthropic(model_id: &str, system: &str, user: &str) -> Result<String, FactoryError> {
-    let api_key = std::env::var("ANTHROPIC_API_KEY").unwrap_or_default();
-    let base_url = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
-    let origin = if base_url.is_empty() {
-        ANTHROPIC_DEFAULT_ORIGIN.to_owned()
-    } else {
-        base_url
-            .trim_end_matches('/')
-            .trim_end_matches("/v1")
-            .to_owned()
+async fn openai(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
+    let api_key = api_key("openai")?;
+    let base = models_dev::base_url("openai").unwrap_or_else(|| OPENAI_DEFAULT_BASE.to_owned());
+    let exchange = Exchange {
+        model: model_id,
+        max_tokens: None,
+        turns,
     };
+    let wire = responses_body(&api_key, &exchange, Mode::Unary)?;
+    let body = send_json(&RigHttp::new(origin(&base))?, &wire).await?;
+    let text: String = body["output"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"] == "message")
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter(|block| block["type"] == "output_text")
+        .filter_map(|block| block["text"].as_str())
+        .collect();
+    Ok(text)
+}
+
+async fn anthropic(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
+    let api_key = api_key("anthropic")?;
+    let base =
+        models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE.to_owned());
     let max_tokens = anthropic_max_output_tokens(model_id).ok_or_else(|| {
         FactoryError::new(format!("no Anthropic output cap for model {model_id}"))
     })?;
-    let system_parts = [system];
-    let user_parts = [user];
-    let mut turns = Vec::with_capacity(2);
-    if !system.is_empty() {
-        turns.push(Turn {
-            speaker: Speaker::System,
-            parts: &system_parts,
-        });
-    }
-    turns.push(Turn {
-        speaker: Speaker::User,
-        parts: &user_parts,
-    });
     let exchange = Exchange {
         model: model_id,
         max_tokens: Some(max_tokens),
-        turns: &turns,
+        turns,
     };
     let wire = anthropic_unary(&api_key, &exchange)?;
-    let reply = RigHttp::new(origin)?.send_raw(&wire).await?;
-    if reply.status / 100 != 2 {
-        return Err(FactoryError::new(format!(
-            "Model provider returned HTTP {}",
-            reply.status
-        )));
-    }
-    let body: Value = serde_json::from_slice(&reply.body)
-        .map_err(|error| FactoryError::new(format!("invalid model provider JSON: {error}")))?;
+    let body = send_json(&RigHttp::new(origin(&base))?, &wire).await?;
     let text: String = body["content"]
         .as_array()
         .into_iter()
@@ -78,33 +79,23 @@ async fn anthropic(model_id: &str, system: &str, user: &str) -> Result<String, F
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str())
         .collect();
-    Ok(strip_think(&text))
+    Ok(text)
 }
 
-/// `@ai-sdk/google` generateContent, non-streamed: the system prompt as `systemInstruction`
-/// (omitted for Gemma models, as the SDK does), the user prompt as one text part, and the
-/// original's empty `generationConfig`. A `CONTINUATION` candidate is re-requested with its
-/// `continuationToken` until a final candidate arrives; text parts are joined in order.
-async fn google(model_id: &str, system: &str, user: &str) -> Result<String, FactoryError> {
-    let api_key = std::env::var("GOOGLE_GENERATIVE_AI_API_KEY").unwrap_or_default();
-    let base_url = std::env::var("GOOGLE_BASE_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| GOOGLE_DEFAULT_BASE.to_owned());
-    let http = RigHttp::new(base_url.trim_end_matches('/').to_owned())?;
+/// `@ai-sdk/google` generateContent, non-streamed. The system turns go to `systemInstruction`
+/// (for Gemma models they are prepended to the first user turn instead, as the SDK does), each
+/// other turn is one `contents` entry, and the original's empty `generationConfig` is sent. A
+/// `CONTINUATION` candidate is re-requested with its `continuationToken` until a final candidate
+/// arrives; text parts are joined in order.
+async fn google(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
+    let api_key = api_key("google")?;
+    let base = models_dev::base_url("google").unwrap_or_else(|| GOOGLE_DEFAULT_BASE.to_owned());
+    let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
     let mut text = String::new();
     let mut continuation: Option<String> = None;
     loop {
-        let wire = google_wire(model_id, system, user, &api_key, continuation.as_deref());
-        let reply = http.send_raw(&wire).await?;
-        if reply.status / 100 != 2 {
-            return Err(FactoryError::new(format!(
-                "Model provider returned HTTP {}",
-                reply.status
-            )));
-        }
-        let body: Value = serde_json::from_slice(&reply.body)
-            .map_err(|error| FactoryError::new(format!("invalid model provider JSON: {error}")))?;
+        let wire = google_wire(model_id, turns, &api_key, continuation.as_deref());
+        let body = send_json(&http, &wire).await?;
         let candidate = &body["candidates"][0];
         push_text_parts(&mut text, &candidate["content"]["parts"]);
         continuation = if candidate["finishReason"] == "CONTINUATION" {
@@ -113,9 +104,128 @@ async fn google(model_id: &str, system: &str, user: &str) -> Result<String, Fact
             None
         };
         if continuation.is_none() {
-            return Ok(strip_think(&text));
+            return Ok(text);
         }
     }
+}
+
+/// The Mastra model gateway's OpenAI-compatible chat completions.
+async fn mastra(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
+    let api_key = std::env::var("MASTRA_GATEWAY_API_KEY")
+        .ok()
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| FactoryError::new("MASTRA_GATEWAY_API_KEY is not set"))?;
+    let gateway = std::env::var("MASTRA_GATEWAY_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| MASTRA_DEFAULT_GATEWAY.to_owned());
+    let http = RigHttp::new(format!("{}/v1", origin(&gateway)))?;
+    let wire = chat_request(&api_key, model_id, turns, ChatShape::Mastra);
+    let body = send_json(&http, &wire).await?;
+    chat_content(&body)
+}
+
+/// A provider served from the models.dev registry over OpenAI-compatible chat completions.
+async fn models_dev_chat(
+    provider: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
+    if models_dev::provider(provider).is_none() {
+        return Err(FactoryError::new(format!(
+            "complete_text does not support provider {provider}"
+        )));
+    }
+    let api_key = api_key(provider)?;
+    let base = models_dev::base_url(provider)
+        .ok_or_else(|| FactoryError::new(format!("no base url for provider {provider}")))?;
+    let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
+    let wire = chat_request(&api_key, model_id, turns, ChatShape::Plain);
+    let body = send_json(&http, &wire).await?;
+    chat_content(&body)
+}
+
+fn api_key(provider: &str) -> Result<String, FactoryError> {
+    models_dev::api_key(provider)
+        .ok_or_else(|| FactoryError::new(format!("no API key for provider {provider}")))
+}
+
+/// The origin of a base url, without a trailing `/` or `/v1`: Rig's request paths already carry
+/// the `/v1` segment.
+fn origin(base: &str) -> String {
+    let trimmed = base.trim_end_matches('/');
+    trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_owned()
+}
+
+/// Sends `wire`, requires a 2xx status, and parses the JSON reply.
+async fn send_json(http: &RigHttp, wire: &WireRequest) -> Result<Value, FactoryError> {
+    let reply = http.send_raw(wire).await?;
+    if reply.status / 100 != 2 {
+        return Err(FactoryError::new(format!(
+            "Model provider returned HTTP {}",
+            reply.status
+        )));
+    }
+    serde_json::from_slice(&reply.body)
+        .map_err(|error| FactoryError::new(format!("invalid model provider JSON: {error}")))
+}
+
+/// The first choice's message text of a chat completions reply.
+fn chat_content(body: &Value) -> Result<String, FactoryError> {
+    body["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| FactoryError::new("model provider reply has no message content"))
+}
+
+/// How a chat completions request writes its system turns.
+#[derive(Clone, Copy)]
+enum ChatShape {
+    /// Mastra gateway: system text is a content-part list, other turns are plain strings.
+    Mastra,
+    /// Every turn is a plain string.
+    Plain,
+}
+
+fn chat_request(
+    api_key: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+    shape: ChatShape,
+) -> WireRequest {
+    let messages: Vec<Value> = turns
+        .iter()
+        .map(|turn| {
+            let role = speaker_role(turn.speaker);
+            let text = turn.parts.concat();
+            match (turn.speaker, shape) {
+                (Speaker::System, ChatShape::Mastra) => {
+                    json!({"role": role, "content": [{"type": "text", "text": text}]})
+                }
+                _ => json!({"role": role, "content": text}),
+            }
+        })
+        .collect();
+    WireRequest {
+        path: "/chat/completions".to_owned(),
+        headers: json_headers(&[("authorization", &format!("Bearer {api_key}"))]),
+        body: json!({"model": model_id, "messages": messages}),
+    }
+}
+
+fn speaker_role(speaker: Speaker) -> &'static str {
+    match speaker {
+        Speaker::System => "system",
+        Speaker::User => "user",
+        Speaker::Assistant => "assistant",
+    }
+}
+
+fn json_headers(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
+    std::iter::once(("content-type", "application/json"))
+        .chain(extra.iter().copied())
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
 }
 
 /// Appends the non-thought text parts of one candidate, in order.
@@ -129,13 +239,13 @@ fn push_text_parts(out: &mut String, parts: &Value) {
         .for_each(|text| out.push_str(text));
 }
 
-/// The generateContent request for `model_id`, as `@ai-sdk/google` builds it: `x-goog-api-key`
-/// auth, the system prompt as `systemInstruction` (omitted for `gemma-` models), one user text
-/// part, an empty `generationConfig`, and the `continuationToken` when resuming a response.
+/// The generateContent request for `model_id` over `turns`, as `@ai-sdk/google` builds it:
+/// `x-goog-api-key` auth, system text as `systemInstruction` (prepended to the first user turn for
+/// `gemma-` models), one `contents` entry per non-system turn, an empty `generationConfig`, and
+/// the `continuationToken` when resuming a response.
 fn google_wire(
     model_id: &str,
-    system: &str,
-    user: &str,
+    turns: &[Turn<'_>],
     api_key: &str,
     continuation: Option<&str>,
 ) -> WireRequest {
@@ -144,22 +254,44 @@ fn google_wire(
     } else {
         format!("models/{model_id}")
     };
-    let mut body = json!({
-        "contents": [{"role": "user", "parts": [{"text": user}]}],
-        "generationConfig": {},
-    });
-    if !is_gemma(model_id) {
+    let system = turns
+        .iter()
+        .filter(|turn| turn.speaker == Speaker::System)
+        .map(|turn| turn.parts.concat())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mut contents: Vec<Value> = turns
+        .iter()
+        .filter(|turn| turn.speaker != Speaker::System)
+        .map(|turn| {
+            let role = match turn.speaker {
+                Speaker::Assistant => "model",
+                _ => "user",
+            };
+            json!({"role": role, "parts": [{"text": turn.parts.concat()}]})
+        })
+        .collect();
+    let mut body = json!({"generationConfig": {}});
+    if is_gemma(model_id) {
+        if !system.is_empty()
+            && let Some(first) = contents.first_mut()
+            && first["role"] == "user"
+        {
+            let prefix = json!({"text": format!("{system}\n\n")});
+            if let Some(parts) = first["parts"].as_array_mut() {
+                parts.insert(0, prefix);
+            }
+        }
+    } else if !system.is_empty() {
         body["systemInstruction"] = json!({"parts": [{"text": system}]});
     }
+    body["contents"] = Value::Array(contents);
     if let Some(token) = continuation {
         body["continuationToken"] = json!(token);
     }
     WireRequest {
         path: format!("/{model_path}:generateContent"),
-        headers: BTreeMap::from([
-            ("content-type".to_owned(), "application/json".to_owned()),
-            ("x-goog-api-key".to_owned(), api_key.to_owned()),
-        ]),
+        headers: json_headers(&[("x-goog-api-key", api_key)]),
         body,
     }
 }
@@ -190,8 +322,13 @@ fn strip_think(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{google_wire, strip_think};
+    use super::{ChatShape, chat_request, google_wire, origin, strip_think};
+    use crate::rig_boundary::{Speaker, Turn};
     use serde_json::json;
+
+    fn turn<'a>(speaker: Speaker, parts: &'a [&'a str]) -> Turn<'a> {
+        Turn { speaker, parts }
+    }
 
     #[test]
     fn removes_think_spans_and_trims() {
@@ -205,37 +342,109 @@ mod tests {
     }
 
     #[test]
+    fn origin_drops_trailing_slash_and_v1() {
+        assert_eq!(
+            origin("https://api.openai.com/v1/"),
+            "https://api.openai.com"
+        );
+        assert_eq!(
+            origin("https://api.anthropic.com"),
+            "https://api.anthropic.com"
+        );
+    }
+
+    #[test]
     fn google_wire_matches_generate_content_shape() {
-        let request = google_wire("gemini-2.5-flash", "sys", "hi", "key", None);
+        let turns = [
+            turn(Speaker::System, &["sys"]),
+            turn(Speaker::User, &["hi"]),
+        ];
+        let request = google_wire("gemini-2.5-flash", &turns, "key", None);
         assert_eq!(request.path, "/models/gemini-2.5-flash:generateContent");
         assert_eq!(request.headers["x-goog-api-key"], "key");
         assert_eq!(
             request.body,
             json!({
+                "generationConfig": {},
                 "contents": [{"role": "user", "parts": [{"text": "hi"}]}],
                 "systemInstruction": {"parts": [{"text": "sys"}]},
-                "generationConfig": {},
             })
         );
     }
 
     #[test]
+    fn google_wire_maps_assistant_turns_to_model_role() {
+        let turns = [
+            turn(Speaker::User, &["a"]),
+            turn(Speaker::Assistant, &["b"]),
+            turn(Speaker::User, &["c"]),
+        ];
+        let request = google_wire("gemini-2.5-flash", &turns, "k", None);
+        assert_eq!(request.body["contents"][1]["role"], "model");
+        assert_eq!(request.body["contents"][2]["role"], "user");
+    }
+
+    #[test]
     fn google_wire_keeps_slashed_model_path() {
-        let request = google_wire("tunedModels/x", "", "hi", "k", None);
+        let request = google_wire("tunedModels/x", &[turn(Speaker::User, &["hi"])], "k", None);
         assert_eq!(request.path, "/tunedModels/x:generateContent");
     }
 
     #[test]
-    fn google_wire_omits_system_instruction_for_gemma() {
-        let request = google_wire("Gemma-3-27b-it", "sys", "hi", "k", None);
+    fn google_wire_prepends_system_text_for_gemma() {
+        let turns = [
+            turn(Speaker::System, &["sys"]),
+            turn(Speaker::User, &["hi"]),
+        ];
+        let request = google_wire("Gemma-3-27b-it", &turns, "k", None);
         assert!(request.body.get("systemInstruction").is_none());
-        assert_eq!(request.body["contents"][0]["parts"][0]["text"], "hi");
+        assert_eq!(request.body["contents"][0]["parts"][0]["text"], "sys\n\n");
+        assert_eq!(request.body["contents"][0]["parts"][1]["text"], "hi");
     }
 
     #[test]
     fn google_wire_resends_continuation_token() {
-        let request = google_wire("gemini-2.5-flash", "sys", "hi", "k", Some("tok"));
+        let turns = [
+            turn(Speaker::System, &["sys"]),
+            turn(Speaker::User, &["hi"]),
+        ];
+        let request = google_wire("gemini-2.5-flash", &turns, "k", Some("tok"));
         assert_eq!(request.body["continuationToken"], "tok");
         assert_eq!(request.body["systemInstruction"]["parts"][0]["text"], "sys");
+    }
+
+    #[test]
+    fn mastra_chat_wraps_system_text_in_content_parts() {
+        let turns = [
+            turn(Speaker::System, &["sys"]),
+            turn(Speaker::User, &["hi"]),
+        ];
+        let request = chat_request("key", "m", &turns, ChatShape::Mastra);
+        assert_eq!(request.path, "/chat/completions");
+        assert_eq!(request.headers["authorization"], "Bearer key");
+        assert_eq!(
+            request.body,
+            json!({
+                "model": "m",
+                "messages": [
+                    {"role": "system", "content": [{"type": "text", "text": "sys"}]},
+                    {"role": "user", "content": "hi"},
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn plain_chat_sends_every_turn_as_a_string() {
+        let turns = [
+            turn(Speaker::System, &["sys"]),
+            turn(Speaker::Assistant, &["a", "b"]),
+        ];
+        let request = chat_request("key", "m", &turns, ChatShape::Plain);
+        assert_eq!(request.body["messages"][0]["content"], "sys");
+        assert_eq!(
+            request.body["messages"][1],
+            json!({"role": "assistant", "content": "ab"})
+        );
     }
 }
