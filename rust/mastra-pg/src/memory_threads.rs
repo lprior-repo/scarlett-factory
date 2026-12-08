@@ -6,9 +6,9 @@ use thiserror::Error;
 
 use crate::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_claim_fence};
 
-const THREADS: &str = "public.mastra_threads";
-const MESSAGES: &str = "public.mastra_messages";
-const FENCES: &str = "public.mastra_memory_run_fences";
+pub(crate) const THREADS: &str = "public.mastra_threads";
+pub(crate) const MESSAGES: &str = "public.mastra_messages";
+pub(crate) const FENCES: &str = "public.mastra_memory_run_fences";
 /// Shared projection: createdAt/updatedAt prefer the timezone column, as Mastra's reader does.
 pub(crate) const THREAD_COLUMNS: &str = r#"id, "resourceId", title, metadata,
     to_char(COALESCE("createdAtZ" AT TIME ZONE 'UTC', "createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
@@ -216,7 +216,7 @@ fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-fn not_found(thread_id: &str) -> MemoryThreadError {
+pub(crate) fn not_found(thread_id: &str) -> MemoryThreadError {
     MemoryThreadError::NotFound {
         thread_id: thread_id.to_owned(),
     }
