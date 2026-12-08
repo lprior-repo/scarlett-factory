@@ -569,11 +569,17 @@ export function runNodeTick() {
   return -1;
 }
 
-defineLazyProperties(globalThis, "timers", [
-  "clearImmediate",
-  "clearInterval",
-  "clearTimeout",
-  "setImmediate",
-  "setInterval",
-  "setTimeout",
-]);
+// Node installs the timer globals as writable, enumerable, configurable data properties, so they are
+// defined eagerly with the `timers` exports.
+{
+  const timers = requireBuiltin("timers");
+  for (const key of ["clearImmediate", "clearInterval", "clearTimeout", "setImmediate", "setInterval", "setTimeout"]) {
+    Object.defineProperty(globalThis, key, {
+      __proto__: null,
+      value: timers[key],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+}

@@ -13,6 +13,14 @@ const SLEEP = `const sleep = (ms) => new Promise((resolve) => setTimeout(resolve
 
 const cases = [
   {
+    name: "global_timer_descriptors_are_data_properties",
+    source: `const names = ["clearImmediate", "clearInterval", "clearTimeout", "setImmediate", "setInterval", "setTimeout"];
+globalThis.__result = Object.fromEntries(names.map((key) => {
+  const d = Object.getOwnPropertyDescriptor(globalThis, key);
+  return [key, [typeof d.value, d.writable, d.enumerable, d.configurable, "get" in d]];
+}));`,
+  },
+  {
     name: "named_exports_identity",
     source: `import * as ns from "node:timers";
 import * as promisesNs from "node:timers/promises";
