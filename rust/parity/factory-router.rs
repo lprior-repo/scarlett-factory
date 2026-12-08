@@ -465,7 +465,7 @@ async fn work_items_or_original(
             );
         }
         Ok(WorkItemRead::Delegate) => {}
-        Err(error @ WorkItemReadError::MissingWorkItem { .. }) => {
+        Err(error @ (WorkItemReadError::MissingWorkItem { .. } | WorkItemReadError::Js(_))) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -548,6 +548,13 @@ async fn session_rows_or_original(
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error": "invalid_session_rows_query"}),
+                headers,
+            );
+        }
+        Ok(Read::ServerError(message)) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": message}),
                 headers,
             );
         }
