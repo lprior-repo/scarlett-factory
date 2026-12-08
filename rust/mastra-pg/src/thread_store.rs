@@ -82,7 +82,17 @@ pub async fn patch_thread(
     title: Option<&str>,
     metadata: Option<Map<String, Value>>,
 ) -> Result<Option<Thread>, ThreadStoreError> {
-    let now_ms = now_epoch_ms();
+    patch_thread_at(pool, now_epoch_ms(), id, title, metadata).await
+}
+
+/// `patch_thread` with the `updatedAt` stamp supplied by the caller (`now_ms`, epoch milliseconds).
+pub async fn patch_thread_at(
+    pool: &PgPool,
+    now_ms: i64,
+    id: &str,
+    title: Option<&str>,
+    metadata: Option<Map<String, Value>>,
+) -> Result<Option<Thread>, ThreadStoreError> {
     let mut tx = pool.begin().await?;
     let thread = match metadata {
         None => write_thread(&mut *tx, id, title, None, now_ms).await?,
