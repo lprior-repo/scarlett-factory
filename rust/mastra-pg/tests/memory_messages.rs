@@ -1,6 +1,9 @@
 //! Replays message scenarios captured from the real `@mastra/pg` PostgresStore and compares
 //! every return value, error message and resulting table row (timestamps of `now()` normalized).
 
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
 use mastra_pg::memory_message_include::IncludeSpec;
 use mastra_pg::memory_message_list::{MemoryMessagePage, MessageListArgs, list_messages};
 use mastra_pg::memory_message_query::DateRange;
@@ -21,8 +24,6 @@ const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
 const RESET: &str = "DROP TABLE IF EXISTS public.mastra_threads, public.mastra_messages, \
     public.mastra_memory_run_fences, public.memory_messages_3 CASCADE";
 const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'"#;
-/// Timestamps at or after this date are `now()` values from the capture run.
-const NOW_CUTOFF: &str = "2026-04-01";
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
@@ -367,10 +368,13 @@ fn canonical_rows(tables: Value) -> Value {
     )
 }
 
-/// Replaces timestamps of `now()` (after the capture date) with a marker on both sides.
+/// Replaces `now()` timestamps with a marker on both sides. A timestamp is `now()`-derived only
+/// when the fixture never supplies it, so every fixed timestamp must match exactly.
 fn normalize(value: Value) -> Value {
     match value {
-        Value::String(s) if is_now(&s) => Value::String("<now>".to_owned()),
+        Value::String(s) if is_timestamp(&s) && !FIXED_TIMESTAMPS.contains(&s) => {
+            Value::String("<now>".to_owned())
+        }
         Value::Array(items) => Value::Array(items.into_iter().map(normalize).collect()),
         Value::Object(map) => Value::Object(
             map.into_iter()
@@ -381,7 +385,35 @@ fn normalize(value: Value) -> Value {
     }
 }
 
-fn is_now(s: &str) -> bool {
-    s.get(..10)
-        .is_some_and(|date| date.as_bytes()[4] == b'-' && date >= NOW_CUTOFF)
+/// Every timestamp string the ops fixture supplies, as JS wrote it.
+static FIXED_TIMESTAMPS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    let mut set = HashSet::new();
+    let ops: Value = serde_json::from_str(OPS).unwrap_or(Value::Null);
+    collect_timestamps(&ops, &mut set);
+    set
+});
+
+fn collect_timestamps(value: &Value, set: &mut HashSet<String>) {
+    match value {
+        Value::String(s) if is_timestamp(s) => {
+            set.insert(s.clone());
+        }
+        Value::Array(items) => items.iter().for_each(|v| collect_timestamps(v, set)),
+        Value::Object(map) => map.values().for_each(|v| collect_timestamps(v, set)),
+        _ => {}
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.mmmZ`, the form both JS and the `TS` column format produce.
+fn is_timestamp(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 24
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            19 => *c == b'.',
+            23 => *c == b'Z',
+            _ => c.is_ascii_digit(),
+        })
 }
