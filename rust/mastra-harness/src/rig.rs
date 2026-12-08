@@ -1,23 +1,24 @@
-//! The Responses wire over factory-turn's Rig transport: one blocking POST per model request.
+//! The model wires over factory-turn's Rig transport: one blocking POST per model request.
 
 use std::collections::BTreeMap;
 
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::RigProvider;
+use factory_turn::turn_wire::{ANTHROPIC_VERSION, TOOLS_BETA};
 use serde_json::Value;
 
 use crate::provider::{Provider, ProviderResponse};
-use crate::run::RESPONSES_PATH;
+use crate::request::Wire;
 
-/// Posts each model request to `<base_url>/v1/responses` with a bearer key.
-pub struct RigResponses {
+/// Posts each model request to `<base_url><wire path>` with the key headers of its wire.
+pub struct RigTransport {
     base_url: String,
     api_key: String,
     http: RigProvider,
 }
 
-impl RigResponses {
+impl RigTransport {
     pub fn new(
         base_url: impl Into<String>,
         api_key: impl Into<String>,
@@ -29,19 +30,34 @@ impl RigResponses {
             api_key: api_key.into(),
         })
     }
-}
 
-impl Provider for RigResponses {
-    fn post_responses(&self, body: &Value) -> ProviderResponse {
-        let request = WireRequest {
-            path: RESPONSES_PATH.to_owned(),
-            headers: BTreeMap::from([
-                (
+    /// The headers a wire's provider expects. Every harness turn carries tools, so the tools
+    /// beta is always sent on Messages.
+    fn headers(&self, wire: Wire) -> BTreeMap<String, String> {
+        let mut headers =
+            BTreeMap::from([("content-type".to_owned(), "application/json".to_owned())]);
+        match wire {
+            Wire::Responses => {
+                headers.insert(
                     "authorization".to_owned(),
                     format!("Bearer {}", self.api_key),
-                ),
-                ("content-type".to_owned(), "application/json".to_owned()),
-            ]),
+                );
+            }
+            Wire::Anthropic => {
+                headers.insert("x-api-key".to_owned(), self.api_key.clone());
+                headers.insert("anthropic-version".to_owned(), ANTHROPIC_VERSION.to_owned());
+                headers.insert("anthropic-beta".to_owned(), TOOLS_BETA.to_owned());
+            }
+        }
+        headers
+    }
+}
+
+impl Provider for RigTransport {
+    fn post(&self, wire: Wire, body: &Value) -> ProviderResponse {
+        let request = WireRequest {
+            path: wire.path().to_owned(),
+            headers: self.headers(wire),
             body: body.clone(),
         };
         match self.http.send_raw_blocking(&request) {
@@ -58,7 +74,7 @@ impl Provider for RigResponses {
                     })
                     .collect();
                 ProviderResponse::Http {
-                    url: format!("{}{RESPONSES_PATH}", self.base_url),
+                    url: format!("{}{}", self.base_url, wire.path()),
                     status: reply.status,
                     headers,
                     body,

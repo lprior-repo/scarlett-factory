@@ -72,17 +72,22 @@ function settle(events, timeoutMs) {
 }
 
 async function runScenario(scenario) {
+	const model = scenario.model ?? "openai/gpt-4o-mini";
+	const anthropic = model.startsWith("anthropic/");
 	const dir = mkdtempSync(join(tmpdir(), "harness-rec-"));
 	const scriptPath = join(dir, "script.json");
 	const logPath = join(dir, "requests.jsonl");
 	writeFileSync(scriptPath, JSON.stringify(scenario.script));
 	const provider = startProvider(scriptPath, logPath);
 	await waitForPort();
+	// The dist reads each provider's base URL from `<PROVIDER>_BASE_URL`; the fake serves both wires under /v1.
 	process.env.OPENAI_BASE_URL = `http://127.0.0.1:${PORT}/v1`;
 	process.env.OPENAI_API_KEY = "test";
+	process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${PORT}/v1`;
+	process.env.ANTHROPIC_API_KEY = "test";
 	try {
 		const storage = new InMemoryStore();
-		const agent = new Agent({ id: "oracle-agent", name: "oracle", instructions: "Be helpful", model: "openai/gpt-4o-mini", memory: new Memory({ storage }) });
+		const agent = new Agent({ id: "oracle-agent", name: "oracle", instructions: "Be helpful", model, memory: new Memory({ storage }) });
 		const controller = new AgentController({ id: "oracle", storage, modes: [{ id: "build", name: "Build", agent }], defaultModeId: "build" });
 		await controller.init();
 		const session = await controller.createSession({ resourceId: "r1", ownerId: "u1", createInitialThread: true });
@@ -98,7 +103,7 @@ async function runScenario(scenario) {
 		const threadId = session.thread.getId() ?? undefined;
 		const memory = await storage.getStore("memory");
 		const messages = threadId ? (await memory.listMessages({ threadId })).messages ?? [] : [];
-		const exchanges = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.body?.input);
+		const exchanges = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.body?.input || r.body?.messages);
 		await Promise.race([controller.destroy(), new Promise((r) => setTimeout(r, 2000))]);
 		// Stack traces name dist line numbers and the request body repeats every tool schema;
 		// both are checked elsewhere, so the replay compares the rest of the error verbatim.
@@ -109,7 +114,7 @@ async function runScenario(scenario) {
 			sendError,
 			events: events.filter((e) => e.type !== "display_state_changed").map(scrub),
 			messages,
-			providerRequests: exchanges.map((r) => ({ method: r.method, path: r.path, model: r.body?.model, stream: r.body?.stream ?? false, input: r.body?.input, tools: (r.body?.tools ?? []).map((t) => t.name) })),
+			providerRequests: exchanges.map((r) => ({ method: r.method, path: r.path, model: r.body?.model, stream: r.body?.stream ?? false, input: r.body?.input, messages: r.body?.messages, tools: (r.body?.tools ?? []).map((t) => t.name) })),
 			exchanges,
 		});
 	} finally {

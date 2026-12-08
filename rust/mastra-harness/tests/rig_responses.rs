@@ -1,5 +1,5 @@
-//! `RigResponses` against a loopback server: the bearer key and JSON body reach the wire, and
-//! the status, body and transport failure come back as the harness `ProviderResponse` variants.
+//! `RigTransport` against a loopback server: each wire's key headers and JSON body reach the
+//! server, and the status, body and transport failure come back as `ProviderResponse` variants.
 
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -7,7 +7,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::thread;
 
-use mastra_harness::{Provider, ProviderResponse, RigResponses};
+use mastra_harness::request::Wire;
+use mastra_harness::{Provider, ProviderResponse, RigTransport};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -62,12 +63,12 @@ fn read_request(stream: &TcpStream) -> io::Result<(String, String)> {
 }
 
 #[test]
-fn success_sends_bearer_key_and_json_body_and_returns_sse_text() -> TestResult {
+fn responses_success_sends_bearer_key_and_json_body_and_returns_sse_text() -> TestResult {
     let (base, captured) = serve_once("200 OK", SSE)?;
-    let provider = RigResponses::new(base, "test-key")?;
+    let provider = RigTransport::new(base, "test-key")?;
     let body = json!({"model": "gpt-4o-mini", "stream": true});
 
-    let reply = provider.post_responses(&body);
+    let reply = provider.post(Wire::Responses, &body);
 
     let (head, sent) = captured.recv()?;
     assert!(head.starts_with("POST /v1/responses HTTP/1.1"), "{head}");
@@ -84,13 +85,36 @@ fn success_sends_bearer_key_and_json_body_and_returns_sse_text() -> TestResult {
 }
 
 #[test]
+fn messages_success_sends_key_version_and_tools_beta_headers() -> TestResult {
+    let (base, captured) = serve_once("200 OK", SSE)?;
+    let provider = RigTransport::new(base, "sk-test")?;
+    let body = json!({"model": "claude-haiku-5-5", "stream": true});
+
+    let reply = provider.post(Wire::Anthropic, &body);
+
+    let (head, sent) = captured.recv()?;
+    let head = head.to_ascii_lowercase();
+    assert!(head.starts_with("post /v1/messages http/1.1"), "{head}");
+    assert!(head.contains("x-api-key: sk-test"), "{head}");
+    assert!(head.contains("anthropic-version: 2023-06-01"), "{head}");
+    assert!(
+        head.contains("anthropic-beta: structured-outputs-2025-11-13"),
+        "{head}"
+    );
+    assert!(!head.contains("authorization:"), "{head}");
+    assert_eq!(serde_json::from_str::<Value>(&sent)?, body);
+    assert!(matches!(reply, ProviderResponse::Ok { .. }));
+    Ok(())
+}
+
+#[test]
 fn error_status_returns_captured_http_response() -> TestResult {
     let (base, _captured) = serve_once("500 Internal Server Error", r#"{"error":"boom"}"#)?;
-    let provider = RigResponses::new(base.clone(), "k")?;
+    let provider = RigTransport::new(base.clone(), "k")?;
 
     let ProviderResponse::Http {
         url, status, body, ..
-    } = provider.post_responses(&json!({}))
+    } = provider.post(Wire::Responses, &json!({}))
     else {
         return Err("expected Http".into());
     };
@@ -103,9 +127,9 @@ fn error_status_returns_captured_http_response() -> TestResult {
 #[test]
 fn refused_connection_returns_transport_failure() -> TestResult {
     let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-    let provider = RigResponses::new(format!("http://127.0.0.1:{port}"), "k")?;
+    let provider = RigTransport::new(format!("http://127.0.0.1:{port}"), "k")?;
 
-    let ProviderResponse::Transport { message } = provider.post_responses(&json!({})) else {
+    let ProviderResponse::Transport { message } = provider.post(Wire::Responses, &json!({})) else {
         return Err("expected Transport".into());
     };
     assert!(!message.is_empty());
