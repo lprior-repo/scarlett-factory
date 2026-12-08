@@ -1,0 +1,163 @@
+{
+  "scenarios": [
+    {
+      "name": "auto_approve_planning_to_execute",
+      "result": {
+        "status": "accepted",
+        "transitionId": "1a4af8bf-386d-4e8e-a81f-efb592301380",
+        "itemId": "w1",
+        "revision": 2,
+        "stage": "execute",
+        "decisions": [],
+        "actorId": "agent:undefined"
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "proj",
+          "actorId": "agent:undefined",
+          "actorType": "agent",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "1a4af8bf-386d-4e8e-a81f-efb592301380",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "w1",
+              "name": "item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "1a4af8bf-386d-4e8e-a81f-efb592301380",
+            "ingressType": "agent",
+            "configVersion": "1",
+            "from": "planning",
+            "to": "execute",
+            "revision": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "non_auto_approve_execute_to_pr_review_requires_completed_tool",
+      "result": {
+        "status": "accepted",
+        "transitionId": "705db1a1-4b9c-4f32-a13e-e676e4ea86d2",
+        "itemId": "w2",
+        "revision": 2,
+        "stage": "pr-review",
+        "decisions": [],
+        "actorId": "agent:undefined"
+      }
+    },
+    {
+      "name": "non_auto_approve_execute_to_pr_review_succeeds_with_completed_tool",
+      "result": {
+        "status": "accepted",
+        "transitionId": "ca4b6a7f-9c38-4c86-b4d3-d0e33f688711",
+        "itemId": "w3",
+        "revision": 2,
+        "stage": "pr-review",
+        "decisions": [],
+        "actorId": "agent:undefined"
+      }
+    },
+    {
+      "name": "human_can_move_past_exit_tool",
+      "result": {
+        "status": "accepted",
+        "transitionId": "eae8ee68-1386-47f2-9fea-6789aae86000",
+        "itemId": "w4",
+        "revision": 2,
+        "stage": "pr-review",
+        "decisions": [],
+        "actorId": "h1"
+      }
+    },
+    {
+      "name": "plan_approved_flag_allows_non_auto_approve",
+      "result": {
+        "status": "accepted",
+        "transitionId": "d4e02214-3131-47c1-a605-6730c564fe21",
+        "itemId": "w5",
+        "revision": 2,
+        "stage": "execute",
+        "decisions": [],
+        "actorId": "agent:undefined"
+      }
+    },
+    {
+      "name": "audit_recorded_accepted",
+      "result": {
+        "status": "accepted",
+        "transitionId": "faa54148-75a6-4d71-8c49-7767cc9cf7fe",
+        "itemId": "w6",
+        "revision": 2,
+        "stage": "planning",
+        "decisions": [],
+        "actorId": "h1"
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "proj",
+          "actorId": "h1",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "faa54148-75a6-4d71-8c49-7767cc9cf7fe",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "w6",
+              "name": "item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "faa54148-75a6-4d71-8c49-7767cc9cf7fe",
+            "ingressType": "human",
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "audit_recorded_rejected",
+      "result": {
+        "status": "accepted",
+        "transitionId": "f7928d4f-2150-4040-a231-137ee09a6a32",
+        "itemId": "w7",
+        "revision": 2,
+        "stage": "pr-review",
+        "decisions": [],
+        "actorId": "agent:undefined"
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "proj",
+          "actorId": "agent:undefined",
+          "actorType": "agent",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "f7928d4f-2150-4040-a231-137ee09a6a32",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "w7",
+              "name": "item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "f7928d4f-2150-4040-a231-137ee09a6a32",
+            "ingressType": "agent",
+            "configVersion": "1",
+            "from": "execute",
+            "to": "pr-review",
+            "revision": 2
+          }
+        }
+      ]
+    }
+  ]
+}
