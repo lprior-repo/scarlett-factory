@@ -214,7 +214,14 @@ async fn check_run(
                 "Factory session repository not found".to_owned(),
             )));
         }
-        RunTarget::Delegate => return Ok(None),
+        RunTarget::MissingWorkItem {
+            board_id,
+            work_item_id,
+        } => {
+            return Ok(Some(internal_refusal(format!(
+                "Board item {board_id} has no work item {work_item_id}."
+            ))));
+        }
     };
 
     let mut untrusted = source.and_then(|source| source["type"].as_str()) == Some("pull-request");
