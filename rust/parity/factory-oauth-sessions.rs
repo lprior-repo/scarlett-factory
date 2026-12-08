@@ -1,20 +1,33 @@
 //! `oauth_login_sessions` access, mirroring `storage/domains/credentials/base.js`
-//! (`createLoginSession`, `getLoginSession`, `deleteLoginSession`).
+//! (`createLoginSession`, `getLoginSession`, `claimLoginSession`, `touchLoginSession`,
+//! `deleteLoginSession`).
 //!
-//! Every web OAuth flow writes its pending state here. Other slices (`complete`, `poll`, the
-//! `/auth/*` routes) reuse these functions, so the table is only accessed in this module.
+//! Every web OAuth flow writes its pending state here. The table is only accessed in this module.
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::types::Json;
 
+const COLUMNS: &str = "org_id, user_id, provider, kind, credential_scope, pending, expires_at";
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(super) struct LoginSession {
     pub org_id: String,
     pub user_id: String,
     pub provider: String,
+    pub kind: String,
+    pub credential_scope: Option<String>,
+    pub pending: Json<Value>,
     pub expires_at: DateTime<Utc>,
+}
+
+/// The owner a flow is claimed for, mirroring `claimLoginSession`'s `owner` argument.
+pub(super) struct Owner<'a> {
+    pub org_id: &'a str,
+    pub user_id: &'a str,
+    pub provider: &'a str,
+    pub kind: &'a str,
 }
 
 pub(super) struct NewLoginSession<'a> {
@@ -57,10 +70,9 @@ pub(super) async fn get(
     session_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<LoginSession>, sqlx::Error> {
-    let row = sqlx::query_as::<_, LoginSession>(
-        "SELECT org_id, user_id, provider, expires_at
-         FROM oauth_login_sessions WHERE session_id = $1",
-    )
+    let row = sqlx::query_as::<_, LoginSession>(&format!(
+        "SELECT {COLUMNS} FROM oauth_login_sessions WHERE session_id = $1"
+    ))
     .bind(session_id)
     .fetch_optional(pool)
     .await?;
@@ -71,6 +83,44 @@ pub(super) async fn get(
         }
         other => Ok(other),
     }
+}
+
+/// `claimLoginSession`: one atomic step that matches the owner, requires an unexpired row whose
+/// poll gate is open, and closes the gate until the flow's expiry. `None` means not claimed.
+pub(super) async fn claim(
+    pool: &PgPool,
+    session_id: &str,
+    owner: Owner<'_>,
+    now: DateTime<Utc>,
+) -> Result<Option<LoginSession>, sqlx::Error> {
+    sqlx::query_as::<_, LoginSession>(&format!(
+        "UPDATE oauth_login_sessions SET next_poll_at = expires_at
+         WHERE session_id = $1 AND org_id = $2 AND user_id = $3 AND provider = $4 AND kind = $5
+           AND expires_at > $6 AND (next_poll_at IS NULL OR next_poll_at <= $6)
+         RETURNING {COLUMNS}"
+    ))
+    .bind(session_id)
+    .bind(owner.org_id)
+    .bind(owner.user_id)
+    .bind(owner.provider)
+    .bind(owner.kind)
+    .bind(now)
+    .fetch_optional(pool)
+    .await
+}
+
+/// `touchLoginSession` for `nextPollAt`: `None` clears the poll gate.
+pub(super) async fn set_next_poll_at(
+    pool: &PgPool,
+    session_id: &str,
+    next_poll_at: Option<DateTime<Utc>>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE oauth_login_sessions SET next_poll_at = $2 WHERE session_id = $1")
+        .bind(session_id)
+        .bind(next_poll_at)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub(super) async fn delete(pool: &PgPool, session_id: &str) -> Result<(), sqlx::Error> {

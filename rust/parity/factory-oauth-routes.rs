@@ -9,17 +9,24 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{
+    Path, Query, Request, State,
+    rejection::{PathRejection, QueryRejection},
+};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{Duration, Utc};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::factory_catalog_routes::CustomProviders;
 use super::factory_custom_providers::unauthorized;
+use super::factory_model_credential_write::{self, Tenant};
+use super::factory_model_projection::get_auth_provider_id;
+use super::factory_oauth_complete;
 use super::factory_oauth_random::{pkce, random_uuid};
-use super::factory_oauth_sessions::{self, LoginSession, NewLoginSession};
+use super::factory_oauth_sessions::{self, LoginSession, NewLoginSession, Owner};
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 use super::{Original, ProjectReads, native_json};
 
@@ -37,6 +44,7 @@ const SCOPES: &str = "org:create_api_key user:profile user:inference";
 const PASTE_INSTRUCTIONS: &str =
     "Open the link, authorize, then paste the code shown on the final page.";
 const CREDENTIALS_UNAVAILABLE_MESSAGE: &str = "Provider credentials are unavailable. The app database is not configured or failed to start. The server log line \"[factory] model credential storage is unavailable\" has the cause.";
+const SECRET_KEY_MISMATCH_MESSAGE: &str = "Provider credentials are unavailable. Factory needs its encryption key. This deployment is using a different one than before. Set FACTORY_CREDENTIAL_ENCRYPTION_KEY and redeploy.";
 
 /// `readJsonBody`: any unreadable or non-object body reads as `{}`.
 async fn read_json_body(body: axum::body::Body) -> Value {
@@ -75,11 +83,16 @@ async fn credentials_gate(custom: &CustomProviders, headers: &HeaderMap) -> Resu
     if custom.credentials_ready().await {
         Ok(())
     } else {
+        let message = if custom.credentials_key_mismatch() {
+            SECRET_KEY_MISMATCH_MESSAGE
+        } else {
+            CREDENTIALS_UNAVAILABLE_MESSAGE
+        };
         Err(native_json(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({
                 "error": "credentials_unavailable",
-                "message": CREDENTIALS_UNAVAILABLE_MESSAGE,
+                "message": message,
             }),
             headers,
         ))
@@ -101,12 +114,12 @@ async fn owned_session(
     }))
 }
 
-fn internal_error(request: &Request, error: sqlx::Error) -> Response {
+fn internal_error(headers: &HeaderMap, error: impl std::fmt::Display) -> Response {
     tracing::warn!(%error, "oauth login session storage failed");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error": "Internal Server Error"}),
-        request.headers(),
+        headers,
     )
 }
 
@@ -226,11 +239,192 @@ pub(super) async fn cancel_session(
             Ok(Some(_)) => {
                 if let Err(error) = factory_oauth_sessions::delete(&storage.pool, &session_id).await
                 {
-                    return internal_error(&request, error);
+                    return internal_error(request.headers(), error);
                 }
             }
             Ok(None) => {}
-            Err(error) => return internal_error(&request, error),
+            Err(error) => return internal_error(request.headers(), error),
+        }
+    }
+    native_json(StatusCode::OK, json!({"ok": true}), request.headers())
+}
+
+#[derive(Deserialize)]
+pub(super) struct ScopeQuery {
+    scope: Option<String>,
+}
+
+/// `POST /web/config/providers/:provider/oauth/complete`: exchange the pasted code and store the
+/// credential for the tenant the flow was started for.
+pub(super) async fn complete(
+    Extension(storage): Extension<ProjectReads>,
+    Extension(custom): Extension<Arc<CustomProviders>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let auth = match caller(&request) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    if let Err(response) = credentials_gate(&custom, request.headers()).await {
+        return response;
+    }
+    let provider = match path {
+        Ok(Path(provider)) if provider == ANTHROPIC => provider,
+        _ => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "oauth_not_supported"}),
+                request.headers(),
+            );
+        }
+    };
+    let (parts, body) = request.into_parts();
+    let body = read_json_body(body).await;
+    let session_id = body
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let code = body
+        .get("code")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if session_id.is_empty() || code.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Missing required fields: sessionId, code"}),
+            &parts.headers,
+        );
+    }
+    let session = match owned_session(&storage.pool, &auth, &provider, session_id).await {
+        Ok(Some(session)) => session,
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "session_not_found"}),
+                &parts.headers,
+            );
+        }
+        Err(error) => return internal_error(&parts.headers, error),
+    };
+    if session.kind != PASTE_CODE {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "wrong_session_kind"}),
+            &parts.headers,
+        );
+    }
+    let now = Utc::now();
+    let owner = Owner {
+        org_id: &session.org_id,
+        user_id: &session.user_id,
+        provider: ANTHROPIC,
+        kind: PASTE_CODE,
+    };
+    let claimed = match factory_oauth_sessions::claim(&storage.pool, session_id, owner, now).await {
+        Ok(Some(claimed)) => claimed,
+        Ok(None) => {
+            return native_json(
+                StatusCode::CONFLICT,
+                json!({"error": "oauth_in_progress"}),
+                &parts.headers,
+            );
+        }
+        Err(error) => return internal_error(&parts.headers, error),
+    };
+    let verifier = claimed
+        .pending
+        .get("verifier")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let credentials =
+        match factory_oauth_complete::complete_anthropic(code, verifier, now.timestamp_millis())
+            .await
+        {
+            Ok(credentials) => credentials,
+            Err(message) => {
+                // `touchLoginSession(nextPollAt: null)`: a failed exchange reopens the poll gate.
+                if let Err(error) =
+                    factory_oauth_sessions::set_next_poll_at(&storage.pool, session_id, None).await
+                {
+                    return internal_error(&parts.headers, error);
+                }
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error": message}),
+                    &parts.headers,
+                );
+            }
+        };
+    // `{ type: "oauth", ...credentials }`: the exchanged fields may not override the type.
+    let mut credential = Map::new();
+    credential.insert("type".to_owned(), json!("oauth"));
+    credential.extend(credentials);
+    let org_id: &str = &auth.org_id;
+    let user_id: &str = &auth.user_id;
+    let tenant = Tenant {
+        org_id,
+        user_id: (session.credential_scope.as_deref() != Some("org")).then_some(user_id),
+    };
+    if let Err(error) = factory_model_credential_write::set_credential(
+        &storage.pool,
+        custom.secret_key(),
+        tenant,
+        get_auth_provider_id(&provider),
+        "oauth",
+        &Value::Object(credential),
+    )
+    .await
+    {
+        return internal_error(&parts.headers, error);
+    }
+    if let Err(error) = factory_oauth_sessions::delete(&storage.pool, session_id).await {
+        return internal_error(&parts.headers, error);
+    }
+    native_json(
+        StatusCode::OK,
+        json!({"status": "complete", "ok": true}),
+        &parts.headers,
+    )
+}
+
+/// `DELETE /web/config/providers/:provider/oauth`: remove the caller's sign-in for the provider,
+/// or the org-wide one with `?scope=org`.
+pub(super) async fn delete_oauth(
+    Extension(storage): Extension<ProjectReads>,
+    Extension(custom): Extension<Arc<CustomProviders>>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<ScopeQuery>, QueryRejection>,
+    request: Request,
+) -> Response {
+    let auth = match caller(&request) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    if let Err(response) = credentials_gate(&custom, request.headers()).await {
+        return response;
+    }
+    let org_scope = query
+        .ok()
+        .and_then(|Query(query)| query.scope)
+        .is_some_and(|scope| scope == "org");
+    // A parameter that is not valid UTF-8 names no stored credential, so the answer is the same.
+    if let Ok(Path(provider)) = path {
+        let org_id: &str = &auth.org_id;
+        let user_id: &str = &auth.user_id;
+        let tenant = Tenant {
+            org_id,
+            user_id: (!org_scope).then_some(user_id),
+        };
+        if let Err(error) = factory_model_credential_write::remove_credential(
+            &storage.pool,
+            tenant,
+            get_auth_provider_id(&provider),
+        )
+        .await
+        {
+            return internal_error(request.headers(), error);
         }
     }
     native_json(StatusCode::OK, json!({"ok": true}), request.headers())

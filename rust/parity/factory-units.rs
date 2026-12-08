@@ -228,6 +228,8 @@ mod factory_model_catalog;
 mod factory_model_credential_readiness;
 #[path = "factory-model-credential-reads.rs"]
 mod factory_model_credential_reads;
+#[path = "factory-model-credential-write.rs"]
+mod factory_model_credential_write;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
@@ -241,6 +243,8 @@ mod factory_model_reasoning;
 mod factory_model_selection;
 #[path = "factory-models-route.rs"]
 mod factory_models_route;
+#[path = "factory-oauth-complete.rs"]
+mod factory_oauth_complete;
 #[path = "factory-oauth-random.rs"]
 mod factory_oauth_random;
 #[path = "factory-oauth-routes.rs"]
