@@ -11,24 +11,35 @@ use serde_json::{Map, Value};
 pub struct Thrown;
 
 /// `String(value)`, as a template literal converts it. `None` is `undefined`.
-pub fn to_string(value: Option<&Value>) -> String {
-    match value {
+///
+/// An object with an own `toString` key throws. The dist's `ToPrimitive` skips the
+/// non-callable own `toString` (JSON carries no functions), then tries the inherited `valueOf`,
+/// which returns the object itself, so no primitive results.
+pub fn to_string(value: Option<&Value>) -> Result<String, Thrown> {
+    Ok(match value {
         None => "undefined".to_owned(),
         Some(Value::Null) => "null".to_owned(),
         Some(Value::Bool(flag)) => flag.to_string(),
         Some(Value::Number(number)) => number_to_string(number.as_f64().unwrap_or(f64::NAN)),
         Some(Value::String(text)) => text.clone(),
         // Array.prototype.toString joins with ",", reading null and undefined as "".
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| match item {
-                Value::Null => String::new(),
-                other => to_string(Some(other)),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Value::Object(_)) => "[object Object]".to_owned(),
-    }
+        Some(Value::Array(items)) => {
+            let mut parts = Vec::with_capacity(items.len());
+            for item in items {
+                parts.push(match item {
+                    Value::Null => String::new(),
+                    other => to_string(Some(other))?,
+                });
+            }
+            parts.join(",")
+        }
+        Some(Value::Object(map)) => {
+            if map.contains_key("toString") {
+                return Err(Thrown);
+            }
+            "[object Object]".to_owned()
+        }
+    })
 }
 
 /// `Number.prototype.toString()` for a double.

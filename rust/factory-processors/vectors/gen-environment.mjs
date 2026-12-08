@@ -118,6 +118,25 @@ const cases = [
     ops: [{ op: "record", sessionId: "s1", state: withRepo(bare({ setupStatus: null })) }],
     calls: [{ sessionId: "s1", untrusted: false }],
   },
+  // An object with an own `toString` key: ToPrimitive skips the non-callable own property, the
+  // inherited valueOf returns the object itself, so the template literal throws.
+  {
+    name: "setup-status-own-tostring-throws",
+    ops: [{ op: "record", sessionId: "s1", state: withRepo(bare({ setupStatus: { toString: "x" } })) }],
+    calls: [{ sessionId: "s1", untrusted: false }],
+  },
+  {
+    name: "setup-status-array-nested-own-tostring-throws",
+    ops: [{ op: "record", sessionId: "s1", state: withRepo(bare({ setupStatus: ["a", { toString: "x" }] })) }],
+    calls: [{ sessionId: "s1", untrusted: false }],
+  },
+  // An own valueOf does not reach ToPrimitive's string path: the inherited toString answers.
+  {
+    name: "setup-status-own-valueof-renders-object",
+    ops: [{ op: "record", sessionId: "s1", state: withRepo(bare({ setupStatus: { valueOf: 1 } })) }],
+    peek: ["s1"],
+    calls: [{ sessionId: "s1", untrusted: false }],
+  },
   {
     name: "missing-branch-is-detached",
     ops: [{ op: "record", sessionId: "s1", state: withRepo(bare({ branch: undefined })) }],

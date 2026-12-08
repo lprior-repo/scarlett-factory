@@ -221,7 +221,7 @@ fn render_repository(index: usize, repo: &Map<String, Value>) -> Result<String, 
         escape_text(js::string_arg(repo.get("dir"))?),
         escape_text(branch),
         escape_text(js::string_arg(repo.get("defaultBranch"))?),
-        js::to_string(repo.get("setupStatus")),
+        js::to_string(repo.get("setupStatus"))?,
     );
     if js::truthy(repo.get("changeRequestUrl")) {
         line.push_str(&format!(
