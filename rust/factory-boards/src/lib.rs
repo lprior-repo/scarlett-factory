@@ -6,7 +6,7 @@
 //! See `rust/MAP.md` § factory-boards for the validations that are not ported.
 
 pub mod board;
-mod board_definition;
+pub mod board_definition;
 pub mod decl;
 mod exit_tool;
 pub mod flow;
@@ -15,13 +15,14 @@ pub mod phase;
 pub mod project_board_cache;
 pub mod project_boards;
 pub mod registry;
-mod review_board;
+pub mod review_board;
 mod rules;
 mod skill_problems;
 pub mod stored_board;
 mod work_seed;
 
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
+pub use board_definition::board_definition_of;
 pub use flow::{BoardFlow, PhaseRef, board_flow};
 pub use phase::{Outcome, Phase, PhaseKind};
 pub use project_board_cache::{
