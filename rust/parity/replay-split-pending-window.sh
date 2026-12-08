@@ -4,9 +4,12 @@
 # backfill is fire-and-forget (factory.js:764, aborted and awaited only at shutdown, :1885-1891), and
 # factory_work_item_split_locks waits behind the backfill's open transaction (a relation lock, not the
 # pool), and the 201 write lands before listen, so a pause on it stalls boot and no post-listen window
-# exists. The in-flight window is therefore covered by Rust tests, not this replay: see
-# pending_card_is_planned_for_insert (factory-work-item-split-pass.rs) and
-# terminal_card_on_installed_board_is_left_for_full_backfill (factory-work-item-terminal.rs).
+# exists. This replay does not exercise an abort in flight: no barrier is armed after listen. The
+# abort window is covered natively by stop_mid_pass_leaves_marker_absent_and_resumed_pass_completes
+# (factory-work-item-split-pass.rs, private lab PG, holds factory_board_items), which asserts the marker
+# stays absent and a resumed pass completes. No original-side oracle for that window exists yet: the
+# shipped split-migration.js (factory-src dist) aborts between cards (:361) and skips
+# recordWorkItemSplitComplete when aborted (storage/domains/work-items/base.js:979).
 # The replay waits (bounded 30s) for the split marker and a stable dump, then compares HTTP reads and
 # the normalized database state against the original.
 set -euo pipefail
