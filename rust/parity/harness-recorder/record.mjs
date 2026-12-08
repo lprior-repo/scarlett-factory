@@ -114,9 +114,9 @@ async function runScenario(scenario) {
 			const from = events.length;
 			let stepError = null;
 			try {
-				if (step.action === "approve") {
+				if (step.action === "approve" || step.action === "decline") {
 					const toolCallId = events.filter((e) => e.type === "tool_approval_required").at(-1)?.toolCallId;
-					await session.respondToPersistedToolApproval({ toolCallId, approved: true });
+					await session.respondToPersistedToolApproval({ toolCallId, approved: step.action === "approve" });
 				} else await session.respondToToolSuspension({ resumeData: step.resumeData });
 			} catch (error) {
 				stepError = String(error?.message ?? error);

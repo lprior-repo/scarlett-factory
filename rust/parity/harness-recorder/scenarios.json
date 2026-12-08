@@ -63,5 +63,28 @@
     "text": "Thanks."
    }
   ]
+ },
+ {
+  "name": "park-submit-plan-decline",
+  "prompt": "Plan it.",
+  "script": [
+   {
+    "kind": "tool",
+    "name": "submit_plan",
+    "arguments": {
+     "path": "plans/a.md",
+     "plan": "Do the thing"
+    }
+   },
+   {
+    "kind": "text",
+    "text": "Done."
+   }
+  ],
+  "resume": [
+   {
+    "action": "decline"
+   }
+  ]
  }
 ]
