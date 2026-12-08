@@ -20,7 +20,7 @@ pub struct BufferedChunk {
     pub token_count: f64,
     pub message_ids: Vec<String>,
     pub message_tokens: Option<f64>,
-    pub last_observed_at_ms: i64,
+    pub last_observed_at_ms: Option<i64>,
     pub suggested_continuation: Option<String>,
     pub current_task: Option<String>,
 }
@@ -83,8 +83,10 @@ where
                 .ok_or_else(|| malformed("messageIds"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let last_observed_at_ms = text("lastObservedAt")
-        .and_then(|s| parse_ms(&s).ok_or_else(|| malformed("lastObservedAt")))?;
+    let last_observed_at_ms = match optional_text("lastObservedAt").filter(|s| !s.is_empty()) {
+        None => None,
+        Some(s) => Some(parse_ms(&s).ok_or_else(|| malformed("lastObservedAt"))?),
+    };
 
     Ok(BufferedChunk {
         id,
@@ -258,12 +260,14 @@ pub struct Activation {
 
 /// Activates the leading chunks of `chunks` (already refreshed with `apply_refreshed_message_tokens`).
 /// Returns `None` when there are no chunks, which the JS reports as an empty result.
+/// `now_ms` is the injected clock read the JS takes as its fallback boundary.
 pub fn activate(
     chunks: &[BufferedChunk],
     pending_message_tokens: f64,
     policy: ActivationPolicy,
     input_last_observed_ms: Option<i64>,
     record_cursor_ms: Option<i64>,
+    now_ms: i64,
 ) -> Option<Activation> {
     if chunks.is_empty() {
         return None;
@@ -280,7 +284,10 @@ pub fn activate(
     let observation_tokens = js_round(observation_sum);
     let message_tokens = js_round(message_sum);
     let latest = chunks.get(n.saturating_sub(1))?;
-    let boundary_ms = input_last_observed_ms.unwrap_or(latest.last_observed_at_ms);
+    // The JS reads `new Date()` when the latest chunk has no `lastObservedAt`.
+    let boundary_ms = input_last_observed_ms
+        .or(latest.last_observed_at_ms)
+        .unwrap_or(now_ms);
 
     Some(Activation {
         chunks_activated: n,
@@ -409,7 +416,7 @@ mod tests {
             token_count: tokens,
             message_ids: vec![format!("{id}-m")],
             message_tokens,
-            last_observed_at_ms: ms,
+            last_observed_at_ms: Some(ms),
             suggested_continuation: None,
             current_task: None,
         }
@@ -490,7 +497,10 @@ mod tests {
         }]);
         let chunks = parse_buffered_chunks(&raw, parse_int).map_err(|_| "well-formed chunk")?;
         assert_eq!(chunks.len(), 1);
-        assert_eq!(chunks.first().map(|c| c.last_observed_at_ms), Some(1000));
+        assert_eq!(
+            chunks.first().map(|c| c.last_observed_at_ms),
+            Some(Some(1000))
+        );
         assert_eq!(
             chunks.first().and_then(|c| c.current_task.clone()),
             Some("t".to_owned())
@@ -552,7 +562,7 @@ mod tests {
 
         // Target 900 - 500 = 400. Only chunk a (300.6) is activated, since the over boundary leaves
         // 299.2 < 500 remaining.
-        let out = activate(&chunks, 900.0, policy(), None, None).ok_or("chunks present")?;
+        let out = activate(&chunks, 900.0, policy(), None, None, 0).ok_or("chunks present")?;
         assert_eq!(out.chunks_activated, 1);
         assert_eq!(out.observations, "obs-a");
         assert_eq!(out.observation_tokens, 10.0);
@@ -565,12 +575,24 @@ mod tests {
         assert_eq!(out.new_cursor_ms, 1000);
         assert_eq!(out.suggested_continuation, None);
 
-        let with_cursor =
-            activate(&chunks, 900.0, policy(), Some(1500), Some(5000)).ok_or("chunks present")?;
+        let with_cursor = activate(&chunks, 900.0, policy(), Some(1500), Some(5000), 0)
+            .ok_or("chunks present")?;
         assert_eq!(with_cursor.boundary_ms, 1500);
         assert_eq!(with_cursor.new_cursor_ms, 5000);
 
-        assert!(activate(&[], 900.0, policy(), None, None).is_none());
+        assert!(activate(&[], 900.0, policy(), None, None, 0).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn boundary_falls_back_to_the_injected_clock_without_a_chunk_timestamp()
+    -> Result<(), &'static str> {
+        let mut no_timestamp = chunk("a", None, 1.0, Some(0.0), 1000);
+        no_timestamp.last_observed_at_ms = None;
+        let out =
+            activate(&[no_timestamp], 0.0, policy(), None, None, 4242).ok_or("chunks present")?;
+        assert_eq!(out.boundary_ms, 4242);
+        assert_eq!(out.new_cursor_ms, 4242);
         Ok(())
     }
 
@@ -583,6 +605,7 @@ mod tests {
             policy(),
             None,
             None,
+            0,
         )
         .ok_or("chunks present")?;
         let boundary = message_boundary("1970-01-01T00:00:01.000Z");
