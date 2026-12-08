@@ -246,6 +246,26 @@ const cases = [
       },
     ],
   },
+  {
+    name: "tool approval responses dedupe across messages with item reference",
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
+    prompt: [
+      user,
+      { role: "tool", content: [{ type: "tool-approval-response", approvalId: "mcpr_1", approved: true }] },
+      {
+        role: "tool",
+        content: [
+          { type: "tool-approval-response", approvalId: "mcpr_1", approved: true },
+          { type: "tool-approval-response", approvalId: "mcpr_2", approved: false },
+        ],
+      },
+    ],
+  },
+  {
+    name: "tool approval response with previous response id has no item reference",
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: true, systemMessageMode: "system" },
+    prompt: [{ role: "tool", content: [{ type: "tool-approval-response", approvalId: "mcpr_3", approved: true }] }],
+  },
 ];
 
 const out = [];

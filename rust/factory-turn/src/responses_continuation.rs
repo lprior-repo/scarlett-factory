@@ -3,9 +3,20 @@
 //! `convertToOpenAIResponsesInput$1` in `@mastra/core`'s `netlify-BT7R5zDf.js`,
 //! the converter the live Responses model calls, with `store` on: assistant text
 //! is a plain string (or an `item_reference` where the model can resolve it),
-//! client tool calls are inline, and tool outputs are `function_call_output`
-//! items. The vectors in `tests/data/responses_continuation_vectors.jsonl` were
+//! client tool calls are inline, tool outputs are `function_call_output` items,
+//! and tool-approval answers are `mcp_approval_response` items, preceded by an
+//! `item_reference` when there is no previous response id.
+//! Not converted: provider-executed and special tools (`tool_search`, `local_shell`,
+//! `shell`, `apply_patch`, `computer`). A grep of Scarlett's sources (excluding
+//! `node_modules`, `dist`, docs and JSON snapshots) finds no registration of any
+//! of them. Text file parts and inline bytes without a media subtype are explicit
+//! errors; detecting the subtype from bytes is not ported.
+//! The vectors in `tests/data/responses_continuation_vectors.jsonl` were
 //! generated from that converter itself.
+//! `store` is fixed on and `hasConversation` is fixed off: the live default is
+//! `store: true`, and `conversation` is never set by Scarlett (grep of its sources
+//! finds no `conversation` provider option). The `item_reference` branch therefore
+//! depends only on the previous response id.
 
 use std::collections::{HashMap, HashSet};
 
@@ -85,6 +96,7 @@ struct State<'a> {
     groups: HashMap<String, ParallelGroup<'a>>,
     emitted_calls: HashSet<String>,
     emitted_results: HashSet<String>,
+    processed_approval_ids: HashSet<String>,
     out: Converted,
 }
 
@@ -179,6 +191,7 @@ impl<'a> State<'a> {
             groups,
             emitted_calls: HashSet::new(),
             emitted_results: HashSet::new(),
+            processed_approval_ids: HashSet::new(),
             out: Converted::default(),
         }
     }
@@ -286,8 +299,13 @@ impl<'a> State<'a> {
 
     fn tool_message(&mut self, message: &Value) -> Result<(), FactoryError> {
         for part in parts_of(message)? {
-            if part["type"].as_str() != Some("tool-result") {
-                return Err(unsupported_part("tool", part));
+            match part["type"].as_str() {
+                Some("tool-approval-response") => {
+                    self.approval_response(part)?;
+                    continue;
+                }
+                Some("tool-result") => {}
+                _ => return Err(unsupported_part("tool", part)),
             }
             if let Some(group) = matching_group(&self.groups, part) {
                 if self.emitted_results.insert(group.meta.tool_call_id.clone()) {
@@ -308,6 +326,33 @@ impl<'a> State<'a> {
                 "output": function_output(output, breakpoint)?,
             }));
         }
+        Ok(())
+    }
+
+    /// Emits an approval answer once per approval id across the whole prompt, as
+    /// the shipped converter does. The server resolves the approval through an
+    /// `item_reference` to the stored request, unless a previous response id already
+    /// holds it.
+    fn approval_response(&mut self, part: &Value) -> Result<(), FactoryError> {
+        let approval_id = part["approvalId"]
+            .as_str()
+            .ok_or_else(|| FactoryError::new("tool approval response has no approvalId"))?;
+        if !self.processed_approval_ids.insert(approval_id.to_owned()) {
+            return Ok(());
+        }
+        let approved = part["approved"]
+            .as_bool()
+            .ok_or_else(|| FactoryError::new("tool approval response has no approved flag"))?;
+        if !self.options.has_previous_response_id {
+            self.out
+                .input
+                .push(json!({ "type": "item_reference", "id": approval_id }));
+        }
+        self.out.input.push(json!({
+            "type": "mcp_approval_response",
+            "approval_request_id": approval_id,
+            "approve": approved,
+        }));
         Ok(())
     }
 }
