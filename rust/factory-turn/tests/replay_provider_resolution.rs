@@ -51,7 +51,7 @@ impl CredentialRows for Table {
 }
 
 fn key(value: &str) -> StoredCredential {
-    StoredCredential::ApiKey { key: value.to_owned() }
+    StoredCredential::ApiKey { key: value.into() }
 }
 
 fn resolve(

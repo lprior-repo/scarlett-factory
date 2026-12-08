@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::FactoryError;
 use crate::models_dev;
 use crate::provider::WireRequest;
+use crate::provider_resolution::SecretKey;
 use crate::rig_boundary::{
     Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_unary, responses_body,
 };
@@ -36,22 +37,29 @@ const GROQ_SDK: &str = "ai-sdk-groq/4.0.74 ai-sdk-provider-utils/5.0.81 node.js/
 pub async fn complete_text(
     provider: &str,
     model_id: &str,
+    api_key: &SecretKey,
+    base_url: Option<&str>,
     turns: &[Turn<'_>],
 ) -> Result<String, FactoryError> {
+    let key = api_key.expose();
     let text = match provider {
-        "openai" => openai(model_id, turns).await?,
-        "anthropic" => anthropic(model_id, turns).await?,
-        "google" => google(model_id, turns).await?,
-        "mastra" => mastra(model_id, turns).await?,
-        other => models_dev_text(other, model_id, turns).await?,
+        "openai" => openai(key, model_id, base_url, turns).await?,
+        "anthropic" => anthropic(key, model_id, base_url, turns).await?,
+        "google" => google(key, model_id, base_url, turns).await?,
+        "mastra" => mastra(key, model_id, base_url, turns).await?,
+        other => models_dev_text(other, key, model_id, base_url, turns).await?,
     };
     Ok(strip_think(&text))
 }
 
-async fn openai(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
-    let api_key = api_key("openai")?;
-    let base = models_dev::base_url("openai").unwrap_or_else(|| OPENAI_DEFAULT_BASE.to_owned());
-    responses_text(&api_key, &base, model_id, turns, OPENAI_SDK).await
+async fn openai(
+    api_key: &str,
+    model_id: &str,
+    base_url: Option<&str>,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
+    let base = resolve_base(base_url, models_dev::base_url("openai"), OPENAI_DEFAULT_BASE);
+    responses_text(api_key, &base, model_id, turns, OPENAI_SDK).await
 }
 
 /// One non-streamed OpenAI Responses call against `base`; the output text parts are joined.
@@ -72,11 +80,14 @@ async fn responses_text(
     Ok(responses_output_text(&body))
 }
 
-async fn anthropic(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
-    let api_key = api_key("anthropic")?;
-    let base =
-        models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE.to_owned());
-    anthropic_text(&api_key, &base, model_id, turns).await
+async fn anthropic(
+    api_key: &str,
+    model_id: &str,
+    base_url: Option<&str>,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
+    let base = resolve_base(base_url, models_dev::base_url("anthropic"), ANTHROPIC_DEFAULT_BASE);
+    anthropic_text(api_key, &base, model_id, turns).await
 }
 
 /// One non-streamed Anthropic Messages call against `base`, the text blocks joined. Every registry
@@ -108,10 +119,14 @@ fn anthropic_output_cap(model_id: &str) -> u64 {
 /// other turn is one `contents` entry, and the original's empty `generationConfig` is sent. A
 /// `CONTINUATION` candidate is re-requested with its `continuationToken` until a final candidate
 /// arrives; text parts are joined in order.
-async fn google(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
-    let api_key = api_key("google")?;
-    let base = models_dev::base_url("google").unwrap_or_else(|| GOOGLE_DEFAULT_BASE.to_owned());
-    google_text(&api_key, &base, model_id, turns).await
+async fn google(
+    api_key: &str,
+    model_id: &str,
+    base_url: Option<&str>,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
+    let base = resolve_base(base_url, models_dev::base_url("google"), GOOGLE_DEFAULT_BASE);
+    google_text(api_key, &base, model_id, turns).await
 }
 
 /// One non-streamed generateContent call against `base`; the wire is described on [`google`].
@@ -144,17 +159,15 @@ async fn google_text(
 }
 
 /// The Mastra model gateway's OpenAI-compatible chat completions.
-async fn mastra(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
-    let api_key = std::env::var("MASTRA_GATEWAY_API_KEY")
-        .ok()
-        .filter(|key| !key.is_empty())
-        .ok_or_else(|| FactoryError::new("MASTRA_GATEWAY_API_KEY is not set"))?;
-    let gateway = std::env::var("MASTRA_GATEWAY_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| MASTRA_DEFAULT_GATEWAY.to_owned());
+async fn mastra(
+    api_key: &str,
+    model_id: &str,
+    base_url: Option<&str>,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
+    let gateway = resolve_base(base_url, None, MASTRA_DEFAULT_GATEWAY);
     let http = RigHttp::new(format!("{}/v1", origin(&gateway)))?;
-    let wire = chat_request(&api_key, model_id, turns, ChatShape::Mastra);
+    let wire = chat_request(api_key, model_id, turns, ChatShape::Mastra);
     let body = send_json(&http, &wire).await?;
     chat_content(&body)
 }
@@ -198,7 +211,9 @@ fn models_dev_wire(provider: &str, responses_shape: bool, npm: Option<&str>) -> 
 /// A provider served from the models.dev registry, over the wire [`models_dev_wire`] picks.
 async fn models_dev_text(
     provider: &str,
+    api_key: &str,
     model_id: &str,
+    base_url: Option<&str>,
     turns: &[Turn<'_>],
 ) -> Result<String, FactoryError> {
     if models_dev::provider(provider).is_none() {
@@ -206,8 +221,9 @@ async fn models_dev_text(
             "complete_text does not support provider {provider}"
         )));
     }
-    let api_key = api_key(provider)?;
-    let base = models_dev::model_base_url(provider, model_id)
+    let base = base_url
+        .map(str::to_owned)
+        .or_else(|| models_dev::model_base_url(provider, model_id))
         .ok_or_else(|| FactoryError::new(format!("no base url for provider {provider}")))?;
     let wire = models_dev_wire(
         provider,
@@ -215,12 +231,12 @@ async fn models_dev_text(
         models_dev::npm(provider, model_id),
     );
     match wire {
-        Wire::Responses => responses_text(&api_key, &base, model_id, turns, OPENAI_SDK).await,
-        Wire::AnthropicMessages => anthropic_text(&api_key, &base, model_id, turns).await,
-        Wire::GenerateContent => google_text(&api_key, &base, model_id, turns).await,
-        Wire::Chat => chat_text(&api_key, &base, model_id, turns, chat_sdk(provider)).await,
-        Wire::PerplexityAgent => perplexity_text(&api_key, &base, model_id, turns).await,
-        Wire::Gateway => gateway_text(&api_key, &base, model_id, turns).await,
+        Wire::Responses => responses_text(api_key, &base, model_id, turns, OPENAI_SDK).await,
+        Wire::AnthropicMessages => anthropic_text(api_key, &base, model_id, turns).await,
+        Wire::GenerateContent => google_text(api_key, &base, model_id, turns).await,
+        Wire::Chat => chat_text(api_key, &base, model_id, turns, chat_sdk(provider)).await,
+        Wire::PerplexityAgent => perplexity_text(api_key, &base, model_id, turns).await,
+        Wire::Gateway => gateway_text(api_key, &base, model_id, turns).await,
     }
 }
 
@@ -333,9 +349,10 @@ fn gateway_error(body: &[u8]) -> FactoryError {
     }
 }
 
-fn api_key(provider: &str) -> Result<String, FactoryError> {
-    models_dev::api_key(provider)
-        .ok_or_else(|| FactoryError::new(format!("no API key for provider {provider}")))
+/// The base url a call goes to: the caller's explicit one, else the registry's, else the wire's
+/// default. Environment is never read here.
+fn resolve_base(explicit: Option<&str>, registry: Option<String>, default: &str) -> String {
+    explicit.map(str::to_owned).or(registry).unwrap_or_else(|| default.to_owned())
 }
 
 /// The origin of a base url, without a trailing `/` or `/v1`: Rig's request paths already carry
