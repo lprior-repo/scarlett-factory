@@ -44,6 +44,9 @@ fn mask_created_at(v: &mut Value) {
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
+    if !from.is_dir() {
+        return Ok(());
+    }
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         fs::copy(entry.path(), to.join(entry.file_name()))?;
