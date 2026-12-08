@@ -30,6 +30,17 @@ impl MessageSource {
             _ => return None,
         })
     }
+
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Response => "response",
+            Self::Input => "input",
+            Self::System => "system",
+            Self::Context => "context",
+            Self::User => "user",
+        }
+    }
 }
 
 /// Role on a `MastraDBMessage`. `signal` is the agent-signal role.
