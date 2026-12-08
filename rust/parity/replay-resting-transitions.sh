@@ -300,18 +300,27 @@ SQL
     sql -c "UPDATE factory_board_phases SET next_phases='[]' WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
     # Direct SQL is seen only after the board cache's 1s recheck (project-boards.js:12); board API writes invalidate it.
     sleep 2
+    refused_before=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
     post disallowed 7 422 "$(body queued 5 8 'disallowed')"
+    post disallowed-replay 7 422 "$(body queued 5 8 'disallowed')"
+    [[ $(jq -r .result.transitionId "$root/$mode.disallowed.json") == "$(jq -r .result.transitionId "$root/$mode.disallowed-replay.json")" ]]
+    refused_after=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
+    IFS='|' read -r ingress_before audit_before <<<"$refused_before"
+    IFS='|' read -r ingress_after audit_after <<<"$refused_after"
+    printf '%s %s\n' "$((ingress_after - ingress_before))" "$((audit_after - audit_before))" >"$root/$mode.refusal-delta"
+    [[ $(cut -d' ' -f1 "$root/$mode.refusal-delta") == 1 ]]
     sql -c "UPDATE factory_board_phases SET next_phases=NULL WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
     stop
 done
 [[ ! -s $root/native.journal ]]
-for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay ghost-stage absent-card; do
+for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay ghost-stage absent-card disallowed disallowed-replay; do
     for mode in original native; do
         transition=$(jq -er '.result.transitionId | select(test("^[0-9a-f-]{36}$"))' "$root/$mode.$label.json")
         sed "s/$transition/<transition>/g" "$root/$mode.$label.json" >"$root/$mode.$label.normalized"
     done
     cmp "$root/original.$label.normalized" "$root/native.$label.normalized"
 done
+cmp "$root/original.refusal-delta" "$root/native.refusal-delta"
 normalize "$root/original.snapshot.json" >"$root/original.normalized.json"
 normalize "$root/native.snapshot.json" >"$root/native.normalized.json"
 cmp "$root/original.normalized.json" "$root/native.normalized.json"
