@@ -228,7 +228,7 @@ pub fn last_observed_message_cursor(
 }
 
 /// `Date.prototype.toISOString` for a clipped time value. `None` for a non-finite value.
-fn iso_timestamp(time: f64) -> Option<String> {
+pub(crate) fn iso_timestamp(time: f64) -> Option<String> {
     if !time.is_finite() {
         return None;
     }
