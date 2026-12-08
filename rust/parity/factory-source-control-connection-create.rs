@@ -26,20 +26,29 @@ struct ConnectionRow {
 
 pub(super) async fn handle(storage: ProjectReads, project_id: &str, request: Request) -> Response {
     let headers = request.headers().clone();
+    let project = if is_uuid(project_id) {
+        project_exists(&storage.pool, project_id).await
+    } else {
+        Ok(false)
+    };
+    match project {
+        Ok(true) => {}
+        Ok(false) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "Project not found"}),
+                &headers,
+            );
+        }
+        Err(error) => return internal(&error, &headers),
+    }
     let Ok(bytes) = to_bytes(request.into_body(), BODY_LIMIT).await else {
         return invalid(&headers);
     };
-    let input = serde_json::from_slice::<Value>(&bytes)
+    let Some((integration_id, installation_id)) = serde_json::from_slice::<Value>(&bytes)
         .ok()
-        .and_then(|value| parse_input(&value));
-    if !is_uuid(project_id) || !project_exists(&storage.pool, project_id).await {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": "Project not found"}),
-            &headers,
-        );
-    }
-    let Some((integration_id, installation_id)) = input else {
+        .and_then(|value| parse_input(&value))
+    else {
         return invalid(&headers);
     };
     if !storage.integrations.contains(&integration_id.as_str()) {
@@ -81,7 +90,7 @@ fn parse_input(value: &Value) -> Option<(String, String)> {
     Some((integration_id.to_owned(), installation_id.to_owned()))
 }
 
-async fn project_exists(pool: &PgPool, project_id: &str) -> bool {
+async fn project_exists(pool: &PgPool, project_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
     )
@@ -89,7 +98,6 @@ async fn project_exists(pool: &PgPool, project_id: &str) -> bool {
     .bind(project_id)
     .fetch_one(pool)
     .await
-    .unwrap_or(false)
 }
 
 async fn installation_exists(
@@ -166,9 +174,13 @@ fn invalid(headers: &HeaderMap) -> Response {
 
 fn internal(error: &sqlx::Error, headers: &HeaderMap) -> Response {
     eprintln!("Native source-control connection create failed: {error}");
+    let message = match error {
+        sqlx::Error::Database(database) => database.message().to_owned(),
+        other => other.to_string(),
+    };
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error":"internal_error", "message":"Internal server error"}),
+        json!({"error":"internal_error", "message": message}),
         headers,
     )
 }
