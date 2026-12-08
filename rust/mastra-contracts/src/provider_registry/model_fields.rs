@@ -4,7 +4,7 @@
 use super::TransformError;
 use super::js::truthy;
 use super::reasoning::parse_reasoning_options;
-use crate::js_json::{ordered_entries, sort_js_strings};
+use crate::js_json::{js_string_from_unit, js_utf16_units, ordered_entries, sort_js_strings};
 use serde_json::{Map, Value, json};
 
 /// `Object.entries(models)` with each model's info. Owned so string `models` can yield per-character entries.
@@ -24,11 +24,10 @@ pub fn model_entries(models: &Value) -> Result<ModelEntries, TransformError> {
             .enumerate()
             .map(|(index, info)| (index.to_string(), info.clone()))
             .collect()),
-        Value::String(text) => Ok(text
-            .encode_utf16()
+        Value::String(text) => Ok(js_utf16_units(text)
             .enumerate()
             .map(|(index, unit)| {
-                let unit = String::from_utf16_lossy(&[unit]);
+                let unit = js_string_from_unit(unit);
                 (index.to_string(), Value::String(unit))
             })
             .collect()),

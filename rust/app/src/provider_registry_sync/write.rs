@@ -56,7 +56,9 @@ pub async fn write_registry_files(
     let files = render::capability_files(&registry.capabilities);
     if !files.is_empty() {
         tokio::fs::create_dir_all(&cap_dir).await?;
-        for (name, body) in files {
+        for file in files {
+            let (name, body) =
+                file.map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
             atomic_write(&cap_dir.join(name), &body).await?;
         }
     }

@@ -42,7 +42,7 @@ async fn attempt(client: &reqwest::Client, url: &str, transform: Transform) -> O
         return None;
     }
     let body = response.bytes().await.ok()?;
-    let body: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    let body = mastra_contracts::js_json::parse_js_json(&String::from_utf8_lossy(&body)).ok()?;
     transform(&body).ok()
 }
 

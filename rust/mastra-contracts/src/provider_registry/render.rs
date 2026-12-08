@@ -2,7 +2,7 @@
 //! the registry JSON and each per-provider capability file, plus the `encodeURIComponent` file names.
 
 use super::{Capabilities, Registry};
-use crate::js_json::{ordered_entries, write_js_string, write_js_value};
+use crate::js_json::{contains_lone_surrogate, ordered_entries, write_js_string, write_js_value};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
@@ -22,7 +22,10 @@ pub fn registry_json(registry: &Registry, include_models_key: bool) -> String {
 
 /// Capability files as `(file name, body)`, in the order the original writes them: providers in the order their IDs
 /// first appear across attachment, temperature, structured output and reasoning. Empty when no map has an entry.
-pub fn capability_files(capabilities: &Capabilities) -> Vec<(String, String)> {
+/// A provider ID with a lone surrogate has no file name (`encodeURIComponent` throws), so its entry is an error.
+pub fn capability_files(
+    capabilities: &Capabilities,
+) -> Vec<Result<(String, String), UriMalformed>> {
     let maps = [
         ("attachment", &capabilities.attachment),
         ("temperature", &capabilities.temperature),
@@ -39,21 +42,37 @@ pub fn capability_files(capabilities: &Capabilities) -> Vec<(String, String)> {
         }
     }
     ids.into_iter()
-        .map(|id| {
+        .map(|id| -> Result<(String, String), UriMalformed> {
+            let name = encode_uri_component(id)?;
             let members: Vec<(&str, &Value)> = maps
                 .iter()
                 .filter_map(|(name, map)| map.get(id).map(|value| (*name, value)))
                 .collect();
             let mut body = String::new();
             write_pretty_members(&members, 0, &mut body);
-            (format!("{}.json", encode_uri_component(id)), body)
+            Ok((format!("{name}.json"), body))
         })
         .collect()
 }
 
+/// A string `encodeURIComponent` rejects: it holds a lone surrogate.
+#[derive(Debug)]
+pub struct UriMalformed;
+
+impl std::fmt::Display for UriMalformed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("URI malformed")
+    }
+}
+
+impl std::error::Error for UriMalformed {}
+
 /// `encodeURIComponent`: keeps `A-Za-z0-9` and `-_.!~*'()`, percent-encodes every other UTF-8 byte in uppercase hex.
-pub fn encode_uri_component(text: &str) -> String {
+pub fn encode_uri_component(text: &str) -> Result<String, UriMalformed> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    if contains_lone_surrogate(text) {
+        return Err(UriMalformed);
+    }
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
@@ -64,7 +83,7 @@ pub fn encode_uri_component(text: &str) -> String {
             out.push(char::from(HEX[usize::from(byte & 0xf)]));
         }
     }
-    out
+    Ok(out)
 }
 
 fn write_pretty(value: &Value, depth: usize, out: &mut String) {

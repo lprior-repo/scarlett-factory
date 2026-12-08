@@ -57,7 +57,9 @@ fn capability_files_match_original_bytes() -> TestResult {
         &parse("models-dev-api.json")?,
         &parse("netlify-providers.json")?,
     )?;
-    let files = render::capability_files(&registry.capabilities);
+    let files = render::capability_files(&registry.capabilities)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
     let mut names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["netlify.json", "zeta.json"]);
@@ -106,5 +108,29 @@ fn empty_string_models_drop_the_provider_like_object_entries() -> TestResult {
     });
     let gateway = mastra_contracts::provider_registry::models_dev::fetch_providers(&data)?;
     assert!(gateway.providers.iter().all(|(id, _)| id != "anthropic"));
+    Ok(())
+}
+
+/// The recorded original (`JSON.parse` then `JSON.stringify`) writes a lone surrogate back as the lowercase escape
+/// `\ud83d` (recorded `registry-generator` writer output with model `"x/\ud83d"`), not as the raw code unit.
+#[test]
+fn lone_surrogate_model_ids_round_trip_as_lowercase_escapes() -> TestResult {
+    let value = mastra_contracts::js_json::parse_js_json(r#"{"models":["x/\ud83d","y/ok"]}"#)?;
+    let mut out = String::new();
+    mastra_contracts::js_json::write_js_value(&value, &mut out);
+    assert_eq!(out, r#"{"models":["x/\ud83d","y/ok"]}"#);
+    Ok(())
+}
+
+/// The recorded `.d.ts` writer emits a lone surrogate in a model ID as U+FFFD (`EF BF BD`), so the file stays
+/// valid UTF-8 (recorded `t.d.ts` line `readonly openrouter: readonly ['x/\uFFFD', 'y/ok'];`).
+#[test]
+fn lone_surrogate_model_ids_become_replacement_in_types_file() -> TestResult {
+    let models = mastra_contracts::js_json::parse_js_json(r#"{"openrouter":["x/\ud83d","y/ok"]}"#)?;
+    let Value::Object(map) = models else {
+        return Err("models map is not an object".into());
+    };
+    let types = types::types_content(&map);
+    assert!(types.contains("readonly openrouter: readonly ['x/\u{fffd}', 'y/ok'];"));
     Ok(())
 }

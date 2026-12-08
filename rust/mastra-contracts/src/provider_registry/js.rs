@@ -35,7 +35,7 @@ pub fn to_number(value: &Value) -> f64 {
 pub fn js_length(value: &Value) -> Option<f64> {
     match value {
         Value::Array(items) => Some(items.len() as f64),
-        Value::String(text) => Some(text.encode_utf16().count() as f64),
+        Value::String(text) => Some(crate::js_json::js_utf16_len(text) as f64),
         Value::Object(map) => map.get("length").map(to_number),
         Value::Null | Value::Bool(_) | Value::Number(_) => None,
     }
