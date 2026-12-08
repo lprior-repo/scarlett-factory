@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run inside the isolated replay runner with no GitLab token configured.
+# Replays GitLab route requests that no native handler answers, with and without a configured token.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -19,6 +19,9 @@ while IFS=: read -r interface _; do
         exit 2
     fi
 done </proc/net/dev
+for tool in curl jq rustc; do
+    command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
+done
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
@@ -27,35 +30,75 @@ candidate=$(realpath -e -- "$3")
 recording=$(mktemp -d "$lab/gitlab-unregistered-replay.XXXXXX")
 printf 'GitLab unregistered replay: %s\n' "$recording"
 inputs=$source_dir/gitlab-unregistered-inputs.jsonl
+token_inputs=$source_dir/gitlab-token-mismatch-inputs.jsonl
+token=synthetic-gitlab-unregistered-token
+fake_gitlab=http://127.0.0.1:43933/success
+
+ss -Hln 'sport = :43933' | grep -q . && { printf 'Refusing: TCP port 43933 is already occupied.\n' >&2; exit 2; }
+fixture=$recording/gitlab-status-fixture
+rustc --edition=2024 "$source_dir/gitlab-status-fixture.rs" -o "$fixture"
+fixture_pid=
+stop_fixture() {
+    if [[ -n ${fixture_pid:-} ]]; then
+        kill -TERM "$fixture_pid" 2>/dev/null || true
+        wait "$fixture_pid" 2>/dev/null || true
+        fixture_pid=
+    fi
+}
+trap stop_fixture EXIT
+mkdir -p -- "$recording/home"
+env -i "PATH=$PATH" "HOME=$recording/home" "$fixture" "$recording/gitlab-fixture.jsonl" \
+    >"$recording/fixture.stdout" 2>"$recording/fixture.stderr" &
+fixture_pid=$!
+fixture_ready=false
+for ((attempt = 0; attempt < 100; attempt++)); do
+    if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:43933/health >/dev/null 2>&1; then
+        fixture_ready=true
+        break
+    fi
+    kill -0 "$fixture_pid" 2>/dev/null || break
+    sleep .1
+done
+[[ $fixture_ready == true ]] || { cat "$recording/fixture.stderr" >&2; printf 'Fake GitLab fixture did not start.\n' >&2; exit 1; }
 
 record() {
-    mkdir -- "$1"
-    "$recorder" app record "$1" --name gitlab-unregistered --http --no-traps \
-        --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    local dir=$1 record_inputs=$2
+    shift 2
+    mkdir -- "$dir"
+    "$recorder" app record "$dir" --name gitlab-unregistered --http --no-traps \
+        --inputs "$record_inputs" --ready 'GET /health' --ready-timeout 30 -- \
+        env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false "$@" npm --prefix "$lab" run dev
 }
 
-# Recorded against the shipped original with no GitLab token; the recorded
-# bodies are the oracle, so no expected body is hand-written here.
+# Recorded against the shipped original. Without a token the route registry answers unmatched requests.
+# With a token pointed at the fake GitLab fixture, a method mismatch reaches the GitLab handlers.
+# The recorded bodies are the oracle, so no expected body is hand-written here.
 record "$recording/native" "$inputs"
-"$recorder" app replay "$recording/native"
-# The candidate creates the fallback log at startup and appends one line per
-# request that reaches the original proxy. Zero lines means no Node fallback.
-fallback_log=$recording/fallback.log
-native=$recording/run-without-node
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes RUST_ANYTHING_FALLBACK_LOG=%q\nexec %q "$@"\n' "$fallback_log" "$candidate" > "$native"
+record "$recording/token" "$token_inputs" \
+    "GITLAB_ACCESS_TOKEN=$token" GITLAB_ACCESS_TOKEN_TYPE=personal "GITLAB_BASE_URL=$fake_gitlab"
+for dir in "$recording/native" "$recording/token"; do
+    # The original must never answer with the native-only sentinel; any such oracle would be wrong.
+    if grep -R -l --include='*.toml' --include='*.body' -e 'native_route_unavailable' -e '^status = 501$' "$dir" >&2; then
+        printf 'Recorded original response contains the native-only 501 sentinel in %s.\n' "$dir" >&2
+        exit 1
+    fi
+done
+
+native=$recording/run-without-token
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
 chmod +x "$native"
+native_token=$recording/run-with-token
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes GITLAB_ACCESS_TOKEN=%q GITLAB_ACCESS_TOKEN_TYPE=personal GITLAB_BASE_URL=%q\nexec %q "$@"\n' \
+    "$token" "$fake_gitlab" "$candidate" > "$native_token"
+chmod +x "$native_token"
+
 "$recorder" app replay "$recording/native" --build "$native" --json > "$recording/native.json" || {
     cat "$recording/native.json"
     exit 1
 }
-count=$(wc -l < "$inputs")
-jq -e --argjson count "$count" '.total == $count and .passed == .total' "$recording/native.json"
-test -f "$fallback_log" || {
-    printf 'Fallback log was not created; the candidate did not arm fallback reporting.\n' >&2
+"$recorder" app replay "$recording/token" --build "$native_token" --json > "$recording/token.json" || {
+    cat "$recording/token.json"
     exit 1
 }
-if [[ -s $fallback_log ]]; then
-    printf 'Node fallback reached by the GitLab unregistered replay:\n' >&2
-    cat "$fallback_log" >&2
-    exit 1
-fi
+jq -e --argjson count "$(wc -l < "$inputs")" '.total == $count and .passed == .total' "$recording/native.json"
+jq -e --argjson count "$(wc -l < "$token_inputs")" '.total == $count and .passed == .total' "$recording/token.json"

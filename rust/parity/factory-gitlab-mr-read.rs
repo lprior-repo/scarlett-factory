@@ -5,7 +5,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 
-use super::super::{Original, ProjectReads, factory_request_gate, original};
+use super::super::{Original, ProjectReads, factory_request_gate};
 use super::result::{StatusResponse, fetch_failure};
 use super::{
     DirectGitLab, check_linked_host, error, local_project_id, mr_result, owns_project,
@@ -55,7 +55,7 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
     else {
-        return original::proxy(State(original), request).await;
+        return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
         return respond(refusal, request.headers());
