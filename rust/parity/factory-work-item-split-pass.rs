@@ -18,7 +18,7 @@ use super::factory_intake_registry::registry;
 use super::factory_metrics_storage::{
     SplitBootState, SplitWindow, latest_legacy_watermark, read_split_boot_state,
 };
-use super::factory_work_item_split_migration::copy_legacy_row;
+use super::factory_work_item_split_migration::migrate_legacy_row;
 use super::factory_work_item_terminal::{Boards, open_pass_terminal};
 
 const PAGE_SIZE: i64 = 200;
@@ -79,7 +79,7 @@ pub(crate) async fn backfill_legacy_cards(
             ) else {
                 continue;
             };
-            if copy_legacy_row(pool, window, row).await? {
+            if migrate_legacy_row(pool, window, row).await? {
                 copied += 1;
                 written.insert((org.to_owned(), project.to_owned()));
             }
@@ -187,7 +187,7 @@ pub(crate) async fn migrate_open_legacy_cards(
             if terminal {
                 continue;
             }
-            if copy_legacy_row(pool, window, row).await? {
+            if migrate_legacy_row(pool, window, row).await? {
                 copied += 1;
                 written.insert(key);
             }

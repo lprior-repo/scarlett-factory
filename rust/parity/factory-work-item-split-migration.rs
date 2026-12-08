@@ -14,6 +14,34 @@ const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE
 const SOURCE_CONFLICT_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources \
     WHERE org_id = $1 AND factory_project_id = $2 AND provider = $3 AND external_id = $4)";
 
+const MIGRATED_BOARD_SQL: &str = "SELECT work_item_id, revision, updated_at, \
+    migrated_from_updated_at, migrated_from_hash FROM factory_board_items WHERE id = $1::uuid";
+const LOCK_BOARD_SQL: &str = "SELECT revision, updated_at, migrated_from_updated_at, \
+    migrated_from_hash FROM factory_board_items WHERE id = $1::uuid FOR UPDATE";
+const LOCK_WORK_SQL: &str =
+    "SELECT updated_at FROM factory_work_items WHERE id = $1::uuid FOR UPDATE";
+const LOCK_SOURCES_SQL: &str = "SELECT id::text, synced_at, updated_at FROM factory_work_item_sources \
+    WHERE work_item_id = $1 FOR UPDATE";
+const RECOPY_BOARD_SQL: &str = "UPDATE factory_board_items SET org_id = $2, factory_project_id = $3, \
+    board = $4, parent_board_item_id = $5, stages = $6, stage_history = $7, sessions = $8, \
+    metadata = $9, triage_type = $10, accepted_at = $11, autonomy_armed_at = $12, \
+    plans_preapproved_at = $13, revision = GREATEST(revision, $14) + 1, created_by = $15, \
+    created_at = $16, updated_at = $17, migrated_from_updated_at = $17, migrated_from_hash = $18, \
+    changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), \
+    changed_at + interval '1 millisecond') WHERE id = $1::uuid";
+const RECOPY_WORK_SQL: &str = "UPDATE factory_work_items SET title = $2, description = $3, \
+    created_at = $4, updated_at = $5, revision = revision + 1 WHERE id = $1::uuid";
+
+/// The split board item a legacy row was last copied into (split-migration.js `migratedBoardItems`).
+#[derive(sqlx::FromRow)]
+struct MigratedBoardItem {
+    work_item_id: String,
+    revision: i32,
+    updated_at: DateTime<Utc>,
+    migrated_from_updated_at: Option<DateTime<Utc>>,
+    migrated_from_hash: Option<String>,
+}
+
 const HASH_FIELDS: &[&str] = &[
     "id",
     "org_id",
@@ -92,6 +120,8 @@ struct SplitCard {
     created_at: Option<DateTime<Utc>>,
     updated_at: Option<DateTime<Utc>>,
     hash: String,
+    /// The hash the split card was last copied from, when recopying (`previousHash`).
+    previous_hash: Option<String>,
     source: Option<SourceRow>,
 }
 
@@ -216,6 +246,149 @@ pub(super) fn plan_card<T>(done: bool, card: Option<T>, source_conflict: bool) -
     if done || source_conflict { None } else { card }
 }
 
+/// split-migration.js `planWorkItemSplit` + `writeCard` for the backfill passes: a legacy row
+/// with no split card is inserted as `copy_legacy_row_on` does; a split card whose legacy row
+/// changed since its last copy is recopied, unless someone edited the split card after the copy.
+pub(super) async fn migrate_legacy_row(
+    pool: &PgPool,
+    window: &SplitWindow,
+    row: &Value,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    match migrate_row_on(&mut transaction, window, row).await {
+        Ok(written) => {
+            transaction.commit().await?;
+            Ok(written)
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
+}
+
+async fn migrate_row_on(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    row: &Value,
+) -> Result<bool, sqlx::Error> {
+    if !window.pending() {
+        return Ok(false);
+    }
+    let Some(card_id) = text(row, "id") else {
+        return Ok(false);
+    };
+    let existing: Option<MigratedBoardItem> = sqlx::query_as(MIGRATED_BOARD_SQL)
+        .bind(card_id)
+        .fetch_optional(&mut *connection)
+        .await?;
+    let Some(existing) = existing else {
+        return copy_legacy_row_on(connection, window, row).await;
+    };
+    let Some(hash) = legacy_hash(row) else {
+        return Ok(false);
+    };
+    if existing.migrated_from_hash.as_deref() == Some(hash.as_str())
+        || changed_since(existing.updated_at, existing.migrated_from_updated_at)
+    {
+        return Ok(false);
+    }
+    let Some(mut card) = split_legacy_work_item(row, &existing.work_item_id) else {
+        return Ok(false);
+    };
+    card.revision = Some(existing.revision.max(card.revision.unwrap_or(0)) + 1);
+    card.previous_hash = existing.migrated_from_hash;
+    write_recopy(connection, &card).await
+}
+
+/// True when `updated` is after `baseline`; an absent baseline (split-migration.js `time(null)`)
+/// counts as changed.
+fn changed_since(updated: DateTime<Utc>, baseline: Option<DateTime<Utc>>) -> bool {
+    baseline.is_none_or(|baseline| updated > baseline)
+}
+
+/// split-migration.js `writeCard` recopy. Every guard runs before the first write, so a conflict
+/// leaves nothing behind in the caller's transaction.
+async fn write_recopy(
+    connection: &mut PgConnection,
+    card: &SplitCard,
+) -> Result<bool, sqlx::Error> {
+    let Some((_, board_updated, baseline, migrated_hash)) = sqlx::query_as::<
+        _,
+        (i32, DateTime<Utc>, Option<DateTime<Utc>>, Option<String>),
+    >(LOCK_BOARD_SQL)
+    .bind(&card.id)
+    .fetch_optional(&mut *connection)
+    .await?
+    else {
+        return Ok(false);
+    };
+    if migrated_hash.as_deref() == Some(card.hash.as_str())
+        || migrated_hash != card.previous_hash
+        || changed_since(board_updated, baseline)
+    {
+        return Ok(false);
+    }
+    let work_updated: Option<DateTime<Utc>> = sqlx::query_scalar(LOCK_WORK_SQL)
+        .bind(&card.work_id)
+        .fetch_optional(&mut *connection)
+        .await?;
+    if work_updated.is_some_and(|updated| changed_since(updated, baseline)) {
+        return Ok(false);
+    }
+    let sources: Vec<(String, Option<DateTime<Utc>>, DateTime<Utc>)> =
+        sqlx::query_as(LOCK_SOURCES_SQL)
+            .bind(&card.work_id)
+            .fetch_all(&mut *connection)
+            .await?;
+    if sources.iter().any(|(id, synced_at, updated)| {
+        *id != card.work_id || synced_at.is_some() || changed_since(*updated, baseline)
+    }) {
+        return Ok(false);
+    }
+    sqlx::query(RECOPY_BOARD_SQL)
+        .bind(&card.id)
+        .bind(&card.org_id)
+        .bind(&card.project)
+        .bind(card.board.as_deref())
+        .bind(card.parent.as_deref())
+        .bind(Json(card.stages.clone()))
+        .bind(Json(card.stage_history.clone()))
+        .bind(Json(card.sessions.clone()))
+        .bind(card.metadata.clone().map(Json))
+        .bind(card.triage_type.as_deref())
+        .bind(card.accepted_at)
+        .bind(card.autonomy_armed_at)
+        .bind(card.plans_preapproved_at)
+        .bind(card.revision)
+        .bind(card.created_by.as_deref())
+        .bind(card.created_at)
+        .bind(card.updated_at)
+        .bind(&card.hash)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query(RECOPY_WORK_SQL)
+        .bind(&card.work_id)
+        .bind(card.title.as_deref())
+        .bind(card.description.as_deref())
+        .bind(card.created_at)
+        .bind(card.updated_at)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("DELETE FROM factory_work_item_sources WHERE work_item_id = $1")
+        .bind(&card.work_id)
+        .execute(&mut *connection)
+        .await?;
+    if let Some(source) = &card.source {
+        insert_source(connection, card, source).await?;
+    }
+    Ok(true)
+}
+
 /// Projection and hash mirror split-migration.js:39-124; malformed legacy rows are skipped as
 /// copyLegacyRows does when splitLegacyWorkItem throws (split-migration.js:269-276).
 fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
@@ -252,6 +425,7 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
         created_at: timestamp_field(row, "created_at"),
         updated_at: timestamp_field(row, "updated_at"),
         hash,
+        previous_hash: None,
         source: source.map(|mut source| {
             source.metadata = provider_metadata;
             source
