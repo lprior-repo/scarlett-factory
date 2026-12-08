@@ -11,7 +11,12 @@ const ObjectGetPrototypeOf = Object.getPrototypeOf;
 const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const ObjectPrototypeHasOwn = Object.prototype.hasOwnProperty;
 const ReflectApply = Reflect.apply;
-const dateGetTime = (value) => ReflectApply(Date.prototype.getTime, value, []);
+const ArrayIsArray = Array.isArray;
+const StringFn = String;
+const SymbolToStringTag = Symbol.toStringTag;
+const functionToString = Function.prototype.toString;
+const dateGetTimeFn = Date.prototype.getTime;
+const dateGetTime = (value) => ReflectApply(dateGetTimeFn, value, []);
 const mapHas = Map.prototype.has;
 const setHas = Set.prototype.has;
 const weakMapHas = WeakMap.prototype.has;
@@ -23,14 +28,19 @@ const stringValueOf = String.prototype.valueOf;
 const booleanValueOf = Boolean.prototype.valueOf;
 const symbolValueOf = Symbol.prototype.valueOf;
 const bigintValueOf = BigInt.prototype.valueOf;
-const regexpSourceGet = (value) =>
-  ReflectApply(ObjectGetOwnPropertyDescriptor(RegExp.prototype, "source").get, value, []);
-const arrayBufferByteLength = (value) =>
-  ReflectApply(ObjectGetOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get, value, []);
-const sharedArrayBufferByteLength = (value) =>
-  ReflectApply(ObjectGetOwnPropertyDescriptor(globalThis.SharedArrayBuffer.prototype, "byteLength").get, value, []);
-const dataViewByteLength = (value) =>
-  ReflectApply(ObjectGetOwnPropertyDescriptor(DataView.prototype, "byteLength").get, value, []);
+const regexpSourceGetter = ObjectGetOwnPropertyDescriptor(RegExp.prototype, "source").get;
+const regexpSourceGet = (value) => ReflectApply(regexpSourceGetter, value, []);
+const arrayBufferByteLengthGet = ObjectGetOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+const sharedArrayBufferByteLengthGet = ObjectGetOwnPropertyDescriptor(
+  globalThis.SharedArrayBuffer.prototype,
+  "byteLength",
+).get;
+const dataViewByteLengthGet = ObjectGetOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
+const arrayBufferByteLength = (value) => ReflectApply(arrayBufferByteLengthGet, value, []);
+const sharedArrayBufferByteLength = (value) => ReflectApply(sharedArrayBufferByteLengthGet, value, []);
+const dataViewByteLength = (value) => ReflectApply(dataViewByteLengthGet, value, []);
+const objectToStringOf = (value) => ReflectApply(ObjectToString, value, []);
+const functionToStringOf = (value) => ReflectApply(functionToString, value, []);
 const asyncFunctionPrototype = ObjectGetPrototypeOf(async function () {});
 const generatorFunctionPrototype = ObjectGetPrototypeOf(function* () {});
 const generatorPrototype = generatorFunctionPrototype.prototype;
@@ -74,8 +84,8 @@ const types = {
   isArgumentsObject: (value) =>
     typeof value === "object" &&
     value !== null &&
-    ObjectToString.call(value) === "[object Arguments]" &&
-    !ObjectPrototypeHasOwn.call(value, Symbol.toStringTag),
+    objectToStringOf(value) === "[object Arguments]" &&
+    !ReflectApply(ObjectPrototypeHasOwn, value, [SymbolToStringTag]),
   isBigIntObject: (value) => isBoxed(value, bigintValueOf),
   isBooleanObject: (value) => isBoxed(value, booleanValueOf),
   isNumberObject: (value) => isBoxed(value, numberValueOf),
@@ -118,7 +128,7 @@ const types = {
     typeof value === "object" &&
     value !== null &&
     ObjectGetPrototypeOf(value) === null &&
-    ObjectToString.call(value) === "[object Module]",
+    objectToStringOf(value) === "[object Module]",
 };
 
 // Probes for the four keyed collections: `has` only throws when `this` is not that collection.
@@ -320,10 +330,10 @@ const errorsBinding = {
   // getter, no Proxy trap, and no user code runs, since this runs while a rejection is being reported.
   noSideEffectsToString(value) {
     if (typeof value === "string") return value;
-    if (typeof value === "function") return Function.prototype.toString.call(value);
-    if (value === null || typeof value !== "object") return String(value);
+    if (typeof value === "function") return functionToStringOf(value);
+    if (value === null || typeof value !== "object") return StringFn(value);
     if (host.isProxy(value)) return "#<Object>";
-    if (Array.isArray(value)) return "[object Array]";
+    if (ArrayIsArray(value)) return "[object Array]";
     if (succeeds(dateGetTime, value)) return "[object Date]";
     if (isBoxed(value, stringValueOf)) return "[object String]";
     if (isBoxed(value, numberValueOf)) return "[object Number]";
@@ -333,6 +343,7 @@ const errorsBinding = {
       const desc = ObjectGetOwnPropertyDescriptor(o, "constructor");
       if (desc === undefined) continue;
       if (!("value" in desc) || typeof desc.value !== "function") return "[object Object]";
+      if (host.isProxy(desc.value)) return "[object Object]";
       const name = ObjectGetOwnPropertyDescriptor(desc.value, "name");
       return name !== undefined && typeof name.value === "string" && name.value !== ""
         ? `#<${name.value}>`

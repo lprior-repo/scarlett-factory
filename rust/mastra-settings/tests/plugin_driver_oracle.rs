@@ -190,6 +190,9 @@ fn timer_failure_child() {
         "rejection" => "Promise.reject(new Error(\"boom-rej\"));",
         "proxy" => "Promise.reject(new Proxy({}, { getPrototypeOf() { process.stderr.write(\"TRAP \"); return Object.prototype; }, get() { process.stderr.write(\"TRAP \"); return undefined; } }));",
         "getter" => "Promise.reject(Object.create({ get constructor() { process.stderr.write(\"TRAP \"); return Object; } }));",
+        "proxy-ctor" => "Promise.reject({ constructor: new Proxy(function Foo() {}, { getOwnPropertyDescriptor() { process.stderr.write(\"TRAP \"); return undefined; }, get() { process.stderr.write(\"TRAP \"); return undefined; } }) });",
+        "tampered-array" => "Object.prototype.toString = () => \"[object Arguments]\"; Array.isArray = () => false; Function.prototype.toString = () => \"tampered\"; Date.prototype.getTime = () => { throw new Error(\"TRAP\"); }; Promise.reject([1]);",
+        "tampered-date" => "Date.prototype.getTime = () => { throw new Error(\"TRAP\"); }; Promise.reject(new Date(0));",
         "shape-plain" => "Promise.reject({});",
         "shape-null" => "Promise.reject(Object.create(null));",
         "shape-class" => "class Foo {} Promise.reject(new Foo());",
@@ -223,7 +226,7 @@ fn timer_failures_report_error_stack_matches_node_24_14() {
 /// stay untouched, and the report still names the rejection.
 #[test]
 fn non_error_rejection_report_runs_no_user_code() {
-    for case in ["proxy", "getter"] {
+    for case in ["proxy", "getter", "proxy-ctor"] {
         let stderr = spawn_timer_failure_child(case);
         assert!(stderr.contains("plugin timer failed:"), "{case}: no report: {stderr}");
         assert!(!stderr.contains("TRAP"), "{case}: reporting ran user code: {stderr}");
@@ -242,6 +245,9 @@ fn non_error_reason_names_match_node_24_14() {
         ("shape-map", "#<Map>"),
         ("shape-date", "[object Date]"),
         ("shape-own-ctor", "[object Object]"),
+        ("proxy-ctor", "[object Object]"),
+        ("tampered-array", "[object Array]"),
+        ("tampered-date", "[object Date]"),
     ] {
         let stderr = spawn_timer_failure_child(case);
         assert!(stderr.contains(expected), "{case}: expected {expected:?} in: {stderr}");
