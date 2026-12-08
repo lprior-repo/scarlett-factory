@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::registry;
-use super::factory_metrics_storage::{SplitWindow, legacy_split_pending};
+use super::factory_metrics_storage::{LEGACY_TABLE_SQL, SplitWindow, legacy_split_pending};
 use super::factory_work_item_split_migration::copy_legacy_row;
 use super::factory_work_item_terminal::{Boards, open_pass_terminal};
 
@@ -35,12 +35,19 @@ const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state \
     ON CONFLICT (id) DO UPDATE SET legacy_updated_at = excluded.legacy_updated_at, \
     legacy_id = excluded.legacy_id, completed_at = excluded.completed_at";
 
-/// Decides the split window once at boot from the original's init rule (base.js:905-955).
+/// Decides the split window once at boot from the original's init rule (base.js:905-955). The
+/// marker table exists only alongside the legacy collection (legacy-collections.js:8-13).
 pub(crate) async fn begin_split_window(
     pool: &PgPool,
     window: &SplitWindow,
 ) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
+    let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if legacy_exists {
+        sqlx::query(STATE_DDL).execute(&mut *connection).await?;
+    }
     window.set(legacy_split_pending(&mut connection).await?);
     Ok(())
 }
@@ -51,7 +58,6 @@ pub(crate) async fn backfill_legacy_cards(
     pool: &PgPool,
     window: &SplitWindow,
 ) -> Result<usize, sqlx::Error> {
-    sqlx::query(STATE_DDL).execute(pool).await?;
     if !window.pending() {
         return Ok(0);
     }
@@ -150,7 +156,6 @@ pub(crate) async fn migrate_open_legacy_cards(
     pool: &PgPool,
     window: &SplitWindow,
 ) -> Result<usize, sqlx::Error> {
-    sqlx::query(STATE_DDL).execute(pool).await?;
     if !window.pending() {
         return Ok(0);
     }

@@ -232,7 +232,7 @@ impl OverviewInputs {
     }
 }
 
-const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
+pub(super) const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 
 const LATEST_LEGACY_SQL: &str = "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint \
      FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1";

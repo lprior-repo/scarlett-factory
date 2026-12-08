@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use factory_board_engine::card_facts::card_rule_facts;
 use factory_integration_core::Failure;
 use factory_reconcile::config::js_trim;
 use mastra_contracts::gitlab_reference::{encode_issue_reference, normalize_gitlab_host};
@@ -42,8 +43,6 @@ pub trait GitLabIntakePorts {
         project_id: &Value,
         username: &Value,
     ) -> Result<Option<f64>, Failure>;
-    fn card_rule_facts(&self, input: Value) -> Value;
-    fn external_source(&self, source: &str, source_key: &str, url: &Value) -> Value;
 }
 
 /// `GITLAB_ITEM_URL` from the original. The path and tail exclude the JS line terminators, and
@@ -174,21 +173,16 @@ fn found(
 ) -> Result<Value, Failure> {
     let metadata = metadata(ports, connection_id, item, link, work_item)?;
     let source_key = source_key(item, link)?;
-    let source = if item.merge_request {
-        "gitlab-pr"
-    } else {
-        "gitlab-issue"
-    };
     let url = work_item.get("web_url").cloned();
-    let external_source =
-        ports.external_source(source, &source_key, url.as_ref().unwrap_or(&Value::Null));
+    let external_source = external_source(item.merge_request, &source_key, url.as_ref());
     let mut input = Map::new();
     if let Some(title) = work_item.get("title") {
         input.insert("title".to_owned(), title.clone());
     }
     input.insert("metadata".to_owned(), Value::Object(metadata));
     input.insert("externalSource".to_owned(), external_source);
-    let facts = ports.card_rule_facts(Value::Object(input));
+    let facts =
+        card_rule_facts(&Value::Object(input)).map_err(|error| Failure(error.to_string()))?;
     let mut result = Map::new();
     result.insert("status".to_owned(), json!("found"));
     if let Some(title) = work_item.get("title") {
@@ -197,7 +191,7 @@ fn found(
     if let Some(url) = url {
         result.insert("url".to_owned(), url);
     }
-    result.insert("facts".to_owned(), facts);
+    result.insert("facts".to_owned(), Value::Object(facts));
     Ok(Value::Object(result))
 }
 
@@ -224,6 +218,24 @@ fn metadata(
         );
     }
     Ok(metadata)
+}
+
+/// Port of `externalSourceForWorkItem` for the GitLab issue and merge-request source types. The
+/// URL is omitted when the JS would find it falsy, which for a GitLab `web_url` means empty.
+fn external_source(merge_request: bool, source_key: &str, url: Option<&Value>) -> Value {
+    let kind = if merge_request {
+        "pull-request"
+    } else {
+        "issue"
+    };
+    let mut source = Map::new();
+    source.insert("integrationId".to_owned(), json!("gitlab"));
+    source.insert("type".to_owned(), json!(kind));
+    source.insert("externalId".to_owned(), json!(source_key));
+    if let Some(url) = url.filter(|url| url.as_str().is_some_and(|text| !text.is_empty())) {
+        source.insert("url".to_owned(), url.clone());
+    }
+    Value::Object(source)
 }
 
 /// `"source_branch" in item`: key presence, not value.

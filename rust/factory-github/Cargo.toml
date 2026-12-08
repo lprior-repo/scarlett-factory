@@ -6,8 +6,11 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+factory-board-engine = { path = "../factory-board-engine" }
+factory-integration-core = { path = "../factory-integration-core" }
 hmac = "0.13"
 mastra-contracts = { path = "../mastra-contracts" }
+regex = "1"
 ryu-js = "=1.0.4"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.11"

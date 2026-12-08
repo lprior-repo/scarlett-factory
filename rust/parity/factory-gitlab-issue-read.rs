@@ -13,12 +13,12 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::{
-    Original, ProjectReads, factory_intake_config, factory_js_text, factory_request_gate, original,
+    Original, ProjectReads, factory_intake_config, factory_js_text, factory_request_gate,
 };
 use super::result::{StatusResponse, fetch_failure};
 use super::{
-    LoopbackGitLab, auth_failure, error, issue_result, local_project_id, owns_project,
-    path_segment, respond, store_failure,
+    DirectGitLab, auth_failure, error, issue_result, local_project_id, owns_project, path_segment,
+    respond, store_failure, tenant_refusal,
 };
 
 const LOCAL: &str = "local";
@@ -34,8 +34,11 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
     else {
-        return original::proxy(State(original), request).await;
+        return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
+    if let Some(refusal) = tenant_refusal(&request) {
+        return respond(refusal, request.headers());
+    }
     let Some(raw_issue_id) = request.uri().path().strip_prefix("/web/gitlab/issues/") else {
         return factory_request_gate::not_found(&request);
     };
@@ -122,7 +125,7 @@ fn source_id(source: &SourceReference) -> Option<String> {
 }
 
 fn check_direct_reference(
-    gitlab: &LoopbackGitLab,
+    gitlab: &DirectGitLab,
     source: &SourceReference,
 ) -> Result<(), &'static str> {
     if let Some(connection_id) = source.connection_id.as_deref().filter(|id| !id.is_empty()) {
@@ -174,7 +177,7 @@ async fn routed(
 }
 
 async fn read_issue(
-    gitlab: &LoopbackGitLab,
+    gitlab: &DirectGitLab,
     source: &SourceReference,
     issue_iid: u64,
 ) -> Result<Option<Value>, StatusResponse> {
@@ -230,7 +233,7 @@ async fn read_issue(
 }
 
 async fn fetch_notes(
-    gitlab: &LoopbackGitLab,
+    gitlab: &DirectGitLab,
     project_id: &str,
     issue_iid: &str,
 ) -> Result<Vec<Value>, StatusResponse> {

@@ -1,0 +1,12 @@
+{"name":"gitlab-token-status-post","method":"POST","path":"/web/gitlab/status","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-status-put","method":"PUT","path":"/web/gitlab/status","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-projects-post","method":"POST","path":"/web/gitlab/projects","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-projects-put","method":"PUT","path":"/web/gitlab/projects","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-registration-post","method":"POST","path":"/web/gitlab/projects/registration","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-registration-put","method":"PUT","path":"/web/gitlab/projects/registration","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-subscriptions-post","method":"POST","path":"/web/gitlab/subscriptions","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-subscriptions-put","method":"PUT","path":"/web/gitlab/subscriptions","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-issue-post","method":"POST","path":"/web/gitlab/issues/17","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-issue-put","method":"PUT","path":"/web/gitlab/issues/17","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-mr-post","method":"POST","path":"/web/gitlab/projects/p1/prs/1","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-token-mr-put","method":"PUT","path":"/web/gitlab/projects/p1/prs/1","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}

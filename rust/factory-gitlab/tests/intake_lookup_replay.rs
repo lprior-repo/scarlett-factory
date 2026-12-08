@@ -96,14 +96,6 @@ impl GitLabIntakePorts for Fake<'_> {
         self.fail_if("memberThrows", "member down")?;
         Ok(self.case.get("memberLevel").and_then(Value::as_f64))
     }
-
-    fn card_rule_facts(&self, input: Value) -> Value {
-        json!({ "__cardFacts": input })
-    }
-
-    fn external_source(&self, source: &str, source_key: &str, url: &Value) -> Value {
-        json!({ "__externalSource": [source, source_key, url] })
-    }
 }
 
 fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {

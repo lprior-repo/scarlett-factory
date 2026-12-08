@@ -7,6 +7,7 @@ license = "Apache-2.0"
 
 [dependencies]
 mastra-contracts = { path = "../mastra-contracts" }
+factory-board-engine = { path = "../factory-board-engine" }
 factory-integration-core = { path = "../factory-integration-core" }
 factory-reconcile = { path = "../factory-reconcile" }
 base64 = "0.22"
