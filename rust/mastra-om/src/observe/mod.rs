@@ -14,4 +14,5 @@ pub mod section;
 pub mod temporal;
 pub mod thread_metadata;
 pub mod thread_section;
+pub mod thread_tag;
 pub mod thread_title;

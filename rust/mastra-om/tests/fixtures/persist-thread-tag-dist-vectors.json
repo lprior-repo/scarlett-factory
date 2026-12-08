@@ -1,0 +1,584 @@
+{
+  "source": "@mastra/memory dist src-CHDmfrJu.js (ObservationStrategy methods extracted verbatim via acorn; see dump-persist-thread-tag-vectors.mjs)",
+  "timezone": "UTC",
+  "obscureIds": [
+    {
+      "threadId": "thread-1",
+      "obscured": "b1c1898a"
+    },
+    {
+      "threadId": "t",
+      "obscured": "f399cd14"
+    },
+    {
+      "threadId": "7e0d1c2a-9f3b-4b8e-8c1d-2a3b4c5d6e7f",
+      "obscured": "a7fd83f9"
+    },
+    {
+      "threadId": "ünï/cødé thread",
+      "obscured": "5d0b0a81"
+    },
+    {
+      "threadId": "",
+      "obscured": "02cc5d05"
+    }
+  ],
+  "stripThreadTags": [
+    {
+      "input": "",
+      "output": ""
+    },
+    {
+      "input": "plain observations",
+      "output": "plain observations"
+    },
+    {
+      "input": "<thread id=\"x\">\n* a\n</thread>",
+      "output": "* a"
+    },
+    {
+      "input": "  <THREAD>\n* b\n</THREAD >  ",
+      "output": "* b"
+    },
+    {
+      "input": "<thread>a</thread><thread id=\"y\" other=\"z\">b</thread>",
+      "output": "ab"
+    },
+    {
+      "input": "<threadx>keep</threadx>",
+      "output": "<threadx>keep</threadx>"
+    },
+    {
+      "input": "<observation-group id=\"g\" range=\"m1:m2\">\n* c\n</observation-group>",
+      "output": "<observation-group id=\"g\" range=\"m1:m2\">\n* c\n</observation-group>"
+    },
+    {
+      "input": "a <thread qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq>b</thread>",
+      "output": "a <thread qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq>b"
+    }
+  ],
+  "wrapInObservationGroup": [
+    {
+      "observations": "  * a\n* b  ",
+      "range": "m1:m2",
+      "id": "g1",
+      "output": "<observation-group id=\"g1\" range=\"m1:m2\">\n* a\n* b\n</observation-group>"
+    },
+    {
+      "observations": "* a",
+      "range": "m1:m2",
+      "id": "g2",
+      "kind": "reflection",
+      "output": "<observation-group id=\"g2\" range=\"m1:m2\" kind=\"reflection\">\n* a\n</observation-group>"
+    },
+    {
+      "observations": "* a",
+      "range": "m1:m2",
+      "id": "g3",
+      "kind": "",
+      "output": "<observation-group id=\"g3\" range=\"m1:m2\">\n* a\n</observation-group>"
+    }
+  ],
+  "wrapWithThreadTag": [
+    {
+      "scope": "resource",
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "observations": "* 🙂 observed\n* b",
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "observations": "* 🙂 observed\n* b",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "obscureThreadIds": false,
+      "threadId": "ünï/cødé thread",
+      "observations": "* 🙂 observed\n* b",
+      "group": null,
+      "output": "<thread id=\"ünï/cødé thread\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "obscureThreadIds": false,
+      "threadId": "ünï/cødé thread",
+      "observations": "* 🙂 observed\n* b",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"ünï/cødé thread\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "observations": "* 🙂 observed\n* b",
+      "group": null,
+      "output": "<thread id=\"b1c1898a\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "observations": "* 🙂 observed\n* b",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"b1c1898a\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "obscureThreadIds": true,
+      "threadId": "ünï/cødé thread",
+      "observations": "* 🙂 observed\n* b",
+      "group": null,
+      "output": "<thread id=\"5d0b0a81\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "obscureThreadIds": true,
+      "threadId": "ünï/cødé thread",
+      "observations": "* 🙂 observed\n* b",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"5d0b0a81\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "observations": "* 🙂 observed\n* b",
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "observations": "* 🙂 observed\n* b",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "obscureThreadIds": false,
+      "threadId": "ünï/cødé thread",
+      "observations": "* 🙂 observed\n* b",
+      "group": null,
+      "output": "<thread id=\"ünï/cødé thread\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "obscureThreadIds": false,
+      "threadId": "ünï/cødé thread",
+      "observations": "* 🙂 observed\n* b",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"ünï/cødé thread\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "observations": "* 🙂 observed\n* b",
+      "group": null,
+      "output": "<thread id=\"b1c1898a\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "observations": "* 🙂 observed\n* b",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"b1c1898a\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "obscureThreadIds": true,
+      "threadId": "ünï/cødé thread",
+      "observations": "* 🙂 observed\n* b",
+      "group": null,
+      "output": "<thread id=\"5d0b0a81\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "obscureThreadIds": true,
+      "threadId": "ünï/cødé thread",
+      "observations": "* 🙂 observed\n* b",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"5d0b0a81\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    }
+  ],
+  "createObservationGroup": [
+    {
+      "scope": "resource",
+      "retrieval": false,
+      "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+      "range": "m1:m9",
+      "group": null
+    },
+    {
+      "scope": "resource",
+      "retrieval": true,
+      "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+      "range": "m1:m9",
+      "group": {
+        "range": "m1:m9",
+        "content": "* a\n* b"
+      }
+    },
+    {
+      "scope": "thread",
+      "retrieval": false,
+      "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+      "range": "m1:m9",
+      "group": null
+    },
+    {
+      "scope": "thread",
+      "retrieval": true,
+      "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+      "range": "m1:m9",
+      "group": {
+        "range": "m1:m9",
+        "content": "<thread id=\"t\">* a</thread>\n* b"
+      }
+    }
+  ],
+  "messageBoundaries": [
+    {
+      "ms": 0,
+      "output": "\n\n--- message boundary (1970-01-01T00:00:00.000Z) ---\n\n"
+    },
+    {
+      "ms": 1765120000123,
+      "output": "\n\n--- message boundary (2025-12-07T15:06:40.123Z) ---\n\n"
+    },
+    {
+      "ms": -1,
+      "output": null
+    }
+  ],
+  "wrapObservations": [
+    {
+      "scope": "resource",
+      "existing": null,
+      "lastObservedAt": null,
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": null,
+      "lastObservedAt": null,
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": null,
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": null,
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "",
+      "lastObservedAt": null,
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "",
+      "lastObservedAt": null,
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "lastObservedAt": null,
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* old\n</thread>\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "lastObservedAt": null,
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n* old\n</thread>\n\n<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:40.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:40.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "* prior",
+      "lastObservedAt": null,
+      "group": null,
+      "output": "* prior\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "* prior",
+      "lastObservedAt": null,
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "* prior\n\n<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "* prior",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": null,
+      "output": "* prior\n\n--- message boundary (2025-12-07T15:06:40.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>"
+    },
+    {
+      "scope": "resource",
+      "existing": "* prior",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "* prior\n\n--- message boundary (2025-12-07T15:06:40.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>\n</thread>"
+    },
+    {
+      "scope": "thread",
+      "existing": null,
+      "lastObservedAt": null,
+      "group": null,
+      "output": "* 🙂 observed\n* b"
+    },
+    {
+      "scope": "thread",
+      "existing": null,
+      "lastObservedAt": null,
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>"
+    },
+    {
+      "scope": "thread",
+      "existing": null,
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": null,
+      "output": "* 🙂 observed\n* b"
+    },
+    {
+      "scope": "thread",
+      "existing": null,
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>"
+    },
+    {
+      "scope": "thread",
+      "existing": "",
+      "lastObservedAt": null,
+      "group": null,
+      "output": "* 🙂 observed\n* b"
+    },
+    {
+      "scope": "thread",
+      "existing": "",
+      "lastObservedAt": null,
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>"
+    },
+    {
+      "scope": "thread",
+      "existing": "",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": null,
+      "output": "* 🙂 observed\n* b"
+    },
+    {
+      "scope": "thread",
+      "existing": "",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>"
+    },
+    {
+      "scope": "thread",
+      "existing": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "lastObservedAt": null,
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* old\n</thread>\n\n* 🙂 observed\n* b"
+    },
+    {
+      "scope": "thread",
+      "existing": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "lastObservedAt": null,
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n* old\n</thread>\n\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>"
+    },
+    {
+      "scope": "thread",
+      "existing": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": null,
+      "output": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:40.000Z) ---\n\n* 🙂 observed\n* b"
+    },
+    {
+      "scope": "thread",
+      "existing": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:40.000Z) ---\n\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>"
+    },
+    {
+      "scope": "thread",
+      "existing": "* prior",
+      "lastObservedAt": null,
+      "group": null,
+      "output": "* prior\n\n* 🙂 observed\n* b"
+    },
+    {
+      "scope": "thread",
+      "existing": "* prior",
+      "lastObservedAt": null,
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "* prior\n\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>"
+    },
+    {
+      "scope": "thread",
+      "existing": "* prior",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": null,
+      "output": "* prior\n\n--- message boundary (2025-12-07T15:06:40.000Z) ---\n\n* 🙂 observed\n* b"
+    },
+    {
+      "scope": "thread",
+      "existing": "* prior",
+      "lastObservedAt": "2025-12-07T15:06:40.000Z",
+      "group": {
+        "id": "grp1",
+        "range": "m1:m3",
+        "content": "* grouped content"
+      },
+      "output": "* prior\n\n--- message boundary (2025-12-07T15:06:40.000Z) ---\n\n<observation-group id=\"grp1\" range=\"m1:m3\">\n* grouped content\n</observation-group>"
+    }
+  ]
+}
