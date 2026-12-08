@@ -24,6 +24,8 @@ mod code_agent;
 mod completion;
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
 mod openai;
+#[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
+mod openai_diagnostic;
 #[path = "factory-mastra-api-agent-generate/provider.rs"]
 mod provider;
 #[path = "factory-mastra-api-agent-generate/request.rs"]

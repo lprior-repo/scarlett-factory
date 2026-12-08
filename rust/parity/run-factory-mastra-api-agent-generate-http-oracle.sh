@@ -90,13 +90,8 @@ run_inner() {
     stop_fake
   done
   if [[ ${ORIGINAL_ONLY:-no} != yes ]]; then
-    # Ignore JSON object key order inside data frames only. Keep event order, names
-    # and sequence fields, and compare [DONE], separators and non-JSON lines as-is.
-    local normalize_sse='if (.headers["content-type"] // "" | startswith("text/event-stream")) and (.body | type == "string")
-      then .body |= (split("\n") | map(if startswith("data: {") then .[6:] | fromjson else . end))
-      else . end'
-    jq -cS "$normalize_sse" "$LAB/original.jsonl" >"$LAB/original.normalized.jsonl"
-    jq -cS "$normalize_sse" "$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"
+    node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/original.jsonl" >"$LAB/original.normalized.jsonl"
+    node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"
     diff -u "$LAB/original.normalized.jsonl" "$LAB/native.normalized.jsonl"
     jq -s -cS '[.[] | {method,path,body}]' "$LAB/original.provider.jsonl" >"$LAB/original.provider.json"
     jq -s -cS '[.[] | {method,path,body}]' "$LAB/native.provider.jsonl" >"$LAB/native.provider.json"
