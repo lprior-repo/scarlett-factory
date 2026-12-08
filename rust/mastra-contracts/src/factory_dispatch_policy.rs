@@ -184,9 +184,15 @@ pub fn settle(outcome: DispatchOutcome, attempts: i64) -> Settlement {
             code,
             rule_rejected_settled,
         } => Settlement::Failed {
-            terminal: rule_rejected_settled || is_terminal_failure(attempts, code),
+            terminal: failure_is_terminal(code, rule_rejected_settled, attempts),
         },
     }
+}
+
+/// A failure settles for good when a board rule already rejected the decision, or when its code and
+/// attempt count leave no retry.
+pub fn failure_is_terminal(code: FailureCode, rule_rejected_settled: bool, attempts: i64) -> bool {
+    rule_rejected_settled || is_terminal_failure(attempts, code)
 }
 
 /// Whether a failed attempt advances the decision's delivery generation (`!executionCompleted`).

@@ -66,22 +66,7 @@ sql() {
 
 # Every original/candidate scenario starts from the same fixed fixture, including mutations.
 reset_fixture() {
-    sql -c 'DROP TRIGGER IF EXISTS scarlett_delete_replay ON factory_projects' >/dev/null
-    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/project-delete-fixtures.sh"; project_delete_fixtures_sql)
-    if [[ $1 == late-failure ]]; then
-        sql <<SQL
-CREATE OR REPLACE FUNCTION scarlett_delete_replay_failure() RETURNS trigger LANGUAGE plpgsql AS \$\$
-BEGIN
-    IF OLD.id = '$linked' THEN
-        RAISE EXCEPTION 'Scarlett replay rejected project deletion';
-    END IF;
-    RETURN OLD;
-END;
-\$\$;
-CREATE TRIGGER scarlett_delete_replay BEFORE DELETE ON factory_projects
-    FOR EACH ROW EXECUTE FUNCTION scarlett_delete_replay_failure();
-SQL
-    fi
+    bash "$source_dir/project-delete-reset.sh" "$1"
 }
 
 dump_state() {
@@ -94,6 +79,12 @@ SELECT 'repository_link', to_jsonb(t) FROM factory_project_repositories t
 SELECT 'repository', to_jsonb(t) FROM source_control_repositories t WHERE external_id = '5902';
 SELECT 'subscription', to_jsonb(t) FROM intake_source_subscriptions t
   WHERE factory_project_id::text IN ($ids) ORDER BY id;
+SELECT 'session', to_jsonb(t) FROM source_control_sessions t WHERE project_repository_id = '$repository_link' ORDER BY id;
+SELECT 'session_repository', to_jsonb(t) FROM source_control_session_repositories t
+  WHERE project_repository_id = '$repository_link' ORDER BY id;
+SELECT 'board', jsonb_build_object('id', t.id, 'org_id', t.org_id, 'revision', t.revision, 'sessions', t.sessions)
+  FROM factory_board_items t WHERE t.id::text IN ('f6000000-0000-4000-8000-0000000000d2', 'f6000000-0000-4000-8000-0000000000d3')
+  ORDER BY t.id;
 SQL
 }
 
@@ -101,12 +92,17 @@ assert_state() {
     local case_name=$1
     local state_file=$2
     local project_count plain_project_count connection_count link_count linked_binding_count plain_binding_count
+    local session_count local_ref_count kept_ref_count foreign_ref_count
     project_count=$(sql -c "SELECT count(*) FROM factory_projects WHERE id='$linked'")
     plain_project_count=$(sql -c "SELECT count(*) FROM factory_projects WHERE id='$plain'")
     connection_count=$(sql -c "SELECT count(*) FROM factory_project_source_control_connections WHERE id='$connection'")
     link_count=$(sql -c "SELECT count(*) FROM factory_project_repositories WHERE id='$repository_link'")
     linked_binding_count=$(sql -c "SELECT count(*) FROM intake_source_subscriptions WHERE factory_project_id='$linked'")
     plain_binding_count=$(sql -c "SELECT count(*) FROM intake_source_subscriptions WHERE factory_project_id='$plain'")
+    session_count=$(sql -c "SELECT count(*) FROM source_control_sessions WHERE project_repository_id='$repository_link'")
+    local_ref_count=$(sql -c "SELECT count(*) FROM factory_board_items b, jsonb_each(b.sessions) e WHERE e.value->>'sessionId'='fixture-delete-session-local'")
+    kept_ref_count=$(sql -c "SELECT count(*) FROM factory_board_items b, jsonb_each(b.sessions) e WHERE e.value->>'sessionId'='fixture-delete-session-kept'")
+    foreign_ref_count=$(sql -c "SELECT count(*) FROM factory_board_items b, jsonb_each(b.sessions) e WHERE e.value->>'sessionId'='fixture-delete-session-foreign'")
     case $case_name in
         refusals)
             [[ $project_count == 1 && $plain_project_count == 1 && $connection_count == 1 && $link_count == 1 &&
@@ -123,6 +119,16 @@ assert_state() {
         late-failure)
             [[ $project_count == 1 && $plain_project_count == 1 && $connection_count == 0 && $link_count == 0 &&
                 $linked_binding_count == 1 && $plain_binding_count == 1 ]]
+            ;;
+        with-sessions)
+            [[ $project_count == 0 && $plain_project_count == 1 && $connection_count == 0 && $link_count == 0 &&
+                $linked_binding_count == 0 && $plain_binding_count == 1 && $session_count == 0 &&
+                $local_ref_count == 0 && $kept_ref_count == 1 && $foreign_ref_count == 1 ]]
+            ;;
+        with-sessions-late-failure)
+            [[ $project_count == 1 && $plain_project_count == 1 && $connection_count == 0 && $link_count == 0 &&
+                $linked_binding_count == 1 && $plain_binding_count == 1 && $session_count == 0 &&
+                $local_ref_count == 0 && $kept_ref_count == 1 && $foreign_ref_count == 1 ]]
             ;;
         *) printf 'Unknown project-delete assertion: %s\n' "$case_name" >&2; return 2 ;;
     esac
@@ -168,7 +174,8 @@ run_scenario() {
     reset_fixture "$assertion"
     dump_state "$case_root/before.tsv"
     "$recorder" app record "$case_root/recording" --name "$scenario" --http --no-traps \
-        --inputs "$input" --ready 'GET /health' --ready-timeout 30 -- \
+        --inputs "$input" --db-reset "bash $source_dir/project-delete-reset.sh $assertion" \
+        --ready 'GET /health' --ready-timeout 30 -- \
         env -u GITLAB_ACCESS_TOKEN GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token \
         HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     for name in "$@"; do
@@ -200,8 +207,8 @@ run_scenario() {
     diff -u "$case_root/original.tsv" "$case_root/candidate.tsv"
 }
 
-# Active-session refusal is deliberately excluded: a deterministic session-retirement service and
-# parity proof are not part of this local no-session fixture.
+# Sessions of the linked project are retired natively before its connection is removed; the
+# with-sessions scenarios below cover that path, including a late project failure after it.
 run_scenario refusals refusals project-delete-invalid-id project-delete-missing-id project-delete-foreign-owner
 
 # A recorder probes each input twice for noise. A successful delete can only
@@ -243,5 +250,7 @@ for scenario in linked repeat plain; do
     diff -u "$root/original.$scenario.tsv" "$root/native.$scenario.tsv"
 done
 run_scenario late-failure late-failure project-delete-late-failure-500
+run_scenario with-sessions with-sessions project-delete-with-sessions-204
+run_scenario with-sessions-late-failure with-sessions-late-failure project-delete-with-sessions-late-failure-500
 sql -c 'DROP TRIGGER scarlett_delete_replay ON factory_projects; DROP FUNCTION scarlett_delete_replay_failure()' >/dev/null
 printf 'PASS: exact project deletion replay and PostgreSQL effects, including late project rollback after link cleanup.\n'

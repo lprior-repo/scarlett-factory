@@ -286,7 +286,9 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         .iter()
         .chain(ROUTES.iter())
         .filter(|route| route_matches(route.path, path));
-    let first = matching.next()?;
+    let Some(first) = matching.next() else {
+        return unmatched(request);
+    };
     let allowed = if allows(first) {
         Some(first)
     } else {
@@ -310,6 +312,96 @@ pub(super) fn response(request: &Request) -> Option<Response> {
         return None;
     }
     Some(not_found(request))
+}
+
+// Paths without a registered route still pass the original's global auth gate before Hono's 404:
+// `createFactoryAuthGate` is mounted with `app.use("*")` (`@mastra/factory/dist/auth.js:657-699`).
+// The /api webhook exemptions are handled before this gate by factory_mastra_api_gate.
+// Returns `None` when the request continues to the router fallback.
+// Hono's auth gate answers GET /login before any route or SPA fallback (auth.js:659-665).
+pub(super) fn login_redirect(request: &Request) -> Option<Response> {
+    if *request.method() != Method::GET || request.uri().path() != "/login" {
+        return None;
+    }
+    let search = request
+        .uri()
+        .query()
+        .filter(|query| !query.is_empty())
+        .map_or_else(String::new, |query| format!("?{query}"));
+    Some(redirect(&format!("/signin{search}"), request.headers()))
+}
+
+fn unmatched(request: &Request) -> Option<Response> {
+    let path = request.uri().path();
+    let method = request.method();
+    let exempt = path.starts_with("/auth/")
+        || *method == Method::POST && matches!(path, "/web/github/webhook" | "/web/gitlab/webhook")
+        || *method == Method::GET
+            && (path == "/connect/slack" || path.starts_with("/connect/slack/"))
+        || path == "/signin"
+        || path.starts_with("/assets/")
+        || matches!(
+            path,
+            "/manifest.webmanifest"
+                | "/mastra.svg"
+                | "/pwa-192.png"
+                | "/pwa-512.png"
+                | "/apple-touch-icon.png"
+        )
+        || *method == Method::GET
+            && matches!(
+                path,
+                "/favicon-session-initializing.svg"
+                    | "/favicon-session-working.svg"
+                    | "/favicon-session-awaiting.svg"
+                    | "/favicon-session-error.svg"
+            );
+    if exempt || local_request(request) {
+        return None;
+    }
+    let navigation = request
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|accept| accept.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/html"));
+    if navigation {
+        let target = request
+            .uri()
+            .path_and_query()
+            .map_or("/", |target| target.as_str());
+        let return_to = sanitize_return_to(target);
+        let location = format!("/signin?returnTo={}", encode_uri_component(return_to));
+        return Some(redirect(&location, request.headers()));
+    }
+    Some(unauthorized(AuthMode::Standard, request.headers()))
+}
+
+// `sanitizeReturnTo` (`@mastra/factory/dist/auth.js:16-21`).
+fn sanitize_return_to(raw: &str) -> &str {
+    if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
+        raw
+    } else {
+        "/"
+    }
+}
+
+// JavaScript `encodeURIComponent`.
+fn encode_uri_component(raw: &str) -> String {
+    let mut encoded = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn redirect(location: &str, request_headers: &HeaderMap) -> Response {
+    let mut response = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
+    add_gate_cors(request_headers, response.headers_mut());
+    response
 }
 
 #[derive(Clone, Copy)]

@@ -56,6 +56,7 @@ jq -cn --arg over_name "$(printf '%201s' '' | tr ' ' x)" --arg over_description 
   post("description-over-2000";({name:"x",description:$over_description}|tojson)),
   post("astral-description-over-2000-code-points";({name:"x",description: ("😀" * 2001)}|tojson)),
   post("invalid-model-id";({name:"x",defaultModelId:"provider /model"}|tojson)),
+  post("astral-model-id-over-256-code-points";({name:"x",defaultModelId: ("provider/" + ("😀" * 248))}|tojson)),
   post("invalid-model-scope";({name:"x",modelScope:"team"}|tojson)),
   post("null-model-id";({name:"x",defaultModelId:null}|tojson))
 ' > "$proof/refusals.jsonl"
@@ -66,7 +67,7 @@ baseline=$(pg -c "SELECT count(*) FROM factory_projects WHERE org_id='local'")
     cat "$proof/refusal-replay.json" >&2
     exit 1
 }
-jq -e '.passed == 12 and .total == 12 and .fallback.names == []' "$proof/refusal-replay.json"
+jq -e '.passed == 13 and .total == 13 and .fallback.names == []' "$proof/refusal-replay.json"
 [[ $(pg -c "SELECT count(*) FROM factory_projects WHERE org_id='local'") == "$baseline" ]]
 
 serve() {
@@ -177,18 +178,21 @@ exercise_failures() {
 
 configured='{"name":"  Parity-created project  ","description":" Local project create replay ","defaultModelId":" anthropic/claude-opus-5.5 ","modelScope":"factory"}'
 with_defaults=$(jq -cn '{name:("😀" * 200),description:" \u00a0 ",unknownField:42}')
+model_boundary=$(jq -cn '{name:"Model boundary project",defaultModelId:("provider/" + ("😀" * 247))}')
 serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 exercise "$proof/original" configured "$configured"
 exercise "$proof/original" defaults "$with_defaults"
+exercise "$proof/original" model-boundary "$model_boundary"
 exercise_failures "$proof/original"
 stop_server
 serve "$proof/native.log" "$wrapper"
 exercise "$proof/native" configured "$configured"
 exercise "$proof/native" defaults "$with_defaults"
+exercise "$proof/native" model-boundary "$model_boundary"
 exercise_failures "$proof/native"
 stop_server
 
-for label in configured defaults; do
+for label in configured defaults model-boundary; do
     for name in create listed catalog work storage; do
         diff -u "$proof/original/$label.$name.normalized" "$proof/native/$label.$name.normalized"
     done

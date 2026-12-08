@@ -38,20 +38,29 @@ fn registered_in(
                 && path_matches(route.path, path)
         })
 }
+
+fn mcp_path(path: &str) -> bool {
+    path == "/mcp" || path.starts_with("/mcp/")
+}
+
 pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
     let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(&original, Original::Disabled) && !is_registered(request.method(), &routed) {
-        return if request.method() == Method::OPTIONS {
-            preflight(request.headers())
-        } else if should_serve_spa_fallback(
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-        ) {
-            welcome_html(request.headers())
-        } else {
-            not_found(request.headers())
-        };
+        if request.method() == Method::OPTIONS {
+            return preflight(request.headers());
+        }
+        if should_serve_spa_fallback(request.method(), request.uri().path(), request.headers()) {
+            return welcome_html(request.headers());
+        }
+        // `/mcp` is the original's MCP handler path. With MCP disabled, Hono has no route there:
+        // GET/HEAD fall through to the welcome page and every other method is a 404.
+        if mcp_path(request.uri().path()) {
+            return match *request.method() {
+                Method::GET | Method::HEAD => welcome_html(request.headers()),
+                _ => not_found(request.headers()),
+            };
+        }
+        return not_found(request.headers());
     }
     original::proxy(State(original), request).await
 }
@@ -84,6 +93,7 @@ pub(super) fn should_serve_spa_fallback(
         && !is_docs
         && !(path.contains('.') && !path.ends_with(".html"))
         && !(web_path && explicitly_accepts_json(request_headers))
+        && !mcp_path(path)
         && !is_registered
 }
 
@@ -92,11 +102,32 @@ pub(super) fn should_serve_vite_html_fallback(
     path: &str,
     request_headers: &HeaderMap,
 ) -> bool {
+    vite_html_fallback(method, path, request_headers, true)
+}
+
+/// With MCP disabled the original registers no `/mcp` route, so its HTML navigations get the UI shell.
+pub(super) fn should_serve_vite_html_fallback_mcp_disabled(
+    method: &Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    vite_html_fallback(method, path, request_headers, false)
+}
+
+fn vite_html_fallback(
+    method: &Method,
+    path: &str,
+    request_headers: &HeaderMap,
+    mcp_routes: bool,
+) -> bool {
     let is_get_or_head = *method == Method::GET || *method == Method::HEAD;
     let server_owned = path
         .strip_prefix('/')
         .and_then(|relative| relative.split('/').next())
-        .is_some_and(|prefix| matches!(prefix, "api" | "web" | "auth" | "connect" | "health"));
+        .is_some_and(|prefix| {
+            matches!(prefix, "api" | "web" | "auth" | "connect" | "health")
+                || (mcp_routes && prefix == "mcp")
+        });
     let is_registered = is_registered(method, path)
         || (*method == Method::HEAD && is_registered(&Method::GET, path));
     is_get_or_head

@@ -124,7 +124,7 @@ seed_state
 dump_state "$root/before.tsv"
 "$recorder" app record "$root" --name board-delete --http --no-traps \
     --inputs "$source_dir/board-delete-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root"
 dump_state "$root/original.tsv"
 diff -u "$root/before.tsv" "$root/original.tsv"
@@ -134,7 +134,7 @@ report=$root/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 16 and .total == 16 and
+jq -e '.passed == 17 and .total == 17 and
     .fallback.names == []' "$report" || {
     cat -- "$report"
     exit 1
@@ -193,6 +193,10 @@ SQL
             WHERE org_id='local' AND factory_project_id='$project'") == 13 ]]
         [[ $(sql -c "SELECT version FROM factory_board_definition_versions WHERE org_id='local' AND factory_project_id='$project'") == "$version" ]]
     fi
+    curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/malformed-a.body" \
+        -w '%{http_code}' "$url?expectedRevision=%zz" >"$dir/malformed-a.status"
+    curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/malformed-b.body" \
+        -w '%{http_code}' "$url?expectedRevision=1%" >"$dir/malformed-b.status"
     if [[ $mode == explicit ]]; then
         curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/race-a.body" \
             -w '%{http_code}' "$url?expectedRevision=1" >"$dir/race-a.status" & first=$!
@@ -253,7 +257,7 @@ for mode in explicit cold-derived; do
     exercise_delete "original-$mode" "$mode" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     exercise_delete "native-$mode" "$mode" "$wrapper"
     [[ ! -s $root/native-$mode.journal ]]
-    for artifact in effects.tsv catalog.body detail.body; do
+    for artifact in effects.tsv catalog.body detail.body malformed-a.status malformed-a.body malformed-b.status malformed-b.body; do
         cmp "$root/original-$mode/$artifact" "$root/native-$mode/$artifact"
     done
 done

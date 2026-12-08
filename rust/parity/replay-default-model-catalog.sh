@@ -141,6 +141,12 @@ single_profile authstored catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authstored
 mkdir -p "$root/authmastra-data"
 printf '%s\n' '{"apikey:mastra":{"type":"api_key","key":"synthetic-mastra-key"}}' >"$root/authmastra-data/auth.json"
 single_profile authmastra catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authmastra-data"
+mkdir -p "$root/authempty-data"
+printf '%s\n' '{"apikey:openai":{"type":"api_key","key":""}}' >"$root/authempty-data/auth.json"
+single_profile authempty catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authempty-data"
+mkdir -p "$root/authwhitespace-data"
+printf '%s\n' '{"apikey:openai":{"type":"api_key","key":"   "}}' >"$root/authwhitespace-data/auth.json"
+single_profile authwhitespace catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authwhitespace-data"
 
 native_port=4153
 native_base=http://127.0.0.1:$native_port
