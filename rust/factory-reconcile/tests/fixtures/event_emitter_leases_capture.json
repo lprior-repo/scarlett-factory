@@ -1,0 +1,462 @@
+[
+	{
+		"name": "acquire_contention",
+		"steps": [
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 500,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 999,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "A"
+				}
+			}
+		]
+	},
+	{
+		"name": "same_owner_reacquire_extends_expiry",
+		"steps": [
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 500,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 1200,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 1500,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			}
+		]
+	},
+	{
+		"name": "ttl_expiry_boundary",
+		"steps": [
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 999,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 1000,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			},
+			{
+				"at": 1000,
+				"op": "renew",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": false
+			}
+		]
+	},
+	{
+		"name": "renew_by_owner_extends_expiry",
+		"steps": [
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 900,
+				"op": "renew",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": true
+			},
+			{
+				"at": 1800,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 1899,
+				"op": "renew",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": true
+			},
+			{
+				"at": 2899,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			},
+			{
+				"at": 2900,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			}
+		]
+	},
+	{
+		"name": "renew_wrong_owner_is_false_and_does_not_extend",
+		"steps": [
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 500,
+				"op": "renew",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 5000,
+				"result": false
+			},
+			{
+				"at": 999,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 1000,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			}
+		]
+	},
+	{
+		"name": "renew_after_expiry_is_false_and_lease_stays_takeable",
+		"steps": [
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 1000,
+				"op": "renew",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": false
+			},
+			{
+				"at": 1000,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			},
+			{
+				"at": 1001,
+				"op": "renew",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": false
+			},
+			{
+				"at": 1001,
+				"op": "renew",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": true
+			}
+		]
+	},
+	{
+		"name": "renew_with_no_lease_is_false",
+		"steps": [
+			{
+				"at": 0,
+				"op": "renew",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": false
+			}
+		]
+	},
+	{
+		"name": "release_wrong_owner_is_noop",
+		"steps": [
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 100,
+				"op": "release",
+				"key": "k",
+				"owner": "B",
+				"result": null
+			},
+			{
+				"at": 200,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 200,
+				"op": "release",
+				"key": "k",
+				"owner": "A",
+				"result": null
+			},
+			{
+				"at": 200,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			}
+		]
+	},
+	{
+		"name": "release_missing_key_resolves",
+		"steps": [
+			{
+				"at": 0,
+				"op": "release",
+				"key": "missing",
+				"owner": "A",
+				"result": null
+			}
+		]
+	},
+	{
+		"name": "keys_are_independent",
+		"steps": [
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k1",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 0,
+				"op": "acquire",
+				"key": "k2",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			},
+			{
+				"at": 0,
+				"op": "renew",
+				"key": "k2",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": false
+			}
+		]
+	},
+	{
+		"name": "each_pubsub_instance_has_its_own_leases",
+		"steps": [
+			{
+				"at": 0,
+				"instance": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "A"
+				}
+			},
+			{
+				"at": 0,
+				"instance": 1,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": true,
+					"owner": "B"
+				}
+			},
+			{
+				"at": 10,
+				"instance": 1,
+				"op": "acquire",
+				"key": "k",
+				"owner": "A",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "B"
+				}
+			},
+			{
+				"at": 10,
+				"instance": 0,
+				"op": "acquire",
+				"key": "k",
+				"owner": "B",
+				"ttl_ms": 1000,
+				"result": {
+					"acquired": false,
+					"owner": "A"
+				}
+			}
+		]
+	}
+]

@@ -859,7 +859,7 @@ Oracle: none captured. This unit is tested with a virtual clock and fake lease p
 
 Divergences and gaps:
 - The owner id is injected (`owner` argument). The JS generates `randomUUID()`.
-- The JS unwraps the lease provider from pubsub (`getLeaseProvider`, `isLeaseProvider`, `lease`); here the caller supplies a `LeaseProvider`. No pubsub wiring is ported.
+- The JS unwraps the lease provider from pubsub (`getLeaseProvider`, `isLeaseProvider`, `lease`); the caller supplies a `LeaseProvider`. The in-process `EventEmitterPubSub` lease methods (`acquireLease`, `renewLease`, `releaseLease`) are ported as `EventEmitterLeaseProvider` in `src/event_emitter_leases.rs`, replayed from `tests/fixtures/event_emitter_leases_capture.json` (captured under Node 24.14.0, the only Node on this machine that the capture could run on; Node 20 is not installed despite the mise path) by `tests/event_emitter_leases_replay.rs`. Lease scope is one process; `getLeaseOwner` and `transferLease` have no production caller and are not ported. The pubsub-to-provider unwrapping and the `pubsub ?? new EventEmitterPubSub()` default in `factory.js` are not ported.
 - The JS logs debug, warn and completion lines. None are emitted; `tick` returns a `TickOutcome` instead.
 - `stop()` is synchronous: it returns whether a sweep is in flight, and the caller awaits the `run` future. The JS `stop()` also clears the timer at once. Here a `stop()` called outside `run` takes effect at the next wake-up, because `run` only observes its stop future. Callers must pair `stop()` with resolving the stop future. Not fixed.
 - No `init()` step: the JS throws `IssueReconcileWorker: call init() before start()`; that check is not ported.
