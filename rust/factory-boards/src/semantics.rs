@@ -261,75 +261,81 @@ pub fn newest_owned_open_pull_request_number(item: &Value, except: Option<i64>) 
 /// What a PR review on this card reviews.
 pub fn reviewed_change_request(item: &Value) -> Option<Value> {
     if is_pull_request_card(item) {
-        let metadata = item
-            .get("workItem")
-            .and_then(|wi| wi.get("metadata"))
-            .and_then(Value::as_object);
-        let gitlab = item.get("source").and_then(Value::as_str) == Some("gitlab-pr");
-        let number_key = if gitlab {
-            "gitlabMergeRequestIid"
-        } else {
-            "githubPullRequestNumber"
-        };
-        let value = metadata
-            .and_then(|m| m.get(number_key))
-            .or_else(|| metadata.and_then(|m| m.get("number")));
-        let number = value
-            .and_then(Value::as_f64)
-            .filter(|n| n.fract() == 0.0 && *n > 0.0)
-            .map(|n| json!(n as i64));
-        let url = item
-            .get("url")
-            .or_else(|| item.get("workItem").and_then(|wi| wi.get("url")));
-        let url = url.and_then(Value::as_str).map(str::to_string);
-        let head_branch = metadata
-            .and_then(|m| m.get("headBranch"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        return Some(json!({
-            "provider": if gitlab { "gitlab" } else { "github" },
-            "number": number,
-            "url": url,
-            "headBranch": head_branch,
-            "standalone": true
-        }));
+        return Some(standalone_change_request(item));
     }
     let sources = item
         .get("workItem")
         .and_then(|wi| wi.get("sources"))
         .and_then(Value::as_array)?;
-    for source in sources {
-        let source_type = source.get("sourceType").and_then(Value::as_str);
-        if source_type != Some("pull-request") {
-            continue;
-        }
-        let number = pull_request_source_number(source);
-        let url = source
-            .get("url")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let head_branch = source
-            .get("metadata")
-            .and_then(Value::as_object)
-            .and_then(|m| m.get("headBranch"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let integration_id = source
-            .get("integrationId")
-            .and_then(Value::as_str)
-            .unwrap_or("github");
-        let mut result = json!({
-            "provider": integration_id,
-            "number": number,
-            "url": url,
-            "standalone": false
-        });
-        if let Some(hb) = head_branch {
-            result["headBranch"] = json!(hb);
-        }
-        return Some(result);
+    sources
+        .iter()
+        .find(|source| source.get("sourceType").and_then(Value::as_str) == Some("pull-request"))
+        .map(sourced_change_request)
+}
+
+/// The change request a standalone pull-request card carries in its own metadata.
+fn standalone_change_request(item: &Value) -> Value {
+    let metadata = item
+        .get("workItem")
+        .and_then(|wi| wi.get("metadata"))
+        .and_then(Value::as_object);
+    let gitlab = item.get("source").and_then(Value::as_str) == Some("gitlab-pr");
+    let number_key = if gitlab {
+        "gitlabMergeRequestIid"
+    } else {
+        "githubPullRequestNumber"
+    };
+    let value = metadata
+        .and_then(|m| m.get(number_key))
+        .or_else(|| metadata.and_then(|m| m.get("number")));
+    let number = value
+        .and_then(Value::as_f64)
+        .filter(|n| n.fract() == 0.0 && *n > 0.0)
+        .map(|n| json!(n as i64));
+    let url = item
+        .get("url")
+        .or_else(|| item.get("workItem").and_then(|wi| wi.get("url")));
+    let url = url.and_then(Value::as_str).map(str::to_string);
+    let head_branch = metadata
+        .and_then(|m| m.get("headBranch"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    json!({
+        "provider": if gitlab { "gitlab" } else { "github" },
+        "number": number,
+        "url": url,
+        "headBranch": head_branch,
+        "standalone": true
+    })
+}
+
+/// The change request a work item's `pull-request` source names.
+fn sourced_change_request(source: &Value) -> Value {
+    let number = pull_request_source_number(source);
+    let url = source
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let head_branch = source
+        .get("metadata")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("headBranch"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let integration_id = source
+        .get("integrationId")
+        .and_then(Value::as_str)
+        .unwrap_or("github");
+    let mut result = json!({
+        "provider": integration_id,
+        "number": number,
+        "url": url,
+        "standalone": false
+    });
+    if let Some(hb) = head_branch {
+        result["headBranch"] = json!(hb);
     }
-    None
+    result
 }
 
 /// Whether a pass already recorded a verdict on `change`.
