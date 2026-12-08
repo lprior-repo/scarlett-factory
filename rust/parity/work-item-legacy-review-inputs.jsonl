@@ -1,0 +1,15 @@
+{"name":"legacy-review-redundant-ids","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000051/work-items?workItemId=72900000-0000-4000-8000-000000051001&workItemId=72900000-0000-4000-8000-000000051002&workItemId=72900000-0000-4000-8000-000000051003&workItemId=72900000-0000-4000-8000-000000051004"}
+{"name":"legacy-review-redundant-unstarted","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000051/work-items?started=false"}
+{"name":"legacy-review-boardless-pr-source","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000051/work-items?source=legacy-pr-51"}
+{"name":"legacy-review-foreign-scope-source","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000051/work-items?source=foreign-scope-51"}
+{"name":"legacy-review-redundant-session-scope","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000051/work-items?scope=sessions"}
+{"name":"legacy-review-redundant-filter-options","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000051/work-items/filter-options"}
+{"name":"legacy-review-untouched-seed-board-phases","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000052/boards/work/phases?cards=true"}
+{"name":"legacy-review-in-use-board-phases","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000053/boards/work/phases?cards=true"}
+{"name":"legacy-review-untouched-seed-ids","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000052/work-items?workItemId=72900000-0000-4000-8000-000000052001&workItemId=72900000-0000-4000-8000-000000052002"}
+{"name":"legacy-review-untouched-seed-wildcard","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000052/work-items","headers":{"If-None-Match":"*"}}
+{"name":"legacy-review-in-use-ids","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000053/work-items?workItemId=72900000-0000-4000-8000-000000053001&workItemId=72900000-0000-4000-8000-000000053002&workItemId=72900000-0000-4000-8000-000000053003"}
+{"name":"legacy-review-in-use-session","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000053/work-items?sessionId=kept-review-session"}
+{"name":"legacy-review-in-use-unstarted-search","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000053/work-items?started=false&q=legacy"}
+{"name":"legacy-review-in-use-filter-options","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000053/work-items/filter-options"}
+{"name":"legacy-review-own-board-ids","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000054/work-items?workItemId=72900000-0000-4000-8000-000000054001"}

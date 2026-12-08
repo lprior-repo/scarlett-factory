@@ -85,6 +85,7 @@ pub(super) struct Board {
     pub(super) cards: Vec<Arc<Card>>,
     taken_at: Instant,
     id: String,
+    shows_review: bool,
     full: OnceLock<Arc<Snapshot>>,
     filter_options: OnceLock<Result<Arc<Snapshot>, FilterOptionsError>>,
     check: OnceLock<String>,
@@ -101,6 +102,7 @@ impl Board {
         Self {
             version,
             cursor,
+            shows_review: cards.iter().any(|card| card.wire["board"] == "review"),
             cards,
             taken_at: previous.map_or_else(Instant::now, |board| board.taken_at),
             id,
@@ -110,12 +112,18 @@ impl Board {
         }
     }
 
+    /// Whether a card sits on the Review board a project keeps. Such cards move without a write,
+    /// so the board is listed whole, without a cursor (base.js:1445, base.js:1502).
+    pub(super) fn shows_review(&self) -> bool {
+        self.shows_review
+    }
+
     pub(super) fn full(&self) -> Arc<Snapshot> {
         Arc::clone(self.full.get_or_init(|| {
             Arc::new(factory_http_snapshot::board(
                 self.cards.iter().map(|card| &card.wire),
                 &self.id,
-                Some(self.cursor),
+                (!self.shows_review).then_some(self.cursor),
             ))
         }))
     }
