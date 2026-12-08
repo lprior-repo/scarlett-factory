@@ -1,4 +1,4 @@
-//! Native `PUT /web/config/om/thresholds` (`@mastra/factory` `routes/config.js`) on the local
+//! Native OM config writes (`@mastra/factory` `routes/config.js`) on the local
 //! personal path. The `mastra-memory` OM config port validates, persists and answers. Shapes the
 //! port does not model (session, thread or factory addresses, custom providers, catalogs that need
 //! credentials, tenants) and the port's throw or tenant-path outcomes proxy to the original.
@@ -12,7 +12,7 @@ use axum::{
 };
 use mastra_memory::om::{
     config_routes::{AuthState, OmAddress, OmConfigPorts, Outcome},
-    config_writes::{JsonBody, put_thresholds},
+    config_writes::{JsonBody, put_model, put_observe_attachments, put_thresholds},
     local_credentials::AuthEntries,
 };
 use mastra_pg::memory_settings::PgOmSettingsStore;
@@ -89,6 +89,28 @@ fn local_auth(dir: Option<std::path::PathBuf>) -> Option<Map<String, Value>> {
     }
 }
 
+/// The OM config write a request performs, chosen from its path.
+enum Op {
+    Thresholds,
+    ObserveAttachments,
+    Model(String),
+}
+
+impl Op {
+    /// `None` for paths this route does not own; those proxy to the original unchanged.
+    fn for_path(path: &str) -> Option<Self> {
+        match path {
+            "/web/config/om/thresholds" => Some(Self::Thresholds),
+            "/web/config/om/observe-attachments" => Some(Self::ObserveAttachments),
+            _ => path
+                .strip_prefix("/web/config/om/")?
+                .strip_suffix("/model")
+                .filter(|role| !role.is_empty() && !role.contains('/'))
+                .map(|role| Self::Model(role.to_owned())),
+        }
+    }
+}
+
 pub(super) async fn handle(
     State(original): State<Original>,
     Extension(reads): Extension<ProjectReads>,
@@ -100,6 +122,10 @@ pub(super) async fn handle(
     if *request.method() != Method::PUT {
         return original::proxy(State(original), request).await;
     }
+    let op = Op::for_path(request.uri().path());
+    let Some(op) = op else {
+        return original::proxy(State(original), request).await;
+    };
     if !local_auth_host(&request) || !factory_catalog_routes::local_origin(request.headers()) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -164,7 +190,11 @@ pub(super) async fn handle(
             deployment_providers: &[],
             tenant_gateway_models: &[],
         };
-        tokio::task::block_in_place(|| put_thresholds(&ports, &body))
+        tokio::task::block_in_place(|| match &op {
+            Op::Thresholds => put_thresholds(&ports, &body),
+            Op::ObserveAttachments => put_observe_attachments(&ports, &body),
+            Op::Model(role) => put_model(&ports, role, &body),
+        })
     };
     match outcome {
         Outcome::Json { status, body } => native_json(
@@ -187,6 +217,30 @@ async fn proxy(original: Original, parts: axum::http::request::Parts, bytes: &By
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn om_paths_select_their_port_operation() {
+        assert!(matches!(
+            Op::for_path("/web/config/om/thresholds"),
+            Some(Op::Thresholds)
+        ));
+        assert!(matches!(
+            Op::for_path("/web/config/om/observe-attachments"),
+            Some(Op::ObserveAttachments)
+        ));
+        assert!(matches!(
+            Op::for_path("/web/config/om/observer/model"),
+            Some(Op::Model(role)) if role == "observer"
+        ));
+        for path in [
+            "/web/config/om/model",
+            "/web/config/om//model",
+            "/web/config/om/a/b/model",
+            "/web/config/om",
+        ] {
+            assert!(Op::for_path(path).is_none(), "{path}");
+        }
+    }
 
     fn boot(settings: Value) -> OmBoot {
         OmBoot::from_settings(settings.as_object().unwrap())
