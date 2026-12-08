@@ -8,6 +8,7 @@
 pub mod card;
 pub mod config;
 pub mod connect_events;
+pub mod github_acceptance_labels;
 pub mod github_event_worker;
 pub mod github_issue_intake;
 pub mod github_stale_reviews;

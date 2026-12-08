@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/session_subscriptions.json");
+const IDENTITY_FIXTURE: &str = include_str!("fixtures/session_subscription_identity.json");
 
 /// Port calls as `(method, args)`, in the order the original issued them.
 type CallLog = Vec<(String, Vec<Value>)>;
@@ -572,7 +573,19 @@ fn normalize(value: &Value) -> Value {
 #[test]
 fn session_subscriptions_match_original_capture() -> Result<(), Box<dyn Error>> {
     let fixture: Fixture = serde_json::from_str(FIXTURE)?;
-    for case in &fixture.cases {
+    replay_cases(&fixture.cases)
+}
+
+#[test]
+fn subscription_mutations_use_the_session_object_id_not_the_controller_lookup_id()
+-> Result<(), Box<dyn Error>> {
+    let fixture: Fixture = serde_json::from_str(IDENTITY_FIXTURE)?;
+    assert_eq!(fixture.cases.len(), 4);
+    replay_cases(&fixture.cases)
+}
+
+fn replay_cases(cases: &[Case]) -> Result<(), Box<dyn Error>> {
+    for case in cases {
         let (reply, calls) = run(case)?;
         match (&case.result, &reply) {
             (Outcome::Undefined, Ok(Value::Null)) => {}
