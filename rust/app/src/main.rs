@@ -9,17 +9,17 @@ mod factory_spa;
 #[cfg(not(feature = "native-only"))]
 #[path = "original.rs"]
 mod generated_original;
-#[path = "../../parity/factory-units.rs"]
-mod units;
 #[path = "../../parity/factory-host-gate.rs"]
 mod host_gate;
+#[path = "../../parity/factory-units.rs"]
+mod units;
 
 #[path = "../../parity/factory-fresh-schema.rs"]
 mod fresh_schema;
-#[path = "../../parity/factory-pg-mastra-schemas.rs"]
-mod mastra_schemas;
 mod http1_front;
 mod http1_serve;
+#[path = "../../parity/factory-pg-mastra-schemas.rs"]
+mod mastra_schemas;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -33,9 +33,9 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
-use hyper::body::Incoming;
 use dev::environment;
 use factory_spa::UiDist;
+use hyper::body::Incoming;
 use launch_root::shutdown_signal;
 use mastra_sandbox::local_sandbox::{LocalFactorySandbox, SandboxEnv};
 use sqlx::postgres::PgPoolOptions;
@@ -415,8 +415,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("work item split open pass copied {opened} legacy card(s)");
     }
     units::run_boot_source_migrations(&pool).await;
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-        .await?;
+    let listener =
+        tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
@@ -509,7 +509,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             cold_run_queue: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
-            sessions: Arc::new(dev::session_runtime::SessionRegistry::with_boot(boot, sandboxes)),
+            sessions: Arc::new(dev::session_runtime::SessionRegistry::with_boot(
+                boot, sandboxes,
+            )),
             cold_model_catalog: native_features
                 && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
                 && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()

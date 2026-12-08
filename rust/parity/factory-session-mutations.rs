@@ -6,8 +6,6 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::{Value, json};
-use sqlx::PgPool;
 use dev::session_runtime::start_session_sandbox;
 use factory_live_sessions::session_manage_permission::{
     GatedSession, ManagePermission, OrgAdminCheck, Tenant, session_manage_permission,
@@ -15,6 +13,8 @@ use factory_live_sessions::session_manage_permission::{
 use factory_live_sessions::session_sandbox_start::{HostError, StartSession};
 use mastra_sessions::memory_resource::memory_resource_of;
 use mastra_sessions::{SessionIdentity, Thread, Visibility};
+use serde_json::{Value, json};
+use sqlx::PgPool;
 
 use super::{ProjectReads, native_json};
 
@@ -928,9 +928,14 @@ pub(super) async fn sandbox_start(
             .map(str::to_owned),
         sandbox_available: storage.version_control_configured,
     };
-    let (status, body) = start_session_sandbox(storage.sessions.clone(), storage.pool.clone(), memory, start)
-        .await
-        .response();
+    let (status, body) = start_session_sandbox(
+        storage.sessions.clone(),
+        storage.pool.clone(),
+        memory,
+        start,
+    )
+    .await
+    .response();
     native_json(
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         body,

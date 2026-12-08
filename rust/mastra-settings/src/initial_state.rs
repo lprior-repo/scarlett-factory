@@ -77,7 +77,9 @@ pub fn resolve_om_role_model(models: &Obj, role: OmRole, packs: &[OmPackChoice])
     if truthy(role_override) {
         return role_override.cloned();
     }
-    let om_override = models.get("omModelOverride").filter(|value| truthy(Some(*value)));
+    let om_override = models
+        .get("omModelOverride")
+        .filter(|value| truthy(Some(*value)));
     let active = models.get("activeOmPackId");
     if !truthy(active) || string_value(active) == Some("custom") {
         return om_override.cloned();
@@ -239,6 +241,12 @@ impl BootSnapshot {
         config_initial: Option<&Obj>,
         config_dir: &str,
     ) -> Obj {
-        build_initial_state(project, plugins, &self.global_seed, config_initial, config_dir)
+        build_initial_state(
+            project,
+            plugins,
+            &self.global_seed,
+            config_initial,
+            config_dir,
+        )
     }
 }

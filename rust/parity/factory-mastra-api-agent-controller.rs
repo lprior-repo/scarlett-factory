@@ -223,7 +223,15 @@ async fn addressed_create(
     let target = session_id.or(resource_id)?;
     if let Some(thread_id) = thread_id {
         return Some(
-            match create_addressed_thread(&storage.pool, target, resource_id, thread_id, session_id.is_none()).await {
+            match create_addressed_thread(
+                &storage.pool,
+                target,
+                resource_id,
+                thread_id,
+                session_id.is_none(),
+            )
+            .await
+            {
                 Ok(response) => response,
                 Err(error) => {
                     eprintln!("Native controller thread create failed: {error}");
@@ -235,16 +243,18 @@ async fn addressed_create(
             },
         );
     }
-    Some(match resource_thread(&storage.pool, target, resource_id).await {
-        Ok(response) => response,
-        Err(error) => {
-            eprintln!("Native controller thread create failed: {error}");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"error creating controller session"}),
-            )
-        }
-    })
+    Some(
+        match resource_thread(&storage.pool, target, resource_id).await {
+            Ok(response) => response,
+            Err(error) => {
+                eprintln!("Native controller thread create failed: {error}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error creating controller session"}),
+                )
+            }
+        },
+    )
 }
 
 /// Mastra's `createSession` with a `threadId` (agent-controller-uT4kW9LT.js:7761-7773): a thread

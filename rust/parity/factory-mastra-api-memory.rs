@@ -17,8 +17,8 @@ use mastra_pg::mastra_memory::{self, MemoryError, NewMessage, NewThread, Order};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
 use super::factory_mastra_api_stored_agents::{received, received_or_undefined};
+use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
 
 const INVALID_AGENT_QUERY: &str = "Invalid query parameters";
 const SESSION_NOT_FOUND: &str = "Session not found";
@@ -542,12 +542,20 @@ fn invalid_request_body(headers: &axum::http::HeaderMap, issues: Vec<Value>) -> 
 }
 
 fn agent_not_found(headers: &axum::http::HeaderMap) -> Response {
-    native_json(StatusCode::NOT_FOUND, json!({"error":"Agent not found"}), headers)
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error":"Agent not found"}),
+        headers,
+    )
 }
 
 /// The original's `getMemoryFromContext` throws `Agent not found` for an agent that is neither
 /// registered in code nor stored; returns the response to send in that case.
-async fn agent_gate(pool: &PgPool, agent_id: &str, headers: &axum::http::HeaderMap) -> Option<Response> {
+async fn agent_gate(
+    pool: &PgPool,
+    agent_id: &str,
+    headers: &axum::http::HeaderMap,
+) -> Option<Response> {
     if super::factory_mastra_api_agents::agent_is_registered(agent_id) {
         return None;
     }
@@ -564,23 +572,36 @@ async fn agent_gate(pool: &PgPool, agent_id: &str, headers: &axum::http::HeaderM
 
 /// Zod-equivalent issue for an optional string field that is present with another type.
 fn optional_string_issue(body: &Value, field: &str) -> Option<Value> {
-    body.get(field).filter(|value| !value.is_string()).map(|value| {
-        let message = format!("Invalid input: expected string, received {}", received(value));
-        issue(field, &message)
-    })
+    body.get(field)
+        .filter(|value| !value.is_string())
+        .map(|value| {
+            let message = format!(
+                "Invalid input: expected string, received {}",
+                received(value)
+            );
+            issue(field, &message)
+        })
 }
 
 /// Zod-equivalent issue for an optional record field that is present with another type.
 fn optional_record_issue(body: &Value, field: &str) -> Option<Value> {
-    body.get(field).filter(|value| !value.is_object()).map(|value| {
-        let message = format!("Invalid input: expected record, received {}", received(value));
-        issue(field, &message)
-    })
+    body.get(field)
+        .filter(|value| !value.is_object())
+        .map(|value| {
+            let message = format!(
+                "Invalid input: expected record, received {}",
+                received(value)
+            );
+            issue(field, &message)
+        })
 }
 
 fn update_thread_body_issues(body: &Value) -> Vec<Value> {
     if !body.is_object() {
-        let message = format!("Invalid input: expected object, received {}", received(body));
+        let message = format!(
+            "Invalid input: expected object, received {}",
+            received(body)
+        );
         return vec![issue("root", &message)];
     }
     optional_string_issue(body, "title")
@@ -592,7 +613,10 @@ fn update_thread_body_issues(body: &Value) -> Vec<Value> {
 
 fn create_thread_body_issues(body: &Value) -> Vec<Value> {
     if !body.is_object() {
-        let message = format!("Invalid input: expected object, received {}", received(body));
+        let message = format!(
+            "Invalid input: expected object, received {}",
+            received(body)
+        );
         return vec![issue("root", &message)];
     }
     let resource_id_issue = (!body.get("resourceId").is_some_and(Value::is_string)).then(|| {

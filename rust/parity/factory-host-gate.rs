@@ -54,8 +54,16 @@ fn request_url_accepted(request: &Request) -> bool {
         return request.version() != Version::HTTP_11
             && request_target_accepted(&raw, DEFAULT_HOSTNAME);
     };
-    let host: String = value.as_bytes().iter().map(|&byte| char::from(byte)).collect();
-    let host = if host.is_empty() { DEFAULT_HOSTNAME.to_owned() } else { host };
+    let host: String = value
+        .as_bytes()
+        .iter()
+        .map(|&byte| char::from(byte))
+        .collect();
+    let host = if host.is_empty() {
+        DEFAULT_HOSTNAME.to_owned()
+    } else {
+        host
+    };
     if raw.starts_with("http://") || raw.starts_with("https://") {
         return validate_target(&raw) && url::Url::parse(&raw).is_ok();
     }
@@ -83,8 +91,7 @@ fn build_url_accepted(host: &str, target: &str) -> bool {
             Some(colon) if is_digits(&host[colon + 1..]) => &host[..colon],
             _ => host,
         };
-        return hostname.len() == host.chars().count()
-            || hostname == expected.to_lowercase();
+        return hostname.len() == host.chars().count() || hostname == expected.to_lowercase();
     }
     if target.is_empty() {
         return true;
@@ -102,9 +109,7 @@ fn build_url_accepted(host: &str, target: &str) -> bool {
 fn validate_target(target: &str) -> bool {
     match target.find('\\') {
         None => true,
-        Some(backslash) => target
-            .find('?')
-            .is_some_and(|query| backslash > query),
+        Some(backslash) => target.find('?').is_some_and(|query| backslash > query),
     }
 }
 
@@ -115,9 +120,9 @@ fn valid_host(host: &str) -> bool {
         None => (host, None),
     };
     let name_ok = !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-'));
+        && name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        });
     let port_ok = port.is_none_or(|port| {
         let first = port.as_bytes().first().copied().unwrap_or_default();
         is_digits(port)

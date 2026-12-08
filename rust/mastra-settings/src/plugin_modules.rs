@@ -8,14 +8,14 @@ use std::time::Duration;
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
-use rquickjs::{Context, Ctx, Exception, Function, Module, Promise, Runtime};
 use rquickjs::promise::PromiseState;
+use rquickjs::{Context, Ctx, Exception, Function, Module, Promise, Runtime};
 use serde_json::{Map, Value};
 
+use super::node_host::{HOST_MODULE, NodeHost, install_promise_dispatcher, prepare_promise_hooks};
 use super::plugin_entry::normalize;
 use super::plugin_transform::strip_types;
 use super::plugin_url::{FILE_PREFIX, file_href, module_path};
-use super::node_host::{HOST_MODULE, NodeHost, install_promise_dispatcher, prepare_promise_hooks};
 
 const PATH_SPECIFIER: &str = "node:path";
 const INTERNAL_PREFIX: &str = "scarlett-internal:";
@@ -27,7 +27,8 @@ const TIMERS_SPECIFIER: &str = "node:timers";
 const TIMERS_PROMISES_SPECIFIER: &str = "node:timers/promises";
 /// Declared by `load_plugin` to reach `runNodeTick`; its `scarlett-internal:` name passes the resolver.
 const TIMER_BRIDGE_NAME: &str = "scarlett-internal:timer-bridge";
-const TIMER_BRIDGE_SOURCE: &str = "export { runNodeTick } from \"scarlett-internal:node-loader\";\n";
+const TIMER_BRIDGE_SOURCE: &str =
+    "export { runNodeTick } from \"scarlett-internal:node-loader\";\n";
 /// Named exports of `node:async_hooks` in Node 24.14.0: its ES namespace keys besides `default`.
 const ASYNC_HOOKS_EXPORTS: [&str; 7] = [
     "AsyncLocalStorage",
@@ -67,27 +68,79 @@ const TIMERS_EXPORTS: [&str; 7] = [
     "setTimeout",
 ];
 /// Named exports of `node:timers/promises` in Node 24.14.0: its ES namespace keys besides `default`.
-const TIMERS_PROMISES_EXPORTS: [&str; 4] = ["scheduler", "setImmediate", "setInterval", "setTimeout"];
+const TIMERS_PROMISES_EXPORTS: [&str; 4] =
+    ["scheduler", "setImmediate", "setInterval", "setTimeout"];
 /// Built-in modules Node 24.14.0 resolves without a scheme: `module.builtinModules` minus its
 /// literal `node:` entries. Each is also importable as `node:<name>`.
 const BUILTIN_MODULES: [&str; 68] = [
-    "_http_agent", "_http_client", "_http_common", "_http_incoming",
-    "_http_outgoing", "_http_server", "_stream_duplex", "_stream_passthrough",
-    "_stream_readable", "_stream_transform", "_stream_wrap", "_stream_writable",
-    "_tls_common", "_tls_wrap", "assert", "assert/strict",
-    "async_hooks", "buffer", "child_process", "cluster",
-    "console", "constants", "crypto", "dgram",
-    "diagnostics_channel", "dns", "dns/promises", "domain",
-    "events", "fs", "fs/promises", "http",
-    "http2", "https", "inspector", "inspector/promises",
-    "module", "net", "os", "path",
-    "path/posix", "path/win32", "perf_hooks", "process",
-    "punycode", "querystring", "readline", "readline/promises",
-    "repl", "stream", "stream/consumers", "stream/promises",
-    "stream/web", "string_decoder", "sys", "timers",
-    "timers/promises", "tls", "trace_events", "tty",
-    "url", "util", "util/types", "v8",
-    "vm", "wasi", "worker_threads", "zlib",
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_stream_duplex",
+    "_stream_passthrough",
+    "_stream_readable",
+    "_stream_transform",
+    "_stream_wrap",
+    "_stream_writable",
+    "_tls_common",
+    "_tls_wrap",
+    "assert",
+    "assert/strict",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "events",
+    "fs",
+    "fs/promises",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "module",
+    "net",
+    "os",
+    "path",
+    "path/posix",
+    "path/win32",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
+    "string_decoder",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
 ];
 /// Built-ins Node 24.14.0 resolves only with the `node:` scheme.
 const SCHEME_ONLY_BUILTINS: [&str; 4] = ["sea", "sqlite", "test", "test/reporters"];
@@ -120,7 +173,9 @@ impl Resolver for NodeResolver {
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
         // Internal modules are imported only by the Node facades, never by plugin files.
-        if name.starts_with(INTERNAL_PREFIX) && (base.starts_with("node:") || base.starts_with(INTERNAL_PREFIX)) {
+        if name.starts_with(INTERNAL_PREFIX)
+            && (base.starts_with("node:") || base.starts_with(INTERNAL_PREFIX))
+        {
             return Ok(name.to_owned());
         }
         let base = module_path(base).to_string_lossy().into_owned();
@@ -144,16 +199,32 @@ impl Loader for NodeLoader {
             return Module::declare_def::<NodeHost, _>(ctx.clone(), name);
         }
         if name == EVENTS_SPECIFIER {
-            return Module::declare(ctx.clone(), name, node_facade_source("events", &EVENTS_EXPORTS));
+            return Module::declare(
+                ctx.clone(),
+                name,
+                node_facade_source("events", &EVENTS_EXPORTS),
+            );
         }
         if name == ASYNC_HOOKS_SPECIFIER {
-            return Module::declare(ctx.clone(), name, node_facade_source("async_hooks", &ASYNC_HOOKS_EXPORTS));
+            return Module::declare(
+                ctx.clone(),
+                name,
+                node_facade_source("async_hooks", &ASYNC_HOOKS_EXPORTS),
+            );
         }
         if name == TIMERS_SPECIFIER {
-            return Module::declare(ctx.clone(), name, node_facade_source("timers", &TIMERS_EXPORTS));
+            return Module::declare(
+                ctx.clone(),
+                name,
+                node_facade_source("timers", &TIMERS_EXPORTS),
+            );
         }
         if name == TIMERS_PROMISES_SPECIFIER {
-            return Module::declare(ctx.clone(), name, node_facade_source("timers/promises", &TIMERS_PROMISES_EXPORTS));
+            return Module::declare(
+                ctx.clone(),
+                name,
+                node_facade_source("timers/promises", &TIMERS_PROMISES_EXPORTS),
+            );
         }
         if name == PATH_SPECIFIER {
             return Module::declare(ctx.clone(), name, PATH_SOURCE);

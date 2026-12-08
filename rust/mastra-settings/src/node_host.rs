@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use std::time::Instant;
 
 use rquickjs::module::{Declarations, Exports, ModuleDef};
-use rquickjs::{promise::PromiseHookType, Ctx, Error, FromJs, Function, Result, Runtime, Value};
+use rquickjs::{Ctx, Error, FromJs, Function, Result, Runtime, Value, promise::PromiseHookType};
 
 use super::node_builtins;
 
@@ -34,15 +34,23 @@ impl ModuleDef for NodeHost {
     }
 
     fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> Result<()> {
-        exports.export("isProxy", Function::new(ctx.clone(), |value: Value<'js>| is_proxy(value))?)?;
-        exports.export("isPromise", Function::new(ctx.clone(), |value: Value<'js>| is_promise(value))?)?;
+        exports.export(
+            "isProxy",
+            Function::new(ctx.clone(), |value: Value<'js>| is_proxy(value))?,
+        )?;
+        exports.export(
+            "isPromise",
+            Function::new(ctx.clone(), |value: Value<'js>| is_promise(value))?,
+        )?;
         exports.export(
             "isNativeError",
             Function::new(ctx.clone(), |value: Value<'js>| is_native_error(value))?,
         )?;
         exports.export(
             "promiseDetails",
-            Function::new(ctx.clone(), |c: Ctx<'js>, value: Value<'js>| promise_details(c, value))?,
+            Function::new(ctx.clone(), |c: Ctx<'js>, value: Value<'js>| {
+                promise_details(c, value)
+            })?,
         )?;
         exports.export(
             "builtinSource",
@@ -50,9 +58,16 @@ impl ModuleDef for NodeHost {
         )?;
         exports.export(
             "setPromiseHooks",
-            Function::new(ctx.clone(), |c: Ctx<'js>, init: Value<'js>, before: Value<'js>, after: Value<'js>, settled: Value<'js>| {
-                set_promise_hooks(c, init, before, after, settled)
-            })?,
+            Function::new(
+                ctx.clone(),
+                |c: Ctx<'js>,
+                 init: Value<'js>,
+                 before: Value<'js>,
+                 after: Value<'js>,
+                 settled: Value<'js>| {
+                    set_promise_hooks(c, init, before, after, settled)
+                },
+            )?,
         )?;
         exports.export("monotonicMs", Function::new(ctx.clone(), monotonic_ms)?)?;
         exports.export(
@@ -84,7 +99,10 @@ fn promise_details<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> 
     let (state, result) = match promise.state() {
         rquickjs::promise::PromiseState::Pending => (K_PENDING, Value::new_undefined(ctx.clone())),
         rquickjs::promise::PromiseState::Resolved => {
-            let result = promise.result::<Value>().transpose()?.unwrap_or(Value::new_undefined(ctx.clone()));
+            let result = promise
+                .result::<Value>()
+                .transpose()?
+                .unwrap_or(Value::new_undefined(ctx.clone()));
             (K_FULFILLED, result)
         }
         rquickjs::promise::PromiseState::Rejected => {
@@ -107,7 +125,6 @@ fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
     }
 }
 
-
 /// Hook functions installed through `setPromiseHooks`, indexed `init, before, after, resolve`.
 /// Plain rquickjs userdata: `Opaque::clear` drops it before the runtime is freed.
 type HookSlots<'js> = RefCell<Vec<Option<Function<'js>>>>;
@@ -127,7 +144,12 @@ pub(crate) fn prepare_promise_hooks(ctx: &Ctx<'_>) -> std::result::Result<(), St
         .map_err(|_| "promise hook storage is busy".to_string())
 }
 
-fn dispatch_promise_event<'js>(ctx: Ctx<'js>, kind: PromiseHookType, promise: Value<'js>, parent: Value<'js>) {
+fn dispatch_promise_event<'js>(
+    ctx: Ctx<'js>,
+    kind: PromiseHookType,
+    promise: Value<'js>,
+    parent: Value<'js>,
+) {
     let (slot, with_parent) = match kind {
         PromiseHookType::Init => (0, true),
         PromiseHookType::Before => (1, false),

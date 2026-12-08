@@ -14,12 +14,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
+use dev::workflow::message_list::MessageListSnapshot;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex};
-use dev::workflow::message_list::MessageListSnapshot;
 
 static EPHEMERAL_RUNS: LazyLock<Mutex<BTreeSet<(String, String)>>> =
     LazyLock::new(|| Mutex::new(BTreeSet::new()));
@@ -47,7 +47,8 @@ pub(crate) async fn run_exists(
     workflow_id: &str,
     run_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    Ok(stored_run_exists(pool, workflow_id, run_id).await? || ephemeral_run_exists(workflow_id, run_id))
+    Ok(stored_run_exists(pool, workflow_id, run_id).await?
+        || ephemeral_run_exists(workflow_id, run_id))
 }
 
 /// Snapshot-only existence: a run a stream created but did not persist (a failed processor run)
@@ -783,11 +784,37 @@ fn processor_output(
         // A plain object without a message list then passes the step output schema, which strips
         // keys it does not declare (ProcessorStepOutputSchema, run-registry-CCh16a_c.js:752).
         const OUTPUT_SCHEMA_KEYS: &[&str] = &[
-            "phase", "messages", "messageList", "systemMessages", "stepNumber", "runId", "part",
-            "streamParts", "state", "result", "finishReason", "providerMetadata", "toolCalls", "text",
-            "usage", "toolName", "toolCallId", "args", "toolResultValue", "modelOutput",
-            "providerExecuted", "retryCount", "model", "tools", "toolChoice", "activeTools",
-            "providerOptions", "modelSettings", "structuredOutput", "steps", "messageId",
+            "phase",
+            "messages",
+            "messageList",
+            "systemMessages",
+            "stepNumber",
+            "runId",
+            "part",
+            "streamParts",
+            "state",
+            "result",
+            "finishReason",
+            "providerMetadata",
+            "toolCalls",
+            "text",
+            "usage",
+            "toolName",
+            "toolCallId",
+            "args",
+            "toolResultValue",
+            "modelOutput",
+            "providerExecuted",
+            "retryCount",
+            "model",
+            "tools",
+            "toolChoice",
+            "activeTools",
+            "providerOptions",
+            "modelSettings",
+            "structuredOutput",
+            "steps",
+            "messageId",
             "rotateResponseMessageId",
         ];
         if message_list || !input.is_object() {

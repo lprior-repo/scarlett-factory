@@ -16,7 +16,8 @@ pub(crate) const MAX_HEAD_BYTES: usize = 16_408;
 pub(crate) const BAD_REQUEST: &[u8] = b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
 pub(crate) const HEADER_OVERFLOW: &[u8] =
     b"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n";
-pub(crate) const REQUEST_TIMEOUT: &[u8] = b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n";
+pub(crate) const REQUEST_TIMEOUT: &[u8] =
+    b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n";
 
 /// The methods Node's `http.METHODS` lists; matching is case-sensitive.
 const METHODS: &[&[u8]] = &[
@@ -77,7 +78,9 @@ pub(crate) fn inspect(buffered: &[u8]) -> Verdict {
     loop {
         let line = match next_line(buffered, position) {
             Ok(Some(line)) => line,
-            Ok(None) if buffered.len() >= MAX_HEAD_BYTES => return Verdict::Reject(HEADER_OVERFLOW),
+            Ok(None) if buffered.len() >= MAX_HEAD_BYTES => {
+                return Verdict::Reject(HEADER_OVERFLOW);
+            }
             Ok(None) => return Verdict::Incomplete,
             Err(()) => return Verdict::Reject(BAD_REQUEST),
         };
@@ -229,8 +232,20 @@ fn is_token_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric()
         || matches!(
             byte,
-            b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_'
-                | b'`' | b'|' | b'~'
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
         )
 }
 

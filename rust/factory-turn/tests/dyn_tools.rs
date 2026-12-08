@@ -444,8 +444,8 @@ fn base_proto_tool_creates_no_own_key_and_keeps_other_base_tools() -> Result<(),
 }
 
 #[test]
-fn base_proto_tool_makes_tool_instance_keys_visible_to_extra_and_plugins() -> Result<(), FactoryError>
-{
+fn base_proto_tool_makes_tool_instance_keys_visible_to_extra_and_plugins()
+-> Result<(), FactoryError> {
     let names = names_of(DynToolSources {
         base: vec![tool("__proto__", "x"), tool("read", "r")],
         extra: vec![
@@ -467,7 +467,10 @@ fn extra_and_plugin_proto_tools_are_skipped_and_set_no_prototype() -> Result<(),
     let names = names_of(DynToolSources {
         base: vec![tool("read", "r")],
         extra: vec![tool("__proto__", "x"), tool("description", "x")],
-        plugins: vec![plugin("__proto__", "x", false), plugin("execute", "x", false)],
+        plugins: vec![
+            plugin("__proto__", "x", false),
+            plugin("execute", "x", false),
+        ],
         ..sources()
     })?;
     assert_eq!(names, vec!["read", "description", "execute"]);
@@ -477,7 +480,11 @@ fn extra_and_plugin_proto_tools_are_skipped_and_set_no_prototype() -> Result<(),
 #[test]
 fn disabled_proto_name_is_a_no_op_for_own_tools_and_prototype() -> Result<(), FactoryError> {
     let names = names_of(DynToolSources {
-        base: vec![tool("__proto__", "x"), tool("read", "r"), tool("write", "w")],
+        base: vec![
+            tool("__proto__", "x"),
+            tool("read", "r"),
+            tool("write", "w"),
+        ],
         disabled: vec!["__proto__".to_owned(), "write".to_owned()],
         extra: vec![tool("description", "x")],
         ..sources()

@@ -306,9 +306,8 @@ pub(super) fn provider_request(
             Ok(wire)
         }
         WireKind::Anthropic => {
-            let max_tokens =
-                factory_turn::rig_boundary::anthropic_max_output_tokens(model_id)
-                    .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
+            let max_tokens = factory_turn::rig_boundary::anthropic_max_output_tokens(model_id)
+                .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
             anthropic_body(
                 &api_key,
                 &Exchange {

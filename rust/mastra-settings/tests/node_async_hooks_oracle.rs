@@ -39,10 +39,15 @@ fn observe(name: &str, source: &str) -> Result<Value, String> {
     let outcome: Value = serde_json::from_str(&outcome?).map_err(|err| err.to_string())?;
     match outcome["status"].as_str() {
         Some("active") => {
-            let text = outcome["instructions"].as_str().ok_or_else(|| format!("{name}: no instructions"))?;
+            let text = outcome["instructions"]
+                .as_str()
+                .ok_or_else(|| format!("{name}: no instructions"))?;
             serde_json::from_str(text).map_err(|err| format!("{name}: {err}"))
         }
-        _ => Err(format!("{name}: {}", outcome["error"].as_str().unwrap_or("load failed"))),
+        _ => Err(format!(
+            "{name}: {}",
+            outcome["error"].as_str().unwrap_or("load failed")
+        )),
     }
 }
 
@@ -54,17 +59,24 @@ fn node_async_hooks_matches_node_24_14() {
         let vector: Value = serde_json::from_str(line).expect("vector line is JSON");
         let name = vector["name"].as_str().expect("name");
         let source = vector["source"].as_str().expect("source");
-        let expected: Value =
-            serde_json::from_str(vector["expected"].as_str().expect("expected")).expect("expected is JSON");
+        let expected: Value = serde_json::from_str(vector["expected"].as_str().expect("expected"))
+            .expect("expected is JSON");
         checked += 1;
         match observe(name, source) {
             Ok(got) if got == expected => {}
-            Ok(got) => failures.push(format!("{name}: Node gives {expected}, runtime gives {got}")),
+            Ok(got) => failures.push(format!(
+                "{name}: Node gives {expected}, runtime gives {got}"
+            )),
             Err(err) => failures.push(format!("{name}: runtime error: {err}")),
         }
     }
     assert!(checked > 0, "no vectors replayed");
-    assert!(failures.is_empty(), "{} of {checked} vectors differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} vectors differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 /// The recorded vectors do not reach promise hooks, so this checks them directly: an AsyncLocalStorage
@@ -86,5 +98,8 @@ out.outside = als.getStore() ?? null;
 globalThis.__result = out;
 "#;
     let observed = observe("als_across_await", source).expect("plugin loads");
-    assert_eq!(observed, json!({ "afterAwait": "A", "afterThen": "A", "outside": null }));
+    assert_eq!(
+        observed,
+        json!({ "afterAwait": "A", "afterThen": "A", "outside": null })
+    );
 }
