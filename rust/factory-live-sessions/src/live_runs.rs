@@ -239,6 +239,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait LiveSessionController: Send + Sync {
     /// `controller.getSession(sessionId)` is defined.
     fn live_session_exists(&self, session_id: &str) -> bool;
+    /// `controller.listActiveThreadRuns()` thread ids.
+    fn active_thread_ids(&self) -> Vec<String>;
     /// `controller.deleteSession({ sessionId })`.
     fn delete_session<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<(), String>>;
     /// `live.setResourceId({ resourceId })`.

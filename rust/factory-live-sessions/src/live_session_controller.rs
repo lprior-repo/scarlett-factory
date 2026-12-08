@@ -162,6 +162,10 @@ where
             || guard.deleting.keys().any(|(id, _)| id == session_id)
     }
 
+    fn active_thread_ids(&self) -> Vec<String> {
+        self.runs.active_thread_ids()
+    }
+
     /// The deletion runs on a spawned task, so a caller that stops waiting leaves it to finish,
     /// as `deleteSession`'s own promise does. Absent sessions are a no-op. The session leaves
     /// the registry before the thread lock is released, and its deleted notification always
