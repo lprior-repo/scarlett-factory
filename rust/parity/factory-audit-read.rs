@@ -3,6 +3,7 @@
 
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
+use factory_decisions::js_date::parse_js_date;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -222,7 +223,7 @@ fn page_limit(raw: Option<&str>) -> u64 {
         })
 }
 
-/// Query keys the route reads. Repeated keys are left to the original; unknown keys are ignored.
+/// Query keys the route reads. A repeated key keeps its first value, as Hono's `c.req.query`; unknown keys are ignored.
 fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Params<'a>> {
     let mut slots = [None; 5];
     let mut seen = [false; 5];
@@ -236,7 +237,7 @@ fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<P
             _ => continue,
         };
         if std::mem::replace(&mut seen[slot], true) {
-            return None;
+            continue;
         }
         slots[slot] = Some(value).filter(|value| !value.is_empty());
     }
@@ -375,8 +376,9 @@ fn wire_event(row: AuditRow) -> Value {
     })
 }
 
-/// The `before` cursor. Outer `None` means use the original; inner `None` means the cursor is
-/// ignored, as `decodeAuditCursor` returns no cursor for it and the first page is served.
+/// The `before` cursor, as `decodeAuditCursor` reads it: the text before the last `_` parses as a
+/// JS `Date` (an invalid one ignores the cursor), then the id follows. Outer `None` means use the
+/// original, for a non-UUID id the original sends to Postgres unchecked.
 fn decode_before(raw: Option<&str>) -> Option<Option<(DateTime<Utc>, &str)>> {
     let Some(raw) = raw else {
         return Some(None);
@@ -388,30 +390,14 @@ fn decode_before(raw: Option<&str>) -> Option<Option<(DateTime<Utc>, &str)>> {
     if id.is_empty() {
         return Some(None);
     }
-    let at = canonical_instant(instant)?;
+    let Some(millis) = parse_js_date(instant) else {
+        return Some(None);
+    };
+    let at = DateTime::from_timestamp_millis(millis)?;
     if !is_uuid(id) {
         return None;
     }
     Some(Some((at, id)))
-}
-
-/// Only the `toISOString()` shape: `YYYY-MM-DDTHH:MM:SS.sssZ`.
-fn canonical_instant(raw: &str) -> Option<DateTime<Utc>> {
-    let shape_ok = raw.len() == 24
-        && raw.bytes().enumerate().all(|(index, byte)| match index {
-            4 | 7 => byte == b'-',
-            10 => byte == b'T',
-            13 | 16 => byte == b':',
-            19 => byte == b'.',
-            23 => byte == b'Z',
-            _ => byte.is_ascii_digit(),
-        });
-    if !shape_ok {
-        return None;
-    }
-    DateTime::parse_from_rfc3339(raw)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
 }
 
 async fn project_exists(

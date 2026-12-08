@@ -97,6 +97,8 @@ mod factory_filter_options;
 mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
 mod factory_health;
+#[path = "factory-hono-query.rs"]
+mod factory_hono_query;
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
 #[path = "factory-intake-bindings.rs"]
@@ -521,6 +523,11 @@ type QueryPairs<'a> = Vec<(Cow<'a, str>, Cow<'a, str>)>;
 
 fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
     Some(form_urlencoded::parse(query_bytes(request)?).collect())
+}
+
+/// Hono `c.req.query()` pairs for routes that must not fail on malformed escapes.
+fn hono_query_pairs(request: &Request) -> QueryPairs<'_> {
+    factory_hono_query::pairs(request.uri().query())
 }
 
 /// Express `qs` query parsing: a component whose percent-decoding fails keeps its

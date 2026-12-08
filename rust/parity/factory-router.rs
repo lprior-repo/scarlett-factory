@@ -353,9 +353,7 @@ async fn audit_or_original(
             request.headers(),
         );
     };
-    let Some(query) = query_pairs(&request) else {
-        return original::proxy(State(original), request).await;
-    };
+    let query = hono_query_pairs(&request);
     let pairs = query
         .iter()
         .map(|(key, value)| (key.as_ref(), value.as_ref()));
@@ -608,9 +606,10 @@ async fn decisions_or_original(
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
-    let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
+    let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
+    let query = hono_query_pairs(&request);
     match factory_decision_list::read(&storage.pool, "local", &id, &query).await {
         Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
         Ok(Read::ProjectNotFound) => native_json(
@@ -709,7 +708,6 @@ async fn metrics_or_original(
             json!({ "error": "Project not found" }),
             request.headers(),
         ),
-        Ok(Overview::UseOriginal) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native metrics fallback: {error}");
             original::proxy(State(original), request).await
