@@ -1,6 +1,6 @@
 //! Native direct GitLab transport and routes for the disposable loopback profile.
 
-#[path = "factory-gitlab-loopback-config.rs"]
+#[path = "factory-gitlab-direct-config.rs"]
 mod configuration;
 #[path = "factory-gitlab-installation-store.rs"]
 mod installation_store;
@@ -100,7 +100,7 @@ use sqlx::PgPool;
 
 use mastra_contracts::{js_json::write_js_value, v8_json_diagnostic::json_parse_error};
 
-use self::configuration::parse_gitlab_loopback_config;
+use self::configuration::{parse_gitlab_direct_config, request_url};
 use self::result::{
     StatusResponse, TransportOutcome, extract_error, fetch_failure, fetch_json_text, map_status,
     redact,
@@ -117,26 +117,35 @@ type ReadResult = Result<Option<Value>, StatusResponse>;
 
 pub(crate) struct LoopbackGitLab {
     client: Client,
-    user_url: Url,
-    projects_url: Url,
+    api_prefix: String,
     endpoint_host: String,
-    token: HeaderValue,
+    /// The SDK-trimmed token, used to redact it from messages.
+    access_token: String,
+    /// `None` when fetch would reject the header; every request then fails, as the SDK's does.
+    token: Option<HeaderValue>,
+}
+
+/// `HeaderValue` for `private-token`. The SDK passes the JS string to fetch, which converts it to a
+/// ByteString (each code unit <= 0xFF) and rejects bytes outside tab, 0x20-0x7E and 0x80-0xFF.
+fn private_token_header(access_token: &str) -> Option<HeaderValue> {
+    let bytes = access_token
+        .chars()
+        .map(|character| u8::try_from(u32::from(character)).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    let mut token = HeaderValue::from_bytes(&bytes).ok()?;
+    token.set_sensitive(true);
+    Some(token)
 }
 
 impl LoopbackGitLab {
     pub(crate) fn new(base_url: &str, access_token: &str) -> Result<Self, Box<dyn Error>> {
-        let config = parse_gitlab_loopback_config(base_url)
-            .ok_or("GitLab parity requires a plain HTTP 127.0.0.1 URL")?;
+        let config = parse_gitlab_direct_config(base_url)
+            .ok_or("GitLab base URL must be HTTPS, or HTTP on a loopback host, without credentials, query, or fragment")?;
         let access_token = access_token.trim_matches(factory_js_text::is_whitespace);
-        if access_token.is_empty()
-            || !access_token
-                .bytes()
-                .all(|byte| (b' '..=b'~').contains(&byte))
-        {
-            return Err("GitLab parity requires a nonempty printable ASCII token".into());
+        if access_token.is_empty() {
+            return Err("GitLab access token is empty".into());
         }
-        let mut token = HeaderValue::from_str(access_token)?;
-        token.set_sensitive(true);
+        let token = private_token_header(access_token);
         let client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -145,9 +154,9 @@ impl LoopbackGitLab {
             .build()?;
         Ok(Self {
             client,
-            user_url: config.user_url,
-            projects_url: config.projects_url,
+            api_prefix: config.api_prefix,
             endpoint_host: config.endpoint_host,
+            access_token: access_token.to_owned(),
             token,
         })
     }
@@ -188,16 +197,17 @@ impl LoopbackGitLab {
                     && !path.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
             })
             .map_or(project_id, |(id, _)| id);
-        let mut url = self.projects_url.clone();
-        url.path_segments_mut()
-            .map_err(|()| fetch_failure("GitLab project API URL is invalid"))?
-            .push(project_id)
-            .extend(segments.iter().copied());
-        if !query.is_empty() {
-            url.query_pairs_mut().extend_pairs(query.iter().copied());
+        let mut target = format!("/api/v4/projects/{}", encode_uri_component(project_id));
+        for segment in segments {
+            target.push('/');
+            target.push_str(segment);
         }
-        let token = String::from_utf8_lossy(self.token.as_bytes());
-        let (status, body) = self.request(url).await.map_err(fetch_failure)?;
+        if !query.is_empty() {
+            target.push('?');
+            target.push_str(&form_urlencoded::Serializer::new(String::new()).extend_pairs(query.iter().copied()).finish());
+        }
+        let token = self.access_token.as_str();
+        let (status, body) = self.request(&target).await.map_err(fetch_failure)?;
         if status == StatusCode::NOT_FOUND && permit_missing {
             return Ok(None);
         }
@@ -225,15 +235,28 @@ impl LoopbackGitLab {
         })
     }
 
-    async fn request(&self, url: Url) -> Result<(StatusCode, Vec<u8>), &'static str> {
-        let mut response = self
-            .client
-            .get(url)
-            .header(ACCEPT, "application/json")
-            .header("private-token", self.token.clone())
-            .send()
-            .await
-            .map_err(|error| fetch_message(&error, "fetch failed"))?;
+    async fn request(&self, target: &str) -> Result<(StatusCode, Vec<u8>), &'static str> {
+        let token = self.token.clone().ok_or("fetch failed")?;
+        let mut current = request_url(&self.api_prefix, target).ok_or("fetch failed")?;
+        let mut hops = 0_u8;
+        let mut response = loop {
+            let response = self
+                .client
+                .get(current.clone())
+                .header(ACCEPT, "application/json")
+                .header("private-token", token.clone())
+                .send()
+                .await
+                .map_err(|error| fetch_message(&error, "fetch failed"))?;
+            let Some(next) = redirect_target(&current, &response)? else {
+                break response;
+            };
+            if hops == MAX_REDIRECTS {
+                return Err("fetch failed");
+            }
+            hops += 1;
+            current = next;
+        };
         let status = response.status();
         if status == StatusCode::NO_CONTENT {
             return Ok((status, Vec::new()));
@@ -246,6 +269,43 @@ impl LoopbackGitLab {
         };
         Ok((status, body))
     }
+}
+
+/// The SDK's `fetch` follows these statuses; `Location` is resolved against the current URL.
+const MAX_REDIRECTS: u8 = 20;
+
+/// Returns the next same-origin hop. A cross-origin target is never followed, so the
+/// private token cannot leave the configured origin; the 3xx response is returned instead.
+fn redirect_target(current: &Url, response: &reqwest::Response) -> Result<Option<Url>, &'static str> {
+    if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return Ok(None);
+    }
+    let Some(location) = response.headers().get(reqwest::header::LOCATION) else {
+        return Ok(None);
+    };
+    // The SDK's header decoding is latin1; the URL resolver then percent-encodes it.
+    let location: String = location.as_bytes().iter().map(|&byte| char::from(byte)).collect();
+    let next = current.join(&location).map_err(|_| "fetch failed")?;
+    if !matches!(next.scheme(), "http" | "https") {
+        return Err("fetch failed");
+    }
+    Ok((next.origin() == current.origin()).then_some(next))
+}
+
+/// JavaScript `encodeURIComponent`: UTF-8 percent-encoding that keeps `A-Za-z0-9-_.!~*'()`.
+fn encode_uri_component(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    out
 }
 
 async fn owns_project(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
@@ -431,7 +491,7 @@ pub(super) async fn handle(
     else {
         return original::proxy(State(original), request).await;
     };
-    let result = status.request(status.user_url.clone()).await;
+    let result = status.request("/api/v4/user").await;
     let outcome = match &result {
         Ok((status, body)) => TransportOutcome::Response {
             status: *status,
@@ -439,9 +499,7 @@ pub(super) async fn handle(
         },
         Err(message) => TransportOutcome::Failure { message },
     };
-    // The header was validated as printable ASCII before it could enter the client.
-    let token = String::from_utf8_lossy(status.token.as_bytes());
-    let mapped = map_status(&status.endpoint_host, outcome, &token);
+    let mapped = map_status(&status.endpoint_host, outcome, &status.access_token);
     native_json(mapped.status, mapped.body, request.headers())
 }
 

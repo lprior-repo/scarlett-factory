@@ -1,0 +1,191 @@
+{
+  "plain": {
+    "requestTargets": [
+      "/api/v4/user [private-token matches synthetic marker]",
+      "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "trailing-slash": {
+    "requestTargets": [
+      "/api/v4/user [private-token matches synthetic marker]",
+      "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "base-prefix": {
+    "requestTargets": [
+      "/gl/api/v4/user [private-token matches synthetic marker]",
+      "/gl/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "empty-query": {
+    "requestTargets": [
+      "/?/api/v4/user [private-token matches synthetic marker]",
+      "/?/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "empty-fragment": {
+    "requestTargets": [
+      "/ [private-token matches synthetic marker]",
+      "/ [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "triple-slash-space": {
+    "requestTargets": [
+      "/base///%20/api/v4/user [private-token matches synthetic marker]",
+      "/base///%20/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "redirect-same": {
+    "requestTargets": [
+      "/redir-same/api/v4/user [private-token matches synthetic marker]",
+      "/api/v4/user [private-token matches synthetic marker]",
+      "/redir-same/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]",
+      "/api/v4/user [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "redirect-cross": {
+    "requestTargets": [
+      "/redir-cross/api/v4/user [private-token matches synthetic marker]",
+      "/redir-cross/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [
+      "/api/v4/user [private-token matches synthetic marker]",
+      "/api/v4/user [private-token matches synthetic marker]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "redirect-bad": {
+    "requestTargets": [
+      "/redir-bad/api/v4/user [private-token matches synthetic marker]",
+      "/redir-bad/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": false,
+      "message": "fetch failed",
+      "status": null
+    },
+    "projects": {
+      "ok": false,
+      "message": "fetch failed"
+    }
+  },
+  "redirect-loop": {
+    "requestTargets": [
+      "/loop/api/v4/user [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loop/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]",
+      "/loopx [private-token matches synthetic marker]"
+    ],
+    "crossOriginTargets": [],
+    "result": {
+      "ok": false,
+      "message": "fetch failed",
+      "status": null
+    },
+    "projects": {
+      "ok": false,
+      "message": "fetch failed"
+    }
+  }
+}
