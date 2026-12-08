@@ -4,13 +4,16 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
+use dev::session_runtime::{SessionError, SessionRegistry};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_metrics_storage::SplitWindow;
+use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
@@ -36,6 +39,10 @@ pub(super) enum ControllerError {
     Journal(#[from] std::io::Error),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error("session {0} is not live")]
+    NotLive(String),
 }
 
 /// The in-process agent controller calls the coordinator makes around its storage writes
@@ -48,7 +55,30 @@ pub(super) trait RunStartController {
         thread_id: &str,
     ) -> Result<Option<Option<String>>, ControllerError>;
     /// `controller.createSession(..)`, then the session's `state.get()?.pluginInstructions`.
-    async fn create_session(&self, request: Value) -> Result<Vec<String>, ControllerError>;
+    async fn create_session(
+        &self,
+        request: &CreateSession<'_>,
+    ) -> Result<Vec<String>, ControllerError>;
+    /// `session.state.set(updates)` on the live session `session`.
+    async fn set_state(
+        &self,
+        session: &str,
+        state: Map<String, Value>,
+    ) -> Result<(), ControllerError>;
+    /// `thread.rename({title, pin})` on the session's thread.
+    async fn rename_thread(
+        &self,
+        thread: &str,
+        title: &str,
+        pin: bool,
+    ) -> Result<(), ControllerError>;
+    /// `thread.setSetting({key, value})` on the session's thread.
+    async fn set_thread_setting(
+        &self,
+        thread: &str,
+        key: &str,
+        value: &Value,
+    ) -> Result<(), ControllerError>;
     /// `hydrateFactorySession(session, ..)`: the model the session settled on.
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError>;
     /// A call whose result the coordinator does not read.
@@ -61,13 +91,15 @@ pub(super) struct JournalController {
     /// `None` when no app data directory resolves; recording then fails the start.
     path: Option<PathBuf>,
     pool: PgPool,
+    sessions: Arc<SessionRegistry>,
 }
 
 impl JournalController {
-    pub(super) fn new(pool: &PgPool) -> Self {
+    pub(super) fn new(pool: &PgPool, sessions: Arc<SessionRegistry>) -> Self {
         Self {
             path: crate::catalog_environment::app_data_dir().map(|dir| dir.join(JOURNAL_FILE)),
             pool: pool.clone(),
+            sessions,
         }
     }
 
@@ -107,10 +139,14 @@ impl RunStartController for JournalController {
         )
     }
 
-    async fn create_session(&self, request: Value) -> Result<Vec<String>, ControllerError> {
-        self.record("createSession", vec![request])?;
+    async fn create_session(
+        &self,
+        request: &CreateSession<'_>,
+    ) -> Result<Vec<String>, ControllerError> {
+        self.record("createSession", vec![request.json()])?;
+        let session = factory_run_start_session::seed(&self.sessions, request)?;
         self.record("state.get", Vec::new())?;
-        Ok(Vec::new())
+        Ok(factory_run_start_session::plugin_instructions(&session))
     }
 
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError> {
@@ -121,6 +157,45 @@ impl RunStartController for JournalController {
 
     async fn call(&self, name: &'static str, args: Vec<Value>) -> Result<(), ControllerError> {
         self.record(name, args)
+    }
+
+    async fn set_state(
+        &self,
+        session: &str,
+        state: Map<String, Value>,
+    ) -> Result<(), ControllerError> {
+        self.record("state.set", vec![Value::Object(state.clone())])?;
+        let live = self
+            .sessions
+            .get_session(session)
+            .ok_or_else(|| ControllerError::NotLive(session.to_owned()))?;
+        live.state().merge(state);
+        Ok(())
+    }
+
+    async fn rename_thread(
+        &self,
+        thread: &str,
+        title: &str,
+        pin: bool,
+    ) -> Result<(), ControllerError> {
+        self.record("thread.rename", vec![json!({"title": title, "pin": pin})])?;
+        factory_run_start_session::rename_thread(&self.pool, thread, title, pin).await?;
+        Ok(())
+    }
+
+    async fn set_thread_setting(
+        &self,
+        thread: &str,
+        key: &str,
+        value: &Value,
+    ) -> Result<(), ControllerError> {
+        self.record(
+            "thread.setSetting",
+            vec![json!({"key": key, "value": value})],
+        )?;
+        factory_run_start_session::set_thread_setting(&self.pool, thread, key, value).await?;
+        Ok(())
     }
 }
 
@@ -207,18 +282,14 @@ pub(super) async fn start(
         None => request.session.to_owned(),
     };
 
-    let tags = json!({
-        "factoryProjectId": request.project,
-        "projectRepositoryId": source.link,
-    });
     let existing_instructions = controller
-        .create_session(json!({
-            "id": request.session,
-            "ownerId": LOCAL,
-            "resourceId": resource,
-            "threadId": request.session,
-            "tags": tags,
-        }))
+        .create_session(&CreateSession {
+            owner: LOCAL,
+            session: request.session,
+            resource: &resource,
+            project: request.project,
+            source_link: &source.link,
+        })
         .await?;
     let mut instructions = existing_instructions
         .into_iter()
@@ -229,16 +300,16 @@ pub(super) async fn start(
         .map(Value::String)
         .collect::<Vec<_>>();
     instructions.push(Value::String(accepted.card.repository.instruction()));
-    let mut state = json!({
-        "factoryProjectId": request.project,
-        "projectRepositoryId": source.link,
-        "factoryOrgId": LOCAL,
-        "factoryModelScope": scope,
-        "factoryOwnerUserId": LOCAL,
-        "pluginInstructions": instructions,
-    });
+    let mut state = Map::from_iter([
+        ("factoryProjectId".to_owned(), json!(request.project)),
+        ("projectRepositoryId".to_owned(), json!(source.link)),
+        ("factoryOrgId".to_owned(), json!(LOCAL)),
+        ("factoryModelScope".to_owned(), json!(scope)),
+        ("factoryOwnerUserId".to_owned(), json!(LOCAL)),
+        ("pluginInstructions".to_owned(), Value::Array(instructions)),
+    ]);
     if accepted.untrusted_checkout {
-        state["untrustedCheckout"] = Value::Bool(true);
+        state.insert("untrustedCheckout".to_owned(), Value::Bool(true));
         let metadata_base = item_metadata
             .and_then(|metadata| metadata.get("baseBranch"))
             .and_then(Value::as_str);
@@ -248,10 +319,10 @@ pub(super) async fn start(
             .or(metadata_base)
             .filter(|base| !base.is_empty())
         {
-            state["baseRef"] = Value::String(base.to_owned());
+            state.insert("baseRef".to_owned(), Value::String(base.to_owned()));
         }
     }
-    controller.call("state.set", vec![state]).await?;
+    controller.set_state(request.session, state).await?;
     controller
         .call(
             "primeTenantCredentialsForTenant",
@@ -283,16 +354,10 @@ pub(super) async fn start(
         )
         .await?;
     controller
-        .call(
-            "thread.rename",
-            vec![json!({"title": request.thread_title, "pin": false})],
-        )
+        .rename_thread(request.session, request.thread_title, false)
         .await?;
     controller
-        .call(
-            "thread.setSetting",
-            vec![json!({"key": "factorySessionId", "value": request.session})],
-        )
+        .set_thread_setting(request.session, "factorySessionId", &json!(request.session))
         .await?;
 
     controller.call("prepareRunStart", Vec::new()).await?;
@@ -306,10 +371,7 @@ pub(super) async fn start(
         feed.touch(request.project);
     }
     controller
-        .call(
-            "thread.setSetting",
-            vec![json!({"key": "factoryWorkItemId", "value": prepared.item})],
-        )
+        .set_thread_setting(request.session, "factoryWorkItemId", &json!(prepared.item))
         .await?;
     controller.call("markPendingStart", Vec::new()).await?;
     // markPendingStart (base.js:2879-2885).

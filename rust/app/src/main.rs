@@ -373,6 +373,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = units::router(
         units::ProjectReads {
             pool,
+            sessions: Arc::new(dev::session_runtime::SessionRegistry::new()),
             split_window,
             integrations,
             session_repository_registered: session_repository_registered(&source_control_config),

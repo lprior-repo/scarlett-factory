@@ -228,7 +228,7 @@ pub(super) async fn handle(
         }
     }
     // The live controller journal records the coordinator's boundary calls for replay.
-    let controller = JournalController::new(&storage.pool);
+    let controller = JournalController::new(&storage.pool, Arc::clone(&storage.sessions));
     let request = StartRequest {
         project: &project,
         session: start.session,
