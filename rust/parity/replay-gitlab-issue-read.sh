@@ -59,6 +59,7 @@ if PATH="$work/bin" command -v node >/dev/null 2>&1; then
     printf 'Refusing: replay PATH unexpectedly contains Node.\n' >&2
     exit 2
 fi
+recorder_path=$(dirname -- "$rust_anything_node"):$work/bin
 native_wrapper=$work/run-native
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native_wrapper"
 chmod +x "$native_wrapper"
@@ -97,7 +98,7 @@ if [[ $fixture_ready != true ]]; then
     exit 1
 fi
 
-app_env=(env -i "PATH=$work/bin" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC
+app_env=(env -i "PATH=$recorder_path" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC
     "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory
     PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
     "FACTORY_CREDENTIAL_ENCRYPTION_KEY=$FACTORY_CREDENTIAL_ENCRYPTION_KEY" "FACTORY_STATE_SECRET=$FACTORY_STATE_SECRET"
@@ -109,7 +110,7 @@ staged=$work/app-replay
 mkdir -p -- "$staged"
 cp -a -- "$recording/rust" "$staged/"
 report=$work/replay.json
-if ! "${app_env[@]}" "$rust_anything_node" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
+if ! "${app_env[@]}" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
     cat "$report" >&2
     exit 1
 fi

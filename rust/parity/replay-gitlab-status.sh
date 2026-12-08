@@ -22,7 +22,7 @@ done </proc/net/dev
 original_root=$(realpath -e -- "$1")
 fixture=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-rust_anything=$(command -v rust-anything) || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
+rust_anything=${RECORDER:-$(command -v rust-anything)} || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
 rust_anything=$(realpath -e -- "$rust_anything")
 rust_anything_node=$(command -v node) || { printf 'Missing node for the rust-anything CLI.\n' >&2; exit 2; }
 for tool in curl jq realpath ss tail; do
@@ -69,6 +69,7 @@ if PATH="$work/bin" command -v node >/dev/null 2>&1; then
     printf 'Refusing: replay PATH unexpectedly contains Node.\n' >&2
     exit 2
 fi
+recorder_path=$(dirname -- "$rust_anything_node"):$work/bin
 native_wrapper=$work/run-native
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native_wrapper"
 chmod +x "$native_wrapper"
@@ -144,14 +145,14 @@ for profile in "${profiles[@]}"; do
         cp -a -- "$source/rust" "$staged/"
         base_url="http://127.0.0.1:43933/$profile"
         start_line=$(wc -l <"$fixture_log")
-        clean=(env -i "PATH=$work/bin" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC \
+        clean=(env -i "PATH=$recorder_path" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC \
             HOST=127.0.0.1 PORT=4128 "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
             PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 \
             FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
             FACTORY_STATE_SECRET=gitlab-status-native-replay \
             "GITLAB_ACCESS_TOKEN=synthetic-gitlab-token" "GITLAB_ACCESS_TOKEN_TYPE=$token_type" "GITLAB_BASE_URL=$base_url")
         report=$work/$name.replay.json
-        if ! "${clean[@]}" "$rust_anything_node" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
+        if ! "${clean[@]}" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
             cat "$report" >&2
             exit 1
         fi
