@@ -1,5 +1,7 @@
 //! Validate local run starts before handing accepted source sessions to the controller.
 
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
@@ -10,8 +12,12 @@ use sqlx::PgPool;
 
 use crate::original::{self, Original};
 
+use super::factory_feed_events::Feed;
 use super::factory_intake_registry::RegistryError;
 use super::factory_js_text::is_whitespace;
+use super::factory_manual_run_start::{
+    self, Accepted, JournalController, SourceSession, StartRequest, Started,
+};
 use super::factory_projects::is_uuid;
 use super::factory_run_review_scope::is_pull_request_review;
 use super::factory_session_repository::{RunRejection, RunTarget, run_target};
@@ -27,7 +33,7 @@ const BODY_LIMIT: usize = 4_718_592;
 const SOURCE_CHECK: &str = "
     WITH session AS (
         SELECT s.org_id, s.user_id, c.factory_project_id,
-            c.integration_id, r.id::text AS link,
+            c.integration_id, r.id::text AS link, s.branch, s.base_branch,
             EXISTS (SELECT 1 FROM source_control_installations i
                 WHERE i.id::text = c.installation_id AND i.org_id = $1
                     AND i.integration_id = c.integration_id)
@@ -56,20 +62,33 @@ const SOURCE_CHECK: &str = "
             AND (c.integration_id = 'github' OR c.integration_id = ANY($4::text[]))
             AND EXISTS (SELECT 1 FROM factory_project_repositories r WHERE r.connection_id = c.id::text)
     ) END AS refusal,
-    (SELECT integration_id FROM session) AS provider, (SELECT link FROM session) AS link";
+    (SELECT integration_id FROM session) AS provider, (SELECT link FROM session) AS link,
+    (SELECT branch FROM session) AS branch, (SELECT base_branch FROM session) AS base_branch";
 
 #[derive(sqlx::FromRow)]
 struct SourceCheck {
     refusal: Option<String>,
     provider: Option<String>,
     link: Option<String>,
+    branch: Option<String>,
+    base_branch: Option<String>,
 }
 
 struct Start<'a> {
     session: &'a str,
+    thread_title: &'a str,
+    kickoff_key: &'a str,
     card: &'a str,
     role: &'a str,
     input: Map<String, Value>,
+}
+
+/// The preflight outcome: a refusal answered natively, the shipped route for legacy or
+/// orphan cards, or an accepted source and card for the native start.
+enum Verdict {
+    Refused(Box<(StatusCode, RunRejection)>),
+    Proxy,
+    Accepted(Box<(SourceSession, Accepted)>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -83,6 +102,7 @@ enum PreflightError {
 pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -144,14 +164,8 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    match check_run(&storage.pool, &project, start, storage.integrations).await {
-        Ok(Some((status, rejection))) => {
-            return native_json(
-                status,
-                json!({"error":rejection.code,"message":rejection.message}),
-                &parts.headers,
-            );
-        }
+    let verdict = match check_run(&storage.pool, &project, &start, storage.integrations).await {
+        Ok(verdict) => verdict,
         // Never proceed to the shipped run-start action after a failed native
         // preflight lookup; its route starts only after accepting the request
         // contract and project scope (routes/contracts.js:1574-1581).
@@ -163,22 +177,107 @@ pub(super) async fn handle(
                 &parts.headers,
             );
         }
-        Ok(None) => {} // Accepted requests are handed to the shipped start coordinator, whose
-                       // prepare operation creates the live session/run state (work-items.js:332-355).
+    };
+    let (source, accepted) = match verdict {
+        Verdict::Refused(refusal) => {
+            let (status, rejection) = *refusal;
+            return native_json(
+                status,
+                json!({"error":rejection.code,"message":rejection.message}),
+                &parts.headers,
+            );
+        }
+        Verdict::Proxy => {
+            return original::proxy(
+                State(original),
+                Request::from_parts(parts, Body::from(bytes)),
+            )
+            .await;
+        }
+        Verdict::Accepted(accepted) => {
+            let (source, accepted) = *accepted;
+            (source, accepted)
+        }
+    };
+    // The shipped start seeds the Work board on its first board load (project-boards.js
+    // #seed). The native start performs that same load, then continues the start.
+    match super::factory_intake_registry::work_definition_ready(&storage.pool, LOCAL, &project)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            if let Err(failure) =
+                super::factory_intake_registry::registry_snapshot(&storage.pool, LOCAL, &project)
+                    .await
+            {
+                eprintln!("Native run start board seed failed: {failure}");
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal server error",
+                    &parts.headers,
+                );
+            }
+        }
+        Err(failure) => {
+            eprintln!("Native run start board lookup failed: {failure}");
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error",
+                &parts.headers,
+            );
+        }
     }
-    original::proxy(
-        State(original),
-        Request::from_parts(parts, Body::from(bytes)),
+    // The live controller journal records the coordinator's boundary calls for replay.
+    let controller = JournalController::new(&storage.pool);
+    let request = StartRequest {
+        project: &project,
+        session: start.session,
+        thread_title: start.thread_title,
+        kickoff_key: start.kickoff_key,
+        card: Some(start.card),
+        expected_binding: None,
+        role: start.role,
+        input: &start.input,
+    };
+    match factory_manual_run_start::start(
+        &storage.pool,
+        &storage.split_window,
+        &feed,
+        &controller,
+        &request,
+        &source,
+        &accepted,
     )
     .await
+    {
+        Ok(Started::Prepared(body)) => native_json(StatusCode::ACCEPTED, body, &parts.headers),
+        Ok(Started::Refused(message)) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"internal_error","message":message}),
+            &parts.headers,
+        ),
+        Ok(Started::Superseded) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"internal_error","message":factory_manual_run_start::SUPERSEDED_MESSAGE}),
+            &parts.headers,
+        ),
+        Err(failure) => {
+            eprintln!("Native run start failed: {failure}");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error",
+                &parts.headers,
+            )
+        }
+    }
 }
 
 async fn check_run(
     pool: &PgPool,
     project: &str,
-    mut start: Start<'_>,
+    start: &Start<'_>,
     integrations: &[&str],
-) -> Result<Option<(StatusCode, RunRejection)>, PreflightError> {
+) -> Result<Verdict, PreflightError> {
     let mut conn = pool.acquire().await?;
     let source = sqlx::query_as::<_, SourceCheck>(SOURCE_CHECK)
         .bind(LOCAL)
@@ -188,40 +287,51 @@ async fn check_run(
         .fetch_one(&mut *conn)
         .await?;
     if let Some(message) = source.refusal {
-        return Ok(Some(internal_refusal(message)));
+        return Ok(Verdict::Refused(Box::new(internal_refusal(message))));
     }
     let (Some(provider), Some(link)) = (source.provider, source.link) else {
-        return Ok(None);
+        return Ok(Verdict::Proxy);
     };
-    let source = start.input.remove("externalSource");
-    let source = source.as_ref();
-    let metadata = start.input.remove("metadata");
-    let draft_is_external = externally_authored(source, metadata.as_ref());
-    let card = match run_target(&mut conn, project, &provider, &link, start.card, metadata).await? {
+    // The coordinator reads these from the request as-is (start-coordinator.js:139-168).
+    let external_source = start.input.get("externalSource");
+    let metadata = start.input.get("metadata");
+    let draft_is_external = externally_authored(external_source, metadata);
+    let card = match run_target(
+        &mut conn,
+        project,
+        &provider,
+        &link,
+        start.card,
+        metadata.cloned(),
+        false,
+    )
+    .await?
+    {
         RunTarget::Ready(card) => card,
-        RunTarget::Conflict(error) => return Ok(Some((StatusCode::CONFLICT, error))),
-        RunTarget::BoundRepositoryMissing => {
-            return Ok(Some(internal_refusal(
-                "Factory session repository not found".to_owned(),
-            )));
+        RunTarget::Conflict(error) => {
+            return Ok(Verdict::Refused(Box::new((StatusCode::CONFLICT, error))));
         }
-        RunTarget::Delegate => return Ok(None),
+        RunTarget::BoundRepositoryMissing => {
+            return Ok(Verdict::Refused(Box::new(internal_refusal(
+                "Factory session repository not found".to_owned(),
+            ))));
+        }
+        RunTarget::Legacy | RunTarget::Orphan => return Ok(Verdict::Proxy),
     };
 
-    let mut untrusted = source.and_then(|source| source["type"].as_str()) == Some("pull-request");
-    if let Some(card) = card {
-        if start.role == "review" && card.has_pull_request {
-            let Some(review) = is_pull_request_review(&mut conn, LOCAL, project, &card).await?
-            else {
-                return Ok(None);
-            };
-            untrusted |= review;
+    let mut untrusted_checkout =
+        external_source.and_then(|source| source["type"].as_str()) == Some("pull-request");
+    let externally_authored = match card.stored.as_ref() {
+        Some(stored) => {
+            if start.role == "review" && stored.has_pull_request {
+                untrusted_checkout |=
+                    is_pull_request_review(pool, &mut conn, LOCAL, project, stored).await?;
+            }
+            stored.externally_authored
         }
-        untrusted |= card.externally_authored;
-    } else {
-        untrusted |= draft_is_external;
-    }
-    if untrusted
+        None => draft_is_external,
+    };
+    if (untrusted_checkout || externally_authored)
         && sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM mastra_threads \
              WHERE id = $1 AND \"resourceId\" IS DISTINCT FROM $1)",
@@ -230,12 +340,23 @@ async fn check_run(
         .fetch_one(&mut *conn)
         .await?
     {
-        return Ok(Some(internal_refusal(format!(
+        return Ok(Verdict::Refused(Box::new(internal_refusal(format!(
             "Session {} already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session.",
             start.session
-        ))));
+        )))));
     }
-    Ok(None)
+    Ok(Verdict::Accepted(Box::new((
+        SourceSession {
+            link,
+            branch: source.branch,
+            base_branch: source.base_branch,
+        },
+        Accepted {
+            card,
+            untrusted_checkout,
+            externally_authored,
+        },
+    ))))
 }
 
 fn externally_authored(source: Option<&Value>, metadata: Option<&Value>) -> bool {
@@ -273,13 +394,15 @@ async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Erro
 
 fn parse_start(body: &Value) -> Option<Start<'_>> {
     let session = trimmed_uuid(body.get("sessionId")?)?;
-    bounded_trimmed(body.get("threadTitle")?, 512)?;
-    trimmed_uuid(body.get("kickoffKey")?)?;
+    let thread_title = bounded_trimmed(body.get("threadTitle")?, 512)?;
+    let kickoff_key = trimmed_uuid(body.get("kickoffKey")?)?;
     let work_item = body.get("workItem")?;
     let card = trimmed_uuid(work_item.get("id")?)?;
     let role = bounded_trimmed(work_item.get("role")?, 32)?;
     Some(Start {
         session,
+        thread_title,
+        kickoff_key,
         card,
         role,
         input: parse_create(work_item.get("input")?)?,
