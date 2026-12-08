@@ -47,22 +47,24 @@ impl StreamReducer {
         let event: Value = serde_json::from_str(data).map_err(|error| {
             FactoryError::new(format!("provider stream event is not JSON: {error}"))
         })?;
-        match event["type"].as_str() {
-            Some("error" | "response.failed") => {
-                return Err(FactoryError::new(data.to_owned()));
-            }
-            Some("response.completed") => self.completed = Some(event["response"].clone()),
-            _ => {}
+        if event["type"].as_str() == Some("response.completed") {
+            self.completed = Some(event["response"].clone());
         }
         observer.event(&event);
         Ok(())
     }
 
-    /// The completed response object. A stream that ends before
-    /// `response.completed` is a failed reply.
-    pub fn finish(self) -> Result<Value, FactoryError> {
-        self.completed
-            .ok_or_else(|| FactoryError::new("provider stream ended before response.completed"))
+    /// The reduced body. A stream that ends before `response.completed` is reported to the
+    /// observer as `stream.ended` and reduces to no output: the partial text already streamed
+    /// is kept, as the original completes the run with it.
+    pub fn finish(self, observer: &impl StepObserver) -> Value {
+        match self.completed {
+            Some(response) => response,
+            None => {
+                observer.event(&serde_json::json!({"type": "stream.ended"}));
+                serde_json::json!({"output": []})
+            }
+        }
     }
 }
 
@@ -89,15 +91,14 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
         }
     }
 
-    fn reduce(
-        chunks: &[&[u8]],
-    ) -> Result<(Result<Value, FactoryError>, Vec<String>), FactoryError> {
+    fn reduce(chunks: &[&[u8]]) -> Result<(Value, Vec<String>), FactoryError> {
         let observer = Recorder(RefCell::new(Vec::new()));
         let mut reducer = StreamReducer::new();
         for chunk in chunks {
             reducer.push(chunk, &observer)?;
         }
-        Ok((reducer.finish(), observer.0.into_inner()))
+        let body = reducer.finish(&observer);
+        Ok((body, observer.0.into_inner()))
     }
 
     #[test]
@@ -122,32 +123,30 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
     fn finish_returns_completed_response_object() -> Result<(), FactoryError> {
         let (body, _) = reduce(&[SSE.as_bytes()])?;
         assert_eq!(
-            body?,
+            body,
             serde_json::json!({"id": "resp_1", "status": "completed", "output": []})
         );
         Ok(())
     }
 
     #[test]
-    fn stream_without_completion_is_an_error() -> Result<(), FactoryError> {
+    fn stream_without_completion_ends_with_no_output() -> Result<(), FactoryError> {
         let marker = SSE
             .find("event: response.completed")
             .ok_or_else(|| FactoryError::new("marker missing from fixture"))?;
-        let (body, _) = reduce(&[&SSE.as_bytes()[..marker]])?;
-        assert!(body.is_err());
+        let (body, events) = reduce(&[&SSE.as_bytes()[..marker]])?;
+        assert_eq!(body, serde_json::json!({"output": []}));
+        assert_eq!(events.last().map(String::as_str), Some("stream.ended"));
         Ok(())
     }
 
     #[test]
-    fn failed_event_stops_the_reply() -> Result<(), FactoryError> {
+    fn error_event_is_forwarded_to_the_observer() -> Result<(), FactoryError> {
         let failed = b"event: error\ndata: {\"type\":\"error\",\"message\":\"boom\"}\n\n";
         let observer = Recorder(RefCell::new(Vec::new()));
         let mut reducer = StreamReducer::new();
-        let error = match reducer.push(failed, &observer) {
-            Err(error) => error,
-            Ok(()) => return Err(FactoryError::new("error event was accepted")),
-        };
-        assert!(error.to_string().contains("boom"));
+        reducer.push(failed, &observer)?;
+        assert_eq!(observer.0.into_inner(), vec!["error".to_owned()]);
         Ok(())
     }
 }

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::env::Env;
 use crate::messages::{provider_error_row, user_row, user_signal_event};
-use crate::provider::{Provider, ProviderResponse, is_retryable, post_with_retry};
+use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
 use crate::request::turn_body;
 use crate::stream::Recorder;
 
@@ -134,40 +134,62 @@ struct Adapter<'a, P: Provider, E: Env> {
 
 impl<P: Provider, E: Env> Adapter<'_, P, E> {
     fn exchange(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        match post_with_retry(self.provider, self.env, &request.body) {
-            ProviderResponse::Ok { body } => {
-                let mut reducer = StreamReducer::new();
-                reducer.push(body.as_bytes(), self.recorder)?;
-                let completed = reducer.finish()?;
-                match self.recorder.take_error() {
-                    Some(error) => Err(error),
-                    None => Ok(ProviderReply {
+        self.recorder.set_request(&request.body);
+        let mut attempt = 1;
+        loop {
+            match self.provider.post_responses(&request.body) {
+                ProviderResponse::Ok { body } => {
+                    let mut reducer = StreamReducer::new();
+                    reducer.push(body.as_bytes(), self.recorder)?;
+                    let completed = reducer.finish(self.recorder);
+                    if let Some(error) = self.recorder.take_error() {
+                        return Err(error);
+                    }
+                    if self.recorder.stream_failed() {
+                        return Err(FactoryError::new("provider stream failed"));
+                    }
+                    if let Some(payload) = self.recorder.take_payload_error() {
+                        let Some(ms) = retry_delay_ms(attempt) else {
+                            return Err(FactoryError::new(payload.to_string()));
+                        };
+                        self.env.sleep_ms(ms);
+                        attempt += 1;
+                        continue;
+                    }
+                    return Ok(ProviderReply {
                         status: 200,
                         body: completed,
-                    }),
+                    });
                 }
-            }
-            ProviderResponse::Http {
-                url,
-                status,
-                headers,
-                body,
-            } => {
-                let parsed = match serde_json::from_str(&body) {
-                    Ok(value) => value,
-                    Err(_) => Value::String(body.clone()),
-                };
-                *self.failure.borrow_mut() = Some(HttpFailure {
+                ProviderResponse::Http {
                     url,
                     status,
                     headers,
                     body,
-                    request: request.body.clone(),
-                });
-                Ok(ProviderReply {
-                    status,
-                    body: parsed,
-                })
+                } => {
+                    if is_retryable(status)
+                        && let Some(ms) = retry_delay_ms(attempt)
+                    {
+                        self.env.sleep_ms(ms);
+                        attempt += 1;
+                        continue;
+                    }
+                    let parsed = match serde_json::from_str(&body) {
+                        Ok(value) => value,
+                        Err(_) => Value::String(body.clone()),
+                    };
+                    *self.failure.borrow_mut() = Some(HttpFailure {
+                        url,
+                        status,
+                        headers,
+                        body,
+                        request: request.body.clone(),
+                    });
+                    return Ok(ProviderReply {
+                        status,
+                        body: parsed,
+                    });
+                }
             }
         }
     }
@@ -219,6 +241,8 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             &tools,
         ));
         let failure = adapter.failure.take();
+        let stream_failed = recorder.stream_failed();
+        let open_text = recorder.take_open_text();
         let (stream_events, stream_rows) = recorder.into_parts();
         events.extend(stream_events);
         messages.extend(stream_rows);
@@ -231,6 +255,10 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     events.push(json!({"type": "agent_end", "reason": "complete"}));
                     guard.agent_end(false);
                 }
+            }
+            Err(TurnFailure::Other(_)) if stream_failed => {
+                events.push(json!({"type": "agent_end", "reason": "error"}));
+                guard.agent_end(false);
             }
             Err(TurnFailure::ApiCall { .. }) => {
                 let Some(failure) = failure else {
@@ -249,7 +277,13 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     "isRetryable": is_retryable(failure.status),
                     "stack": format!("AI_APICallError: {}", failure.status),
                 }}));
-                let error_id = self.env.new_id();
+                let error_id = match open_text {
+                    Some(text_id) => {
+                        events.push(json!({"type": "message_end", "id": text_id}));
+                        text_id
+                    }
+                    None => self.env.new_id(),
+                };
                 messages.push(provider_error_row(
                     &error_id,
                     thread,
