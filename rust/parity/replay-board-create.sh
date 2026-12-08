@@ -49,7 +49,16 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
     post("code-key-before-definition"; $settled; ({key:"work",notAField:true}|tojson)),
     post("unknown-skill"; $settled; ({key:"unknown-skill",name:"Unknown skill",phases:[
         {key:"intake",name:"Intake",kind:"resting"},
-        {key:"run",name:"Run",kind:"working",runner:{skill:"absent-parity-skill"}}]}|tojson))
+        {key:"run",name:"Run",kind:"working",runner:{skill:"absent-parity-skill"}}]}|tojson)),
+    post("invalid-board-key-type"; $settled; ({key:5,name:"Bad key",phases:[{key:"intake",name:"Intake",kind:"resting"}]}|tojson)),
+    post("invalid-empty-phases"; $settled; ({key:"invalid-empty",name:"Empty",phases:[]}|tojson)),
+    post("invalid-phase-kind"; $settled; ({key:"invalid-kind",name:"Kind",phases:[{key:"intake",name:"Intake",kind:"bogus"}]}|tojson)),
+    post("invalid-null-auto-start"; $settled; ({key:"invalid-null",name:"Null",phases:[{key:"intake",name:"Intake",kind:"working",autoStart:null}]}|tojson)),
+    post("invalid-unknown-board-key"; $settled; ({key:"invalid-extra",name:"Extra",phases:[{key:"intake",name:"Intake",kind:"resting"}],extra:1}|tojson)),
+    post("invalid-unknown-phase-key"; $settled; ({key:"invalid-phase-extra",name:"Extra",phases:[{key:"intake",name:"Intake",kind:"resting",bogus:true}]}|tojson)),
+    post("invalid-tool-option"; $settled; ({key:"invalid-tool",name:"Tool",phases:[{key:"intake",name:"Intake",kind:"working",tools:["nope"]}]}|tojson)),
+    post("invalid-duplicate-phase"; $settled; ({key:"invalid-dup",name:"Dup",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"intake",name:"Again",kind:"resting"}]}|tojson)),
+    post("invalid-unknown-and-duplicate"; $settled; ({key:"invalid-both",name:"Both",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"intake",name:"Again",kind:"resting"}],extra:true}|tojson))
 ' > "$proof/inputs.jsonl"
 "$recorder" app record "$proof" --name board-create --http --no-traps \
     --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
@@ -57,7 +66,7 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
     cat "$proof/replay.json" >&2
     exit 1
 }
-jq -e '.passed == 7 and .total == 7 and .fallback.names == []' "$proof/replay.json"
+jq -e '.passed == 16 and .total == 16 and .fallback.names == []' "$proof/replay.json"
 
 serve() {
     local log=$1

@@ -43,6 +43,8 @@ mod factory_board_reads;
 mod factory_board_replace;
 #[path = "factory-board-routes.rs"]
 mod factory_board_routes;
+#[path = "factory-board-shape-issues.rs"]
+mod factory_board_shape_issues;
 #[path = "factory-boards.rs"]
 mod factory_boards;
 #[path = "factory-build-history.rs"]

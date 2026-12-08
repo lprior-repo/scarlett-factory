@@ -12,6 +12,7 @@ use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_board_reads::{self, BoardRead, split_requires_original, stored_skill_problems};
+use super::factory_board_shape_issues::{self, Shape};
 use super::factory_boards::{
     BoardDefinition, WORK_BOARD_KEY, current_exit_tool, current_rule_group,
 };
@@ -91,7 +92,22 @@ pub(super) async fn handle(
             Request::from_parts(parts, Body::from(bytes)),
         )
     };
-    if input["key"] == "review" || !valid_create_input(&input) {
+    if input["key"] == "review" {
+        return fallback(parts, bytes).await;
+    }
+    match factory_board_shape_issues::check(&input) {
+        Shape::Clean => {}
+        Shape::Refused(message) => {
+            return refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_board",
+                message,
+                headers,
+            );
+        }
+        Shape::Unported => return fallback(parts, bytes).await,
+    }
+    if !valid_create_input(&input) {
         return fallback(parts, bytes).await;
     }
     let Ok(mut board) = serde_json::from_value::<BoardDefinition>(input) else {
