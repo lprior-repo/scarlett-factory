@@ -142,7 +142,7 @@ pub(super) async fn prepare(
         model_id: call.model_id.to_owned(),
         thread: thread.to_owned(),
         resource: resource.to_owned(),
-        user_text: turn.text.to_owned(),
+        user_text: turn.text().into_owned(),
         history,
     })))
 }
@@ -165,12 +165,12 @@ fn provider_body(call: &Call<'_>, history: &[Value], turn: &Turn<'_>) -> Option<
             for message in history {
                 turns.push(Turn {
                     role: message["role"].as_str()?,
-                    text: message["content"]["content"].as_str()?,
+                    parts: vec![message["content"]["content"].as_str()?],
                 });
             }
             turns.push(Turn {
                 role: turn.role,
-                text: turn.text,
+                parts: turn.parts.clone(),
             });
             Some(anthropic_request(call.model_id, system, &turns))
         }
@@ -189,7 +189,10 @@ fn openai_input(instructions: &str, history: &[Value], turn: &Turn<'_>) -> Optio
         match message["role"].as_str()? {
             "user" => {
                 let text = content["content"].as_str()?;
-                input.push(provider_message(&Turn { role: "user", text }));
+                input.push(provider_message(&Turn {
+                    role: "user",
+                    parts: vec![text],
+                })?);
             }
             "assistant" => {
                 let item_id =
@@ -199,7 +202,7 @@ fn openai_input(instructions: &str, history: &[Value], turn: &Turn<'_>) -> Optio
             _ => return None,
         }
     }
-    input.push(provider_message(turn));
+    input.push(provider_message(turn)?);
     Some(input)
 }
 

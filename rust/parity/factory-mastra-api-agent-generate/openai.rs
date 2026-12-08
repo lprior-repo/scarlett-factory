@@ -52,7 +52,7 @@ pub(super) fn generate_result(
         .rev()
         .find(|turn| turn.role != "system")
         .filter(|turn| turn.role == "assistant")
-        .map(|turn| turn.text);
+        .and_then(|turn| turn.parts.first().copied());
     let prior_at = timestamp - 1;
     let with_prior = |prior_part: fn(&str, i64) -> Value, own: Value| -> Vec<Value> {
         prior
@@ -95,7 +95,7 @@ pub(super) fn generate_result(
     let mut messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
-        .map(|turn| stored_message(turn.role, turn.text, timestamp - 1))
+        .map(|turn| stored_message(turn.role, &turn.parts, timestamp - 1))
         .collect();
     if prior.is_some() {
         messages.pop();

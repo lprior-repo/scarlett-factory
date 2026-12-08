@@ -75,7 +75,7 @@ pub(super) fn anthropic_request(
             .unwrap_or(ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
     let mut messages: Vec<(&str, Vec<Value>)> = Vec::new();
     for turn in turns {
-        let part = json!({"type":"text","text":turn.text});
+        let part = json!({"type":"text","text":turn.text()});
         if turn.role == "system" {
             system.push(part);
             continue;
@@ -128,7 +128,7 @@ pub(super) fn anthropic_generate_body(
         .rev()
         .find(|turn| turn.role != "system")
         .filter(|turn| turn.role == "assistant")
-        .map(|turn| turn.text);
+        .and_then(|turn| turn.parts.first().copied());
     let prior_at = timestamp - 1;
     let with_prior = |prior_part: fn(&str, i64) -> Value, own: Value| -> Vec<Value> {
         prior
@@ -171,7 +171,7 @@ pub(super) fn anthropic_generate_body(
     let mut messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
-        .map(|turn| stored_message(turn.role, turn.text, timestamp - 1))
+        .map(|turn| stored_message(turn.role, &turn.parts, timestamp - 1))
         .collect();
     if prior.is_some() {
         messages.pop();

@@ -150,6 +150,13 @@ pub(super) async fn handle(
     let turns = match parse_turns(&input) {
         Turns::Native(turns) => turns,
         Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
+        Turns::MissingMessages => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Argument \"messages\" is required"}),
+                &headers,
+            );
+        }
         Turns::Failed(message) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -225,6 +232,24 @@ pub(super) async fn handle(
         Some(Value::String(text)) if text.is_empty() => agent_instructions,
         Some(Value::Number(number)) if number.as_f64() == Some(0.0) => agent_instructions,
         Some(Value::String(text)) => Some(text.as_str()),
+        Some(Value::Array(items)) => match items.as_slice() {
+            [Value::String(text)] if !text.is_empty() => Some(text.as_str()),
+            _ => {
+                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            }
+        },
+        Some(Value::Object(object))
+            if object.len() == 1 && object.get("text").is_some_and(Value::is_string) =>
+        {
+            let message = serde_json::to_string_pretty(object).unwrap_or_default();
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!(
+                    "Expected role \"system\" but saw undefined for message {message}"
+                )}),
+                &headers,
+            );
+        }
         Some(Value::Bool(true)) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -251,6 +276,9 @@ pub(super) async fn handle(
         if action != "generate" {
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
+        if turns.iter().any(|turn| turn.parts.len() != 1) {
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
         let call = memory::Call {
             provider,
             agent_id,
@@ -272,7 +300,7 @@ pub(super) async fn handle(
             if turns.is_empty()
                 || turns
                     .iter()
-                    .any(|turn| !matches!(turn.role, "user" | "assistant"))
+                    .any(|turn| !matches!(turn.role, "user" | "assistant") || turn.parts.len() != 1)
             {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
@@ -291,11 +319,11 @@ pub(super) async fn handle(
             if !instructions.is_empty() {
                 provider_input.push(json!({"role":"system","content":instructions}));
             }
-            provider_input.extend(turns.iter().map(provider_message));
+            provider_input.extend(turns.iter().filter_map(provider_message));
             json!({"input":provider_input,"model":model_id})
         }
         (Some(Memory::Ephemeral { .. }) | None, Provider::Anthropic) => {
-            if instructions.is_empty() {
+            if instructions.is_empty() || turns.iter().any(|turn| turn.parts.len() != 1) {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
             anthropic_request(
