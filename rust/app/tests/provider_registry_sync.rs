@@ -604,3 +604,55 @@ async fn failed_mastra_gateway_retries_three_times_and_writes_nothing() -> TestR
     assert!(!targets.dist_json.exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn v1_mastra_models_follow_the_openrouter_models_of_the_registry_written_by_the_previous_refresh()
+-> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let mut models: serde_json::Value = serde_json::from_slice(&models_body)?;
+    models["openrouter"] = serde_json::json!({
+        "name": "OpenRouter",
+        "api": "https://openrouter.example/v1",
+        "env": ["OPENROUTER_API_KEY"],
+        "doc": "https://openrouter.example/docs",
+        "models": { "new-model": { "release_date": "2025-03-04" } }
+    });
+    let models_body = serde_json::to_vec(&models)?;
+    let upstreams = serve_with_mastra(
+        Served::ok(models_body),
+        Served::ok(netlify_body),
+        Served::ok(Vec::new()),
+        "sk-test",
+        None,
+    )
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+    let client = reqwest::Client::new();
+    let read_dist = || -> Result<serde_json::Value, Box<dyn Error>> {
+        Ok(serde_json::from_slice(&std::fs::read(&targets.dist_json)?)?)
+    };
+
+    let first = sync_once(&client, &upstreams, &targets).await?;
+    assert!(matches!(first, Outcome::Written { .. }));
+    assert_eq!(
+        read_dist()?["providers"]["openrouter"]["models"],
+        serde_json::json!(["new-model"])
+    );
+    assert_eq!(
+        read_dist()?["providers"]["mastra"]["models"],
+        serde_json::from_slice::<serde_json::Value>(&expected_in(
+            "expected-mastra-v1",
+            "dist-provider-registry.json"
+        )?)?["providers"]["mastra"]["models"],
+        "the first refresh has no written registry to read, so it uses the compiled list"
+    );
+
+    let second = sync_once(&client, &upstreams, &targets).await?;
+    assert!(matches!(second, Outcome::Written { .. }));
+    assert_eq!(
+        read_dist()?["providers"]["mastra"]["models"],
+        serde_json::json!(["new-model"])
+    );
+    Ok(())
+}

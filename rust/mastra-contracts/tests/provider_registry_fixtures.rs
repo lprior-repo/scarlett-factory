@@ -70,3 +70,41 @@ fn capability_files_match_original_bytes() -> TestResult {
     }
     Ok(())
 }
+
+/// `Object.entries` on a string yields one entry per UTF-16 code unit, so a non-BMP character gives two model IDs
+/// (netlify-BT7R5zDf.js:53930-53932). The recorded original keeps `anthropic` with IDs `["0", "1"]`.
+#[test]
+fn string_models_expand_to_utf16_unit_ids_like_object_entries() -> TestResult {
+    let data = serde_json::json!({
+        "anthropic": {
+            "api": "https://a",
+            "env": ["ANTHROPIC_API_KEY"],
+            "npm": "@ai-sdk/anthropic",
+            "models": "\u{1F600}"
+        }
+    });
+    let gateway = mastra_contracts::provider_registry::models_dev::fetch_providers(&data)?;
+    let (_, config) = gateway
+        .providers
+        .iter()
+        .find(|(id, _)| id == "anthropic")
+        .ok_or("anthropic must be kept")?;
+    assert_eq!(config["models"], serde_json::json!(["0", "1"]));
+    Ok(())
+}
+
+/// An empty string has no entries, so the original drops the provider.
+#[test]
+fn empty_string_models_drop_the_provider_like_object_entries() -> TestResult {
+    let data = serde_json::json!({
+        "anthropic": {
+            "api": "https://a",
+            "env": ["ANTHROPIC_API_KEY"],
+            "npm": "@ai-sdk/anthropic",
+            "models": ""
+        }
+    });
+    let gateway = mastra_contracts::provider_registry::models_dev::fetch_providers(&data)?;
+    assert!(gateway.providers.iter().all(|(id, _)| id != "anthropic"));
+    Ok(())
+}

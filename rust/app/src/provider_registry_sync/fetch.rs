@@ -56,8 +56,13 @@ pub async fn fetch_gateway(
 }
 
 /// `MastraGateway.fetchProviders()`. The source is planned on every attempt, as the original reads its config each call.
-/// A v2 key without a value, or any v2 response that is not a 2xx JSON catalog, is a failed attempt.
-pub async fn fetch_mastra(client: &reqwest::Client, config: &MastraConfig) -> Option<Gateway> {
+/// A v2 key without a value, or any v2 response that is not a 2xx JSON catalog, is a failed attempt. `dist_registry` is
+/// the loaded registry the v1 list reads its OpenRouter models from.
+pub async fn fetch_mastra(
+    client: &reqwest::Client,
+    config: &MastraConfig,
+    dist_registry: Option<&serde_json::Value>,
+) -> Option<Gateway> {
     with_retries(|| async {
         let source = catalog_source(CatalogConfig {
             version: config.version.as_deref(),
@@ -67,7 +72,7 @@ pub async fn fetch_mastra(client: &reqwest::Client, config: &MastraConfig) -> Op
         })
         .ok()?;
         match source {
-            CatalogSource::Bundled => Some(mastra::bundled_v1()),
+            CatalogSource::Bundled => mastra::bundled_v1(dist_registry).ok(),
             CatalogSource::Remote(plan) => fetch_v2(client, &plan).await,
         }
     })

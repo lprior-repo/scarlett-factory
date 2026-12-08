@@ -10,8 +10,9 @@ use serde_json::{Map, Value, json};
 /// `Object.entries(models)` with each model's info. Owned so string `models` can yield per-character entries.
 pub type ModelEntries = Vec<(String, Value)>;
 
-/// `Object.entries(models)`. Arrays yield index keys and a string yields one entry per UTF-16 unit.
-/// A string with non-BMP characters would yield lone surrogates, which a Rust `String` cannot hold, so it is rejected.
+/// `Object.entries(models)`. Arrays yield index keys. A string yields one entry per UTF-16 code unit, and a lone
+/// surrogate, which a Rust `String` cannot hold, becomes U+FFFD: the value stays a truthy non-object, as the original's is.
+/// Other scalars yield nothing, and `null` throws as `Object.entries(null)` does.
 pub fn model_entries(models: &Value) -> Result<ModelEntries, TransformError> {
     match models {
         Value::Object(map) => Ok(ordered_entries(map)
@@ -23,20 +24,16 @@ pub fn model_entries(models: &Value) -> Result<ModelEntries, TransformError> {
             .enumerate()
             .map(|(index, info)| (index.to_string(), info.clone()))
             .collect()),
-        Value::String(text) => text
-            .chars()
+        Value::String(text) => Ok(text
+            .encode_utf16()
             .enumerate()
-            .map(|(index, ch)| {
-                if ch.len_utf16() != 1 {
-                    return Err(TransformError(
-                        "models.dev models string has non-BMP characters",
-                    ));
-                }
-                Ok((index.to_string(), Value::String(ch.to_string())))
+            .map(|(index, unit)| {
+                let unit = String::from_utf16_lossy(&[unit]);
+                (index.to_string(), Value::String(unit))
             })
-            .collect(),
-        // Only truthy `models` reach here, and `Object.entries` of a non-string scalar yields nothing.
-        Value::Null | Value::Bool(_) | Value::Number(_) => Ok(Vec::new()),
+            .collect()),
+        Value::Bool(_) | Value::Number(_) => Ok(Vec::new()),
+        Value::Null => Err(TransformError("Object.entries called on null")),
     }
 }
 
