@@ -88,19 +88,27 @@ impl Steps {
     }
 }
 
-/// Runs the tool loop from the provider's answer to the first step.
-///
-/// `registered` tells whether a tool name has a native handler. Native tool
-/// execution has no recorded parity yet, so a registered call fails the loop
-/// rather than being answered with a made-up result.
+/// How a native route answers a `function_call` the model selected.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolHandling {
+    /// Not a tool of the request: answered with the original's not-found error.
+    Unknown,
+    /// Executed natively; the string is the `function_call_output` sent back.
+    Executed(String),
+    /// A sent tool without a native handler: the loop cannot answer it.
+    Unhandled,
+}
+
+/// Runs the tool loop from the provider's answer to the first step. `handling`
+/// is asked for each call's tool name and arguments.
 pub async fn run<P: AsyncProvider>(
     provider: &P,
     wire: &WireRequest,
     first: Value,
-    registered: &(dyn Fn(&str) -> bool + Sync),
+    handling: &(dyn Fn(&str, &str) -> ToolHandling + Sync),
     available: &[&str],
 ) -> Result<Steps, FactoryError> {
-    let (head, mut next) = advance(wire.body.clone(), first, registered, available, 1)?;
+    let (head, mut next) = advance(wire.body.clone(), first, handling, available, 1)?;
     let mut rest = Vec::new();
     while let Some(body) = next {
         let reply = provider
@@ -111,7 +119,7 @@ pub async fn run<P: AsyncProvider>(
             })
             .await?;
         let response = successful_body(reply)?;
-        let (step, following) = advance(body, response, registered, available, 2 + rest.len())?;
+        let (step, following) = advance(body, response, handling, available, 2 + rest.len())?;
         rest.push(step);
         next = following;
     }
@@ -123,11 +131,11 @@ pub async fn run<P: AsyncProvider>(
 fn advance(
     body: Value,
     response: Value,
-    registered: &(dyn Fn(&str) -> bool + Sync),
+    handling: &(dyn Fn(&str, &str) -> ToolHandling + Sync),
     available: &[&str],
     count: usize,
 ) -> Result<(Step, Option<Value>), FactoryError> {
-    let calls = answer_calls(&response, registered, available)?;
+    let calls = answer_calls(&response, handling, available)?;
     let next = if calls.is_empty() || count == MAX_STEPS {
         None
     } else {
@@ -156,7 +164,7 @@ fn successful_body(reply: ProviderReply) -> Result<Value, FactoryError> {
 
 fn answer_calls(
     response: &Value,
-    registered: &(dyn Fn(&str) -> bool + Sync),
+    handling: &(dyn Fn(&str, &str) -> ToolHandling + Sync),
     available: &[&str],
 ) -> Result<Vec<ToolCall>, FactoryError> {
     let Some(items) = response.get("output").and_then(Value::as_array) else {
@@ -174,18 +182,25 @@ fn answer_calls(
                 .ok_or_else(|| FactoryError::new(format!("function_call without {key}")))
         };
         let name = field("name")?;
-        if registered(&name) {
-            return Err(FactoryError::new(format!(
-                "tool {name} has a native handler; its execution has no recorded parity"
-            )));
-        }
-        let error = unknown_tool_message(&name, available);
+        let arguments = field("arguments")?;
+        let (output, error) = match handling(&name, &arguments) {
+            ToolHandling::Executed(output) => (output, None),
+            ToolHandling::Unknown => {
+                let error = unknown_tool_message(&name, available);
+                (json!({ "error": error }).to_string(), Some(error))
+            }
+            ToolHandling::Unhandled => {
+                return Err(FactoryError::new(format!(
+                    "tool {name} has no native handler"
+                )));
+            }
+        };
         calls.push(ToolCall {
             item_id: field("id")?,
             call_id: field("call_id")?,
-            arguments: field("arguments")?,
-            output: json!({ "error": error }).to_string(),
-            error: Some(error),
+            arguments,
+            output,
+            error,
             name,
         });
     }
@@ -279,7 +294,7 @@ mod tests {
             &provider,
             &wire(),
             call_reply("c1"),
-            &|_| false,
+            &|_, _| ToolHandling::Unknown,
             &["ghost_tool"],
         )
         .await?;
@@ -328,7 +343,7 @@ mod tests {
             &provider,
             &wire(),
             call_reply("c0"),
-            &|_| false,
+            &|_, _| ToolHandling::Unknown,
             &["ghost_tool"],
         )
         .await?;
@@ -344,7 +359,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn registered_tool_fails_instead_of_inventing_a_result() {
+    async fn unhandled_sent_tool_fails_instead_of_inventing_a_result() {
         let provider = Scripted {
             replies: Mutex::new(VecDeque::new()),
             sent: Mutex::new(Vec::new()),
@@ -353,10 +368,34 @@ mod tests {
             &provider,
             &wire(),
             call_reply("c0"),
-            &|name| name == "ghost_tool",
+            &|_, _| ToolHandling::Unhandled,
             &["ghost_tool"],
         )
         .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn executed_tool_output_is_the_call_output_without_error()
+    -> Result<(), FactoryError> {
+        let provider = Scripted {
+            replies: Mutex::new(VecDeque::from([ok(json!({"id":"r2","output":[]}))])),
+            sent: Mutex::new(Vec::new()),
+        };
+        let steps = run(
+            &provider,
+            &wire(),
+            call_reply("c1"),
+            &|name, arguments| {
+                assert_eq!((name, arguments), ("ghost_tool", "{\"input\":\"x\"}"));
+                ToolHandling::Executed("{\"agents\":[]}".to_owned())
+            },
+            &["ghost_tool"],
+        )
+        .await?;
+        let call = &steps.head().calls[0];
+        assert_eq!(call.output, "{\"agents\":[]}");
+        assert_eq!(call.error, None);
+        Ok(())
     }
 }

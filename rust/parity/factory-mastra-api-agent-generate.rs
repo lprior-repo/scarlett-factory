@@ -460,9 +460,23 @@ fn provider_transport_error(
     )
 }
 
-/// The names of an inert `activeTools` array. Inert requires every name to be a
-/// string with no native handler, so each call the model makes is answered as
-/// unknown, with the active names as the available tools.
+/// How the native route answers a call the model made. A sent tool with a
+/// native handler runs it; a sent tool without one cannot be answered; a name
+/// not sent is unknown to the request.
+fn native_tool_handling(name: &str, sent: &[&str]) -> responses_tool_loop::ToolHandling {
+    use responses_tool_loop::ToolHandling;
+    if !sent.contains(&name) {
+        ToolHandling::Unknown
+    } else if name == "list-available-agents" {
+        let payload = super::factory_mastra_api_agents::available_agents_payload();
+        ToolHandling::Executed(payload.to_string())
+    } else {
+        ToolHandling::Unhandled
+    }
+}
+
+/// The names of an `activeTools` array, which unknown-tool answers list as the
+/// available tools.
 fn active_tool_names(input: &Value) -> Vec<&str> {
     input
         .get("activeTools")
@@ -492,7 +506,7 @@ async fn tool_run_result(
         http,
         wire,
         first,
-        &|name: &str| registered.contains(&name),
+        &|name: &str, _arguments: &str| native_tool_handling(name, registered),
         active,
     )
     .await

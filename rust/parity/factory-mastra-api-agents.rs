@@ -1040,6 +1040,11 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
+    native_json(StatusCode::OK, available_agents_payload(), request.headers())
+}
+
+/// The `list-available-agents` tool's result: every agent but `workflow-builder`.
+pub(super) fn available_agents_payload() -> Value {
     let agents = registry()
         .get("agents")
         .and_then(Value::as_object)
@@ -1055,7 +1060,7 @@ pub(super) async fn execute_tool(
             })
         })
         .collect::<Vec<_>>();
-    native_json(StatusCode::OK, json!({"agents": agents}), request.headers())
+    json!({"agents": agents})
 }
 
 pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) -> Response {
