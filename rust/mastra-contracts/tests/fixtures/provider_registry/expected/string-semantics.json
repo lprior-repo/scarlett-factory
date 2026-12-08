@@ -1,0 +1,53 @@
+{
+  "concat": [
+    {
+      "name": "halves_of_u1f600_merge",
+      "input": "[\"\\ud83d\",\"\\ude00\"]",
+      "expected": "[\"😀\"]"
+    },
+    {
+      "name": "high_high_low_merges_last_pair",
+      "input": "[\"\\ud83d\",\"\\ud83d\",\"\\ude00\"]",
+      "expected": "[\"\\ud83d😀\"]"
+    },
+    {
+      "name": "low_then_high_stays_split",
+      "input": "[\"\\ude00\",\"\\ud83d\"]",
+      "expected": "[\"\\ude00\\ud83d\"]"
+    },
+    {
+      "name": "high_then_u10ffff_stays_split",
+      "input": "[\"\\ud83d\",\"􏿿\"]",
+      "expected": "[\"\\ud83d􏿿\"]"
+    },
+    {
+      "name": "literal_stand_in_char_then_low_stays_split",
+      "input": "[\"󰀽\",\"\\ude00\"]",
+      "expected": "[\"󰀽\\ude00\"]"
+    }
+  ],
+  "netlify": [
+    {
+      "name": "netlify_high_key_low_model_joins_with_slash",
+      "input": "{\"providers\":{\"\\ud83d\":{\"models\":[\"\\ude00\"]}}}",
+      "expected": "[\"\\ud83d/\\ude00\"]"
+    },
+    {
+      "name": "netlify_low_key_high_model_joins_with_slash",
+      "input": "{\"providers\":{\"\\ude00\":{\"models\":[\"\\ud83d\"]}}}",
+      "expected": "[\"\\ude00/\\ud83d\"]"
+    }
+  ],
+  "spread": [
+    {
+      "name": "u10ffff_is_one_element",
+      "input": "{\"providers\":{\"openrouter\":{\"models\":\"􏿿\"}}}",
+      "expected": "[\"􏿿\"]"
+    },
+    {
+      "name": "lone_high_stand_in_char_and_ascii_are_three_elements",
+      "input": "{\"providers\":{\"openrouter\":{\"models\":\"\\ud83d󰀀a\"}}}",
+      "expected": "[\"\\ud83d\",\"󰀀\",\"a\"]"
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 
 use super::js::js_string;
 use super::{Capabilities, Gateway, TransformError};
-use crate::js_json::{JsStr, ordered_entries};
+use crate::js_json::{JsStr, concat_js, ordered_entries};
 use serde_json::{Map, Value, json};
 
 const GATEWAY_ID: &str = "netlify";
@@ -59,7 +59,12 @@ pub fn fetch_providers(data: &Value) -> Result<Gateway, TransformError> {
     let mut models = Vec::new();
     for (provider_id, provider) in provider_entries(providers)? {
         for model in provider_models(provider)? {
-            models.push(Value::String(format!("{provider_id}/{model}")));
+            let joined = concat_js([
+                JsStr::new(&provider_id),
+                JsStr::new("/"),
+                JsStr::new(&model),
+            ]);
+            models.push(Value::String(joined));
         }
     }
     let mut config = Map::new();

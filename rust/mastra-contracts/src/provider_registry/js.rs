@@ -1,6 +1,6 @@
 //! JavaScript value semantics the models.dev and Netlify gateway transforms depend on.
 
-use crate::js_json::{CodePoint, JsStr, js_string_from_unit};
+use crate::js_json::{CodePoint, JsStr, concat_js, js_string_from_unit};
 use serde_json::Value;
 
 /// JavaScript `ToBoolean` for an optional JSON value; `None` is `undefined`.
@@ -70,18 +70,15 @@ pub fn js_string(value: &Value) -> String {
 /// `providerId.charAt(0).toUpperCase() + providerId.slice(1)`. `charAt(0)` is one UTF-16 unit, so an astral first code
 /// point is split and left unchanged; a lone surrogate and an astral character are kept as they are.
 pub fn capitalize_first(text: &str) -> String {
-    let mut points = JsStr::new(text).code_points();
-    let Some(first) = points.next() else {
+    let Some(first) = JsStr::new(text).code_points().next() else {
         return String::new();
     };
-    let mut out = String::with_capacity(text.len());
-    match first {
-        CodePoint::Scalar(ch) if u32::from(ch) <= 0xFFFF => out.extend(ch.to_uppercase()),
-        CodePoint::Scalar(ch) => out.push_str(&CodePoint::Scalar(ch).to_stored()),
-        CodePoint::Lone(unit) => out.push_str(&js_string_from_unit(unit)),
-    }
-    for point in points {
-        out.push_str(&point.to_stored());
-    }
-    out
+    let head = match first {
+        CodePoint::Scalar(ch) if u32::from(ch) <= 0xFFFF => ch.to_uppercase().collect::<String>(),
+        CodePoint::Scalar(ch) => CodePoint::Scalar(ch).to_stored(),
+        CodePoint::Lone(unit) => js_string_from_unit(unit),
+    };
+    // `to_stored` reproduces the bytes the first code point occupies in `text`, so the rest is the slice after it.
+    let rest = &text[first.to_stored().len()..];
+    concat_js([JsStr::new(&head), JsStr::new(rest)])
 }

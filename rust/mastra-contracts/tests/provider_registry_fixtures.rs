@@ -1,7 +1,8 @@
 //! Byte-equal replay of the models.dev + Netlify registry refresh against the recorded shipped-original output
 //! (tests/fixtures/provider_registry/record-original.mjs).
 
-use mastra_contracts::provider_registry::{refresh, render, types};
+use mastra_contracts::js_json::{JsStr, concat_js, parse_js_json};
+use mastra_contracts::provider_registry::{mastra, netlify, refresh, render, types};
 use serde_json::Value;
 use std::error::Error;
 use std::path::Path;
@@ -167,43 +168,81 @@ fn lone_surrogate_model_ids_become_replacement_in_types_file() -> TestResult {
     Ok(())
 }
 
-/// `models: [...openrouterConfig.models]` (provider-registry-B9YvVrng.js:129,146) yields one element per code point.
-/// Recorded from Node 24.14.0 with `models` = `"\u{10FFFF}"`: one element, U+10FFFF. The stored form escapes that
-/// literal, so the element is the escape marker followed by the character.
-#[test]
-fn mastra_v1_string_models_spread_one_element_for_u10ffff() -> TestResult {
-    let registry = mastra_contracts::js_json::parse_js_json(
-        r#"{"providers":{"openrouter":{"models":"\udbff\udfff"}}}"#,
-    )?;
-    let gateway = mastra_contracts::provider_registry::mastra::bundled_v1(Some(&registry))?;
-    let (_, config) = gateway
-        .providers
+/// One recorded case: its name, the parsed `input`, and the parsed `expected`.
+type RecordedCase = (String, Value, Value);
+
+/// Node 24.14.0 semantics, recorded by tests/fixtures/provider_registry/record-string-semantics.mjs. Each case's `input`
+/// and `expected` are JSON text parsed with `parse_js_json`, so lone surrogates and literal stand-in characters compare in
+/// the stored form the Rust side produces.
+fn recorded_cases(section: &str) -> Result<Vec<RecordedCase>, Box<dyn Error>> {
+    let file = parse("expected/string-semantics.json")?;
+    let cases = file[section]
+        .as_array()
+        .ok_or("recorded section must be an array")?;
+    cases
         .iter()
-        .find(|(id, _)| id == "mastra")
-        .ok_or("mastra provider must be present")?;
-    assert_eq!(
-        config["models"],
-        serde_json::json!(["\u{10FFFF}\u{10FFFF}"])
-    );
+        .map(|case| -> Result<RecordedCase, Box<dyn Error>> {
+            let name = recorded_str(case, "name")?;
+            Ok((
+                name.to_owned(),
+                parse_js_json(recorded_str(case, "input")?)?,
+                parse_js_json(recorded_str(case, "expected")?)?,
+            ))
+        })
+        .collect()
+}
+
+fn recorded_str<'a>(case: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
+    let text = case
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or("recorded case field must be a string")?;
+    Ok(text)
+}
+
+#[test]
+fn concat_joins_adjacent_surrogate_halves_like_node() -> TestResult {
+    for (name, input, expected) in recorded_cases("concat")? {
+        let parts = input
+            .as_array()
+            .ok_or("concat input must be an array")?
+            .iter()
+            .map(|part| part.as_str().ok_or("concat part must be a string"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let joined = concat_js(parts.iter().map(|part| JsStr::new(part)));
+        assert_eq!(
+            expected.get(0).and_then(Value::as_str),
+            Some(joined.as_str()),
+            "{name}"
+        );
+    }
     Ok(())
 }
 
-/// Mixed string `"\uD83D" + U+F0000 + "a"` spreads to three elements (recorded from Node 24.14.0: `"\ud83d"`,
-/// U+F0000, `"a"`). The lone surrogate is one stand-in, and the literal U+F0000 is escaped.
 #[test]
-fn mastra_v1_string_models_spread_lone_surrogate_and_stand_in_block_as_elements() -> TestResult {
-    let registry = mastra_contracts::js_json::parse_js_json(
-        r#"{"providers":{"openrouter":{"models":"\ud83d\udb80\udc00a"}}}"#,
-    )?;
-    let gateway = mastra_contracts::provider_registry::mastra::bundled_v1(Some(&registry))?;
-    let (_, config) = gateway
-        .providers
-        .iter()
-        .find(|(id, _)| id == "mastra")
-        .ok_or("mastra provider must be present")?;
-    assert_eq!(
-        config["models"],
-        serde_json::json!(["\u{F003D}", "\u{10FFFF}\u{F0000}", "a"])
-    );
+fn netlify_model_ids_join_provider_and_model_like_node() -> TestResult {
+    for (name, input, expected) in recorded_cases("netlify")? {
+        let gateway = netlify::fetch_providers(&input)?;
+        let (_, config) = gateway
+            .providers
+            .iter()
+            .find(|(id, _)| id == "netlify")
+            .ok_or("netlify provider must be present")?;
+        assert_eq!(config["models"], expected, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn mastra_v1_spread_of_string_models_matches_node() -> TestResult {
+    for (name, input, expected) in recorded_cases("spread")? {
+        let gateway = mastra::bundled_v1(Some(&input))?;
+        let (_, config) = gateway
+            .providers
+            .iter()
+            .find(|(id, _)| id == "mastra")
+            .ok_or("mastra provider must be present")?;
+        assert_eq!(config["models"], expected, "{name}");
+    }
     Ok(())
 }

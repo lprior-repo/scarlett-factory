@@ -136,6 +136,20 @@ pub fn js_string_from_unit(unit: u16) -> String {
     }
 }
 
+/// JavaScript `a + b + …` over stored strings. The parts' code units are joined and decoded as one sequence, so an
+/// adjacent lone high and low surrogate become the code point they form, as the engine merges them; a lone surrogate
+/// that stays unpaired keeps its stand-in.
+pub fn concat_js<'a>(parts: impl IntoIterator<Item = JsStr<'a>>) -> String {
+    let mut out = String::new();
+    for decoded in char::decode_utf16(parts.into_iter().flat_map(JsStr::utf16_units)) {
+        match decoded {
+            Ok(ch) => out.push_str(&CodePoint::Scalar(ch).to_stored()),
+            Err(err) => out.push_str(&js_string_from_unit(err.unpaired_surrogate())),
+        }
+    }
+    out
+}
+
 /// The lone surrogate unit a stand-in code point carries.
 fn lone_surrogate_unit(ch: char) -> Option<u16> {
     let code = u32::from(ch);
