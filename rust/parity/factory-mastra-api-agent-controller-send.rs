@@ -5,16 +5,20 @@ use std::sync::Arc;
 
 use dev::session_runtime::model_resolution::ModelCredentials;
 use dev::session_runtime::{
-    LiveSession, SessionError, SessionRegistry, SessionSpec, StartupPrompt, harness_runtime,
-    send_message,
+    LiveSession, PgThreadMetadata, SessionError, SessionRegistry, SessionSpec, StartupPrompt,
+    harness_runtime, send_message,
 };
 use factory_live_sessions::live_runs::LiveRunRegistry;
+use factory_live_sessions::session_conversation::ThreadMetadataStore;
+use factory_live_sessions::session_sandbox_start::HostError;
 use factory_turn::models_dev;
 use factory_turn::ports::CredentialScope;
 use factory_turn::provider_resolution::ResolvedCredential;
 use mastra_harness::messages::UserTurn;
 use mastra_harness::request::{Model, Wire};
 use serde_json::{Map, Value};
+use sqlx::PgPool;
+use tokio::runtime::Handle;
 
 /// Registers the session a successful controller create answered with (`sessionId`, `resourceId`,
 /// `threadId`), owned by controller `owner_id` within org `org_id`, in the live registry.
@@ -57,21 +61,41 @@ pub(crate) struct TurnPrincipal {
     pub scope: CredentialScope,
 }
 
+/// The thread store the send path writes through. `PgThreadMetadata` blocks on its runtime handle,
+/// so each call runs in place on the multi-thread runtime's worker, as `mastra-pg` does.
+struct InPlaceThreads(PgThreadMetadata);
+
+impl ThreadMetadataStore for InPlaceThreads {
+    fn metadata(&self, thread_id: &str) -> Result<Map<String, Value>, HostError> {
+        tokio::task::block_in_place(|| self.0.metadata(thread_id))
+    }
+
+    fn set_metadata(&self, thread_id: &str, key: &str, value: Value) -> Result<(), HostError> {
+        tokio::task::block_in_place(|| self.0.set_metadata(thread_id, key, value))
+    }
+}
+
 /// Runs `turn` as one turn on `session` in the background; the caller has already acknowledged
 /// the request, as the original's `ackBackgroundSessionWork` does.
 pub(crate) fn dispatch_message(
     session: Arc<LiveSession>,
     runs: Arc<LiveRunRegistry>,
     credentials: Arc<ModelCredentials>,
+    pool: PgPool,
     principal: TurnPrincipal,
     model_id: String,
     turn: UserTurn,
 ) {
+    let threads = InPlaceThreads(PgThreadMetadata {
+        pool,
+        handle: Handle::current(),
+    });
     tokio::spawn(async move {
         if let Err(error) = run_message(
             &session,
             &runs,
             &credentials,
+            &threads,
             &principal,
             &model_id,
             &turn,
@@ -87,6 +111,7 @@ async fn run_message(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
     credentials: &ModelCredentials,
+    threads: &InPlaceThreads,
     principal: &TurnPrincipal,
     model_id: &str,
     turn: &UserTurn,
@@ -123,8 +148,15 @@ async fn run_message(
         runs.clone(),
     )
     .map_err(|error| error.to_string())?;
-    send_message(session, runs, &runtime, &StartupPrompt::default(), turn)
-        .await
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    send_message(
+        session,
+        runs,
+        &runtime,
+        threads,
+        &StartupPrompt::default(),
+        turn,
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| error.to_string())
 }

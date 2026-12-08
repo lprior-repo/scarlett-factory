@@ -1317,11 +1317,6 @@ pub(super) async fn handle(
         )
         .await;
     }
-    if session_thread.is_some() {
-        // A live session is Mastra's to answer; only goal routes are native.
-        let body = raw_body.map_or_else(Body::empty, Body::from);
-        return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
-    }
     if parts.method == Method::POST && path.ends_with("/messages") {
         let live = segments.get(5).and_then(|id| storage.sessions.get_session(id));
         if let (Some(session), Ok(auth)) = (live, &viewer) {
@@ -1347,6 +1342,7 @@ pub(super) async fn handle(
                     session,
                     runs,
                     credentials,
+                    storage.pool.clone(),
                     TurnPrincipal {
                         org_id: auth.org_id.clone(),
                         user_id: auth.user_id.clone(),
@@ -1358,6 +1354,11 @@ pub(super) async fn handle(
                 return native_json(StatusCode::OK, json!({"ok":true}), &parts.headers);
             }
         }
+    }
+    if session_thread.is_some() {
+        // A live session is Mastra's to answer; only goal routes are native.
+        let body = raw_body.map_or_else(Body::empty, Body::from);
+        return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
     }
     let session_id = segments.get(5).copied().map_or("", |value| value);
     let (status, error) = if path.ends_with("/owner") {

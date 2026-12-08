@@ -53,8 +53,8 @@ impl StartLive for SessionHandle {
 /// `@mastra/pg` runs. The start runs on a blocking thread, so each statement blocks on the
 /// captured runtime handle.
 pub struct PgThreadMetadata {
-    pool: PgPool,
-    handle: Handle,
+    pub pool: PgPool,
+    pub handle: Handle,
 }
 
 impl ThreadMetadataStore for PgThreadMetadata {
