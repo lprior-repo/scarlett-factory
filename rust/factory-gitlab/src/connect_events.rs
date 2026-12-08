@@ -9,32 +9,27 @@
 //! `/web/gitlab/webhook` route uses: the body is parsed with the shared
 //! [`parse_gitlab_platform_event`], then a single parsed-processor seam
 //! ([`GitLabWebhookProcessor`]) runs rules ingestion and session dispatch. The
-//! default processor ([`ProcessGitLabWebhook`]) reuses the shared
-//! [`FactoryEventIngest`] hook and [`dispatch_gitlab_webhook`]; a caller may
-//! substitute its own processor, exactly as the original does with
+//! default processor ([`ProcessGitLabWebhook`]) delegates to the shared
+//! [`process_gitlab_webhook`] composition in [`crate::webhook`], the very
+//! composition the direct route runs; a caller may substitute its own
+//! processor, exactly as the original does with
 //! `dependencies.process ?? processGitLabWebhook`.
 //!
 //! Unverified events are dropped before any parsing: GitLab dispatches from the
 //! payload, so a body whose signature the platform could not check is never
 //! acted on. Ingress failures propagate so the event poller retries the event.
 
-use std::sync::Arc;
-
 use factory_integration_core::Failure;
-use factory_integration_core::member_access::GitLabMemberAccess;
 use factory_integration_core::session_resolve::SessionController;
-use factory_integration_core::subscription_session::{SessionLookup, TenantCredentialPrimer};
-use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use mastra_contracts::gitlab_webhook_request::{ParsedGitLabWebhook, parse_gitlab_platform_event};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::subscriptions::{Subscription, SubscriptionStore};
-use crate::webhook::{FactoryEventIngest, SUPPORTED_GITLAB_WEBHOOK_EVENTS};
-use crate::webhook_classify::GitLabNotification;
-use crate::webhook_dispatch::{
-    DispatchError, DispatchObserver, NotificationSender, Ports, dispatch_gitlab_webhook,
+use crate::webhook::{
+    FactoryEventIngest, ProcessError, ProcessGitLabWebhook, ProcessOptions, ProcessedWebhook,
+    TargetErrorJournal, process_gitlab_webhook,
 };
-use crate::webhook_signal::kind_wire;
+use crate::webhook_dispatch::NotificationSender;
 
 /// The delivery-id prefix every Platform Connect delivery carries.
 pub const DELIVERY_ID_PREFIX: &str = "platform";
@@ -80,39 +75,6 @@ pub fn write_platform_log(level: &str, message: &str, fields: &Value) -> String 
         message,
         fields
     )
-}
-
-/// The Node `console` the default processor writes its webhook diagnostics to.
-pub trait WebhookConsole {
-    /// `console.info(message, ...rest)`.
-    fn info(&self, message: &str, rest: Vec<Value>);
-    /// `console.warn(message)`.
-    fn warn(&self, message: &str);
-}
-
-/// `onTargetError(subscription, error)`: one subscription failed for a delivery.
-pub trait TargetErrorJournal {
-    fn journal(&self, subscription: &Subscription, error: &Failure);
-}
-
-/// The per-delivery options the handler installs for the processor: the source
-/// connection identity and the subscription-error journal. The original also
-/// passes `onConnectionMismatch` and `onTargetSkipped`, but the Connect handler
-/// always installs no-ops for those, so the default processor's observer no-ops
-/// them too.
-pub struct ProcessOptions<'a> {
-    /// `sourceConnectionId`: only subscriptions created under this connection
-    /// are delivered.
-    pub source_connection_id: &'a str,
-    /// The subscription-error journal.
-    pub on_target_error: &'a mut dyn TargetErrorJournal,
-}
-
-/// The `{status, body}` a processor returns for one delivery.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProcessedWebhook {
-    pub status: u16,
-    pub body: Value,
 }
 
 /// The single parsed-processor seam: `dependencies.process ?? processGitLabWebhook`.
@@ -186,7 +148,7 @@ where
             log: &mut *dependencies.log,
         };
         let mut options = ProcessOptions {
-            source_connection_id: event.connection_id,
+            source_connection_id: Some(event.connection_id),
             on_target_error: &mut journal,
         };
         dependencies.processor.process(&parsed, &mut options)?
@@ -227,37 +189,11 @@ impl TargetErrorJournal for DeliveryFailureJournal<'_> {
 
 /// The default processor: `processGitLabWebhook`.
 ///
-/// Runs the supported-event gate, the factory-event ingestion hook, then session
-/// dispatch when a controller is mounted. The GitLab dispatch surfaces and the
-/// controller are the host-supplied runtime; `console` carries the original's
-/// `console.info` / `console.warn` diagnostics.
-pub struct ProcessGitLabWebhook<'a, S, C, I> {
-    /// `options.ingestFactoryEvent`.
-    pub ingest: Option<&'a mut I>,
-    /// `options.controller`; absent means dispatch is skipped.
-    pub controller: Option<&'a C>,
-    /// The subscription store (`gitlab.integrationStorage`).
-    pub store: &'a S,
-    /// The sender gate (`gitlab.getProjectMemberAccessLevel`).
-    pub member_access: Arc<dyn GitLabMemberAccess>,
-    /// The Factory session rows (`gitlab.sourceControlStorage`).
-    pub sessions: &'a dyn SessionLookup,
-    /// Tenant credential priming for a subscription's run.
-    pub primer: &'a dyn TenantCredentialPrimer,
-    /// The webhook diagnostics console.
-    pub console: &'a mut dyn WebhookConsole,
-}
-
-/// A failure escaping [`ProcessGitLabWebhook::process`]: the ingestion hook
-/// rejected, or dispatch threw before or around the loop.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ProcessError<IError> {
-    /// `ingestFactoryEvent` rejected.
-    Ingest(IError),
-    /// `dispatchGitLabWebhook` threw.
-    Dispatch(DispatchError),
-}
-
+/// A thin adapter over the shared [`process_gitlab_webhook`] composition the
+/// direct route runs, so the Connect handler and the direct route share one
+/// orchestration. The GitLab dispatch surfaces and the controller are the
+/// host-supplied runtime; `console` carries the original's `console.info` /
+/// `console.warn` diagnostics.
 impl<S, C, I> GitLabWebhookProcessor for ProcessGitLabWebhook<'_, S, C, I>
 where
     S: SubscriptionStore<Error = Failure>,
@@ -272,115 +208,6 @@ where
         parsed: &ParsedGitLabWebhook,
         options: &mut ProcessOptions<'_>,
     ) -> Result<ProcessedWebhook, ProcessError<I::Error>> {
-        if !SUPPORTED_GITLAB_WEBHOOK_EVENTS.contains(&parsed.event.as_str()) {
-            return Ok(ProcessedWebhook {
-                status: 202,
-                body: json!({ "ok": true, "ignored": true }),
-            });
-        }
-        let metadata = normalize_gitlab_webhook_metadata(&parsed_metadata(parsed));
-        self.console.info(
-            "[GitLab Webhook]",
-            vec![metadata, json!({ "deliveryId": parsed.delivery_id })],
-        );
-        if let Some(ingest) = self.ingest.as_mut() {
-            ingest.ingest(parsed).map_err(ProcessError::Ingest)?;
-        }
-        let Some(controller) = self.controller else {
-            return Ok(ProcessedWebhook {
-                status: 202,
-                body: json!({ "ok": true }),
-            });
-        };
-        let source_connection_id = options.source_connection_id;
-        let ports = Ports {
-            store: self.store,
-            member_access: Arc::clone(&self.member_access),
-            sessions: self.sessions,
-            primer: self.primer,
-            controller,
-        };
-        let outcome = {
-            let observer = DeliveryObserver {
-                console: &mut *self.console,
-                journal: &mut *options.on_target_error,
-                delivery_id: parsed.delivery_id.as_str(),
-            };
-            dispatch_gitlab_webhook(parsed, Some(&ports), Some(source_connection_id), &observer)
-                .map_err(ProcessError::Dispatch)?
-        };
-        if outcome.failed > 0 {
-            self.console.warn(&format!(
-                "[GitLab Webhook] {} subscribed target(s) failed for delivery {}.",
-                outcome.failed, parsed.delivery_id
-            ));
-        }
-        if !outcome.ignored {
-            self.console.info(
-                "[GitLab Webhook] session delivery",
-                vec![json!({
-                    "deliveryId": parsed.delivery_id,
-                    "delivered": outcome.delivered,
-                    "failed": outcome.failed,
-                    "skipped": outcome.skipped,
-                    "ignored": outcome.ignored,
-                })],
-            );
-        }
-        Ok(ProcessedWebhook {
-            status: 202,
-            body: json!({ "ok": true }),
-        })
-    }
-}
-
-/// The parsed delivery as a JSON value, for
-/// [`normalize_gitlab_webhook_metadata`], which reads `event` and `payload`.
-fn parsed_metadata(parsed: &ParsedGitLabWebhook) -> Value {
-    json!({
-        "event": parsed.event,
-        "deliveryId": parsed.delivery_id,
-        "payload": parsed.payload,
-    })
-}
-
-/// The default processor's `DispatchObserver`. The Connect handler installs
-/// no-op connection-mismatch and target-skipped callbacks, so those are no-ops
-/// here; a subscription error journals through the handler's journal, and the
-/// sender drop and session-resolver warnings go to the console.
-struct DeliveryObserver<'a> {
-    console: &'a mut dyn WebhookConsole,
-    journal: &'a mut dyn TargetErrorJournal,
-    delivery_id: &'a str,
-}
-
-impl DispatchObserver for DeliveryObserver<'_> {
-    fn connection_mismatch(&self, _subscription: &Subscription) {}
-
-    fn target_skipped(&self, _subscription: &Subscription) {}
-
-    fn target_error(&self, subscription: &Subscription, error: &Failure) {
-        self.journal.journal(subscription, error);
-    }
-
-    fn sender_rejected(&self, notification: &GitLabNotification) {
-        let mut fields = Map::new();
-        fields.insert("deliveryId".to_owned(), json!(self.delivery_id));
-        fields.insert(
-            "repository".to_owned(),
-            json!(notification.metadata.project_path),
-        );
-        if let Some(sender) = notification.metadata.sender.as_deref() {
-            fields.insert("sender".to_owned(), json!(sender));
-        }
-        fields.insert("kind".to_owned(), json!(kind_wire(notification.kind)));
-        self.console.info(
-            "[GitLab Webhook] sender not authorized",
-            vec![Value::Object(fields)],
-        );
-    }
-
-    fn warn(&self, message: &str) {
-        self.console.warn(message);
+        process_gitlab_webhook(self, parsed, options)
     }
 }

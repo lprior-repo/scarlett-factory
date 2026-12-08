@@ -1,0 +1,1175 @@
+[
+  {
+    "name": "direct-no-controller",
+    "route": "direct",
+    "input": {
+      "secret": "sec",
+      "headers": {
+        "X-Gitlab-Event": "Merge Request Hook",
+        "X-Gitlab-Token": "sec",
+        "Webhook-Id": "dlv-1",
+        "X-Gitlab-Instance": "gitlab.example.com"
+      },
+      "body": "{\"project\":{\"id\":42,\"path_with_namespace\":\"grp/app\",\"web_url\":\"https://gitlab.example.com/grp/app\"},\"object_attributes\":{\"action\":\"approved\",\"iid\":7,\"url\":\"https://gitlab.example.com/grp/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+      "ingest": true,
+      "controller": false,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "result": {
+        "status": 202,
+        "body": {
+          "ok": true
+        }
+      },
+      "droppedCount": 0,
+      "log": [
+        {
+          "console": "info",
+          "message": "[GitLab Webhook]",
+          "rest": [
+            {
+              "event": "Merge Request Hook",
+              "projectId": 42,
+              "projectPath": "grp/app",
+              "mergeRequestIid": 7,
+              "sender": "alice"
+            },
+            {
+              "deliveryId": "dlv-1"
+            }
+          ]
+        },
+        {
+          "ingest": true,
+          "event": "Merge Request Hook",
+          "deliveryId": "dlv-1"
+        }
+      ],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "direct-one-authorized-dispatch",
+    "route": "direct",
+    "input": {
+      "secret": "sec",
+      "headers": {
+        "X-Gitlab-Event": "Merge Request Hook",
+        "X-Gitlab-Token": "sec",
+        "Webhook-Id": "dlv-2",
+        "X-Gitlab-Instance": "gitlab.example.com"
+      },
+      "body": "{\"project\":{\"id\":42,\"path_with_namespace\":\"grp/app\",\"web_url\":\"https://gitlab.example.com/grp/app\"},\"object_attributes\":{\"action\":\"approved\",\"iid\":7,\"url\":\"https://gitlab.example.com/grp/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "access": {
+        "alice": 30
+      }
+    },
+    "expect": {
+      "result": {
+        "status": 202,
+        "body": {
+          "ok": true
+        }
+      },
+      "droppedCount": 0,
+      "log": [
+        {
+          "console": "info",
+          "message": "[GitLab Webhook]",
+          "rest": [
+            {
+              "event": "Merge Request Hook",
+              "projectId": 42,
+              "projectPath": "grp/app",
+              "mergeRequestIid": 7,
+              "sender": "alice"
+            },
+            {
+              "deliveryId": "dlv-2"
+            }
+          ]
+        },
+        {
+          "ingest": true,
+          "event": "Merge Request Hook",
+          "deliveryId": "dlv-2"
+        },
+        {
+          "op": "listByTarget",
+          "key": "change-request:gitlab:gitlab.example.com:42:7"
+        },
+        {
+          "op": "memberAccess",
+          "conn": "conn-1",
+          "projectId": "42",
+          "username": "alice"
+        },
+        {
+          "op": "queryThreadById",
+          "threadId": "thr-1"
+        },
+        {
+          "op": "sendNotificationSignal",
+          "signal": {
+            "source": "gitlab",
+            "kind": "review-approved",
+            "summary": "alice approved the merge request on grp/app!7",
+            "priority": "urgent",
+            "payload": {
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gitlab.example.com/grp/app"
+              },
+              "object_attributes": {
+                "action": "approved",
+                "iid": 7,
+                "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+              },
+              "user": {
+                "id": 9,
+                "username": "alice"
+              }
+            },
+            "sourceId": "dlv-2",
+            "dedupeKey": "dlv-2:sess-1:thr-1",
+            "coalesceKey": "gitlab:gitlab.example.com:42:merge-request:7",
+            "metadata": {
+              "event": "Merge Request Hook",
+              "action": "approved",
+              "repository": "grp/app",
+              "mergeRequestIid": 7,
+              "targetUrl": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+              "deliveryId": "dlv-2"
+            }
+          },
+          "user": {
+            "workosId": "user_1",
+            "organizationId": "org_1"
+          }
+        },
+        {
+          "console": "info",
+          "message": "[GitLab Webhook] session delivery",
+          "rest": [
+            {
+              "deliveryId": "dlv-2",
+              "delivered": 1,
+              "failed": 0,
+              "skipped": 0,
+              "ignored": false
+            }
+          ]
+        }
+      ],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "connect-mismatch-skipped",
+    "route": "connect",
+    "input": {
+      "event": {
+        "connectionId": "conn-2",
+        "dedupeKey": "dedupe-3",
+        "unverified": false,
+        "id": "evt-3",
+        "eventType": "Merge Request Hook",
+        "payload": {
+          "object_kind": "merge_request",
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7,
+            "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "access": {
+        "alice": 30
+      }
+    },
+    "expect": {
+      "result": {
+        "ok": true
+      },
+      "droppedCount": 0,
+      "log": [
+        {
+          "console": "info",
+          "message": "[GitLab Webhook]",
+          "rest": [
+            {
+              "event": "Merge Request Hook",
+              "projectId": 42,
+              "projectPath": "grp/app",
+              "mergeRequestIid": 7,
+              "sender": "alice"
+            },
+            {
+              "deliveryId": "platform:conn-2:dedupe-3"
+            }
+          ]
+        },
+        {
+          "ingest": true,
+          "event": "Merge Request Hook",
+          "deliveryId": "platform:conn-2:dedupe-3"
+        },
+        {
+          "op": "listByTarget",
+          "key": "change-request:gitlab:gitlab.example.com:42:7"
+        },
+        {
+          "console": "info",
+          "message": "[GitLab Webhook] session delivery",
+          "rest": [
+            {
+              "deliveryId": "platform:conn-2:dedupe-3",
+              "delivered": 0,
+              "failed": 0,
+              "skipped": 1,
+              "ignored": false
+            }
+          ]
+        }
+      ],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "direct-ingestion-failure-prevents-dispatch",
+    "route": "direct",
+    "input": {
+      "secret": "sec",
+      "headers": {
+        "X-Gitlab-Event": "Merge Request Hook",
+        "X-Gitlab-Token": "sec",
+        "Webhook-Id": "dlv-4",
+        "X-Gitlab-Instance": "gitlab.example.com"
+      },
+      "body": "{\"project\":{\"id\":42,\"path_with_namespace\":\"grp/app\",\"web_url\":\"https://gitlab.example.com/grp/app\"},\"object_attributes\":{\"action\":\"approved\",\"iid\":7,\"url\":\"https://gitlab.example.com/grp/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+      "ingest": true,
+      "ingestFails": "rules down",
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "access": {
+        "alice": 30
+      }
+    },
+    "expect": {
+      "result": {
+        "thrown": "rules down"
+      },
+      "droppedCount": 0,
+      "log": [
+        {
+          "console": "info",
+          "message": "[GitLab Webhook]",
+          "rest": [
+            {
+              "event": "Merge Request Hook",
+              "projectId": 42,
+              "projectPath": "grp/app",
+              "mergeRequestIid": 7,
+              "sender": "alice"
+            },
+            {
+              "deliveryId": "dlv-4"
+            }
+          ]
+        },
+        {
+          "ingest": true,
+          "event": "Merge Request Hook",
+          "deliveryId": "dlv-4"
+        }
+      ],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "direct-dispatch-failure-warns",
+    "route": "direct",
+    "input": {
+      "secret": "sec",
+      "headers": {
+        "X-Gitlab-Event": "Merge Request Hook",
+        "X-Gitlab-Token": "sec",
+        "Webhook-Id": "dlv-5",
+        "X-Gitlab-Instance": "gitlab.example.com"
+      },
+      "body": "{\"project\":{\"id\":42,\"path_with_namespace\":\"grp/app\",\"web_url\":\"https://gitlab.example.com/grp/app\"},\"object_attributes\":{\"action\":\"approved\",\"iid\":7,\"url\":\"https://gitlab.example.com/grp/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "access": {
+        "alice": 30
+      },
+      "signalThrows": "signal rejected"
+    },
+    "expect": {
+      "result": {
+        "status": 202,
+        "body": {
+          "ok": true
+        }
+      },
+      "droppedCount": 0,
+      "log": [
+        {
+          "console": "info",
+          "message": "[GitLab Webhook]",
+          "rest": [
+            {
+              "event": "Merge Request Hook",
+              "projectId": 42,
+              "projectPath": "grp/app",
+              "mergeRequestIid": 7,
+              "sender": "alice"
+            },
+            {
+              "deliveryId": "dlv-5"
+            }
+          ]
+        },
+        {
+          "ingest": true,
+          "event": "Merge Request Hook",
+          "deliveryId": "dlv-5"
+        },
+        {
+          "op": "listByTarget",
+          "key": "change-request:gitlab:gitlab.example.com:42:7"
+        },
+        {
+          "op": "memberAccess",
+          "conn": "conn-1",
+          "projectId": "42",
+          "username": "alice"
+        },
+        {
+          "op": "queryThreadById",
+          "threadId": "thr-1"
+        },
+        {
+          "op": "sendNotificationSignal",
+          "signal": {
+            "source": "gitlab",
+            "kind": "review-approved",
+            "summary": "alice approved the merge request on grp/app!7",
+            "priority": "urgent",
+            "payload": {
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gitlab.example.com/grp/app"
+              },
+              "object_attributes": {
+                "action": "approved",
+                "iid": 7,
+                "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+              },
+              "user": {
+                "id": 9,
+                "username": "alice"
+              }
+            },
+            "sourceId": "dlv-5",
+            "dedupeKey": "dlv-5:sess-1:thr-1",
+            "coalesceKey": "gitlab:gitlab.example.com:42:merge-request:7",
+            "metadata": {
+              "event": "Merge Request Hook",
+              "action": "approved",
+              "repository": "grp/app",
+              "mergeRequestIid": 7,
+              "targetUrl": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+              "deliveryId": "dlv-5"
+            }
+          },
+          "user": {
+            "workosId": "user_1",
+            "organizationId": "org_1"
+          }
+        },
+        {
+          "journal": true,
+          "subscriptionId": "sub-1",
+          "threadId": "thr-1",
+          "message": "signal rejected"
+        },
+        {
+          "console": "warn",
+          "message": "[GitLab Webhook] 1 subscribed target(s) failed for delivery dlv-5."
+        },
+        {
+          "console": "info",
+          "message": "[GitLab Webhook] session delivery",
+          "rest": [
+            {
+              "deliveryId": "dlv-5",
+              "delivered": 0,
+              "failed": 1,
+              "skipped": 0,
+              "ignored": false
+            }
+          ]
+        }
+      ],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "connect-unverified",
+    "route": "connect",
+    "input": {
+      "event": {
+        "connectionId": "conn-6",
+        "dedupeKey": "dedupe-6",
+        "unverified": true,
+        "id": "evt-6",
+        "eventType": "Merge Request Hook",
+        "payload": {
+          "object_kind": "merge_request",
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7,
+            "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "result": {
+        "ok": true
+      },
+      "droppedCount": 1,
+      "log": [],
+      "platformLogs": [
+        "[Mastra Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-6\",\"eventId\":\"evt-6\",\"eventType\":\"Merge Request Hook\"}\n"
+      ]
+    }
+  },
+  {
+    "name": "direct-bad-token",
+    "route": "direct",
+    "input": {
+      "secret": "sec",
+      "headers": {
+        "X-Gitlab-Event": "Merge Request Hook",
+        "X-Gitlab-Token": "WRONG",
+        "Webhook-Id": "dlv-7",
+        "X-Gitlab-Instance": "gitlab.example.com"
+      },
+      "body": "{\"project\":{\"id\":42,\"path_with_namespace\":\"grp/app\",\"web_url\":\"https://gitlab.example.com/grp/app\"},\"object_attributes\":{\"action\":\"approved\",\"iid\":7,\"url\":\"https://gitlab.example.com/grp/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "result": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized",
+          "message": "Invalid GitLab webhook token"
+        }
+      },
+      "droppedCount": 0,
+      "log": [],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "direct-unsupported-event",
+    "route": "direct",
+    "input": {
+      "secret": "sec",
+      "headers": {
+        "X-Gitlab-Event": "Pipeline Hook",
+        "X-Gitlab-Token": "sec",
+        "Webhook-Id": "dlv-8",
+        "X-Gitlab-Instance": "gitlab.example.com"
+      },
+      "body": "{\"project\":{\"id\":42,\"path_with_namespace\":\"grp/app\",\"web_url\":\"https://gitlab.example.com/grp/app\"},\"object_attributes\":{\"action\":\"approved\",\"iid\":7,\"url\":\"https://gitlab.example.com/grp/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "result": {
+        "status": 202,
+        "body": {
+          "ok": true,
+          "ignored": true
+        }
+      },
+      "droppedCount": 0,
+      "log": [],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "connect-unsupported-object-kind",
+    "route": "connect",
+    "input": {
+      "event": {
+        "connectionId": "conn-9",
+        "dedupeKey": "dedupe-9",
+        "unverified": false,
+        "id": "evt-9",
+        "eventType": "Pipeline Hook",
+        "payload": {
+          "object_kind": "pipeline"
+        }
+      },
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "result": {
+        "ok": true
+      },
+      "droppedCount": 0,
+      "log": [],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "direct-sender-rejected",
+    "route": "direct",
+    "input": {
+      "secret": "sec",
+      "headers": {
+        "X-Gitlab-Event": "Merge Request Hook",
+        "X-Gitlab-Token": "sec",
+        "Webhook-Id": "dlv-10",
+        "X-Gitlab-Instance": "gitlab.example.com"
+      },
+      "body": "{\"project\":{\"id\":42,\"path_with_namespace\":\"grp/app\",\"web_url\":\"https://gitlab.example.com/grp/app\"},\"object_attributes\":{\"action\":\"approved\",\"iid\":7,\"url\":\"https://gitlab.example.com/grp/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "access": {
+        "alice": 10
+      }
+    },
+    "expect": {
+      "result": {
+        "status": 202,
+        "body": {
+          "ok": true
+        }
+      },
+      "droppedCount": 0,
+      "log": [
+        {
+          "console": "info",
+          "message": "[GitLab Webhook]",
+          "rest": [
+            {
+              "event": "Merge Request Hook",
+              "projectId": 42,
+              "projectPath": "grp/app",
+              "mergeRequestIid": 7,
+              "sender": "alice"
+            },
+            {
+              "deliveryId": "dlv-10"
+            }
+          ]
+        },
+        {
+          "ingest": true,
+          "event": "Merge Request Hook",
+          "deliveryId": "dlv-10"
+        },
+        {
+          "op": "listByTarget",
+          "key": "change-request:gitlab:gitlab.example.com:42:7"
+        },
+        {
+          "op": "memberAccess",
+          "conn": "conn-1",
+          "projectId": "42",
+          "username": "alice"
+        },
+        {
+          "console": "info",
+          "message": "[GitLab Webhook] sender not authorized",
+          "rest": [
+            {
+              "deliveryId": "dlv-10",
+              "repository": "grp/app",
+              "sender": "alice",
+              "kind": "review-approved"
+            }
+          ]
+        },
+        {
+          "console": "info",
+          "message": "[GitLab Webhook] session delivery",
+          "rest": [
+            {
+              "deliveryId": "dlv-10",
+              "delivered": 0,
+              "failed": 0,
+              "skipped": 0,
+              "ignored": false
+            }
+          ]
+        }
+      ],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "direct-missing-event",
+    "route": "direct",
+    "input": {
+      "secret": "sec",
+      "headers": {
+        "X-Gitlab-Event": null,
+        "X-Gitlab-Token": "sec",
+        "Webhook-Id": "dlv-11",
+        "X-Gitlab-Instance": "gitlab.example.com"
+      },
+      "body": "{\"project\":{\"id\":42,\"path_with_namespace\":\"grp/app\",\"web_url\":\"https://gitlab.example.com/grp/app\"},\"object_attributes\":{\"action\":\"approved\",\"iid\":7,\"url\":\"https://gitlab.example.com/grp/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "result": {
+        "status": 400,
+        "body": {
+          "error": "bad_request",
+          "message": "Missing x-gitlab-event header"
+        }
+      },
+      "droppedCount": 0,
+      "log": [],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "connect-ingestion-failure-propagates",
+    "route": "connect",
+    "input": {
+      "event": {
+        "connectionId": "conn-12",
+        "dedupeKey": "dedupe-12",
+        "unverified": false,
+        "id": "evt-12",
+        "eventType": "Merge Request Hook",
+        "payload": {
+          "object_kind": "merge_request",
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7,
+            "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "ingest": true,
+      "ingestFails": "rules down",
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "access": {
+        "alice": 30
+      }
+    },
+    "expect": {
+      "result": {
+        "thrown": "rules down"
+      },
+      "droppedCount": 0,
+      "log": [
+        {
+          "console": "info",
+          "message": "[GitLab Webhook]",
+          "rest": [
+            {
+              "event": "Merge Request Hook",
+              "projectId": 42,
+              "projectPath": "grp/app",
+              "mergeRequestIid": 7,
+              "sender": "alice"
+            },
+            {
+              "deliveryId": "platform:conn-12:dedupe-12"
+            }
+          ]
+        },
+        {
+          "ingest": true,
+          "event": "Merge Request Hook",
+          "deliveryId": "platform:conn-12:dedupe-12"
+        }
+      ],
+      "platformLogs": []
+    }
+  },
+  {
+    "name": "connect-dispatch-failure-platform-log",
+    "route": "connect",
+    "input": {
+      "event": {
+        "connectionId": "conn-1",
+        "dedupeKey": "dedupe-13",
+        "unverified": false,
+        "id": "evt-13",
+        "eventType": "Merge Request Hook",
+        "payload": {
+          "object_kind": "merge_request",
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7,
+            "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "ingest": true,
+      "controller": true,
+      "gitlab": true,
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "access": {
+        "alice": 30
+      },
+      "signalThrows": "signal rejected"
+    },
+    "expect": {
+      "result": {
+        "ok": true
+      },
+      "droppedCount": 0,
+      "log": [
+        {
+          "console": "info",
+          "message": "[GitLab Webhook]",
+          "rest": [
+            {
+              "event": "Merge Request Hook",
+              "projectId": 42,
+              "projectPath": "grp/app",
+              "mergeRequestIid": 7,
+              "sender": "alice"
+            },
+            {
+              "deliveryId": "platform:conn-1:dedupe-13"
+            }
+          ]
+        },
+        {
+          "ingest": true,
+          "event": "Merge Request Hook",
+          "deliveryId": "platform:conn-1:dedupe-13"
+        },
+        {
+          "op": "listByTarget",
+          "key": "change-request:gitlab:gitlab.example.com:42:7"
+        },
+        {
+          "op": "memberAccess",
+          "conn": "conn-1",
+          "projectId": "42",
+          "username": "alice"
+        },
+        {
+          "op": "queryThreadById",
+          "threadId": "thr-1"
+        },
+        {
+          "op": "sendNotificationSignal",
+          "signal": {
+            "source": "gitlab",
+            "kind": "review-approved",
+            "summary": "alice approved the merge request on grp/app!7",
+            "priority": "urgent",
+            "payload": {
+              "object_kind": "merge_request",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gitlab.example.com/grp/app"
+              },
+              "object_attributes": {
+                "action": "approved",
+                "iid": 7,
+                "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+              },
+              "user": {
+                "id": 9,
+                "username": "alice"
+              }
+            },
+            "sourceId": "platform:conn-1:dedupe-13",
+            "dedupeKey": "platform:conn-1:dedupe-13:sess-1:thr-1",
+            "coalesceKey": "gitlab:gitlab.example.com:42:merge-request:7",
+            "metadata": {
+              "event": "Merge Request Hook",
+              "action": "approved",
+              "repository": "grp/app",
+              "mergeRequestIid": 7,
+              "targetUrl": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+              "deliveryId": "platform:conn-1:dedupe-13"
+            }
+          },
+          "user": {
+            "workosId": "user_1",
+            "organizationId": "org_1"
+          }
+        },
+        {
+          "console": "warn",
+          "message": "[GitLab Webhook] 1 subscribed target(s) failed for delivery platform:conn-1:dedupe-13."
+        },
+        {
+          "console": "info",
+          "message": "[GitLab Webhook] session delivery",
+          "rest": [
+            {
+              "deliveryId": "platform:conn-1:dedupe-13",
+              "delivered": 0,
+              "failed": 1,
+              "skipped": 0,
+              "ignored": false
+            }
+          ]
+        }
+      ],
+      "platformLogs": [
+        "[Mastra Factory] WARN Platform GitLab event delivery failed for a subscription {\"deliveryId\":\"platform:conn-1:dedupe-13\",\"subscriptionId\":\"sub-1\",\"threadId\":\"thr-1\",\"error\":\"signal rejected\"}\n"
+      ]
+    }
+  }
+]

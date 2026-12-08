@@ -20,9 +20,10 @@ use std::error::Error;
 
 use factory_gitlab::connect_events::{
     ConnectEventDelivery, ConnectEventDependencies, GitLabWebhookProcessor, PlatformLog,
-    ProcessOptions, ProcessedWebhook, handle_gitlab_connect_event, write_platform_log,
+    handle_gitlab_connect_event, write_platform_log,
 };
 use factory_gitlab::subscriptions::{GitLabId, Subscription, SubscriptionData, SubscriptionFields};
+use factory_gitlab::webhook::{ProcessOptions, ProcessedWebhook};
 use factory_integration_core::Failure;
 use mastra_contracts::gitlab_webhook_request::ParsedGitLabWebhook;
 use serde_json::{Value, json};
