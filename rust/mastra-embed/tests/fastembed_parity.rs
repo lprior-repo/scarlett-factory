@@ -60,11 +60,12 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
         let exp = as_f64_vec(exp)?;
         let got = &actual[i];
         assert_eq!(got.len(), exp.len(), "dimension mismatch for {text:?}");
-        let dot: f64 = got.iter().zip(&exp).map(|(a, b)| a * b).sum();
-        let na: f64 = got.iter().map(|a| a * a).sum::<f64>().sqrt();
-        let nb: f64 = exp.iter().map(|b| b * b).sum::<f64>().sqrt();
-        let cos = dot / (na * nb);
-        assert!(cos >= 1.0 - 1e-5, "cosine {cos} below 1-1e-5 for {text:?}");
+        let max_abs = got
+            .iter()
+            .zip(&exp)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(max_abs < 1e-5, "max abs diff {max_abs} >= 1e-5 for {text:?}");
     }
     Ok(())
 }
