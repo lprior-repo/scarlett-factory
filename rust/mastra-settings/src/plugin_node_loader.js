@@ -493,6 +493,8 @@ function defineLazyProperties(target, id, keys, enumerable = true) {
 
 const process = {
   versions: { node: "24.14.0" },
+  pid: host.pid(),
+  stderr: { isTTY: false, write: (chunk) => { host.writeStderr(String(chunk)); return true; } },
   env: {},
   platform: "linux",
   argv: [],
@@ -541,8 +543,8 @@ function requireBuiltin(id) {
   run(module.exports, requireBuiltin, module, process, internalBinding, primordialsObject());
   if (id === "internal/async_hooks") internalBinding("async_wrap").setupHooks(module.exports.nativeHooks);
   // Node's bootstrap runs `initializeDebugEnv(NODE_DEBUG)` before user code. `internal/timers` calls `debug()`
-  // on every insert, which throws until this runs; the loader passes no `NODE_DEBUG`, as a run without it does.
-  if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(undefined);
+  // on every insert, which throws until this runs.
+  if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(host.nodeDebugEnv());
   return module.exports;
 }
 
@@ -583,3 +585,16 @@ export function runNodeTick() {
     });
   }
 }
+
+// Node's `process` global is a replaceable accessor: reads return the process object, writes replace it.
+Object.defineProperty(globalThis, "process", {
+  __proto__: null,
+  get() {
+    return process;
+  },
+  set(value) {
+    Object.defineProperty(globalThis, "process", { __proto__: null, value, writable: true, enumerable: false, configurable: true });
+  },
+  enumerable: false,
+  configurable: true,
+});

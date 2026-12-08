@@ -30,6 +30,9 @@ impl ModuleDef for NodeHost {
         declare.declare("setPromiseHooks")?;
         declare.declare("monotonicMs")?;
         declare.declare("drainMicrotasks")?;
+        declare.declare("nodeDebugEnv")?;
+        declare.declare("writeStderr")?;
+        declare.declare("pid")?;
         Ok(())
     }
 
@@ -59,6 +62,10 @@ impl ModuleDef for NodeHost {
             "drainMicrotasks",
             Function::new(ctx.clone(), |c: Ctx<'js>| drain_microtasks(&c))?,
         )?;
+        // The app's `NODE_DEBUG`, which Node reads once at startup (`initializeDebugEnv`).
+        exports.export("nodeDebugEnv", Function::new(ctx.clone(), || std::env::var("NODE_DEBUG").ok())?)?;
+        exports.export("writeStderr", Function::new(ctx.clone(), |text: String| write_stderr(&text))?)?;
+        exports.export("pid", Function::new(ctx.clone(), || std::process::id())?)?;
         Ok(())
     }
 }
@@ -188,6 +195,12 @@ static MONOTONIC_ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// Whole milliseconds since the first call, the clock Node's timers read through `getLibuvNow`.
 fn monotonic_ms() -> f64 {
     MONOTONIC_ORIGIN.elapsed().as_millis() as f64
+}
+
+/// What `process.stderr.write` puts on the app's stderr.
+fn write_stderr(text: &str) {
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(text.as_bytes());
 }
 
 /// Runs queued promise jobs until none remain. Node's timer callbacks call this between

@@ -17,6 +17,7 @@ pub mod pack_activation;
 pub mod packs;
 pub mod parse;
 /// Plugin registry parsing and global/project merge (`plugins/registry.js`).
+pub mod plugin_driver;
 pub mod plugin_entry;
 pub mod plugin_modules;
 pub mod plugin_registry;

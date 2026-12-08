@@ -4,18 +4,17 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
-use rquickjs::{Context, Ctx, Exception, Function, Module, Promise, Runtime};
-use rquickjs::promise::PromiseState;
+use rquickjs::{Context, Ctx, Exception, Function, Module, Persistent, Promise, Runtime};
 use serde_json::{Map, Value};
 
 use super::plugin_entry::normalize;
 use super::plugin_transform::strip_types;
 use super::plugin_url::{FILE_PREFIX, file_href, module_path};
 use super::node_host::{HOST_MODULE, NodeHost, install_promise_dispatcher, prepare_promise_hooks};
+use super::plugin_driver;
 
 const PATH_SPECIFIER: &str = "node:path";
 const INTERNAL_PREFIX: &str = "scarlett-internal:";
@@ -473,14 +472,30 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(text)
 }
 
-/// Runs `loader.js`'s post-import steps for one plugin entry. `input_json` is the object
-/// `plugin_loader.js` reads; the returned text is its JSON result.
+/// Runs `loader.js`'s post-import steps for one plugin entry on the plugin driver, which keeps the
+/// plugin's runtime alive for the app's lifetime. `input_json` is the object `plugin_loader.js` reads;
+/// the returned text is its JSON result, once the load settles.
 pub fn load_plugin(input_json: &str) -> Result<String, String> {
+    plugin_driver::load(input_json.to_owned())
+}
+
+/// A plugin's runtime after its entry was started: the `load` promise and Node's `runNodeTick`.
+/// Fields drop in declaration order, so the persistent values go before the context they belong to.
+pub(crate) struct PluginRuntime {
+    pub(crate) run_tick: Persistent<Function<'static>>,
+    pub(crate) load: Persistent<Promise<'static>>,
+    pub(crate) context: Context,
+    pub(crate) _runtime: Runtime,
+}
+
+/// Creates the plugin's runtime and evaluates its entry through the loader, leaving the load
+/// promise pending.
+pub(crate) fn start_plugin(input_json: &str) -> Result<PluginRuntime, String> {
     let runtime = Runtime::new().map_err(|err| err.to_string())?;
     runtime.set_loader(NodeResolver, NodeLoader);
     install_promise_dispatcher(&runtime);
     let context = Context::full(&runtime).map_err(|err| err.to_string())?;
-    context.with(|ctx| {
+    let (run_tick, load) = context.with(|ctx| {
         prepare_promise_hooks(&ctx)?;
         ctx.eval::<(), _>(LOADER_SOURCE)
             .map_err(|err| describe(&ctx, err))?;
@@ -492,10 +507,13 @@ pub fn load_plugin(input_json: &str) -> Result<String, String> {
         let promise: Promise = load
             .call((input_json.to_owned(),))
             .map_err(|err| describe(&ctx, err))?;
-        run_until_settled(&ctx, &promise, &run_tick)?;
-        promise
-            .finish::<String>()
-            .map_err(|err| describe(&ctx, err))
+        Ok::<_, String>((Persistent::save(&ctx, run_tick), Persistent::save(&ctx, promise)))
+    })?;
+    Ok(PluginRuntime {
+        run_tick,
+        load,
+        context,
+        _runtime: runtime,
     })
 }
 
@@ -511,30 +529,8 @@ fn node_tick<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>, String> {
         .map_err(|err| describe(ctx, err))
 }
 
-/// Drains the job queue and runs Node's timer queue until `promise` settles or nothing ref'd is
-/// left to run. An idle wait sleeps until the next ref'd timer is due.
-fn run_until_settled<'js>(
-    ctx: &Ctx<'js>,
-    promise: &Promise<'js>,
-    run_tick: &Function<'js>,
-) -> Result<(), String> {
-    loop {
-        while ctx.execute_pending_job() {}
-        if promise.state() != PromiseState::Pending {
-            return Ok(());
-        }
-        let wait: f64 = run_tick.call(()).map_err(|err| describe(ctx, err))?;
-        if wait < 0.0 {
-            return Ok(());
-        }
-        if wait > 0.0 {
-            std::thread::sleep(Duration::from_secs_f64(wait / 1000.0));
-        }
-    }
-}
-
 /// Text of a pending JavaScript exception, or the Rust error when none is pending.
-fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
+pub(crate) fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     if !matches!(err, rquickjs::Error::Exception) {
         return err.to_string();
     }
