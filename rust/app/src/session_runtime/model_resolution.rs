@@ -162,7 +162,7 @@ impl ModelCredentials {
                             ))
                         })?;
                     StoredCredential::ApiKey {
-                        key: key.to_owned(),
+                        key: key.into(),
                     }
                 }
                 Some("oauth") => StoredCredential::OAuth,
