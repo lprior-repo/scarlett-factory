@@ -10,9 +10,10 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use factory_turn::turn_model::build_turn_model;
 use mastra_harness::request::{Model, Wire, anthropic, responses};
 use mastra_harness::{
-    Env, Provider, ProviderResponse, RigTransport, RunGuard, RunLifecycle, Runtime, Turn,
+    Env, Provider, ProviderResponse, RunGuard, RunLifecycle, Runtime, Turn,
 };
 use serde_json::{Value, json};
 
@@ -348,7 +349,7 @@ fn http_reply(response: &Value) -> String {
     out
 }
 
-/// Runs the case with the real `RigTransport` client against loopback, through kickoff. The
+/// Runs the case with the real `build_turn_model` client against loopback, through kickoff. The
 /// requests on the wire must equal the recorded bodies, and the turn must match the case.
 fn run_case_over_rig(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("case name")?;
@@ -359,7 +360,7 @@ fn run_case_over_rig(case: &Value) -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
         model: model_of(case),
-        provider: RigTransport::new(base, "test-key")?,
+        provider: build_turn_model("test-model", base, "test-key")?,
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {
             ends: Arc::clone(&ends),
