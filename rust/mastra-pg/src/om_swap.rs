@@ -7,9 +7,8 @@ use std::collections::HashMap;
 use sqlx::{PgConnection, PgPool};
 use thiserror::Error;
 
-use crate::om_lifecycle::{
-    OmClock, OmLifecycleError, fetch_record, js_round, lock_row, naive_ts, zoned_ts,
-};
+use crate::om_js::{Prim, js_sum_round, number_to_string};
+use crate::om_lifecycle::{OmClock, OmLifecycleError, fetch_record, lock_row, naive_ts, zoned_ts};
 use crate::om_record::OM_TABLE;
 use crate::om_run_fence::assert_run_fence;
 use crate::om_swap_chunks::{chunk_facts, message_tokens_of, persisted_chunks, pg_json};
@@ -99,12 +98,12 @@ async fn swap_locked(
         return Ok(SwapResult::empty());
     }
     let refreshed: HashMap<&str, f64> = input.refreshed.iter().copied().collect();
-    let message_tokens = stored
+    let prims: Vec<Prim<'_>> = stored
         .iter()
         .map(|raw| message_tokens_of(raw, &refreshed))
-        .collect::<Result<Vec<f64>, _>>()?;
+        .collect();
     let count = chunks_to_activate(
-        &message_tokens,
+        &prims,
         input.current_pending_tokens,
         input.message_tokens_threshold,
         input.activation_ratio,
@@ -112,17 +111,16 @@ async fn swap_locked(
     );
     let facts = stored[..count]
         .iter()
-        .zip(&message_tokens[..count])
-        .map(|(raw, tokens)| chunk_facts(raw, *tokens))
+        .map(|raw| chunk_facts(raw, &refreshed))
         .collect::<Result<Vec<_>, _>>()?;
 
     let observations = facts
         .iter()
-        .map(|chunk| chunk.observations)
+        .map(|chunk| chunk.observations_text.as_ref())
         .collect::<Vec<_>>()
         .join("\n\n");
-    let observation_tokens = js_round(facts.iter().map(|chunk| chunk.token_count).sum());
-    let message_tokens_activated = js_round(facts.iter().map(|chunk| chunk.message_tokens).sum());
+    let observation_tokens = js_sum_round(facts.iter().map(|chunk| &chunk.token_count));
+    let message_tokens_activated = js_sum_round(prims[..count].iter());
     let messages_activated: usize = facts.iter().map(|chunk| chunk.message_ids.len()).sum();
     let activated_cycle_ids: Vec<String> = facts
         .iter()
@@ -163,8 +161,8 @@ async fn swap_locked(
               THEN "activeObservations" || $8 || $1
               ELSE $1
             END,
-            "observationTokenCount" = COALESCE("observationTokenCount", 0) + $2,
-            "pendingMessageTokens" = GREATEST(0, COALESCE("pendingMessageTokens", 0) - $3),
+            "observationTokenCount" = COALESCE("observationTokenCount", 0) + $2::integer,
+            "pendingMessageTokens" = GREATEST(0, COALESCE("pendingMessageTokens", 0) - $3::integer),
             "bufferedObservationChunks" = $4::jsonb,
             "lastObservedAt" = {cursor_naive}, "lastObservedAtZ" = {cursor_zoned},
             "updatedAt" = {now_naive}, "updatedAtZ" = {now_zoned}
@@ -178,8 +176,8 @@ async fn swap_locked(
         now_zoned = zoned_ts(6),
     ))
     .bind(&observations)
-    .bind(observation_tokens)
-    .bind(message_tokens_activated)
+    .bind(number_to_string(observation_tokens))
+    .bind(number_to_string(message_tokens_activated))
     .bind(remaining_json)
     .bind(cursor_ms)
     .bind(now_ms)
@@ -206,10 +204,10 @@ async fn swap_locked(
                 .iter()
                 .map(|chunk| PerChunk {
                     cycle_id: chunk.cycle_id.unwrap_or("").to_owned(),
-                    message_tokens: chunk.message_tokens,
-                    observation_tokens: chunk.token_count,
+                    message_tokens: chunk.message_tokens.clone(),
+                    observation_tokens: chunk.token_count_json.cloned(),
                     message_count: chunk.message_ids.len(),
-                    observations: chunk.observations.to_owned(),
+                    observations: chunk.observations_json.cloned(),
                 })
                 .collect(),
             suggested_continuation: latest.and_then(|c| c.suggested_continuation.cloned()),

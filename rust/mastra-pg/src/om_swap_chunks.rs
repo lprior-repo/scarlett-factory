@@ -2,10 +2,12 @@
 //! The dist reads each chunk field with JS coercions; here a missing or wrongly typed field is an
 //! error (`MalformedChunk`) where the dist would carry `NaN` or `undefined` into the SQL.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::om_js::{Prim, join_text};
 use crate::om_swap::OmSwapError;
 
 /// `persistedChunks` (`dist/index.js:16002`): a JSON string is parsed; anything that is not an
@@ -22,32 +24,43 @@ pub(crate) fn persisted_chunks(stored: Option<Value>) -> Vec<Value> {
     }
 }
 
-/// `messageTokens` of one chunk after the refresh by id (`refreshedWeights`, `:16016`);
-/// `messageTokens ?? 0` when absent.
-pub(crate) fn message_tokens_of(
-    raw: &Value,
-    refreshed: &HashMap<&str, f64>,
-) -> Result<f64, OmSwapError> {
-    let refreshed_tokens = raw
-        .get("id")
+/// The weight a chunk gets from the refresh by id (`refreshedWeights`, `:16016`), if any.
+fn refreshed_of(raw: &Value, refreshed: &HashMap<&str, f64>) -> Option<f64> {
+    raw.get("id")
         .and_then(Value::as_str)
-        .and_then(|id| refreshed.get(id).copied());
-    match refreshed_tokens {
-        Some(tokens) => Ok(tokens),
-        None => match field(raw, "messageTokens") {
-            None => Ok(0.0),
-            Some(value) => value.as_f64().ok_or(OmSwapError::MalformedChunk {
-                field: "messageTokens",
-            }),
-        },
+        .and_then(|id| refreshed.get(id).copied())
+}
+
+/// `messageTokens ?? 0` after the refresh, as the dist's `+` and comparisons see it. A stored
+/// string, array or object keeps its JS value; `null` and absent are 0.
+pub(crate) fn message_tokens_of<'a>(raw: &'a Value, refreshed: &HashMap<&str, f64>) -> Prim<'a> {
+    if let Some(tokens) = refreshed_of(raw, refreshed) {
+        return Prim::Num(tokens);
     }
+    match field(raw, "messageTokens") {
+        None => Prim::Num(0.0),
+        Some(value) => Prim::from_json(Some(value)),
+    }
+}
+
+/// `messageTokens ?? 0` as the JSON value `perChunk` reports.
+fn message_tokens_shown(raw: &Value, refreshed: &HashMap<&str, f64>) -> Value {
+    if let Some(tokens) = refreshed_of(raw, refreshed) {
+        return Value::from(tokens);
+    }
+    field(raw, "messageTokens")
+        .cloned()
+        .unwrap_or_else(|| Value::from(0))
 }
 
 /// The fields of one activated chunk, read the way the dist reads them (`:16033-16055`).
 pub(crate) struct ChunkFacts<'a> {
-    pub message_tokens: f64,
-    pub token_count: f64,
-    pub observations: &'a str,
+    pub message_tokens: Value,
+    /// `tokenCount` without `??`: an absent key is `undefined`, which makes the sum NaN.
+    pub token_count: Prim<'a>,
+    pub token_count_json: Option<&'a Value>,
+    pub observations_text: Cow<'a, str>,
+    pub observations_json: Option<&'a Value>,
     pub message_ids: Vec<&'a str>,
     pub cycle_id: Option<&'a str>,
     pub last_observed_at: Option<&'a str>,
@@ -55,11 +68,16 @@ pub(crate) struct ChunkFacts<'a> {
     pub current_task: Option<&'a Value>,
 }
 
-pub(crate) fn chunk_facts(raw: &Value, message_tokens: f64) -> Result<ChunkFacts<'_>, OmSwapError> {
+pub(crate) fn chunk_facts<'a>(
+    raw: &'a Value,
+    refreshed: &HashMap<&str, f64>,
+) -> Result<ChunkFacts<'a>, OmSwapError> {
     Ok(ChunkFacts {
-        message_tokens,
-        token_count: required_number(raw, "tokenCount")?,
-        observations: required_str(raw, "observations")?,
+        message_tokens: message_tokens_shown(raw, refreshed),
+        token_count: Prim::from_json(raw.get("tokenCount")),
+        token_count_json: raw.get("tokenCount"),
+        observations_text: join_text(raw.get("observations")),
+        observations_json: raw.get("observations"),
         message_ids: required_strs(raw, "messageIds")?,
         cycle_id: optional_str(raw, "cycleId")?,
         last_observed_at: optional_str(raw, "lastObservedAt")?,
@@ -71,18 +89,6 @@ pub(crate) fn chunk_facts(raw: &Value, message_tokens: f64) -> Result<ChunkFacts
 /// A field the dist reads with `??`: `null` and absent both count as missing.
 fn field<'a>(raw: &'a Value, name: &str) -> Option<&'a Value> {
     raw.get(name).filter(|value| !value.is_null())
-}
-
-fn required_number(raw: &Value, name: &'static str) -> Result<f64, OmSwapError> {
-    field(raw, name)
-        .and_then(Value::as_f64)
-        .ok_or(OmSwapError::MalformedChunk { field: name })
-}
-
-fn required_str<'a>(raw: &'a Value, name: &'static str) -> Result<&'a str, OmSwapError> {
-    field(raw, name)
-        .and_then(Value::as_str)
-        .ok_or(OmSwapError::MalformedChunk { field: name })
 }
 
 fn required_strs<'a>(raw: &'a Value, name: &'static str) -> Result<Vec<&'a str>, OmSwapError> {

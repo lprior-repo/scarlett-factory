@@ -306,7 +306,7 @@ struct ReflectionPlan {
 }
 
 /// JavaScript `String.prototype.trim` whitespace (WhiteSpace and LineTerminator, ES2024).
-fn is_js_whitespace(c: char) -> bool {
+pub(crate) fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{000B}' | '\u{000C}' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'

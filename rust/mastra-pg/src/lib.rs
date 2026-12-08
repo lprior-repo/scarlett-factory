@@ -6,6 +6,7 @@ pub mod factory_dispatch_lease_renewal;
 pub mod factory_dispatch_leases;
 pub mod factory_dispatch_settle;
 pub mod factory_run_bindings;
+mod om_js;
 pub mod om_lifecycle;
 pub mod om_record;
 pub mod om_run_fence;

@@ -19,7 +19,7 @@ use mastra_pg::{
     om_lifecycle::FixedClock,
     om_record::insert_observational_memory_record,
     om_run_fence::raise_run_fence,
-    om_swap::{SwapInput, SwapResult, swap_buffered_to_active},
+    om_swap::{OmSwapError, SwapInput, SwapResult, swap_buffered_to_active},
     workflow_write_fence::RunWriteFence,
 };
 use serde_json::{Value, json};
@@ -195,6 +195,14 @@ fn fence_of(v: &Value) -> R<Option<(String, i64, String)>> {
     )))
 }
 
+/// The dist's error text: a database failure carries the PostgreSQL message verbatim.
+fn swap_error_text(error: OmSwapError) -> String {
+    match error {
+        OmSwapError::Database(sqlx::Error::Database(db)) => db.message().to_owned(),
+        other => other.to_string(),
+    }
+}
+
 /// `SwapResult` in the shape `generate.mjs` records the dist's return value.
 fn swap_json(result: &SwapResult) -> Value {
     let mut out = json!({
@@ -214,13 +222,19 @@ fn swap_json(result: &SwapResult) -> Value {
             .per_chunk
             .iter()
             .map(|chunk| {
-                json!({
+                let mut entry = json!({
                     "cycleId": chunk.cycle_id,
                     "messageTokens": chunk.message_tokens,
-                    "observationTokens": chunk.observation_tokens,
                     "messageCount": chunk.message_count,
-                    "observations": chunk.observations,
-                })
+                });
+                // An absent key is `undefined` in the dist and is omitted from its JSON.
+                if let Some(tokens) = &chunk.observation_tokens {
+                    entry["observationTokens"] = tokens.clone();
+                }
+                if let Some(observations) = &chunk.observations {
+                    entry["observations"] = observations.clone();
+                }
+                entry
             })
             .collect();
         if let Some(continuation) = &activated.suggested_continuation {
@@ -287,7 +301,7 @@ async fn run_step(pool: &PgPool, step: &Value) -> R<Value> {
             };
             let result = swap_buffered_to_active(pool, swap, fence, &clock)
                 .await
-                .map_err(|error| error.to_string());
+                .map_err(swap_error_text);
             outcome(result, |value| swap_json(&value))
         }
         Some("raise") => {

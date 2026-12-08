@@ -260,6 +260,42 @@ try {
   await swap("swap-o-unclaimed-fence", 5010, { id: "sw-o", activationRatio: 0.5, messageTokensThreshold: 500, currentPendingTokens: 1000 }, { runId: "run-unclaimed", generation: 1, ownerId: "owner-a" });
   await swap("swap-o-current-fence", 5100, { id: "sw-o", activationRatio: 0.5, messageTokensThreshold: 500, currentPendingTokens: 1000 }, { runId: "run-1", generation: 2, ownerId: "owner-b" });
 
+  // Case P: JS coercion of stored weights. A string messageTokens concatenates ("0" + "200" is
+  // "0200"); the selection compares numerically, and the activated sum is Math.round of the string.
+  await seed("seed-p-string-weights", 5200, { ...base("sw-p", "thread-p", "resource-p"), activeObservations: "obs-p", pendingMessageTokens: 1000, bufferedObservationChunks: [chunk("p1", "200", "3", "1970-01-01T00:00:07.000Z"), chunk("p2", 200, 4, "1970-01-01T00:00:07.100Z"), chunk("p3", "150", "2.5", "1970-01-01T00:00:07.200Z", { observations: null })] });
+  await swap("swap-p-string-weights", 5300, { id: "sw-p", activationRatio: 0.5, messageTokensThreshold: 500, currentPendingTokens: 1000 });
+
+  // Case Q: two string weights in the under branch compare as strings ("0510" > "05" with 510 > 5).
+  await seed("seed-q-string-compare", 5400, { ...base("sw-q", "thread-q", "resource-q"), activeObservations: "obs-q", pendingMessageTokens: 1000, bufferedObservationChunks: [chunk("q1", "5", 1, "1970-01-01T00:00:08.000Z"), chunk("q2", "10", 2, "1970-01-01T00:00:08.100Z"), chunk("q3", 300, 3, "1970-01-01T00:00:08.200Z")] });
+  await swap("swap-q-string-compare", 5500, { id: "sw-q", activationRatio: 0.5, messageTokensThreshold: 500, currentPendingTokens: 1000 });
+
+  // Case R: a missing tokenCount is NaN in the activated total; the dist's integer bind fails.
+  await seed("seed-r-missing-token-count", 5600, { ...base("sw-r", "thread-r", "resource-r"), activeObservations: "obs-r", pendingMessageTokens: 1000, bufferedObservationChunks: [chunk("r1", 900, undefined, "1970-01-01T00:00:09.000Z")] });
+  await swap("swap-r-missing-token-count", 5700, { id: "sw-r", activationRatio: 0.5, messageTokensThreshold: 500, currentPendingTokens: 1000 });
+
+  // Case S: null weights are zero; null token count adds zero; observations join null as "" and
+  // arrays with commas, a number as its text, and an object as "[object Object]".
+  await seed("seed-s-nulls-and-joins", 5800, { ...base("sw-s", "thread-s", "resource-s"), activeObservations: "obs-s", pendingMessageTokens: 1000, bufferedObservationChunks: [
+    chunk("s1", null, null, "1970-01-01T00:00:10.000Z", { observations: 42 }),
+    { ...chunk("s2", 0, 1, "1970-01-01T00:00:10.100Z", { observations: ["x", null, ["y", "z"]] }), messageTokens: undefined },
+    chunk("s3", 900, 2, "1970-01-01T00:00:10.200Z", { observations: { a: 1 } }),
+  ] });
+  await swap("swap-s-nulls-and-joins", 5900, { id: "sw-s", activationRatio: 0.5, messageTokensThreshold: 500, currentPendingTokens: 1000 });
+
+  // Case T: halves round toward +infinity (Math.round(-2.5) is -2, Math.round(793.5) is 794), and a
+  // negative half that rounds to zero is 0 (never -0 in the bound value).
+  await seed("seed-t-halves", 6000, { ...base("sw-t", "thread-t", "resource-t"), activeObservations: "obs-t", pendingMessageTokens: 1000, bufferedObservationChunks: [
+    chunk("t1", -2.5, -2.5, "1970-01-01T00:00:11.000Z"),
+    chunk("t2", -0.5, 0.5, "1970-01-01T00:00:11.100Z"),
+    chunk("t3", 796.5, 1.5, "1970-01-01T00:00:11.200Z"),
+  ] });
+  await swap("swap-t-halves", 6100, { id: "sw-t", activationRatio: 0.5, messageTokensThreshold: 500, currentPendingTokens: 1000 });
+
+  // Case U: a whitespace-padded string weight is not a number (" 5 " concatenates to "0 5 "), so the
+  // activated total is NaN and the dist's integer bind fails.
+  await seed("seed-u-padded-string", 6200, { ...base("sw-u", "thread-u", "resource-u"), activeObservations: "obs-u", pendingMessageTokens: 1000, bufferedObservationChunks: [chunk("u1", " 5 ", 1, "1970-01-01T00:00:12.000Z")] });
+  await swap("swap-u-padded-string", 6300, { id: "sw-u", activationRatio: 0.5, messageTokensThreshold: 500, currentPendingTokens: 1000 });
+
   await pool.end();
   mkdirSync(outDir, { recursive: true });
   const schema = execFileSync(

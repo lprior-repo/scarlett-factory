@@ -4,14 +4,15 @@
 
 use serde_json::Value;
 
-/// One activated chunk (`perChunk`, `dist/index.js:16114-16121`).
+/// One activated chunk (`perChunk`, `dist/index.js:16114-16121`). A field the dist copies from
+/// the stored chunk keeps its JSON value, `null` included; `None` is an absent key.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PerChunk {
     pub cycle_id: String,
-    pub message_tokens: f64,
-    pub observation_tokens: f64,
+    pub message_tokens: Value,
+    pub observation_tokens: Option<Value>,
     pub message_count: usize,
-    pub observations: String,
+    pub observations: Option<Value>,
 }
 
 /// The fields only a successful activation returns.
@@ -26,8 +27,8 @@ pub struct Activated {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwapResult {
     pub chunks_activated: usize,
-    pub message_tokens_activated: i64,
-    pub observation_tokens_activated: i64,
+    pub message_tokens_activated: f64,
+    pub observation_tokens_activated: f64,
     pub messages_activated: usize,
     pub activated_cycle_ids: Vec<String>,
     pub activated_message_ids: Vec<String>,
@@ -42,8 +43,8 @@ impl SwapResult {
     pub(crate) fn empty() -> Self {
         Self {
             chunks_activated: 0,
-            message_tokens_activated: 0,
-            observation_tokens_activated: 0,
+            message_tokens_activated: 0.0,
+            observation_tokens_activated: 0.0,
             messages_activated: 0,
             activated_cycle_ids: Vec::new(),
             activated_message_ids: Vec::new(),
