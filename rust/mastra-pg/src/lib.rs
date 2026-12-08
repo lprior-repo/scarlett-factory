@@ -39,6 +39,7 @@ pub mod workflow_legacy_results;
 pub mod workflow_legacy_snapshot;
 pub mod workflow_nested_recovery;
 pub mod workflow_owner_leases;
+pub mod workflow_parked_snapshot;
 pub mod workflow_run_checkpoints;
 pub mod workflow_schema;
 pub mod workflow_snapshot_compat;

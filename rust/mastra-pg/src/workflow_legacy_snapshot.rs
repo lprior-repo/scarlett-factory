@@ -185,7 +185,7 @@ fn bind_upsert<'q>(
         .bind(input.updated_at)
 }
 
-async fn snapshot_column_type(pool: &PgPool, schema: &str) -> Result<String, sqlx::Error> {
+pub(crate) async fn snapshot_column_type(pool: &PgPool, schema: &str) -> Result<String, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT data_type FROM information_schema.columns \
          WHERE table_schema = $1 AND table_name = 'mastra_workflow_snapshot' \
@@ -206,7 +206,7 @@ pub(crate) fn status_expression(column: &str, snapshot_type: &str) -> String {
     }
 }
 
-fn qualified_table(schema: &str, table: &str) -> String {
+pub(crate) fn qualified_table(schema: &str, table: &str) -> String {
     let quoted_schema = schema.replace('"', "\"\"");
     format!("\"{quoted_schema}\".\"{table}\"")
 }
