@@ -12,6 +12,7 @@ pub mod anthropic_stream;
 pub mod agent_catalog;
 pub mod credential_policy;
 pub mod default_model;
+pub mod dyn_tools;
 pub mod generate;
 pub mod memory_settings;
 pub mod message_store;
