@@ -376,8 +376,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn executed_tool_output_is_the_call_output_without_error()
-    -> Result<(), FactoryError> {
+    async fn executed_tool_output_is_the_call_output_without_error() -> Result<(), FactoryError> {
         let provider = Scripted {
             replies: Mutex::new(VecDeque::from([ok(json!({"id":"r2","output":[]}))])),
             sent: Mutex::new(Vec::new()),

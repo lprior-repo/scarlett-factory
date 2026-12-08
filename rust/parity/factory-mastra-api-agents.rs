@@ -1040,7 +1040,11 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
-    native_json(StatusCode::OK, available_agents_payload(), request.headers())
+    native_json(
+        StatusCode::OK,
+        available_agents_payload(),
+        request.headers(),
+    )
 }
 
 /// The `list-available-agents` tool's result: every agent but `workflow-builder`.

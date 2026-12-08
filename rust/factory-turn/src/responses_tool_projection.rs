@@ -33,8 +33,7 @@ fn arguments_input(call: &ToolCall) -> Result<Value, FactoryError> {
 
 /// The parsed output of a call that ran, as the provider was sent it.
 fn output_value(call: &ToolCall) -> Result<Value, FactoryError> {
-    serde_json::from_str(&call.output)
-        .map_err(|_| FactoryError::new("tool output is not JSON"))
+    serde_json::from_str(&call.output).map_err(|_| FactoryError::new("tool output is not JSON"))
 }
 
 fn response_id(value: &Value) -> &str {
