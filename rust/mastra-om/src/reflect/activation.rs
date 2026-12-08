@@ -17,28 +17,27 @@ const GROQ_TTL_MS: u64 = 2 * HOUR_MS;
 pub struct ModelContext<'a> {
     pub provider: Option<&'a str>,
     pub model_id: Option<&'a str>,
-    /// `providerOptions.openai.promptCacheRetention`, lowercased by the caller or here.
+    /// `providerOptions.openai.promptCacheRetention`.
     pub openai_prompt_cache_retention: Option<&'a str>,
 }
 
-/// One `activateAfterIdle` value: a scalar TTL (or `auto`, or disabled), or a per-provider map.
+/// One TTL value: `false`, `"auto"`, or a fixed duration in milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActivationTtl {
-    /// `false`: TTL activation is off.
     Disabled,
-    /// `"auto"`: resolved per provider.
     Auto,
-    /// A fixed TTL in milliseconds.
     Millis(u64),
 }
 
-/// `activateAfterIdle`: scalar form. The per-provider map form is `ProviderMap` below.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActivateAfterIdle<'a> {
+/// `activateAfterIdle`: a scalar TTL, or a per-provider map such as
+/// `{ default: "auto", anthropic: "1h" }`. In the map form a missing `default` resolves to no TTL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActivateAfterIdle {
     Scalar(ActivationTtl),
     Map {
-        default: ActivationTtl,
-        providers: &'a [(&'a str, ActivationTtl)],
+        default: Option<ActivationTtl>,
+        /// Lowercased provider keys, in config order.
+        providers: Vec<(String, ActivationTtl)>,
     },
 }
 
@@ -47,7 +46,7 @@ fn normalize(value: Option<&str>) -> String {
     value.unwrap_or("").to_lowercase()
 }
 
-/// `isOpenAIShortTtlModel`.
+/// `isOpenAIShortTtlModel`: `^gpt-4` or `^gpt-5(?:$|-|\.([1-4])(?:$|-))`.
 fn is_openai_short_ttl_model(model_id: &str) -> bool {
     if model_id.starts_with("gpt-4") {
         return true;
@@ -58,7 +57,6 @@ fn is_openai_short_ttl_model(model_id: &str) -> bool {
     if rest.is_empty() || rest.starts_with('-') {
         return true;
     }
-    // `\.([1-4])(?:$|-)`
     match rest.strip_prefix('.') {
         Some(digits) => {
             let mut chars = digits.chars();
@@ -68,15 +66,12 @@ fn is_openai_short_ttl_model(model_id: &str) -> bool {
     }
 }
 
-/// `resolveAutoActivationTTL`. Returns the TTL in milliseconds.
+/// `resolveAutoActivationTTL`, in milliseconds.
 fn resolve_auto_activation_ttl(context: ModelContext<'_>) -> u64 {
     let provider = normalize(context.provider);
     let model_id = normalize(context.model_id);
     if provider.contains("openai") {
-        let retention = context
-            .openai_prompt_cache_retention
-            .map(str::to_lowercase)
-            .unwrap_or_default();
+        let retention = normalize(context.openai_prompt_cache_retention);
         return match retention.as_str() {
             "24h" => OPENAI_EXTENDED_TTL_MS,
             "in_memory" => SHORT_TTL_MS,
@@ -98,18 +93,21 @@ fn resolve_auto_activation_ttl(context: ModelContext<'_>) -> u64 {
 
 /// `resolveActivationTTL`: the TTL in milliseconds, or `None` when activation-by-idle is off.
 pub fn resolve_activation_ttl(
-    activate_after_idle: ActivateAfterIdle<'_>,
+    activate_after_idle: &ActivateAfterIdle,
     context: ModelContext<'_>,
 ) -> Option<u64> {
     let ttl = match activate_after_idle {
-        ActivateAfterIdle::Scalar(ttl) => ttl,
+        ActivateAfterIdle::Scalar(ttl) => *ttl,
         ActivateAfterIdle::Map { default, providers } => {
-            let key = normalize(context.provider);
-            let key = key.split('.').next().unwrap_or("");
-            providers
+            let provider = normalize(context.provider);
+            let key = provider.split('.').next().unwrap_or("");
+            match providers
                 .iter()
-                .find(|(name, _)| !key.is_empty() && *name == key)
-                .map_or(default, |(_, ttl)| *ttl)
+                .find(|(name, _)| !key.is_empty() && name.as_str() == key)
+            {
+                Some((_, ttl)) => *ttl,
+                None => (*default)?,
+            }
         }
     };
     match ttl {
@@ -152,29 +150,34 @@ mod tests {
 
     #[test]
     fn anthropic_auto_is_five_minutes() {
+        let auto = ActivateAfterIdle::Scalar(ActivationTtl::Auto);
         assert_eq!(
-            resolve_activation_ttl(
-                ActivateAfterIdle::Scalar(ActivationTtl::Auto),
-                ctx("anthropic", "claude")
-            ),
+            resolve_activation_ttl(&auto, ctx("anthropic", "claude")),
             Some(SHORT_TTL_MS)
         );
     }
 
     #[test]
-    fn scarlett_map_resolves_anthropic_to_one_hour_and_default_auto() {
-        let providers = [("anthropic", ActivationTtl::Millis(HOUR_MS))];
+    fn map_entry_wins_over_default_and_missing_default_is_none() {
         let map = ActivateAfterIdle::Map {
-            default: ActivationTtl::Auto,
-            providers: &providers,
+            default: Some(ActivationTtl::Auto),
+            providers: vec![("anthropic".to_string(), ActivationTtl::Millis(HOUR_MS))],
         };
         assert_eq!(
-            resolve_activation_ttl(map, ctx("anthropic", "claude")),
+            resolve_activation_ttl(&map, ctx("anthropic", "c")),
             Some(HOUR_MS)
         );
         assert_eq!(
-            resolve_activation_ttl(map, ctx("google", "gemini-3.5-flash")),
+            resolve_activation_ttl(&map, ctx("google", "gemini-3.5-flash")),
             Some(GEMINI_TTL_MS)
+        );
+        let no_default = ActivateAfterIdle::Map {
+            default: None,
+            providers: vec![],
+        };
+        assert_eq!(
+            resolve_activation_ttl(&no_default, ctx("google", "g")),
+            None
         );
     }
 
@@ -182,19 +185,19 @@ mod tests {
     fn openai_short_models_and_retention_override() {
         let auto = ActivateAfterIdle::Scalar(ActivationTtl::Auto);
         assert_eq!(
-            resolve_activation_ttl(auto, ctx("openai", "gpt-4o")),
+            resolve_activation_ttl(&auto, ctx("openai", "gpt-4o")),
             Some(SHORT_TTL_MS)
         );
         assert_eq!(
-            resolve_activation_ttl(auto, ctx("openai", "gpt-5")),
+            resolve_activation_ttl(&auto, ctx("openai", "gpt-5")),
             Some(SHORT_TTL_MS)
         );
         assert_eq!(
-            resolve_activation_ttl(auto, ctx("openai", "gpt-5.2-mini")),
+            resolve_activation_ttl(&auto, ctx("openai", "gpt-5.2-mini")),
             Some(SHORT_TTL_MS)
         );
         assert_eq!(
-            resolve_activation_ttl(auto, ctx("openai", "gpt-5.5")),
+            resolve_activation_ttl(&auto, ctx("openai", "gpt-5.5")),
             Some(OPENAI_EXTENDED_TTL_MS)
         );
         let extended = ModelContext {
@@ -202,20 +205,15 @@ mod tests {
             ..ctx("openai", "gpt-4o")
         };
         assert_eq!(
-            resolve_activation_ttl(auto, extended),
+            resolve_activation_ttl(&auto, extended),
             Some(OPENAI_EXTENDED_TTL_MS)
         );
     }
 
     #[test]
     fn disabled_yields_none() {
-        assert_eq!(
-            resolve_activation_ttl(
-                ActivateAfterIdle::Scalar(ActivationTtl::Disabled),
-                ctx("anthropic", "c")
-            ),
-            None
-        );
+        let off = ActivateAfterIdle::Scalar(ActivationTtl::Disabled);
+        assert_eq!(resolve_activation_ttl(&off, ctx("anthropic", "c")), None);
     }
 
     #[test]
