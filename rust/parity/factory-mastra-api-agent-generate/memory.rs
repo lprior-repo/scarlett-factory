@@ -68,7 +68,16 @@ pub(super) async fn prepare(
     let resource = match memory.get("resource") {
         None => "",
         Some(Value::String(resource)) => resource.as_str(),
-        Some(_) => return Ok(None),
+        Some(other) => {
+            return Err(super::completion::invalid_request(
+                headers,
+                "memory.resource",
+                &format!(
+                    "Invalid input: expected string, received {}",
+                    super::received_type(other)
+                ),
+            ));
+        }
     };
     if resource.is_empty() {
         return Err(native_json(
@@ -88,6 +97,13 @@ pub(super) async fn prepare(
             ));
         }
         Some(Value::String(thread)) => thread.as_str(),
+        Some(Value::Number(_)) => {
+            return Err(super::completion::invalid_request(
+                headers,
+                "memory.thread",
+                "Invalid input",
+            ));
+        }
         _ => return Ok(None),
     };
     let [turn] = turns else {

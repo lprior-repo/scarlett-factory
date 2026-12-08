@@ -139,6 +139,13 @@ pub(super) async fn handle(
     let turns = match parse_turns(&input) {
         Turns::Native(turns) => turns,
         Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
+        Turns::Required => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Argument \"messages\" is required"}),
+                &headers,
+            );
+        }
         Turns::Failed(message) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -224,6 +231,16 @@ pub(super) async fn handle(
             let mut buffer = ryu_js::Buffer::new();
             return invalid_instruction(
                 buffer.format(number.as_f64().unwrap_or_default()),
+                &headers,
+            );
+        }
+        Some(Value::Object(map)) if !map.contains_key("role") => {
+            let pretty = serde_json::to_string_pretty(map).unwrap_or_default();
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!(
+                    "Expected role \"system\" but saw undefined for message {pretty}"
+                )}),
                 &headers,
             );
         }

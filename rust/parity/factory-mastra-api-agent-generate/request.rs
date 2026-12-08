@@ -38,13 +38,14 @@ pub(super) struct Turn<'a> {
 pub(super) enum Turns<'a> {
     Native(Vec<Turn<'a>>),
     Invalid,
+    Required,
     Failed(String),
     Proxy,
 }
 
 pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
     match input.get("messages") {
-        Some(Value::String(text)) if text.is_empty() => Turns::Proxy,
+        Some(Value::String(text)) if text.is_empty() => Turns::Required,
         Some(Value::String(text)) => Turns::Native(vec![Turn { role: "user", text }]),
         Some(Value::Array(messages)) => parse_message_array(messages),
         _ => Turns::Invalid,
@@ -73,9 +74,10 @@ pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
             Value::String(text) => text.as_str(),
             Value::Array(_) if raw_role == "tool" => return Turns::Proxy,
             Value::Array(parts) if role != "system" => match parts.as_slice() {
-                [part] if part["type"] == "text" => match part["text"].as_str() {
-                    Some(text) => text,
-                    None => return Turns::Proxy,
+                [part] if part["type"] == "text" => match &part["text"] {
+                    Value::String(text) => text.as_str(),
+                    Value::Null => return Turns::Proxy,
+                    _ => return Turns::Failed("p.text?.trim is not a function".to_owned()),
                 },
                 _ => return Turns::Proxy,
             },
