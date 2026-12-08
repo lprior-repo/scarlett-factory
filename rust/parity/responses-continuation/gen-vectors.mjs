@@ -39,7 +39,7 @@ const result = (toolCallId, toolName, output, providerOptions) => ({
 const cases = [
   {
     name: "text_reference_non_reasoning",
-    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false },
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
     prompt: [
       user,
       { role: "assistant", content: [{ type: "text", text: "ok", providerOptions: { openai: { itemId: "msg_1" } } }] },
@@ -47,7 +47,7 @@ const cases = [
   },
   {
     name: "text_inline_reasoning_model_without_reasoning_item",
-    options: { store: true, isReasoningModel: true, hasPreviousResponseId: false },
+    options: { store: true, isReasoningModel: true, hasPreviousResponseId: false, systemMessageMode: "system" },
     prompt: [
       user,
       { role: "assistant", content: [{ type: "text", text: "ok", providerOptions: { openai: { itemId: "msg_1" } } }] },
@@ -55,7 +55,7 @@ const cases = [
   },
   {
     name: "text_reference_reasoning_model_after_reasoning_item",
-    options: { store: true, isReasoningModel: true, hasPreviousResponseId: false },
+    options: { store: true, isReasoningModel: true, hasPreviousResponseId: false, systemMessageMode: "system" },
     prompt: [
       user,
       {
@@ -69,7 +69,7 @@ const cases = [
   },
   {
     name: "mixed_task_and_plain_calls_in_one_step",
-    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false },
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
     prompt: [
       user,
       {
@@ -91,7 +91,7 @@ const cases = [
   },
   {
     name: "scalar_result_cache_breakpoint_on_output",
-    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false },
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
     prompt: [
       user,
       { role: "assistant", content: [call("call_1", "task_check", {}, "fc_1")] },
@@ -105,7 +105,7 @@ const cases = [
   },
   {
     name: "scalar_result_cache_breakpoint_falls_back_to_result",
-    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false },
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
     prompt: [
       user,
       { role: "assistant", content: [call("call_1", "task_check", {}, "fc_1")] },
@@ -119,7 +119,7 @@ const cases = [
   },
   {
     name: "content_result_cache_breakpoint_per_item",
-    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false },
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
     prompt: [
       user,
       { role: "assistant", content: [call("call_1", "task_check", {}, "fc_1")] },
@@ -139,7 +139,7 @@ const cases = [
   },
   {
     name: "parallel_group_collapses_with_previous_response_id",
-    options: { store: true, isReasoningModel: false, hasPreviousResponseId: true },
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: true, systemMessageMode: "system" },
     prompt: [
       user,
       {
@@ -160,7 +160,7 @@ const cases = [
   },
   {
     name: "parallel_group_stays_split_without_previous_response_id",
-    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false },
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
     prompt: [
       user,
       {
@@ -181,7 +181,7 @@ const cases = [
   },
   {
     name: "parallel_group_with_cache_breakpoint_on_second_result",
-    options: { store: true, isReasoningModel: false, hasPreviousResponseId: true },
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: true, systemMessageMode: "system" },
     prompt: [
       user,
       {
@@ -200,6 +200,22 @@ const cases = [
       },
     ],
   },
+  {
+    name: "system message as developer role",
+    options: { store: true, isReasoningModel: true, hasPreviousResponseId: false, systemMessageMode: "developer" },
+    prompt: [
+      { role: "system", content: "be terse" },
+      user,
+    ],
+  },
+  {
+    name: "system message removed for model with warning",
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "remove" },
+    prompt: [
+      { role: "system", content: "be terse" },
+      user,
+    ],
+  },
 ];
 
 const out = [];
@@ -207,7 +223,7 @@ for (const c of cases) {
   const { input, warnings } = await convertToOpenAIResponsesInput({
     prompt: c.prompt,
     toolNameMapping: { toProviderToolName: (name) => name, toCustomToolName: (name) => name },
-    systemMessageMode: "system",
+    systemMessageMode: c.options.systemMessageMode,
     providerOptionsName: "openai",
     explicitMessageItemType: false,
     store: c.options.store,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the shipped-converter vectors. The converter is not exported by the
-# bundle, so a copy with an appended export is loaded from a cache directory;
+# Builds the shipped-converter vectors. The live OpenAI Responses model calls
+# convertToOpenAIResponsesInput$1 (netlify-BT7R5zDf.js), which the bundle does
+# not export, so a copy with an appended export is loaded from a cache directory;
 # generation itself runs with no network namespace.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,7 +15,7 @@ for f in "$dist"/*; do
   ln -sfn "$f" "$cache/dist/$name"
 done
 cp "$dist/netlify-BT7R5zDf.js" "$cache/dist/netlify-BT7R5zDf.js"
-printf '\nexport { convertToOpenAIResponsesInput };\n' >> "$cache/dist/netlify-BT7R5zDf.js"
+printf '\nexport { convertToOpenAIResponsesInput$1 as convertToOpenAIResponsesInput };\n' >> "$cache/dist/netlify-BT7R5zDf.js"
 out="$here/../../factory-turn/tests/data/responses_continuation_vectors.jsonl"
 mkdir -p "$(dirname "$out")"
 bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc \

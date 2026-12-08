@@ -1,10 +1,11 @@
 //! The OpenAI Responses follow-up request: the input items one prompt converts
-//! to, and the tool list that goes with it. Shapes follow the shipped original's
-//! `@ai-sdk/openai` Responses conversion with `store` on: assistant text and
-//! reasoning are sent as `item_reference`s where the model can resolve them,
-//! client tool calls inline, and tool outputs as `function_call_output` items.
-//! The vectors in `tests/data/responses_continuation_vectors.jsonl` were
-//! generated from the shipped converter itself.
+//! to, and the tool list that goes with it. Shapes follow the shipped
+//! `convertToOpenAIResponsesInput$1` in `@mastra/core`'s `netlify-BT7R5zDf.js`,
+//! the converter the live Responses model calls, with `store` on: assistant text
+//! is a plain string (or an `item_reference` where the model can resolve it),
+//! client tool calls are inline, and tool outputs are `function_call_output`
+//! items. The vectors in `tests/data/responses_continuation_vectors.jsonl` were
+//! generated from that converter itself.
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,6 +13,17 @@ use serde_json::{Map, Value, json};
 
 use crate::FactoryError;
 use crate::provider::WireRequest;
+
+/// How the model's system messages are sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemMessageMode {
+    /// The `system` role.
+    System,
+    /// The `developer` role.
+    Developer,
+    /// Dropped, with a warning.
+    Remove,
+}
 
 /// The request facts the conversion depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +33,8 @@ pub struct ConversionOptions {
     /// With a previous response id the server already holds the prior items, so
     /// reasoning items are not resent and complete parallel groups collapse.
     pub has_previous_response_id: bool,
+    /// The role system messages use for the target model.
+    pub system_message_mode: SystemMessageMode,
 }
 
 /// The converted input items and the warnings for parts the original skips.
@@ -39,6 +53,7 @@ pub fn convert_prompt(
     for message in prompt {
         match message["role"].as_str() {
             Some("user") => state.out.input.push(user_message(message)?),
+            Some("system") => state.system_message(message)?,
             Some("assistant") => state.assistant_message(message)?,
             Some("tool") => state.tool_message(message)?,
             Some(role) => {
@@ -120,6 +135,39 @@ impl ParallelMeta {
 }
 
 impl<'a> State<'a> {
+    fn system_message(&mut self, message: &Value) -> Result<(), FactoryError> {
+        let content = message["content"]
+            .as_str()
+            .ok_or_else(|| FactoryError::new("system message has no string content"))?;
+        if !message["providerOptions"]["openai"]["reasoningEffortUpdate"].is_null() {
+            return Err(FactoryError::new(
+                "message-level reasoningEffortUpdate is not supported for responses continuation",
+            ));
+        }
+        let role = match self.options.system_message_mode {
+            SystemMessageMode::System => "system",
+            SystemMessageMode::Developer => "developer",
+            SystemMessageMode::Remove => {
+                self.out
+                    .warnings
+                    .push("system messages are removed for this model".to_owned());
+                return Ok(());
+            }
+        };
+        let content = match breakpoint(&message["providerOptions"]) {
+            None => json!(content),
+            Some(breakpoint) => json!([{
+                "type": "input_text",
+                "text": content,
+                "prompt_cache_breakpoint": breakpoint,
+            }]),
+        };
+        self.out
+            .input
+            .push(json!({ "role": role, "content": content }));
+        Ok(())
+    }
+
     fn new(prompt: &'a [Value], options: ConversionOptions) -> Self {
         let groups = if options.has_previous_response_id {
             complete_parallel_groups(prompt)
@@ -153,10 +201,7 @@ impl<'a> State<'a> {
                     }
                     let mut item = Map::new();
                     item.insert("role".to_owned(), json!("assistant"));
-                    item.insert(
-                        "content".to_owned(),
-                        json!([{ "type": "output_text", "text": part["text"] }]),
-                    );
+                    item.insert("content".to_owned(), part["text"].clone());
                     if let Some(phase) = openai.get("phase").filter(|phase| !phase.is_null()) {
                         item.insert("phase".to_owned(), phase.clone());
                     }
@@ -536,10 +581,17 @@ mod tests {
             let row: Value =
                 serde_json::from_str(line).map_err(|error| FactoryError::new(error.to_string()))?;
             let name = row["name"].as_str().unwrap_or_default();
+            let system_message_mode = match row["options"]["systemMessageMode"].as_str() {
+                Some("system") => SystemMessageMode::System,
+                Some("developer") => SystemMessageMode::Developer,
+                Some("remove") => SystemMessageMode::Remove,
+                other => return Err(FactoryError::new(format!("{name}: system mode {other:?}"))),
+            };
             let options = ConversionOptions {
                 is_reasoning_model: row["options"]["isReasoningModel"].as_bool() == Some(true),
                 has_previous_response_id: row["options"]["hasPreviousResponseId"].as_bool()
                     == Some(true),
+                system_message_mode,
             };
             let prompt = row["prompt"]
                 .as_array()
