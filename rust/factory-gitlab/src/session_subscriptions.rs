@@ -9,6 +9,7 @@
 //! The storage and provider ports are narrow traits; see `rust/MAP.md`.
 
 use std::fmt;
+use std::future::Future;
 
 use serde_json::Value;
 
@@ -130,36 +131,48 @@ pub struct PullRequest {
 }
 
 /// Source-control storage reads (`sourceControlStorage.*`).
-pub trait SourceControlStorage {
-    type Error;
+pub trait SourceControlStorage: Sync {
+    type Error: Send;
     /// `sessions.getBySessionId(sessionId)?.projectRepositoryId`.
     fn session_project_repository_id(
         &self,
         session_id: &str,
-    ) -> Result<Option<String>, Self::Error>;
+    ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
     fn project_repository(
         &self,
         org_id: &str,
         id: &str,
-    ) -> Result<Option<ProjectRepository>, Self::Error>;
-    fn connection(&self, org_id: &str, id: &str) -> Result<Option<Connection>, Self::Error>;
-    fn repository(&self, org_id: &str, id: &str) -> Result<Option<Repository>, Self::Error>;
-    fn installation(&self, org_id: &str, id: &str) -> Result<Option<Installation>, Self::Error>;
+    ) -> impl Future<Output = Result<Option<ProjectRepository>, Self::Error>> + Send;
+    fn connection(
+        &self,
+        org_id: &str,
+        id: &str,
+    ) -> impl Future<Output = Result<Option<Connection>, Self::Error>> + Send;
+    fn repository(
+        &self,
+        org_id: &str,
+        id: &str,
+    ) -> impl Future<Output = Result<Option<Repository>, Self::Error>> + Send;
+    fn installation(
+        &self,
+        org_id: &str,
+        id: &str,
+    ) -> impl Future<Output = Result<Option<Installation>, Self::Error>> + Send;
 }
 
 /// Provider reads (`versionControl.*`).
-pub trait VersionControl {
-    type Error;
+pub trait VersionControl: Sync {
+    type Error: Send;
     fn repository_target(
         &self,
         org_id: &str,
         repository_id: &str,
-    ) -> Result<RepositoryTarget, Self::Error>;
+    ) -> impl Future<Output = Result<RepositoryTarget, Self::Error>> + Send;
     fn pull_request(
         &self,
         target: &RepositoryTarget,
         pull_request_id: &str,
-    ) -> Result<Option<PullRequest>, Self::Error>;
+    ) -> impl Future<Output = Result<Option<PullRequest>, Self::Error>> + Send;
 }
 
 /// The three ports the operations drive. `storage` is optional because the
@@ -247,7 +260,7 @@ pub fn subscription_tools_offered(request: &SessionRequest) -> bool {
 /// Subscribes the current session to a merge request. Explicit sources
 /// require a GitLab-backed session. The auto source returns `None` for
 /// sessions that do not apply.
-pub fn subscribe_current_session_to_merge_request<E, S, V, U>(
+pub async fn subscribe_current_session_to_merge_request<E, S, V, U>(
     request: &SessionRequest,
     merge_request: &MergeRequest,
     source: SubscriptionSource,
@@ -262,16 +275,16 @@ where
         if !is_repository_session(request) {
             return Ok(None);
         }
-        let Some(target) = resolve_session_target(request, ports.storage)? else {
+        let Some(target) = resolve_session_target(request, ports.storage).await? else {
             return Ok(None);
         };
-        return subscribe_target(&target, merge_request, source, ports).map(Some);
+        return subscribe_target(&target, merge_request, source, ports).await.map(Some);
     }
-    subscribe_current_session_explicit(request, merge_request, ports).map(Some)
+    subscribe_current_session_explicit(request, merge_request, ports).await.map(Some)
 }
 
 /// The explicit-tool subscribe path: requires a GitLab-backed session.
-pub fn subscribe_current_session_explicit<E, S, V, U>(
+pub async fn subscribe_current_session_explicit<E, S, V, U>(
     request: &SessionRequest,
     merge_request: &MergeRequest,
     ports: &SubscriptionPorts<'_, S, V, U>,
@@ -281,18 +294,18 @@ where
     V: VersionControl<Error = E>,
     U: SubscriptionStore<Error = E>,
 {
-    let target = require_session_target(request, ports.storage)?;
+    let target = require_session_target(request, ports.storage).await?;
     subscribe_target(
         &target,
         merge_request,
         SubscriptionSource::ExplicitTool,
         ports,
-    )
+    ).await
 }
 
 /// Unsubscribes the current session from a merge request. Does not verify the
 /// merge request with the provider.
-pub fn unsubscribe_current_session_from_merge_request<E, S, U>(
+pub async fn unsubscribe_current_session_from_merge_request<E, S, U>(
     request: &SessionRequest,
     merge_request: &MergeRequest,
     storage: Option<&S>,
@@ -302,19 +315,20 @@ where
     S: SourceControlStorage<Error = E>,
     U: SubscriptionStore<Error = E>,
 {
-    let target = require_session_target(request, storage)?;
+    let target = require_session_target(request, storage).await?;
     let iid = parse_merge_request(merge_request, &target)?;
     unsubscribe_from_merge_request(
         &session_key(&target),
         &merge_request_ref(&target, iid),
         store,
     )
+    .await
     .map_err(SessionSubscriptionError::Port)?;
     Ok(iid)
 }
 
 /// The `gitlab_subscribe_mr` tool. Rejected input returns [`ToolCall::Rejected`].
-pub fn run_subscribe_tool<E, S, V, U>(
+pub async fn run_subscribe_tool<E, S, V, U>(
     request: &SessionRequest,
     input: &Value,
     ports: &SubscriptionPorts<'_, S, V, U>,
@@ -327,7 +341,7 @@ where
     let Some(merge_request) = parse_tool_merge_request(input) else {
         return Ok(ToolCall::Rejected);
     };
-    let iid = subscribe_current_session_explicit(request, &merge_request, ports)?;
+    let iid = subscribe_current_session_explicit(request, &merge_request, ports).await?;
     Ok(ToolCall::Executed(ToolOutput {
         subscribed: true,
         merge_request_iid: iid,
@@ -335,7 +349,7 @@ where
 }
 
 /// The `gitlab_unsubscribe_mr` tool. Rejected input returns [`ToolCall::Rejected`].
-pub fn run_unsubscribe_tool<E, S, U>(
+pub async fn run_unsubscribe_tool<E, S, U>(
     request: &SessionRequest,
     input: &Value,
     storage: Option<&S>,
@@ -349,7 +363,7 @@ where
         return Ok(ToolCall::Rejected);
     };
     let iid =
-        unsubscribe_current_session_from_merge_request(request, &merge_request, storage, store)?;
+        unsubscribe_current_session_from_merge_request(request, &merge_request, storage, store).await?;
     Ok(ToolCall::Executed(ToolOutput {
         subscribed: false,
         merge_request_iid: iid,
@@ -408,7 +422,7 @@ pub fn parse_merge_request_url(url: &str) -> Option<ParsedMergeRequestUrl> {
     })
 }
 
-fn subscribe_target<E, S, V, U>(
+async fn subscribe_target<E, S, V, U>(
     target: &SessionTarget,
     merge_request: &MergeRequest,
     source: SubscriptionSource,
@@ -420,14 +434,15 @@ where
     U: SubscriptionStore<Error = E>,
 {
     let iid = parse_merge_request(merge_request, target)?;
-    verify_merge_request(ports.version_control, target, iid)?;
+    verify_merge_request(ports.version_control, target, iid).await?;
     subscribe_to_merge_request(&subscribe_input(target, iid, source), ports.store)
+        .await
         .map_err(SessionSubscriptionError::Port)?;
     Ok(iid)
 }
 
 /// `resolveSessionTarget`: `Ok(None)` when the session is not GitLab-backed.
-fn resolve_session_target<E, S>(
+async fn resolve_session_target<E, S>(
     request: &SessionRequest,
     storage: Option<&S>,
 ) -> SessionResult<Option<SessionTarget>, E>
@@ -437,16 +452,18 @@ where
     let (controller, org_id, user_id, thread_id) = authenticated_session(request)?;
     let storage = storage.ok_or_else(|| refused(SOURCE_CONTROL_UNAVAILABLE))?;
     let Some((project_repository, connection)) =
-        gitlab_project_connection(storage, controller, org_id)?
+        gitlab_project_connection(storage, controller, org_id).await?
     else {
         return Ok(None);
     };
     let repository = storage
         .repository(org_id, &project_repository.repository_id)
+        .await
         .map_err(SessionSubscriptionError::Port)?
         .ok_or_else(|| refused(REPOSITORY_NOT_FOUND))?;
     let installation = storage
         .installation(org_id, &connection.installation_id)
+        .await
         .map_err(SessionSubscriptionError::Port)?
         .ok_or_else(|| refused(INSTALLATION_NOT_FOUND))?;
     let host = installation
@@ -486,7 +503,7 @@ fn authenticated_session<E>(
 }
 
 /// The session's project repository and connection, when it is backed by a GitLab connection.
-fn gitlab_project_connection<E, S>(
+async fn gitlab_project_connection<E, S>(
     storage: &S,
     controller: &Controller,
     org_id: &str,
@@ -498,6 +515,7 @@ where
         Some(id) => Some(id.to_owned()),
         None => storage
             .session_project_repository_id(&controller.session_id)
+            .await
             .map_err(SessionSubscriptionError::Port)?,
     };
     let Some(project_repository_id) = project_repository_id.filter(|id| !id.is_empty()) else {
@@ -505,12 +523,14 @@ where
     };
     let Some(project_repository) = storage
         .project_repository(org_id, &project_repository_id)
+        .await
         .map_err(SessionSubscriptionError::Port)?
     else {
         return Ok(None);
     };
     let Some(connection) = storage
         .connection(org_id, &project_repository.connection_id)
+        .await
         .map_err(SessionSubscriptionError::Port)?
     else {
         return Ok(None);
@@ -521,14 +541,14 @@ where
     Ok(Some((project_repository, connection)))
 }
 
-fn require_session_target<E, S>(
+async fn require_session_target<E, S>(
     request: &SessionRequest,
     storage: Option<&S>,
 ) -> SessionResult<SessionTarget, E>
 where
     S: SourceControlStorage<Error = E>,
 {
-    resolve_session_target(request, storage)?.ok_or_else(|| refused(NOT_BACKED))
+    resolve_session_target(request, storage).await?.ok_or_else(|| refused(NOT_BACKED))
 }
 
 /// The session's resolved GitLab target (`resolveSessionTarget`'s return).
@@ -574,7 +594,7 @@ fn parse_merge_request<E>(
 
 /// `verifyMergeRequest`: the provider must know the merge request, and a URL it
 /// reports must point at the active project.
-fn verify_merge_request<E, V>(
+async fn verify_merge_request<E, V>(
     version_control: &V,
     target: &SessionTarget,
     iid: u64,
@@ -584,9 +604,11 @@ where
 {
     let repository_target = version_control
         .repository_target(&target.org_id, &target.repository.id)
+        .await
         .map_err(SessionSubscriptionError::Port)?;
     let merge_request = version_control
         .pull_request(&repository_target, &iid.to_string())
+        .await
         .map_err(SessionSubscriptionError::Port)?
         .ok_or_else(|| {
             refused(format!(

@@ -17,6 +17,19 @@ pub enum Priority {
     Low,
     Medium,
     High,
+    Urgent,
+}
+
+impl Priority {
+    /// The stored spelling in `mastra_notifications.priority`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Urgent => "urgent",
+        }
+    }
 }
 
 /// The `ifActive` policy: what happens when the thread already has a run.
@@ -36,8 +49,8 @@ pub enum IdleBehavior {
     Discard,
 }
 
-/// The notification record a provider hands over. `id` and `created_at_ms`
-/// are assigned by the persistence layer before the sender runs.
+/// The notification record a provider hands over. The caller assigns `id` and
+/// `created_at_ms` before the sender runs; the sender persists it before any signal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NotificationInput {
     pub id: String,
@@ -47,6 +60,11 @@ pub struct NotificationInput {
     pub content: String,
     pub metadata: Value,
     pub created_at_ms: u64,
+    /// Coalesces pending rows that share (thread, source, kind, dedupe_key).
+    pub dedupe_key: Option<String>,
+    /// Coalesces pending rows that share (thread, source, kind, coalesce_key).
+    pub coalesce_key: Option<String>,
+    pub source_id: Option<String>,
 }
 
 /// Where a notification is delivered: the current-thread session, the request

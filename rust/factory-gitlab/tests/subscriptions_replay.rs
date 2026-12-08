@@ -2,8 +2,10 @@
 //! `subscriptions.js` against a recording storage stub (see `rust/MAP.md`,
 //! "factory-gitlab capture method").
 
-use std::cell::RefCell;
 use std::error::Error;
+use std::pin::pin;
+use std::sync::{Mutex, PoisonError};
+use std::task::{Context, Poll, Waker};
 
 use factory_gitlab::subscriptions::{
     GitLabId, MergeRequestRef, RetireAllInput, SessionKey, SubscribeInput, Subscription,
@@ -90,12 +92,15 @@ struct RetireOneInput {
 struct RecordingStore {
     rows: Vec<Subscription>,
     fail: Option<String>,
-    calls: RefCell<CallLog>,
+    calls: Mutex<CallLog>,
 }
 
 impl RecordingStore {
     fn record(&self, method: &str, args: Vec<Value>) -> Result<(), String> {
-        self.calls.borrow_mut().push((method.to_owned(), args));
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((method.to_owned(), args));
         if self.fail.as_deref() == Some(method) {
             return Err(format!("{method} failed"));
         }
@@ -106,7 +111,7 @@ impl RecordingStore {
 impl SubscriptionStore for RecordingStore {
     type Error = String;
 
-    fn list_by_target(&self, target_key: &str) -> Result<Vec<Subscription>, String> {
+    async fn list_by_target(&self, target_key: &str) -> Result<Vec<Subscription>, String> {
         self.record("listByTarget", vec![json!(target_key)])?;
         Ok(self
             .rows
@@ -116,7 +121,10 @@ impl SubscriptionStore for RecordingStore {
             .collect())
     }
 
-    fn list_by_session(&self, session_id: Option<&str>) -> Result<Vec<Subscription>, String> {
+    async fn list_by_session(
+        &self,
+        session_id: Option<&str>,
+    ) -> Result<Vec<Subscription>, String> {
         self.record("listBySession", vec![json!(session_id)])?;
         Ok(self
             .rows
@@ -126,7 +134,7 @@ impl SubscriptionStore for RecordingStore {
             .collect())
     }
 
-    fn list_by_thread(
+    async fn list_by_thread(
         &self,
         resource_id: &str,
         thread_id: &str,
@@ -142,7 +150,7 @@ impl SubscriptionStore for RecordingStore {
             .collect())
     }
 
-    fn create(&self, fields: SubscriptionFields) -> Result<Subscription, String> {
+    async fn create(&self, fields: SubscriptionFields) -> Result<Subscription, String> {
         self.record(
             "create",
             vec![serde_json::to_value(&fields).map_err(|e| e.to_string())?],
@@ -153,11 +161,11 @@ impl SubscriptionStore for RecordingStore {
         })
     }
 
-    fn update_status(&self, id: &str, status: &str) -> Result<(), String> {
+    async fn update_status(&self, id: &str, status: &str) -> Result<(), String> {
         self.record("updateStatus", vec![json!(id), json!(status)])
     }
 
-    fn delete(&self, id: &str) -> Result<(), String> {
+    async fn delete(&self, id: &str) -> Result<(), String> {
         self.record("delete", vec![json!(id)])
     }
 }
@@ -176,18 +184,28 @@ fn str_field<'a>(input: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>>
         .ok_or_else(|| format!("fixture field {key} is not a string").into())
 }
 
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+            return value;
+        }
+    }
+}
+
 /// Dispatches one case to the port and returns its outcome and store calls.
 fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
     let store = RecordingStore {
         rows: case.rows.clone(),
         fail: case.extra.as_ref().and_then(|e| e.fail.clone()),
-        calls: RefCell::new(Vec::new()),
+        calls: Mutex::new(Vec::new()),
     };
     let reply = match run_write(case, &store)? {
         Some(reply) => reply,
         None => run_read(case, &store)?.ok_or_else(|| format!("unknown op {}", case.op))?,
     };
-    Ok((reply, store.calls.into_inner()))
+    Ok((reply, store.calls.into_inner().unwrap_or_else(PoisonError::into_inner)))
 }
 
 /// Operations that change the store. `Ok(None)` for any other op.
@@ -196,24 +214,24 @@ fn run_write(case: &Case, store: &RecordingStore) -> Result<Option<Reply>, Box<d
     Ok(Some(match case.op.as_str() {
         "subscribe" => {
             let input: SubscribeInput = serde_json::from_value(input.clone())?;
-            json_of(subscribe_to_merge_request(&input, store))
+            json_of(block_on(subscribe_to_merge_request(&input, store)))
         }
         "unsubscribe" => {
             let session: SessionKey = serde_json::from_value(input.clone())?;
             let mr: MergeRequestRef = serde_json::from_value(input.clone())?;
-            unit(unsubscribe_from_merge_request(&session, &mr, store))
+            unit(block_on(unsubscribe_from_merge_request(&session, &mr, store)))
         }
         "retireOne" => {
             let input: RetireOneInput = serde_json::from_value(input.clone())?;
-            unit(retire_merge_request_subscription(
+            unit(block_on(retire_merge_request_subscription(
                 &input.id,
                 &input.status,
                 store,
-            ))
+            )))
         }
         "retireAll" => {
             let input: RetireAllInput = serde_json::from_value(input.clone())?;
-            unit(retire_merge_request_subscriptions(&input, store))
+            unit(block_on(retire_merge_request_subscriptions(&input, store)))
         }
         _ => return Ok(None),
     }))
@@ -240,11 +258,11 @@ fn run_read(case: &Case, store: &RecordingStore) -> Result<Option<Reply>, Box<dy
                     thread_id,
                 }
             };
-            json_of(list_merge_request_subscriptions_for_thread(&scope, store))
+            json_of(block_on(list_merge_request_subscriptions_for_thread(&scope, store)))
         }
         "listSubscriptions" => {
             let scope: TargetScope = serde_json::from_value(input.clone())?;
-            json_of(list_merge_request_subscriptions(&scope, store))
+            json_of(block_on(list_merge_request_subscriptions(&scope, store)))
         }
         "listForWebhook" => {
             let mr: MergeRequestRef = serde_json::from_value(input.clone())?;
@@ -253,11 +271,11 @@ fn run_read(case: &Case, store: &RecordingStore) -> Result<Option<Reply>, Box<dy
                 .as_ref()
                 .and_then(|e| e.options.as_ref())
                 .is_some_and(|o| o.include_terminal);
-            json_of(list_merge_request_subscriptions_for_webhook(
+            json_of(block_on(list_merge_request_subscriptions_for_webhook(
                 &mr,
                 include_terminal,
                 store,
-            ))
+            )))
         }
         "targetKey" => {
             let mr: MergeRequestRef = serde_json::from_value(input.clone())?;

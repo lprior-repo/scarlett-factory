@@ -1,7 +1,8 @@
 //! Replays `fixtures/session_subscriptions.json`, captured from the original
 //! `session-subscriptions.js` against recording ports (see `rust/MAP.md`,
 //! "factory-gitlab capture method").
-use std::cell::RefCell;
+use std::future::Future;
+use std::sync::{Mutex, PoisonError};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Display;
@@ -213,12 +214,12 @@ impl RowJson {
 /// check, as the original's recorder does, so the log includes failed calls.
 struct Fake<'a> {
     world: &'a WorldJson,
-    log: &'a RefCell<CallLog>,
+    log: &'a Mutex<CallLog>,
 }
 
 impl Fake<'_> {
     fn record(&self, method: &str, args: Vec<Value>) -> Result<(), String> {
-        self.log.borrow_mut().push((method.to_owned(), args));
+        self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((method.to_owned(), args));
         if self.world.fail.as_deref() == Some(method) {
             return Err(format!("{method} failed"));
         }
@@ -238,7 +239,7 @@ impl Fake<'_> {
 impl SourceControlStorage for Fake<'_> {
     type Error = String;
 
-    fn session_project_repository_id(&self, session_id: &str) -> Result<Option<String>, String> {
+    async fn session_project_repository_id(&self, session_id: &str) -> Result<Option<String>, String> {
         self.record("sessions.getBySessionId", vec![json!(session_id)])?;
         Ok(self
             .world
@@ -247,7 +248,7 @@ impl SourceControlStorage for Fake<'_> {
             .and_then(|row| row.project_repository_id.clone()))
     }
 
-    fn project_repository(
+    async fn project_repository(
         &self,
         org_id: &str,
         id: &str,
@@ -267,7 +268,7 @@ impl SourceControlStorage for Fake<'_> {
             }))
     }
 
-    fn connection(&self, org_id: &str, id: &str) -> Result<Option<Connection>, String> {
+    async fn connection(&self, org_id: &str, id: &str) -> Result<Option<Connection>, String> {
         self.record("connections.get", vec![json!({"orgId": org_id, "id": id})])?;
         Ok(self.world.connections.get(id).map(|row| Connection {
             id: row.id.clone(),
@@ -277,7 +278,7 @@ impl SourceControlStorage for Fake<'_> {
         }))
     }
 
-    fn repository(&self, org_id: &str, id: &str) -> Result<Option<Repository>, String> {
+    async fn repository(&self, org_id: &str, id: &str) -> Result<Option<Repository>, String> {
         self.record("repositories.get", vec![json!({"orgId": org_id, "id": id})])?;
         Ok(self.world.repositories.get(id).map(|row| Repository {
             id: row.id.clone(),
@@ -286,7 +287,7 @@ impl SourceControlStorage for Fake<'_> {
         }))
     }
 
-    fn installation(&self, org_id: &str, id: &str) -> Result<Option<Installation>, String> {
+    async fn installation(&self, org_id: &str, id: &str) -> Result<Option<Installation>, String> {
         self.record(
             "installations.get",
             vec![json!({"orgId": org_id, "id": id})],
@@ -307,7 +308,7 @@ impl SourceControlStorage for Fake<'_> {
 impl VersionControl for Fake<'_> {
     type Error = String;
 
-    fn repository_target(
+    async fn repository_target(
         &self,
         org_id: &str,
         repository_id: &str,
@@ -327,7 +328,7 @@ impl VersionControl for Fake<'_> {
         })
     }
 
-    fn pull_request(
+    async fn pull_request(
         &self,
         target: &RepositoryTarget,
         pull_request_id: &str,
@@ -349,17 +350,17 @@ impl VersionControl for Fake<'_> {
 impl SubscriptionStore for Fake<'_> {
     type Error = String;
 
-    fn list_by_target(&self, target_key: &str) -> Result<Vec<Subscription>, String> {
+    async fn list_by_target(&self, target_key: &str) -> Result<Vec<Subscription>, String> {
         self.record("listByTarget", vec![json!(target_key)])?;
         Ok(self.rows_matching(|row| row.fields.target_key == target_key))
     }
 
-    fn list_by_session(&self, session_id: Option<&str>) -> Result<Vec<Subscription>, String> {
+    async fn list_by_session(&self, session_id: Option<&str>) -> Result<Vec<Subscription>, String> {
         self.record("listBySession", vec![json!(session_id)])?;
         Ok(self.rows_matching(|row| row.fields.session_id.as_deref() == session_id))
     }
 
-    fn list_by_thread(
+    async fn list_by_thread(
         &self,
         resource_id: &str,
         thread_id: &str,
@@ -370,7 +371,7 @@ impl SubscriptionStore for Fake<'_> {
         }))
     }
 
-    fn create(&self, fields: SubscriptionFields) -> Result<Subscription, String> {
+    async fn create(&self, fields: SubscriptionFields) -> Result<Subscription, String> {
         self.record(
             "create",
             vec![serde_json::to_value(&fields).map_err(|e| e.to_string())?],
@@ -381,11 +382,11 @@ impl SubscriptionStore for Fake<'_> {
         })
     }
 
-    fn update_status(&self, id: &str, status: &str) -> Result<(), String> {
+    async fn update_status(&self, id: &str, status: &str) -> Result<(), String> {
         self.record("updateStatus", vec![json!(id), json!(status)])
     }
 
-    fn delete(&self, id: &str) -> Result<(), String> {
+    async fn delete(&self, id: &str) -> Result<(), String> {
         self.record("delete", vec![json!(id)])
     }
 }
@@ -419,6 +420,14 @@ fn session_request(session: Option<&SessionJson>) -> SessionRequest {
     }
 }
 
+/// Drives a port future to completion on a single-thread runtime with the timer
+/// enabled, as the sender-permission timeout requires.
+fn block_on<F: Future>(future: F) -> Result<F::Output, std::io::Error> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
+    Ok(runtime.block_on(future))
+}
 /// Serializes a port result. `None` serializes to `null`, the `undefined` outcome.
 fn value_reply<T: Serialize, E: Display>(result: SessionResult<T, E>) -> Reply {
     match result {
@@ -470,18 +479,22 @@ fn source_of(value: &Value) -> Result<SubscriptionSource, Box<dyn Error>> {
 
 /// The `createGitLabSubscriptionTools` result: keys and descriptions when the
 /// tools are offered, and each tool's outcome when executed.
-fn tools_value(case: &Case, request: &SessionRequest, ports: &Ports<'_>) -> Value {
+fn tools_value(case: &Case, request: &SessionRequest, ports: &Ports<'_>) -> Result<Value, Box<dyn Error>> {
     if !subscription_tools_offered(request) {
-        return json!({ "keys": [], "descriptions": {}, "subscribe": null, "unsubscribe": null });
+        return Ok(json!({ "keys": [], "descriptions": {}, "subscribe": null, "unsubscribe": null }));
     }
-    let subscribe = outcome_json(tool_reply(run_subscribe_tool(request, &case.input, ports)));
-    let unsubscribe = outcome_json(tool_reply(run_unsubscribe_tool(
+    let subscribe = outcome_json(tool_reply(block_on(run_subscribe_tool(
+        request,
+        &case.input,
+        ports,
+    ))?));
+    let unsubscribe = outcome_json(tool_reply(block_on(run_unsubscribe_tool(
         request,
         &case.input,
         ports.storage,
         ports.store,
-    )));
-    json!({
+    ))?));
+    Ok(json!({
         "keys": [SUBSCRIBE_TOOL, UNSUBSCRIBE_TOOL],
         "descriptions": {
             (SUBSCRIBE_TOOL): { "id": SUBSCRIBE_TOOL, "description": SUBSCRIBE_TOOL_DESCRIPTION },
@@ -489,7 +502,7 @@ fn tools_value(case: &Case, request: &SessionRequest, ports: &Ports<'_>) -> Valu
         },
         "subscribe": subscribe,
         "unsubscribe": unsubscribe,
-    })
+    }))
 }
 
 /// Dispatches one case to the module function it exercises.
@@ -511,25 +524,25 @@ fn dispatch(
         "subscribe" => {
             let mr = merge_request_of(&case.input["mergeRequest"])?;
             let source = source_of(&case.input["source"])?;
-            value_reply(subscribe_current_session_to_merge_request(
+            value_reply(block_on(subscribe_current_session_to_merge_request(
                 request, &mr, source, ports,
-            ))
+            ))?)
         }
         "unsubscribe" => {
             let mr = merge_request_of(&case.input["mergeRequest"])?;
-            value_reply(unsubscribe_current_session_from_merge_request(
+            value_reply(block_on(unsubscribe_current_session_from_merge_request(
                 request,
                 &mr,
                 ports.storage,
                 ports.store,
-            ))
+            ))?)
         }
-        "tools" => Ok(tools_value(case, request, ports)),
-        "schema" => tool_reply(run_subscribe_tool(
+        "tools" => Ok(tools_value(case, request, ports)?),
+        "schema" => tool_reply(block_on(run_subscribe_tool(
             request,
             &json!({ "mergeRequest": case.input }),
             ports,
-        )),
+        ))?),
         other => return Err(format!("unknown op {other}").into()),
     };
     Ok(reply)
@@ -537,7 +550,7 @@ fn dispatch(
 
 /// Runs one case against a fresh world and returns the outcome and port calls.
 fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
-    let log = RefCell::new(CallLog::new());
+    let log = Mutex::new(CallLog::new());
     let fake = Fake {
         world: &case.world,
         log: &log,
@@ -549,7 +562,10 @@ fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
     };
     let request = session_request(case.session.as_ref());
     let reply = dispatch(case, &request, &ports)?;
-    Ok((reply, log.into_inner()))
+    Ok((
+        reply,
+        log.into_inner().unwrap_or_else(PoisonError::into_inner),
+    ))
 }
 
 /// Replaces a rejection envelope with `{ error: true }` at every depth, so only

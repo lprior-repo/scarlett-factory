@@ -9,6 +9,7 @@
 //! dependency; see `rust/MAP.md`.
 
 use std::fmt;
+use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
@@ -149,19 +150,32 @@ pub struct Subscription {
 
 /// Narrow port for the subscription table. Methods mirror
 /// `integrationStorage.subscriptions` as the original calls it.
-pub trait SubscriptionStore {
-    type Error;
+pub trait SubscriptionStore: Sync {
+    type Error: Send;
 
-    fn list_by_target(&self, target_key: &str) -> Result<Vec<Subscription>, Self::Error>;
-    fn list_by_session(&self, session_id: Option<&str>) -> Result<Vec<Subscription>, Self::Error>;
+    fn list_by_target(
+        &self,
+        target_key: &str,
+    ) -> impl Future<Output = Result<Vec<Subscription>, Self::Error>> + Send;
+    fn list_by_session(
+        &self,
+        session_id: Option<&str>,
+    ) -> impl Future<Output = Result<Vec<Subscription>, Self::Error>> + Send;
     fn list_by_thread(
         &self,
         resource_id: &str,
         thread_id: &str,
-    ) -> Result<Vec<Subscription>, Self::Error>;
-    fn create(&self, fields: SubscriptionFields) -> Result<Subscription, Self::Error>;
-    fn update_status(&self, id: &str, status: &str) -> Result<(), Self::Error>;
-    fn delete(&self, id: &str) -> Result<(), Self::Error>;
+    ) -> impl Future<Output = Result<Vec<Subscription>, Self::Error>> + Send;
+    fn create(
+        &self,
+        fields: SubscriptionFields,
+    ) -> impl Future<Output = Result<Subscription, Self::Error>> + Send;
+    fn update_status(
+        &self,
+        id: &str,
+        status: &str,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn delete(&self, id: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 /// Lowercases, trims, and drops one trailing dot.
@@ -198,79 +212,69 @@ fn same_session(row: &Subscription, session: &SessionKey) -> bool {
         && row.fields.thread_id == session.thread_id
 }
 
-/// Calls `f` for every item, even after a failure, and returns the first error.
-/// Mirrors `Promise.all`: every operation is started before the rejection is
-/// observed.
-fn settle_all<I, F, E>(items: I, mut f: F) -> Result<(), E>
-where
-    I: IntoIterator,
-    F: FnMut(I::Item) -> Result<(), E>,
-{
+/// Subscribes a thread to a merge request. An existing row for the same thread
+/// is reopened (if not already open) instead of duplicated.
+pub async fn subscribe_to_merge_request<S: SubscriptionStore>(
+    input: &SubscribeInput,
+    store: &S,
+) -> Result<Subscription, S::Error> {
+    let target_key = merge_request_target_key(&input.mr);
+    let existing = store
+        .list_by_target(&target_key)
+        .await?
+        .into_iter()
+        .find(|row| same_session(row, &input.session));
+    if let Some(mut existing) = existing {
+        if existing.fields.status != "open" {
+            store.update_status(&existing.id, "open").await?;
+        }
+        existing.fields.status = "open".to_owned();
+        return Ok(existing);
+    }
+    store
+        .create(SubscriptionFields {
+            org_id: input.session.org_id.clone(),
+            target_key,
+            session_id: input.session.session_id.clone(),
+            resource_id: input.session.resource_id.clone(),
+            thread_id: input.session.thread_id.clone(),
+            status: "open".to_owned(),
+            data: SubscriptionData {
+                host: normalize_subscription_host(&input.mr.host),
+                project_id: input.mr.project_id.clone(),
+                project_path: input.details.project_path.clone(),
+                project_repository_id: input.details.project_repository_id.clone(),
+                installation_external_id: input.details.installation_external_id.clone(),
+                change_request_id: input.mr.change_request_id.clone(),
+                owner_id: input.details.owner_id.clone(),
+                source: input.details.source.clone(),
+                subscribed_by_user_id: input.subscribed_by_user_id.clone(),
+            },
+        })
+        .await
+}
+
+/// Deletes every row for this thread on the merge request. Every delete is
+/// started even after one fails; the first error is returned (`Promise.all`).
+pub async fn unsubscribe_from_merge_request<S: SubscriptionStore>(
+    session: &SessionKey,
+    mr: &MergeRequestRef,
+    store: &S,
+) -> Result<(), S::Error> {
+    let rows = store.list_by_target(&merge_request_target_key(mr)).await?;
     let mut first = None;
-    for item in items {
-        if let Err(error) = f(item) {
+    for row in rows.iter().filter(|row| same_session(row, session)) {
+        if let Err(error) = store.delete(&row.id).await {
             first.get_or_insert(error);
         }
     }
     first.map_or(Ok(()), Err)
 }
 
-/// Subscribes a thread to a merge request. An existing row for the same thread
-/// is reopened (if not already open) instead of duplicated.
-pub fn subscribe_to_merge_request<S: SubscriptionStore>(
-    input: &SubscribeInput,
-    store: &S,
-) -> Result<Subscription, S::Error> {
-    let target_key = merge_request_target_key(&input.mr);
-    let existing = store
-        .list_by_target(&target_key)?
-        .into_iter()
-        .find(|row| same_session(row, &input.session));
-    if let Some(mut existing) = existing {
-        if existing.fields.status != "open" {
-            store.update_status(&existing.id, "open")?;
-        }
-        existing.fields.status = "open".to_owned();
-        return Ok(existing);
-    }
-    store.create(SubscriptionFields {
-        org_id: input.session.org_id.clone(),
-        target_key,
-        session_id: input.session.session_id.clone(),
-        resource_id: input.session.resource_id.clone(),
-        thread_id: input.session.thread_id.clone(),
-        status: "open".to_owned(),
-        data: SubscriptionData {
-            host: normalize_subscription_host(&input.mr.host),
-            project_id: input.mr.project_id.clone(),
-            project_path: input.details.project_path.clone(),
-            project_repository_id: input.details.project_repository_id.clone(),
-            installation_external_id: input.details.installation_external_id.clone(),
-            change_request_id: input.mr.change_request_id.clone(),
-            owner_id: input.details.owner_id.clone(),
-            source: input.details.source.clone(),
-            subscribed_by_user_id: input.subscribed_by_user_id.clone(),
-        },
-    })
-}
-
-/// Deletes every row for this thread on the merge request.
-pub fn unsubscribe_from_merge_request<S: SubscriptionStore>(
-    session: &SessionKey,
-    mr: &MergeRequestRef,
-    store: &S,
-) -> Result<(), S::Error> {
-    let rows = store.list_by_target(&merge_request_target_key(mr))?;
-    settle_all(
-        rows.iter().filter(|row| same_session(row, session)),
-        |row| store.delete(&row.id),
-    )
-}
-
 /// Subscriptions for a thread: by session id when the scope carries one,
 /// otherwise by resource and thread, falling back to session-id matching on
 /// the resource id when no resource-thread row exists.
-pub fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
+pub async fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
     scope: &ThreadScope,
     store: &S,
 ) -> Result<Vec<Subscription>, S::Error> {
@@ -280,7 +284,8 @@ pub fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
             session_id,
             thread_id,
         } => Ok(store
-            .list_by_session(session_id.as_deref())?
+            .list_by_session(session_id.as_deref())
+            .await?
             .into_iter()
             .filter(|row| row.fields.org_id == *org_id && row.fields.thread_id == *thread_id)
             .collect()),
@@ -290,7 +295,8 @@ pub fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
             thread_id,
         } => {
             let matching: Vec<Subscription> = store
-                .list_by_thread(resource_id, thread_id)?
+                .list_by_thread(resource_id, thread_id)
+                .await?
                 .into_iter()
                 .filter(|row| {
                     row.fields.org_id == *org_id
@@ -302,7 +308,8 @@ pub fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
                 return Ok(matching);
             }
             Ok(store
-                .list_by_session(Some(resource_id))?
+                .list_by_session(Some(resource_id))
+                .await?
                 .into_iter()
                 .filter(|row| row.fields.org_id == *org_id && row.fields.thread_id == *thread_id)
                 .collect())
@@ -311,24 +318,25 @@ pub fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
 }
 
 /// Open subscriptions for the merge request within the org.
-pub fn list_merge_request_subscriptions<S: SubscriptionStore>(
+pub async fn list_merge_request_subscriptions<S: SubscriptionStore>(
     scope: &TargetScope,
     store: &S,
 ) -> Result<Vec<Subscription>, S::Error> {
     Ok(store
-        .list_by_target(&merge_request_target_key(&scope.mr))?
+        .list_by_target(&merge_request_target_key(&scope.mr))
+        .await?
         .into_iter()
         .filter(|row| row.fields.org_id == scope.org_id && row.fields.status == "open")
         .collect())
 }
 
 /// Subscriptions for the merge request, open only unless `include_terminal`.
-pub fn list_merge_request_subscriptions_for_webhook<S: SubscriptionStore>(
+pub async fn list_merge_request_subscriptions_for_webhook<S: SubscriptionStore>(
     mr: &MergeRequestRef,
     include_terminal: bool,
     store: &S,
 ) -> Result<Vec<Subscription>, S::Error> {
-    let rows = store.list_by_target(&merge_request_target_key(mr))?;
+    let rows = store.list_by_target(&merge_request_target_key(mr)).await?;
     if include_terminal {
         return Ok(rows);
     }
@@ -339,25 +347,30 @@ pub fn list_merge_request_subscriptions_for_webhook<S: SubscriptionStore>(
 }
 
 /// Sets one subscription's status.
-pub fn retire_merge_request_subscription<S: SubscriptionStore>(
+pub async fn retire_merge_request_subscription<S: SubscriptionStore>(
     id: &str,
     status: &str,
     store: &S,
 ) -> Result<(), S::Error> {
-    store.update_status(id, status)
+    store.update_status(id, status).await
 }
 
 /// Moves every open subscription for the merge request to `merged` or `closed`.
 /// Used by the reconcile sweep for merge requests that ended outside the
-/// webhook path.
-pub fn retire_merge_request_subscriptions<S: SubscriptionStore>(
+/// webhook path. Every update is started even after one fails.
+pub async fn retire_merge_request_subscriptions<S: SubscriptionStore>(
     input: &RetireAllInput,
     store: &S,
 ) -> Result<(), S::Error> {
-    let rows = store.list_by_target(&merge_request_target_key(&input.mr))?;
+    let rows = store
+        .list_by_target(&merge_request_target_key(&input.mr))
+        .await?;
     let status = if input.merged { "merged" } else { "closed" };
-    settle_all(
-        rows.iter().filter(|row| row.fields.status == "open"),
-        |row| store.update_status(&row.id, status),
-    )
+    let mut first = None;
+    for row in rows.iter().filter(|row| row.fields.status == "open") {
+        if let Err(error) = store.update_status(&row.id, status).await {
+            first.get_or_insert(error);
+        }
+    }
+    first.map_or(Ok(()), Err)
 }

@@ -11,15 +11,19 @@
 
 use std::collections::HashMap;
 use std::error::Error;
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use factory_gitlab::subscriptions::{Subscription, SubscriptionFields, SubscriptionStore};
 use factory_gitlab::webhook_classify::GitLabNotification;
 use factory_gitlab::webhook_dispatch::{
-    DispatchError, DispatchObserver, NotificationSender, Outcome, Ports, dispatch_gitlab_webhook,
+    Clock, DispatchError, DispatchObserver, Outcome, Ports, dispatch_gitlab_webhook,
 };
 use factory_gitlab::webhook_signal::kind_wire;
-use factory_integration_core::Failure;
+use factory_integration_core::{BoxFuture, Failure};
+use factory_integration_core::notification_sender::{
+    Acceptance, NotificationInput, NotificationSender, NotificationTarget,
+};
 use factory_integration_core::member_access::GitLabMemberAccess;
 use factory_integration_core::session_resolve::{
     ControllerSession, NewSession, SessionController, ThreadRecord,
@@ -45,6 +49,15 @@ fn push(log: &Log, event: Value) {
         .push(event);
 }
 
+/// Drives a port future to completion on a single-thread runtime with the timer
+/// enabled, as the sender-permission timeout requires.
+fn block_on<F: Future>(future: F) -> Result<F::Output, std::io::Error> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
+    Ok(runtime.block_on(future))
+}
+
 struct Store {
     rows: Vec<Subscription>,
     list_throws: bool,
@@ -59,7 +72,7 @@ fn unported(call: &str) -> Failure {
 impl SubscriptionStore for Store {
     type Error = Failure;
 
-    fn list_by_target(&self, target_key: &str) -> Result<Vec<Subscription>, Failure> {
+    async fn list_by_target(&self, target_key: &str) -> Result<Vec<Subscription>, Failure> {
         push(
             &self.log,
             json!({ "op": "listByTarget", "key": target_key }),
@@ -69,20 +82,20 @@ impl SubscriptionStore for Store {
         }
         Ok(self.rows.clone())
     }
-    fn list_by_session(&self, _session_id: Option<&str>) -> Result<Vec<Subscription>, Failure> {
+    async fn list_by_session(&self, _session_id: Option<&str>) -> Result<Vec<Subscription>, Failure> {
         Err(unported("list_by_session"))
     }
-    fn list_by_thread(
+    async fn list_by_thread(
         &self,
         _resource_id: &str,
         _thread_id: &str,
     ) -> Result<Vec<Subscription>, Failure> {
         Err(unported("list_by_thread"))
     }
-    fn create(&self, _fields: SubscriptionFields) -> Result<Subscription, Failure> {
+    async fn create(&self, _fields: SubscriptionFields) -> Result<Subscription, Failure> {
         Err(unported("create"))
     }
-    fn update_status(&self, id: &str, status: &str) -> Result<(), Failure> {
+    async fn update_status(&self, id: &str, status: &str) -> Result<(), Failure> {
         if self.retire_throws {
             return Err(Failure("retire failed".to_owned()));
         }
@@ -92,7 +105,7 @@ impl SubscriptionStore for Store {
         );
         Ok(())
     }
-    fn delete(&self, _id: &str) -> Result<(), Failure> {
+    async fn delete(&self, _id: &str) -> Result<(), Failure> {
         Err(unported("delete"))
     }
 }
@@ -104,12 +117,12 @@ struct Members {
 }
 
 impl GitLabMemberAccess for Members {
-    fn member_access_level(
-        &self,
-        connection_id: &str,
-        project_id: &str,
-        username: &str,
-    ) -> Result<Option<i64>, Failure> {
+    fn member_access_level<'a>(
+        &'a self,
+        connection_id: &'a str,
+        project_id: &'a str,
+        username: &'a str,
+    ) -> BoxFuture<'a, Option<i64>> {
         push(
             &self.log,
             json!({
@@ -119,18 +132,20 @@ impl GitLabMemberAccess for Members {
                 "username": username,
             }),
         );
-        if self.throws {
-            return Err(Failure("gitlab 503".to_owned()));
-        }
-        Ok(self.access.get(username).copied())
+        let result = if self.throws {
+            Err(Failure("gitlab 503".to_owned()))
+        } else {
+            Ok(self.access.get(username).copied())
+        };
+        Box::pin(async move { result })
     }
 }
 
 struct Primer;
 
 impl TenantCredentialPrimer for Primer {
-    fn prime(&self, _user: &RequestUser) -> Result<(), Failure> {
-        Ok(())
+    fn prime<'a>(&'a self, _user: &'a RequestUser) -> BoxFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -169,7 +184,7 @@ impl ControllerSession for FakeSession {
         Some(&mut self.state)
     }
 
-    fn switch_thread(&mut self, thread_id: &str, user: &RequestUser) -> Result<(), Failure> {
+    fn switch_thread<'a>(&'a mut self, thread_id: &'a str, user: &'a RequestUser) -> BoxFuture<'a, ()> {
         push(
             &self.log,
             json!({
@@ -180,20 +195,40 @@ impl ControllerSession for FakeSession {
             }),
         );
         self.thread_id = thread_id.to_owned();
-        Ok(())
+        Box::pin(async { Ok(()) })
     }
 }
 
 impl NotificationSender for FakeSession {
-    fn send_notification_signal(&self, signal: &Value, user: &RequestUser) -> Result<(), Failure> {
+    /// Records the signal (the notification metadata) as the JS `sendNotificationSignal`
+    /// call; the outcome is computed before the future, so it stays `Send`.
+    fn send_notification(
+        &self,
+        notification: &NotificationInput,
+        target: &NotificationTarget<'_>,
+    ) -> impl Future<Output = Result<Acceptance, Failure>> + Send {
         push(
             &self.log,
-            json!({ "op": "sendNotificationSignal", "signal": signal, "user": user.to_json() }),
+            json!({
+                "op": "sendNotificationSignal",
+                "signal": notification.metadata,
+                "user": target.user.to_json(),
+            }),
         );
-        if self.signal_throws {
-            return Err(Failure("signal rejected".to_owned()));
-        }
-        Ok(())
+        let result = if self.signal_throws {
+            Err(Failure("signal rejected".to_owned()))
+        } else {
+            Ok(Acceptance::Delivered { run_id: None })
+        };
+        async move { result }
+    }
+}
+
+struct FixedClock;
+
+impl Clock for FixedClock {
+    fn now_ms(&self) -> u64 {
+        0
     }
 }
 
@@ -209,38 +244,40 @@ struct FakeController {
 impl SessionController for FakeController {
     type Session = FakeSession;
 
-    fn query_thread_by_id(&self, thread_id: &str) -> Result<Option<ThreadRecord>, Failure> {
+    fn query_thread_by_id<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Option<ThreadRecord>> {
         push(
             &self.log,
             json!({ "op": "queryThreadById", "threadId": thread_id }),
         );
-        Ok(match &self.threads[thread_id] {
+        let result = match &self.threads[thread_id] {
             Value::Null => None,
             entry => Some(ThreadRecord {
                 resource_id: entry["resourceId"].as_str().map(str::to_owned),
             }),
-        })
+        };
+        Box::pin(async move { Ok(result) })
     }
 
-    fn get_session(&self, session_id: &str) -> Result<Option<FakeSession>, Failure> {
+    fn get_session<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Option<FakeSession>> {
         let entry = &self.sessions[session_id];
         if entry.is_null() {
-            return Ok(None);
+            return Box::pin(async { Ok(None) });
         }
         let mut data = Map::new();
         if let Some(org) = entry.get("factoryOrgId") {
             data.insert("factoryOrgId".to_owned(), org.clone());
         }
-        Ok(Some(FakeSession {
+        let session = FakeSession {
             log: Arc::clone(&self.log),
             thread_id: entry["threadId"].as_str().unwrap_or("thr-1").to_owned(),
             state: FakeState { data },
             signal_throws: self.signal_throws,
-        }))
+        };
+        Box::pin(async move { Ok(Some(session)) })
     }
 
-    fn create_session(&self, _session: NewSession<'_>) -> Result<FakeSession, Failure> {
-        Err(Failure("createSession not expected".to_owned()))
+    fn create_session<'a>(&'a self, _session: NewSession<'a>) -> BoxFuture<'a, FakeSession> {
+        Box::pin(async { Err(Failure("createSession not expected".to_owned())) })
     }
 }
 
@@ -251,17 +288,18 @@ struct FakeLookup {
 }
 
 impl SessionLookup for FakeLookup {
-    fn get_by_session_id(&self, session_id: &str) -> Result<Option<SessionRow>, Failure> {
+    fn get_by_session_id<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Option<SessionRow>> {
         push(
             &self.log,
             json!({ "op": "getBySessionId", "id": session_id }),
         );
         let row = &self.rows[session_id];
-        Ok((!row.is_null()).then(|| SessionRow {
+        let result = (!row.is_null()).then(|| SessionRow {
             user_id: row["userId"].as_str().map(str::to_owned),
             org_id: row["orgId"].as_str().map(str::to_owned),
             project_repository_id: row["projectRepositoryId"].as_str().map(str::to_owned),
-        }))
+        });
+        Box::pin(async move { Ok(result) })
     }
 }
 
@@ -403,15 +441,16 @@ fn run_case(case: &Value) -> Result<(), Box<dyn Error>> {
         sessions: &fakes.lookup,
         primer: &Primer,
         controller: &fakes.controller,
+        clock: &FixedClock,
     };
     let ports = (!flag(input, "noGitlab")).then_some(&ports);
 
-    let actual = outcome_json(dispatch_gitlab_webhook(
+    let actual = outcome_json(block_on(dispatch_gitlab_webhook(
         &parsed,
         ports,
         source,
         &fakes.observer,
-    ));
+    ))?);
     if actual != case["result"] {
         return Err(format!("result {actual} != {}", case["result"]).into());
     }

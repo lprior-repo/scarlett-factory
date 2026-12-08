@@ -16,6 +16,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 url = "2.5.9"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+uuid = { version = "1", features = ["v4"] }
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -27,3 +28,4 @@ unwrap_used = "deny"
 
 [dev-dependencies]
 mastra-memory = { path = "../mastra-memory" }
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
