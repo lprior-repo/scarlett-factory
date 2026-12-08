@@ -749,6 +749,6 @@ Status of the native filing fallbacks (`factory-work-item-create-source.rs`, `fa
 - Upsert reuse plan, `create-source.rs` (`plan_reuse` returns `None`): unreachable. `factory_work_item_sources.integration_id`, `source_type`, and `external_id` are `NOT NULL`.
 - Upsert reuse mismatches, `create-source.rs` (integration, type, workspace, external-id mismatch): reachable by seeding a source row whose `source_key` matches but whose columns disagree. The table has no `CHECK` constraints. Porting them requires recording the shipped `reuseMode: "non-stage"` behaviour (`node_modules/@mastra/factory/dist/storage/domains/work-items/base.js`, `#upsert`) first.
 - Transition, `factory-work-item-transition.rs` (`OutsideContract`): snapshot missing, `from` not resting, locked board mismatch, card missing, stale revision. Not yet recorded.
-- Working PR, `factory-work-item-working-pr.rs` (`Decision::Legacy`): retired Review cards. Not yet recorded.
+- Working PR, `factory-work-item-working-pr.rs` (retired Review cards, `present_as_work` and `review_placements_kept`, ported in 07aaf87): `replay-working-pull-request.sh` compares original and native responses and PostgreSQL effects for a kept open Review card and a Done card that presents as Work, with no fallback. It passes at 33291b0.
 
 The disposable replay `replay-factory-work-item-create.sh` passes in about two minutes through `run-all-replays.sh` at this commit.
