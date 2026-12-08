@@ -23,7 +23,8 @@ const PROJECT_EXISTS: &str =
 // The route addresses the board placement, not the portable work item. The
 // first origin (or first attached source if there is no origin) owns the signal.
 const CARD: &str = "\
-    SELECT w.id IS NOT NULL AS joined, b.metadata::jsonb -> 'repository' AS repository,
+    SELECT w.id IS NOT NULL AS joined, b.work_item_id AS work_item_id,
+           b.metadata::jsonb -> 'repository' AS repository,
            b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
            s.metadata::jsonb AS source_metadata, s.url AS source_url,
            b.factory_project_id AS stored_project, b.board, b.stages ->> 0 AS stage,
@@ -75,6 +76,13 @@ const LEGACY_CARD: &str = "\
            external_source::jsonb ->> 'integrationId' AS integration_id,
            external_source::jsonb ->> 'type' AS source_type
     FROM work_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid";
+
+#[derive(sqlx::FromRow)]
+struct StoredCard {
+    work_item_id: String,
+    #[sqlx(flatten)]
+    card: Card,
+}
 
 #[derive(Default, sqlx::FromRow)]
 struct Card {
@@ -289,7 +297,10 @@ pub(super) enum RunTarget {
     Ready(Option<StoredRunCard>),
     Conflict(RunRejection),
     BoundRepositoryMissing,
-    Delegate,
+    MissingWorkItem {
+        board_id: String,
+        work_item_id: String,
+    },
 }
 
 pub(super) struct StoredRunCard {
@@ -312,26 +323,31 @@ pub(super) async fn run_target(
     card_id: &str,
     new_card_metadata: Option<Value>,
 ) -> Result<RunTarget, sqlx::Error> {
-    let mut card = sqlx::query_as::<_, Card>(CARD)
+    let mut stored = sqlx::query_as::<_, StoredCard>(CARD)
         .bind(LOCAL)
         .bind(None::<&str>)
         .bind(card_id)
         .fetch_optional(&mut *conn)
         .await?;
-    if card.is_none() && needs_legacy_card(conn, LOCAL, card_id).await? {
+    if stored.is_none() && needs_legacy_card(conn, LOCAL, card_id).await? {
         // cards.js:143-164: a lookup that misses copies the legacy card, then reads again.
         copy_legacy_card_owned(conn, window, LOCAL, card_id).await?;
-        card = sqlx::query_as::<_, Card>(CARD)
+        stored = sqlx::query_as::<_, StoredCard>(CARD)
             .bind(LOCAL)
             .bind(None::<&str>)
             .bind(card_id)
             .fetch_optional(&mut *conn)
             .await?;
     }
-    let card = match card {
-        Some(card) if card.joined => card,
-        Some(_) => return Ok(RunTarget::Delegate),
-        None if needs_legacy_card(conn, LOCAL, card_id).await? => return Ok(RunTarget::Delegate),
+    let card = match stored {
+        Some(stored) if stored.card.joined => stored.card,
+        Some(stored) => {
+            return Ok(RunTarget::MissingWorkItem {
+                board_id: card_id.to_owned(),
+                work_item_id: stored.work_item_id,
+            });
+        }
+        // cards.js:214: a legacy card the copy declined stays absent, so the run creates a card.
         None => Card {
             source_metadata: new_card_metadata,
             ..Card::default()
