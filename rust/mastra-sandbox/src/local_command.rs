@@ -4,13 +4,15 @@
 //! environment replaced (not extended) by `PATH` from the host, the sandbox environment, then
 //! the per-call environment. Stdin is closed. A timeout sends TERM to the group, then KILL after
 //! a grace period, and reports exit 124 with a timeout line on stderr. A signal exit reports 128.
-//! Output keeps only the newest bytes, up to a retention cap.
+//! Output is decoded as UTF-8 (a BOM at stream start is dropped, invalid bytes become U+FFFD) and
+//! keeps only the newest decoded bytes, cut on a character boundary, up to a retention cap.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,19 +20,33 @@ use mastra_workspace::path;
 
 use crate::local_sandbox::LocalSandboxSpec;
 
-/// Newest bytes kept per output stream (`maxRetainedBytes` default of the original).
+/// Newest decoded bytes kept per output stream (`maxRetainedBytes` default of the original).
 pub const MAX_RETAINED_BYTES: usize = 1_048_576;
 /// Exit code of a command that hit its timeout.
 pub const TIMEOUT_EXIT_CODE: i32 = 124;
+/// Exit code of a command killed by a signal without an exit code.
+pub const SIGNAL_EXIT_CODE: i32 = 128;
 /// Grace between TERM and KILL on timeout, and between process exit and reading its output.
 pub const GRACE_MS: u64 = 2_000;
 
-/// The result of one command: its retained output and its exit code.
+const REPLACEMENT: &str = "\u{FFFD}";
+const BOM: char = '\u{FEFF}';
+
+/// The result of one command, with the fields of the original's `CommandResult`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandResult {
+    pub success: bool,
+    pub exit_code: i32,
     pub stdout: String,
     pub stderr: String,
-    pub exit_code: i32,
+    pub execution_time_ms: u64,
+    pub killed: bool,
+    pub timed_out: bool,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+    pub stdout_dropped_bytes: usize,
+    pub stderr_dropped_bytes: usize,
+    pub command: String,
 }
 
 /// Per-call options. `None` fields take the sandbox's value.
@@ -100,6 +116,7 @@ pub fn execute(
     args: &[&str],
     options: CommandOptions<'_>,
 ) -> io::Result<CommandResult> {
+    let started = Instant::now();
     let timeout_ms = options.timeout_ms.unwrap_or(spec.timeout_ms);
     let cwd = resolve_cwd(&spec.working_directory, options.cwd);
     let env = build_env(host_path, &spec.env, options.env);
@@ -118,10 +135,10 @@ pub fn execute(
     process.process_group(0);
     let mut child = process.spawn()?;
 
-    let stdout = Retained::default();
-    let stderr = Retained::default();
-    let out_done = stdout.drain(child.stdout.take());
-    let err_done = stderr.drain(child.stderr.take());
+    let stdout = Arc::new(Mutex::new(Stream::default()));
+    let stderr = Arc::new(Mutex::new(Stream::default()));
+    let out_done = drain(Arc::clone(&stdout), child.stdout.take());
+    let err_done = drain(Arc::clone(&stderr), child.stderr.take());
 
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut timed_out = false;
@@ -151,23 +168,40 @@ pub fn execute(
         let _ = done.recv_timeout(grace_end.saturating_duration_since(Instant::now()));
     }
 
-    let mut stderr_text = stderr.text();
+    let killed = status.signal().is_some();
     let exit_code = if timed_out {
-        stderr_text.push_str(&format!("\nProcess timed out after {timeout_ms}ms"));
         TIMEOUT_EXIT_CODE
     } else {
         exit_code_of(status)
     };
+    let out = locked(&stdout).captured();
+    let err = {
+        let mut stream = locked(&stderr);
+        if timed_out {
+            stream.push(&format!("\nProcess timed out after {timeout_ms}ms"));
+        }
+        stream.captured()
+    };
+    let execution_time_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(CommandResult {
-        stdout: stdout.text(),
-        stderr: stderr_text,
+        success: exit_code == 0,
         exit_code,
+        stdout: out.text,
+        stderr: err.text,
+        execution_time_ms,
+        killed,
+        timed_out,
+        stdout_truncated: out.truncated,
+        stderr_truncated: err.truncated,
+        stdout_dropped_bytes: out.dropped_bytes,
+        stderr_dropped_bytes: err.dropped_bytes,
+        command: script,
     })
 }
 
 /// The original's `toExitCode`: a signal exit with no code is 128, otherwise the code.
 fn exit_code_of(status: ExitStatus) -> i32 {
-    status.code().unwrap_or(128)
+    status.code().unwrap_or(SIGNAL_EXIT_CODE)
 }
 
 fn signal_group(child: &mut Child, signal: &str) {
@@ -178,45 +212,147 @@ fn signal_group(child: &mut Child, signal: &str) {
         .status();
 }
 
-/// The newest bytes of one stream, filled by a reader thread.
-#[derive(Debug, Default, Clone)]
-struct Retained(Arc<Mutex<Vec<u8>>>);
+fn locked(stream: &Mutex<Stream>) -> MutexGuard<'_, Stream> {
+    stream.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
-impl Retained {
-    /// Read `pipe` to its end on a thread. The returned receiver disconnects when the reader ends.
-    fn drain<R: Read + Send + 'static>(
-        &self,
-        pipe: Option<R>,
-    ) -> Option<std::sync::mpsc::Receiver<()>> {
-        let mut pipe = pipe?;
-        let sink = self.0.clone();
-        let (tx, rx) = std::sync::mpsc::channel::<()>();
-        thread::spawn(move || {
-            let _tx = tx;
-            let mut chunk = [0_u8; 8192];
-            loop {
-                match pipe.read(&mut chunk) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if let Ok(mut buf) = sink.lock() {
-                            buf.extend_from_slice(&chunk[..n]);
-                            if buf.len() > 2 * MAX_RETAINED_BYTES {
-                                let cut = buf.len() - MAX_RETAINED_BYTES;
-                                buf.drain(..cut);
+/// Read `pipe` to its end on a thread, feeding `stream`. The returned receiver disconnects once
+/// the stream has been finished.
+fn drain<R: Read + Send + 'static>(
+    stream: Arc<Mutex<Stream>>,
+    pipe: Option<R>,
+) -> Option<Receiver<()>> {
+    let mut pipe = pipe?;
+    let (tx, rx) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let _tx = tx;
+        let mut chunk = [0_u8; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => locked(&stream).feed(&chunk[..n]),
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        locked(&stream).finish();
+    });
+    Some(rx)
+}
+
+/// A retained output stream: the decoded text, the decoded byte total, and bytes of an
+/// incomplete UTF-8 sequence waiting for the next chunk.
+#[derive(Debug, Default)]
+struct Stream {
+    text: String,
+    total: usize,
+    pending: Vec<u8>,
+    started: bool,
+}
+
+/// The retained text of one stream and what was dropped before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Captured {
+    text: String,
+    truncated: bool,
+    dropped_bytes: usize,
+}
+
+impl Stream {
+    fn feed(&mut self, bytes: &[u8]) {
+        let mut input = std::mem::take(&mut self.pending);
+        input.extend_from_slice(bytes);
+        self.decode(&input, false);
+    }
+
+    fn finish(&mut self) {
+        let input = std::mem::take(&mut self.pending);
+        self.decode(&input, true);
+    }
+
+    fn decode(&mut self, mut input: &[u8], end: bool) {
+        loop {
+            match std::str::from_utf8(input) {
+                Ok(text) => {
+                    self.push_decoded(text);
+                    return;
+                }
+                Err(err) => {
+                    let (good, rest) = input.split_at(err.valid_up_to());
+                    self.push_decoded(std::str::from_utf8(good).unwrap_or_default());
+                    match err.error_len() {
+                        Some(len) => {
+                            self.push_decoded(REPLACEMENT);
+                            input = rest.get(len..).unwrap_or_default();
+                        }
+                        None => {
+                            if end {
+                                self.push_decoded(REPLACEMENT);
+                            } else {
+                                self.pending = rest.to_vec();
                             }
+                            return;
                         }
                     }
                 }
             }
-        });
-        Some(rx)
+        }
     }
 
-    fn text(&self) -> String {
-        let bytes = self.0.lock().map(|buf| buf.clone()).unwrap_or_default();
-        let start = bytes.len().saturating_sub(MAX_RETAINED_BYTES);
-        String::from_utf8_lossy(&bytes[start..]).into_owned()
+    /// Append decoded text. A byte order mark is dropped only at the start of the stream.
+    fn push_decoded(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if self.started {
+            self.push(text);
+        } else {
+            self.started = true;
+            self.push(text.strip_prefix(BOM).unwrap_or(text));
+        }
     }
+
+    /// Append text to the stream. The buffer is trimmed lazily to keep at least the cap.
+    fn push(&mut self, text: &str) {
+        self.total += text.len();
+        self.text.push_str(text);
+        if self.text.len() > 2 * MAX_RETAINED_BYTES {
+            let cut = floor_boundary(&self.text, self.text.len() - MAX_RETAINED_BYTES);
+            self.text.drain(..cut);
+        }
+    }
+
+    /// The newest character-aligned suffix of at most the cap, and what was dropped before it.
+    fn captured(&self) -> Captured {
+        let start = if self.text.len() > MAX_RETAINED_BYTES {
+            ceil_boundary(&self.text, self.text.len() - MAX_RETAINED_BYTES)
+        } else {
+            0
+        };
+        let text = self.text.get(start..).unwrap_or_default().to_owned();
+        let dropped_bytes = self.total.saturating_sub(text.len());
+        Captured {
+            truncated: dropped_bytes > 0,
+            dropped_bytes,
+            text,
+        }
+    }
+}
+
+/// The largest character boundary at or before `index`.
+fn floor_boundary(text: &str, mut index: usize) -> usize {
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+/// The smallest character boundary at or after `index`.
+fn ceil_boundary(text: &str, mut index: usize) -> usize {
+    while index < text.len() && !text.is_char_boundary(index) {
+        index += 1;
+    }
+    index
 }
 
 #[cfg(test)]
@@ -230,6 +366,16 @@ mod tests {
             timeout_ms,
             env: BTreeMap::from([("SANDBOX".to_owned(), "yes".to_owned())]),
         }
+    }
+
+    /// Decode `bytes` the way a reader does: 8 KiB chunks, then end of stream.
+    fn captured(bytes: &[u8]) -> Captured {
+        let mut stream = Stream::default();
+        for chunk in bytes.chunks(8192) {
+            stream.feed(chunk);
+        }
+        stream.finish();
+        stream.captured()
     }
 
     #[test]
@@ -251,6 +397,75 @@ mod tests {
     }
 
     #[test]
+    fn strips_only_a_leading_bom() {
+        let got = captured(b"\xEF\xBB\xBFhi\xEF\xBB\xBF");
+        assert_eq!(got.text, "hi\u{FEFF}");
+        assert!(!got.truncated);
+    }
+
+    #[test]
+    fn invalid_bytes_become_replacements_and_incomplete_tail_one_replacement() {
+        let got = captured(b"\xFF\xFEabc\xE2\x82");
+        assert_eq!(got.text, "\u{FFFD}\u{FFFD}abc\u{FFFD}");
+    }
+
+    #[test]
+    fn multibyte_split_across_chunks_decodes_without_replacement() {
+        let mut stream = Stream::default();
+        for byte in "é€".as_bytes() {
+            stream.feed(std::slice::from_ref(byte));
+        }
+        stream.finish();
+        assert_eq!(stream.captured().text, "é€");
+    }
+
+    #[test]
+    fn keeps_newest_cap_bytes_cut_on_character_boundary() {
+        // 2 + 400000 * 3 decoded bytes: the newest 1048575 bytes are 349525 euro signs.
+        let mut bytes = b"xy".to_vec();
+        bytes.extend("€".repeat(400_000).as_bytes());
+        let got = captured(&bytes);
+        assert_eq!(got.text.len(), 1_048_575);
+        assert_eq!(got.text.chars().count(), 349_525);
+        assert!(got.text.chars().all(|c| c == '€'));
+        assert!(got.truncated);
+        assert_eq!(got.dropped_bytes, 151_427);
+    }
+
+    #[test]
+    fn keeps_newest_cap_bytes_of_two_byte_text() {
+        let mut bytes = b"x".to_vec();
+        bytes.extend("é".repeat(600_000).as_bytes());
+        let got = captured(&bytes);
+        assert_eq!(got.text.len(), 1_048_576);
+        assert_eq!(got.text.chars().count(), 524_288);
+        assert_eq!(got.dropped_bytes, 151_425);
+    }
+
+    #[test]
+    fn cut_lands_inside_ascii_run_before_multibyte_tail() {
+        let mut bytes = "a".repeat(1_048_570).into_bytes();
+        bytes.extend("€€€".as_bytes());
+        bytes.extend(b"bbbbb");
+        let got = captured(&bytes);
+        assert_eq!(got.text.len(), 1_048_576);
+        assert!(got.text.starts_with("aaaaaa"));
+        assert!(got.text.ends_with("€bbbbb"));
+        assert_eq!(got.dropped_bytes, 8);
+    }
+
+    #[test]
+    fn mixed_tail_keeps_whole_characters_only() {
+        let mut bytes = "€".repeat(400_000).into_bytes();
+        bytes.push(b'a');
+        let got = captured(&bytes);
+        assert_eq!(got.text.len(), 1_048_576);
+        assert_eq!(got.text.chars().count(), 349_526);
+        assert!(got.text.ends_with("€€€€€a"));
+        assert_eq!(got.dropped_bytes, 151_425);
+    }
+
+    #[test]
     fn runs_in_working_directory_with_replaced_env() -> io::Result<()> {
         let dir = std::env::temp_dir();
         let dir = dir.to_string_lossy().into_owned();
@@ -261,13 +476,14 @@ mod tests {
             &[],
             CommandOptions::default(),
         )?;
+        assert!(result.success);
         assert_eq!(result.exit_code, 0);
         assert!(result.stdout.starts_with("yes|"), "{}", result.stdout);
         Ok(())
     }
 
     #[test]
-    fn reports_nonzero_exit_and_stderr() -> io::Result<()> {
+    fn reports_nonzero_exit_stderr_and_command_line() -> io::Result<()> {
         let result = execute(
             None,
             &spec("/", 10_000),
@@ -275,13 +491,16 @@ mod tests {
             &[],
             CommandOptions::default(),
         )?;
+        assert!(!result.success);
         assert_eq!(result.exit_code, 7);
         assert_eq!(result.stderr, "err\n");
+        assert_eq!(result.command, "echo err >&2; exit 7");
+        assert!(!result.killed && !result.timed_out);
         Ok(())
     }
 
     #[test]
-    fn timeout_reports_124_and_timeout_line() -> io::Result<()> {
+    fn timeout_reports_124_killed_and_timeout_line() -> io::Result<()> {
         let result = execute(
             None,
             &spec("/", 100),
@@ -290,11 +509,29 @@ mod tests {
             CommandOptions::default(),
         )?;
         assert_eq!(result.exit_code, TIMEOUT_EXIT_CODE);
+        assert!(result.timed_out);
+        assert!(result.killed);
+        assert!(!result.success);
         assert!(
             result.stderr.ends_with("\nProcess timed out after 100ms"),
             "{}",
             result.stderr
         );
+        Ok(())
+    }
+
+    #[test]
+    fn signal_exit_reports_128_and_killed() -> io::Result<()> {
+        let result = execute(
+            None,
+            &spec("/", 10_000),
+            "kill -9 $$",
+            &[],
+            CommandOptions::default(),
+        )?;
+        assert_eq!(result.exit_code, SIGNAL_EXIT_CODE);
+        assert!(result.killed);
+        assert!(!result.timed_out);
         Ok(())
     }
 }

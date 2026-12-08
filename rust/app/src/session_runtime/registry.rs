@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::org_seed::seed_session_org;
 use factory_live_sessions::session_sandbox_start::HostError;
+use mastra_sandbox::local_sandbox::LocalFactorySandbox;
 use serde_json::{Map, Value};
 
 use super::live::LiveSession;
@@ -32,14 +33,19 @@ pub enum SessionError {
     Host(#[from] HostError),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, Arc<LiveSession>>>,
+    sandboxes: LocalFactorySandbox,
 }
 
 impl SessionRegistry {
-    pub fn new() -> Self {
-        Self::default()
+    /// A registry whose new sessions run in `sandboxes`' spec for their id.
+    pub fn new(sandboxes: LocalFactorySandbox) -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+            sandboxes,
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Arc<LiveSession>>> {
@@ -66,6 +72,7 @@ impl SessionRegistry {
             spec.project_id.clone(),
             spec.initial_state.clone(),
         );
+        session.attach_workspace(&self.sandboxes.create(&spec.id));
         seed_session_org(&mut session, spec.org_id.as_deref()).map_err(SessionError::Host)?;
         let mut sessions = self.lock();
         if let Some(existing) = sessions.get(&spec.id).cloned() {
