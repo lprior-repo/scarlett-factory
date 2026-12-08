@@ -53,6 +53,12 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
         return api_root_html(request.headers());
     }
     if matches!(&original, Original::Disabled)
+        && *request.method() == Method::GET
+        && request.uri().path() == "/api/openapi.json"
+    {
+        return openapi_json(request.headers());
+    }
+    if matches!(&original, Original::Disabled)
         && matches!(*request.method(), Method::GET | Method::HEAD)
         && request.uri().path() == "/swagger-ui"
         && !explicitly_accepts_html(request.headers())
@@ -105,6 +111,20 @@ fn http_origin(host: &str) -> String {
         Ok(parsed) => parsed.origin().ascii_serialization(),
         Err(_) => format!("http://{host}"),
     }
+}
+
+// Byte-exact `GET /api/openapi.json` body captured from the original (`openapi-fixture/openapi.orig.json`,
+// 3255142 bytes, sha256 c19de745...). The original generates it from its route table at startup;
+// refresh this snapshot by recapturing that response from a running original.
+fn openapi_json(request_headers: &HeaderMap) -> Response {
+    let mut response = (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        include_bytes!("factory-openapi-original.json").as_slice(),
+    )
+        .into_response();
+    super::factory_health::add_cors(request_headers, response.headers_mut());
+    response
 }
 
 /// Exact `GET /swagger-ui` body from the shipped lab's deployer docs route (`isDev` enabled;

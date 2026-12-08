@@ -349,7 +349,8 @@ fn serve_file(
     vite_index: bool,
 ) -> Result<Response, AssetError> {
     let body = if *method == Method::HEAD {
-        Body::empty()
+        // A stream has no known size, so hyper leaves Content-Length out as the original does.
+        Body::from_stream(futures_util::stream::empty::<Result<axum::body::Bytes, io::Error>>())
     } else {
         Body::from_stream(ReaderStream::new(tokio::fs::File::from_std(opened.file)))
     };
@@ -373,7 +374,11 @@ fn serve_file(
     } else {
         response.header(header::CACHE_CONTROL, cache)
     };
-    let response = response.header(header::CONTENT_LENGTH, opened.length);
+    let response = if *method == Method::HEAD {
+        response
+    } else {
+        response.header(header::CONTENT_LENGTH, opened.length)
+    };
     response.body(body).map_err(AssetError::Response)
 }
 
@@ -485,12 +490,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn head_reports_length_without_body() -> TestResult {
+    async fn head_omits_length_and_body() -> TestResult {
         let (_tree, dist) = fixture().await?;
         let response = request(&dist, Method::HEAD, "/logo.png", None)
             .await?
             .ok_or("asset not handled")?;
-        assert_eq!(response.headers()[header::CONTENT_LENGTH], "9");
+        assert!(response.headers().get(header::CONTENT_LENGTH).is_none());
         assert_eq!(response.headers()[header::CACHE_CONTROL], REVALIDATE_CACHE);
         assert_eq!(body_text(response).await?, "");
         Ok(())
