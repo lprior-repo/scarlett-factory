@@ -165,7 +165,9 @@ pub(super) async fn handle(
         match take_review_key(pool, LOCAL, &project, LOCAL, &board).await {
             Ok(ReviewTake::Written) => true,
             Ok(ReviewTake::Exists) => false,
-            Ok(ReviewTake::InUse(cards)) => return review_in_use(cards, headers),
+            Ok(ReviewTake::InUse(cards)) => {
+                return native_json(StatusCode::CONFLICT, review_in_use_body(cards), headers);
+            }
             Err(error) => return internal(error, headers),
         }
     } else {
@@ -227,14 +229,17 @@ fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
     )
 }
 
-const OPEN_REVIEW_CARDS_SQL: &str = "SELECT count(*) FROM factory_board_items b \
-     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = 'review' \
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
+const OPEN_REVIEW_CARDS_SQL: &str = "WITH review_rows AS (SELECT b.id, b.stages FROM factory_board_items b \
+     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = 'review' FOR UPDATE) \
+     SELECT count(*) FROM review_rows b \
+     WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
                  WHERE s.stage NOT IN ('done', 'canceled') OR s.stage IS NULL)";
 
 /// Open cards left on the retired Review board: the vendor counts placements whose stage is
-/// not Done or Canceled, a null stage included (legacy-review.js:21-23, :83).
-async fn open_review_cards(
+/// not Done or Canceled, a null stage included (legacy-review.js:21-23, :83). The statement locks
+/// every Review row it counts, so the release that follows in the same transaction acts only on
+/// the rows checked, as legacy-review.js's atomic update does.
+pub(super) async fn open_review_cards(
     connection: &mut sqlx::PgConnection,
     org: &str,
     project: &str,
@@ -259,7 +264,7 @@ const RELEASE_REVIEW_ROWS_SQL: &str = "UPDATE factory_board_items SET board = 'w
        FROM jsonb_array_elements(stage_history) WITH ORDINALITY AS h(entry, ord)), '[]'::jsonb) \
      WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review'";
 
-async fn release_review_rows(
+pub(super) async fn release_review_rows(
     connection: &mut sqlx::PgConnection,
     org: &str,
     project: &str,
@@ -318,7 +323,7 @@ async fn take_review_key(
     })
 }
 
-fn review_in_use(cards: i64, headers: &HeaderMap) -> Response {
+pub(super) fn review_in_use_body(cards: i64) -> Value {
     let (count, verb) = if cards == 1 {
         ("card", "it")
     } else {
@@ -327,9 +332,5 @@ fn review_in_use(cards: i64, headers: &HeaderMap) -> Response {
     let message = format!(
         "The retired Review board still has {cards} open {count}; move or finish {verb} before a board takes the key \"review\"."
     );
-    native_json(
-        StatusCode::CONFLICT,
-        json!({"error":"board_in_use","message":message,"cards":cards}),
-        headers,
-    )
+    json!({"error":"board_in_use","message":message,"cards":cards})
 }
