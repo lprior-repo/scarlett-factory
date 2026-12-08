@@ -1,0 +1,53 @@
+//! Rust port of the non-streaming agent-turn pure logic in `@mastra/factory`:
+//! model packs and stored model selection, routed model defaults, reply
+//! credential stamping, session org seeding, memory-setting hydration and
+//! default-model hydration.
+//!
+//! Provider HTTP, the tool loop and tenant credential storage sit behind traits
+//! in their modules; see `MAP.md`.
+
+use std::fmt;
+
+pub mod approval_park;
+pub mod controller_chat;
+pub mod controller_rows;
+pub mod controller_turn;
+pub mod credential_policy;
+pub mod default_model;
+pub mod http_provider;
+pub mod memory_settings;
+pub mod message_store;
+pub mod messages_provider;
+pub mod model_packs;
+pub mod ports;
+pub mod provider;
+pub mod provider_ids;
+pub mod reply_credential;
+pub mod request;
+pub(crate) mod retry;
+pub mod routed_model_defaults;
+pub mod suspension_mirror;
+pub mod thread_history;
+pub mod turn_loop;
+pub mod turn_messages;
+pub mod turn_tools;
+pub mod turn_wire;
+
+/// An error a dependency reports, or a refusal the original throws.
+/// The message is the JavaScript error text, preserved verbatim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FactoryError(pub String);
+
+impl FactoryError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for FactoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FactoryError {}

@@ -2,14 +2,18 @@
 //! the board model they read and the phase roles they derive.
 
 pub mod actor;
+pub mod audit;
 pub mod board;
 pub mod consent;
 pub mod decision;
+
+pub mod decision_validation;
 pub mod evaluation;
 pub mod flow;
 pub mod phase_run;
-mod pipeline;
+pub mod pipeline;
 pub mod policy;
+pub mod pr_rejection;
 pub mod rejection;
 pub mod request;
 pub mod service;

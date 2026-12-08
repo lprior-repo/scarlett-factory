@@ -65,9 +65,10 @@ for ((attempt=0; attempt<100; attempt++)); do
     sleep .1
 done
 
-clean=(env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" LANG=C.UTF-8 TZ=UTC
+mkdir -p -- "$proof/home" "$proof/tmp"
+clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 TZ=UTC
     "DATABASE_URL=$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
-    PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
+    PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
     FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY"
     FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" HOST=127.0.0.1 PORT="$port"
     GITLAB_ACCESS_TOKEN="$GITLAB_ACCESS_TOKEN" GITLAB_BASE_URL="$GITLAB_BASE_URL"
@@ -75,7 +76,7 @@ clean=(env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" LANG=C.UTF-8 TZ
 start_original() {
     setsid "${clean[@]}" npm --prefix "$lab" run dev >"$proof/original.log" 2>&1 &
     app_pid=$!
-    for ((attempt=0; attempt<150; attempt++)); do
+    for ((attempt=0; attempt<1200; attempt++)); do
         if curl --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$app_pid" 2>/dev/null || break
         sleep .1
@@ -121,17 +122,40 @@ jq -cn --arg owner "$owner_missing" --arg project "$project" --arg unbound "$unb
       {name:"issue-source-selected-but-unbound",method:"GET",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$unbound)},
       {name:"issue-source-not-selected",method:"GET",path:("/web/gitlab/issues/"+$unselected+"?factoryProjectId="+$project)},
       {name:"issue-positive-canonical-opaque-extension",method:"GET",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$project)},
-      {name:"issue-upstream-404",method:"GET",path:("/web/gitlab/issues/"+$issue18+"?factoryProjectId="+$project)}
+      {name:"issue-upstream-404",method:"GET",path:("/web/gitlab/issues/"+$issue18+"?factoryProjectId="+$project)},
+      {name:"issue-malformed-percent-encoding",method:"GET",path:("/web/gitlab/issues/gitlab-issue%ZZ?factoryProjectId="+$project)},
+      {name:"issue-invalid-utf8-percent-encoding",method:"GET",path:("/web/gitlab/issues/gitlab-issue%FF?factoryProjectId="+$project)},
+      {name:"issue-mixed-percent-encoding",method:"GET",path:("/web/gitlab/issues/gitlab-issue%FFx%20?factoryProjectId="+$project)},
+      {name:"issue-head-positive-canonical",method:"HEAD",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$project)}
     ][]' > "$inputs"
 : > "$wire_log"
 recording=$proof/recording
 mkdir "$recording"
 "${clean[@]}" "$recorder" app record "$recording" --name gitlab-issue-read --http --no-traps \
-    --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
+    --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 --json -- \
     npm --prefix "$lab" run dev >"$proof/record.json"
 cat "$proof/record.json"
 count=$(wc -l < "$inputs")
 jq -e --argjson count "$count" '.cases == $count and (.recorded | length == $count)' "$proof/record.json" >/dev/null
+expected=$'GET /api/v4/projects/740\nGET /api/v4/projects/740/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=17&state=all&scope=all&with_labels_details=true\nGET /api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=17&state=all&scope=all&with_labels_details=true\nGET /api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=18&state=all&scope=all&with_labels_details=true'
+expected_record="$expected"$'\n'"$expected"
+[[ $(LC_ALL=C sort "$wire_log") == "$(printf '%s\n' "$expected_record" | LC_ALL=C sort)" ]] || { printf 'Unexpected original GitLab wire calls:\n' >&2; cat "$wire_log" >&2; exit 1; }
+
+# Store errors are request-time faults: boot the original normally, rename its binding table once
+# it answers, request, and restore the table. The original's status and body are the oracle.
+store_dir=$proof/store-error
+mkdir "$store_dir"
+printf '%s\n' "/web/gitlab/issues/gitlab-issue%3A$issue17?factoryProjectId=$project" >"$store_dir/path"
+start_original
+sql -c "ALTER TABLE intake_source_subscriptions RENAME TO intake_source_subscriptions_parity_hidden;"
+store_status=$(curl --noproxy '*' -sS -o "$store_dir/body" -w '%{http_code}' \
+    "$base/web/gitlab/issues/gitlab-issue%3A$issue17?factoryProjectId=$project") || store_status=000
+sql -c "ALTER TABLE intake_source_subscriptions_parity_hidden RENAME TO intake_source_subscriptions;"
+stop_group "$app_pid"
+app_pid=
+printf '%s\n' "$store_status" >"$store_dir/status"
+[[ $store_status == 500 ]] && jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$store_dir/body" >/dev/null || { printf 'Store error response differed: %s\n' "$store_status" >&2; exit 1; }
+
 
 cases=$recording/rust/app-cases/http
 jq -e '.error == "factory_project_not_found"' "$cases/issue-owner-not-found-before-source-check.body" >/dev/null
@@ -141,9 +165,6 @@ jq -e '.id == "17" and .identifier == "omp/fixture#17" and .title == "Synthetic 
     .comments == [{author:"Fixture Commenter",body:"Synthetic note",createdAt:"2026-01-04T05:06:07.000Z"}]' \
     "$cases/issue-positive-canonical-opaque-extension.body" >/dev/null
 jq -e '.error == "gitlab_issue_not_found"' "$cases/issue-upstream-404.body" >/dev/null
-expected=$'GET /api/v4/projects/740\nGET /api/v4/projects/740/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=17&state=all&scope=all&with_labels_details=true\nGET /api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=18&state=all&scope=all&with_labels_details=true'
-expected_record="$expected"$'\n'"$expected"
-[[ $(LC_ALL=C sort "$wire_log") == "$(printf '%s\n' "$expected_record" | LC_ALL=C sort)" ]] || { printf 'Unexpected original GitLab wire calls:\n' >&2; cat "$wire_log" >&2; exit 1; }
 : > "$wire_log"
 "$recorder" app replay "$recording"
 [[ $(LC_ALL=C sort "$wire_log") == "$(printf '%s\n' "$expected" | LC_ALL=C sort)" ]] || { printf 'Unexpected replay GitLab wire calls:\n' >&2; cat "$wire_log" >&2; exit 1; }

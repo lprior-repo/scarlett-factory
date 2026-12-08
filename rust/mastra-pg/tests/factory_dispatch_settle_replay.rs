@@ -1,0 +1,339 @@
+//! Replays `#dispatchDecision` scenarios captured from the installed JS dispatcher
+//! (`fixtures/dispatch_decision_replay.json`) through `dispatch_decision`, with fake collaborators
+//! that record the calls they receive in the captured shape.
+
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::future::{Future, ready};
+use std::sync::{Mutex, PoisonError};
+
+use mastra_contracts::factory_dispatch_settle::AttemptError;
+use mastra_pg::factory_dispatch_leases::{DecisionFailure, DeferredDecisionRow, LeaseIdentity};
+use mastra_pg::factory_dispatch_settle::{
+    Admission, DecisionEffects, DecisionStore, DispatchAttempt, WriteClock, dispatch_decision,
+};
+use serde_json::{Map, Value, json};
+
+const FIXTURE: &str = include_str!("fixtures/dispatch_decision_replay.json");
+const OWNER: &str = "owner";
+
+type Check<T> = Result<T, String>;
+
+fn required<T>(value: Option<T>, what: &str) -> Check<T> {
+    value.ok_or_else(|| format!("fixture is missing {what}"))
+}
+
+fn int(value: &Value, what: &str) -> Check<i64> {
+    required(value.as_i64(), what)
+}
+
+fn text<'a>(value: &'a Value, what: &str) -> Check<&'a str> {
+    required(value.as_str(), what)
+}
+
+#[derive(Default)]
+struct Log(Mutex<Vec<Value>>);
+
+impl Log {
+    fn push(&self, entry: Value) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(entry);
+    }
+
+    fn take(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// What the captured effect did: resolved, threw its own error, or was not configured at all.
+enum Effect {
+    Ok,
+    Throw(String),
+    Absent(String),
+}
+
+/// The knobs a captured scenario drove its collaborators with.
+struct Knobs {
+    effect: Effect,
+    complete: bool,
+    propose: bool,
+    board_error: Option<String>,
+}
+
+impl Knobs {
+    fn from(scenario: &Value) -> Check<Self> {
+        let knobs = &scenario["knobs"];
+        let message = |key: &str| knobs[key].as_str().map(str::to_owned);
+        let effect = match text(&knobs["effect"], "effect knob")? {
+            "ok" => Effect::Ok,
+            "throw" => Effect::Throw(required(message("effectError"), "effectError")?),
+            "absent" => Effect::Absent(required(message("absentError"), "absentError")?),
+            other => return Err(format!("unknown effect knob {other}")),
+        };
+        Ok(Self {
+            effect,
+            complete: required(knobs["complete"].as_bool(), "complete knob")?,
+            propose: required(knobs["propose"].as_bool(), "propose knob")?,
+            board_error: message("boardError"),
+        })
+    }
+}
+
+fn row_from(scenario: &Value) -> Check<DeferredDecisionRow> {
+    let row = &scenario["row"];
+    let now = int(&scenario["cycleNowMs"], "cycleNowMs")?;
+    let small = |key: &str| -> Check<i32> {
+        i32::try_from(int(&row[key], key)?).map_err(|error| format!("{key}: {error}"))
+    };
+    Ok(DeferredDecisionRow {
+        id: text(&row["id"], "row id")?.to_owned(),
+        org_id: text(&row["orgId"], "row orgId")?.to_owned(),
+        factory_project_id: text(&row["factoryProjectId"], "row factoryProjectId")?.to_owned(),
+        evaluation_id: String::new(),
+        work_item_id: row["workItemId"].as_str().map(str::to_owned),
+        source_key: None,
+        idempotency_key: text(&row["decision"]["idempotencyKey"], "idempotencyKey")?.to_owned(),
+        causal_chain: Value::Null,
+        actor: None,
+        decision: row["decision"].clone(),
+        status: "pending".to_owned(),
+        attempts: small("attempts")?,
+        delivery_generation: small("deliveryGeneration")?,
+        failure_occurrence: small("failureOccurrence")?,
+        available_at_ms: now,
+        lease_owner: None,
+        lease_expires_at_ms: None,
+        last_error: None,
+        failure_code: None,
+        approved_at_ms: required(row["approved"].as_bool(), "approved")?.then_some(0),
+        approved_by: None,
+        completed_at_ms: None,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    })
+}
+
+fn write_entry(
+    identity: LeaseIdentity<'_>,
+    method: &str,
+    now_ms: i64,
+    accepted: bool,
+) -> Map<String, Value> {
+    let mut entry = Map::new();
+    entry.insert("method".to_owned(), json!(method));
+    entry.insert("id".to_owned(), json!(identity.id));
+    entry.insert("orgId".to_owned(), json!(identity.org_id));
+    entry.insert(
+        "factoryProjectId".to_owned(),
+        json!(identity.factory_project_id),
+    );
+    entry.insert("ownerId".to_owned(), json!(identity.owner_id));
+    entry.insert("nowMs".to_owned(), json!(now_ms));
+    entry.insert("accepted".to_owned(), json!(accepted));
+    entry
+}
+
+struct FakeStore<'a> {
+    log: &'a Log,
+    knobs: &'a Knobs,
+}
+
+impl FakeStore<'_> {
+    fn write(
+        &self,
+        identity: LeaseIdentity<'_>,
+        method: &str,
+        now_ms: i64,
+        accepted: bool,
+    ) -> Result<bool, Infallible> {
+        self.log.push(Value::Object(write_entry(
+            identity, method, now_ms, accepted,
+        )));
+        Ok(accepted)
+    }
+}
+
+impl DecisionStore for FakeStore<'_> {
+    type Error = Infallible;
+
+    fn renew(
+        &self,
+        _: LeaseIdentity<'_>,
+        _: i64,
+        _: i64,
+    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+        ready(Ok(true))
+    }
+
+    fn propose(
+        &self,
+        identity: LeaseIdentity<'_>,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+        ready(self.write(
+            identity,
+            "proposeDeferredDecision",
+            now_ms,
+            self.knobs.propose,
+        ))
+    }
+
+    fn complete(
+        &self,
+        identity: LeaseIdentity<'_>,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+        ready(self.write(
+            identity,
+            "completeDeferredDecision",
+            now_ms,
+            self.knobs.complete,
+        ))
+    }
+
+    fn supersede(
+        &self,
+        identity: LeaseIdentity<'_>,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+        ready(self.write(identity, "supersedeLeasedDecision", now_ms, true))
+    }
+
+    fn postpone(
+        &self,
+        identity: LeaseIdentity<'_>,
+        available_at_ms: i64,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+        let mut entry = write_entry(identity, "postponeDeferredDecision", now_ms, true);
+        entry.insert("availableAtMs".to_owned(), json!(available_at_ms));
+        self.log.push(Value::Object(entry));
+        ready(Ok(true))
+    }
+
+    fn fail(
+        &self,
+        identity: LeaseIdentity<'_>,
+        failure: DecisionFailure<'_>,
+    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+        let mut entry = write_entry(identity, "failDeferredDecision", failure.now_ms, true);
+        entry.insert("availableAtMs".to_owned(), json!(failure.available_at_ms));
+        entry.insert("lastError".to_owned(), json!(failure.last_error));
+        entry.insert("failureCode".to_owned(), json!(failure.failure_code));
+        entry.insert("terminal".to_owned(), json!(failure.terminal));
+        entry.insert(
+            "advanceDeliveryGeneration".to_owned(),
+            json!(failure.advance_delivery_generation),
+        );
+        self.log.push(Value::Object(entry));
+        ready(Ok(true))
+    }
+}
+
+struct FakeEffects<'a> {
+    log: &'a Log,
+    knobs: &'a Knobs,
+}
+
+impl DecisionEffects for FakeEffects<'_> {
+    fn admit(
+        &self,
+        _: &DeferredDecisionRow,
+    ) -> impl Future<Output = Result<Admission, AttemptError>> + Send {
+        ready(Ok(Admission::Execute))
+    }
+
+    fn prepare(
+        &self,
+        _: &DeferredDecisionRow,
+    ) -> impl Future<Output = Result<(), AttemptError>> + Send {
+        ready(match &self.knobs.board_error {
+            Some(message) => Err(AttemptError::plain(message.clone())),
+            None => Ok(()),
+        })
+    }
+
+    fn execute(
+        &self,
+        row: &DeferredDecisionRow,
+        _: i64,
+    ) -> impl Future<Output = Result<(), AttemptError>> + Send {
+        let result = match &self.knobs.effect {
+            Effect::Absent(message) => Err(AttemptError::plain(message.clone())),
+            effect => {
+                let method = row.decision["type"].as_str().unwrap_or_default();
+                self.log
+                    .push(json!({ "method": method, "args": row.decision }));
+                match effect {
+                    Effect::Throw(message) => Err(AttemptError::plain(message.clone())),
+                    _ => Ok(()),
+                }
+            }
+        };
+        ready(result)
+    }
+}
+
+/// Hands out the captured write times in the order the JS dispatcher read its clock.
+struct QueueClock(Mutex<VecDeque<i64>>);
+
+impl WriteClock for QueueClock {
+    fn now_ms(&self) -> i64 {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or(i64::MIN)
+    }
+}
+
+async fn replay(scenario: &Value) -> Check<Vec<Value>> {
+    let log = Log::default();
+    let knobs = Knobs::from(scenario)?;
+    let row = row_from(scenario)?;
+    let store = FakeStore {
+        log: &log,
+        knobs: &knobs,
+    };
+    let effects = FakeEffects {
+        log: &log,
+        knobs: &knobs,
+    };
+    let now = int(&scenario["cycleNowMs"], "cycleNowMs")?;
+    let clock = QueueClock(Mutex::new(
+        required(scenario["clockMs"].as_array(), "clockMs")?
+            .iter()
+            .map(|value| int(value, "clockMs entry"))
+            .collect::<Check<VecDeque<_>>>()?,
+    ));
+    let attempt = DispatchAttempt {
+        owner_id: OWNER,
+        cycle_now_ms: now,
+        clock: &clock,
+        lease_ms: int(&scenario["leaseMs"], "leaseMs")?,
+    };
+    for _ in 0..required(scenario["cycles"].as_u64(), "cycles")? {
+        dispatch_decision(&store, &effects, &row, attempt)
+            .await
+            .map_err(|error| format!("settle write failed: {error:?}"))?;
+    }
+    Ok(log.take())
+}
+
+#[tokio::test]
+async fn dispatch_decision_replays_js_capture() -> Check<()> {
+    let scenarios: Vec<Value> = serde_json::from_str(FIXTURE).map_err(|error| error.to_string())?;
+    for scenario in &scenarios {
+        let name = text(&scenario["name"], "name")?;
+        let expected = required(scenario["expectedCalls"].as_array(), "expectedCalls")?;
+        let actual = replay(scenario).await?;
+        if actual != *expected {
+            return Err(format!(
+                "scenario {name}:\n  actual   {actual:?}\n  expected {expected:?}"
+            ));
+        }
+    }
+    Ok(())
+}

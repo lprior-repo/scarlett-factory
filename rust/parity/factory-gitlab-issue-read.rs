@@ -1,7 +1,7 @@
 //! Native direct GitLab issue read with local intake-routing checks.
 
 use axum::Extension;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use mastra_contracts::gitlab_api_issue_normalization::normalize_issue;
@@ -13,12 +13,12 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::{
-    Original, ProjectReads, factory_intake_bindings, factory_intake_config, factory_js_text,
-    original, plain_loopback_request,
+    Original, ProjectReads, factory_intake_config, factory_js_text, factory_request_gate, original,
 };
 use super::result::{StatusResponse, fetch_failure};
 use super::{
-    LoopbackGitLab, auth_failure, error, issue_result, local_project_id, owns_project, respond,
+    LoopbackGitLab, auth_failure, error, issue_result, local_project_id, owns_project,
+    path_segment, respond, store_failure,
 };
 
 const LOCAL: &str = "local";
@@ -27,19 +27,19 @@ const GITLAB: &str = "gitlab";
 pub(in crate::units) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     let Some(gitlab) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
+        .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
     else {
         return original::proxy(State(original), request).await;
     };
-    let Ok(Path(issue_id)) = path else {
-        return original::proxy(State(original), request).await;
+    let Some(raw_issue_id) = request.uri().path().strip_prefix("/web/gitlab/issues/") else {
+        return factory_request_gate::not_found(&request);
     };
+    let issue_id = path_segment(raw_issue_id);
     let Some(factory_project_id) = local_project_id(&request) else {
         return respond(
             error(StatusCode::BAD_REQUEST, "invalid_factory_project_id"),
@@ -48,9 +48,15 @@ pub(in crate::units) async fn handle(
     };
     match owns_project(&storage.pool, factory_project_id.as_ref()).await {
         Ok(true) => {}
-        Ok(false) | Err(_) => {
+        Ok(false) => {
             return respond(
                 error(StatusCode::NOT_FOUND, "factory_project_not_found"),
+                request.headers(),
+            );
+        }
+        Err(store_error) => {
+            return respond(
+                store_failure("GitLab issue project lookup", &store_error),
                 request.headers(),
             );
         }
@@ -70,14 +76,19 @@ pub(in crate::units) async fn handle(
         );
     };
     match routed(&storage.pool, &factory_project_id, &source_id).await {
-        Ok(Some(true)) => {}
-        Ok(Some(false)) => {
+        Ok(true) => {}
+        Ok(false) => {
             return respond(
                 error(StatusCode::NOT_FOUND, "gitlab_issue_not_routed"),
                 request.headers(),
             );
         }
-        Ok(None) | Err(_) => return original::proxy(State(original), request).await,
+        Err(store_error) => {
+            return respond(
+                store_failure("GitLab issue route store lookup", &store_error),
+                request.headers(),
+            );
+        }
     }
     if let Err(message) = check_direct_reference(gitlab, &reference.source) {
         return respond(auth_failure(message), request.headers());
@@ -136,13 +147,10 @@ async fn routed(
     pool: &PgPool,
     factory_project_id: &str,
     source_id: &str,
-) -> Result<Option<bool>, sqlx::Error> {
-    if !factory_intake_bindings::schema_ready(pool).await? {
-        return Ok(None);
-    }
+) -> Result<bool, sqlx::Error> {
     let Some(config) = factory_intake_config::get_config(pool, LOCAL, &[GITLAB], true).await?
     else {
-        return Ok(None);
+        return Ok(false);
     };
     let selected = config.get(GITLAB).is_some_and(|selection| {
         selection.get("enabled").and_then(Value::as_bool) == Some(true)
@@ -152,7 +160,7 @@ async fn routed(
                 .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(source_id)))
     });
     if !selected {
-        return Ok(Some(false));
+        return Ok(false);
     }
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM intake_source_subscriptions WHERE org_id = $1 AND integration_id = $2 AND source_id = $3 AND factory_project_id::text = $4)",
@@ -163,7 +171,6 @@ async fn routed(
     .bind(factory_project_id)
     .fetch_one(pool)
     .await
-    .map(Some)
 }
 
 async fn read_issue(

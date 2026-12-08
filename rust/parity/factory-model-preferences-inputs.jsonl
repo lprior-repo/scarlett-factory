@@ -10,3 +10,11 @@
 {"name":"read-cleared-defaults","method":"GET","path":"/web/config/default-model"}
 {"name":"foreign-origin","method":"GET","path":"/web/config/default-model","headers":{"Origin":"https://untrusted.invalid"}}
 {"name":"options","method":"OPTIONS","path":"/web/config/default-model","headers":{"Origin":"http://localhost:4173","Access-Control-Request-Method":"PUT"}}
+{"name":"method-default-model-post","method":"POST","path":"/web/config/default-model","body":"{\"modelId\":\"provider/model-a\"}","headers":{"Content-Type":"application/json"}}
+{"name":"method-default-model-delete","method":"DELETE","path":"/web/config/default-model"}
+{"name":"method-model-packs-get","method":"GET","path":"/web/config/model-packs"}
+{"name":"method-model-packs-post","method":"POST","path":"/web/config/model-packs","body":"{\"modelPacks\":[],\"defaultModelPackId\":null}","headers":{"Content-Type":"application/json"}}
+{"name":"method-session-model-get","method":"GET","path":"/web/config/session-model"}
+{"name":"host-default-model-get","method":"GET","path":"/web/config/default-model","headers":{"Host":"factory.example.invalid"}}
+{"name":"host-default-model-put","method":"PUT","path":"/web/config/default-model","body":"{\"modelId\":\"provider/model-a\"}","headers":{"Content-Type":"application/json","Host":"factory.example.invalid"}}
+{"name":"host-model-packs-put","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[],\"defaultModelPackId\":null}","headers":{"Content-Type":"application/json","Host":"factory.example.invalid"}}

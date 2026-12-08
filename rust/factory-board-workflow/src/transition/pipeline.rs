@@ -10,8 +10,9 @@ use super::decision::{DecisionKind, RunDecision, run_already_underway, starts_ru
 use super::evaluation::Decision;
 use super::phase_run::{PhaseEntry, phase_run_decision};
 use super::policy::{PolicyContext, PolicyVerdict, RuleFailure, TransitionPolicy, reason_failure};
+use super::pr_rejection::pull_request_card_rejection;
 use super::request::TransitionRequest;
-use super::service::{InstalledBoard, TransitionCall};
+use super::service::{InstalledBoard, TransitionCall, item_card_shape};
 use super::store::WorkItem;
 
 /// The longest causal chain a transition may carry before it is refused.
@@ -99,7 +100,12 @@ pub(super) fn route<'b>(
     })?;
     let board = &installed.board;
     let from_stage = canonical_stage(from_board, item)?;
-    check_transition(board, request, &from_stage, crosses)?;
+    if let Some(reason) = pull_request_card_rejection(board, item_card_shape(item), &request.stage)
+    {
+        return Err(refuse("invalid_transition", reason));
+    }
+    let files_past_edges = call.route_filing && from_stage == from_board.initial_phase;
+    check_transition(board, request, &from_stage, crosses, files_past_edges)?;
     if crosses && !request.event_route {
         check_crossing(from_board, board, &from_stage, &request.stage)?;
     }
@@ -154,9 +160,11 @@ fn check_transition(
     request: &TransitionRequest,
     from: &str,
     crosses: bool,
+    files_past_edges: bool,
 ) -> Result<(), Refusal> {
     let stage = request.stage.as_str();
-    let allowed = request.event_route || crosses || board.allows_transition(from, stage);
+    let allowed =
+        request.event_route || crosses || files_past_edges || board.allows_transition(from, stage);
     if board.has_phase(stage) && allowed {
         return Ok(());
     }
@@ -290,11 +298,11 @@ fn check_approval(
     if !gated {
         return Ok(());
     }
-    let satisfied = (if exit_tool == "submit_plan" {
-        call.plan_approved
-    } else {
-        call.completed_tool.as_deref() == Some(exit_tool)
-    }) || exit_tool_succeeded(item, &route.from_stage, exit_tool);
+    let satisfied = (exit_tool == "submit_plan"
+        && (call.plan_approved || call.completed_tool.as_deref() == Some("submit_plan")))
+        || (exit_tool != "submit_plan" && call.completed_tool.as_deref() == Some(exit_tool))
+        || exit_tool_succeeded(item, &route.from_stage, exit_tool)
+        || (call.plans_auto_approved && exit_tool == "submit_plan");
     if satisfied {
         return Ok(());
     }
@@ -327,6 +335,7 @@ fn check_policy(call: &TransitionCall, route: &Route<'_>, item: &WorkItem) -> Re
         reenter: request.reenter,
         is_human_transition: request.is_human_transition(),
         plan_approved: call.plan_approved,
+        plans_auto_approved: call.plans_auto_approved,
     };
     match policy.evaluate(&context) {
         Ok(PolicyVerdict::Allow) => Ok(()),
@@ -353,7 +362,7 @@ fn run_decisions(call: &TransitionCall, item: &WorkItem, route: &Route<'_>) -> V
         reenter: request.reenter,
         board_entry: route.crosses,
     };
-    phase_run_decision(
+    let mut decisions = phase_run_decision(
         route.board,
         &request.stage,
         item,
@@ -363,7 +372,24 @@ fn run_decisions(call: &TransitionCall, item: &WorkItem, route: &Route<'_>) -> V
     )
     .into_iter()
     .filter(|decision| !(starts_run(&decision.run) && run_already_underway(request, &decision.run)))
-    .collect()
+    .collect::<Vec<Decision>>();
+    if call.untrusted_pull_request_event {
+        for decision in &mut decisions {
+            mark_untrusted(decision);
+        }
+    }
+    decisions
+}
+
+/// A skill run or a prepared binding message from an untrusted pull request event is marked as such.
+fn mark_untrusted(decision: &mut Decision) {
+    let kind = decision.body.get("type").and_then(Value::as_str);
+    let prepared = decision.body.get("prepareBinding") == Some(&json!(true));
+    if kind == Some("invokeSkill") || (kind == Some("sendMessage") && prepared) {
+        decision
+            .body
+            .insert("untrustedPullRequestEvent".to_owned(), json!(true));
+    }
 }
 
 /// A `sendMessage` decision that announces the stage move ahead of the run (`factory-stage:`).

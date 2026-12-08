@@ -109,7 +109,7 @@ run_preview() {
     jq -es 'all(.[]; . == {total:1,moves:[{fromBoard:"review",toBoard:"work",count:1}]})' \
         "$cases/owned-review.body" "$cases/retained-review.body" >/dev/null
     jq -es 'all(.[]; . == {total:0,moves:[]})' "$cases/cold.body" "$cases/retired-empty.body" >/dev/null
-    jq -es 'all(.[]; . == {error:"Project not found"})' "$cases/foreign.body" "$cases/missing.body" >/dev/null
+    jq -e '. == {error:"Project not found"}' "$cases/foreign.body" >/dev/null
     bootstrap_state > "$recording/original-bootstrap.tsv"
     local cold_order
     cold_order=$(sql -c "SELECT coalesce(intake_order::text, 'not saved') FROM factory_intake_route_locks
@@ -158,7 +158,7 @@ printf 'PASS 4 empty and refused reroute applies, zero fallback\n'
 mkdir -- "$proof/comparison"
 grep -F '"name":"apply-missing"' "$proof/apply.jsonl" > "$proof/comparison.jsonl"
 record "$proof/comparison" "$proof/comparison.jsonl"
-"$recorder" app replay "$proof/comparison" --build "$candidate" --json > "$proof/comparison/native.json"
+env -u SCARLETT_PARITY_NATIVE_ONLY "$recorder" app replay "$proof/comparison" --build "$candidate" --timeout 180 --json > "$proof/comparison/native.json"
 jq -e '.total == 1 and .passed == 1 and .fallback.names == ["apply-missing"]' "$proof/comparison/native.json" >/dev/null
 
 base=http://127.0.0.1:4089

@@ -122,6 +122,20 @@ pub fn move_card_to_board<W: WorkItemStore, R: BoardRegistry>(
     {
         return Ok(MoveOutcome::Skipped);
     }
+    if !update_board(store, user_id, card, target_board, stage)? {
+        return Ok(MoveOutcome::Skipped);
+    }
+    supersede_moved(store, card)
+}
+
+/// The optimistic board write. `false` when the store refused it or another write won the card.
+fn update_board<W: WorkItemStore>(
+    store: &W,
+    user_id: &str,
+    card: &CardSnapshot<'_>,
+    target_board: &str,
+    stage: &str,
+) -> Result<bool, DependencyError> {
     match store.update_board(&BoardUpdate {
         org_id: card.org_id,
         id: card.id,
@@ -131,10 +145,17 @@ pub fn move_card_to_board<W: WorkItemStore, R: BoardRegistry>(
         expected_revision: card.revision,
         expected_board: card.board,
     }) {
-        Ok(true) => {}
-        Ok(false) | Err(DependencyError::Conflict) => return Ok(MoveOutcome::Skipped),
-        Err(error) => return Err(error),
+        Ok(written) => Ok(written),
+        Err(DependencyError::Conflict) => Ok(false),
+        Err(error) => Err(error),
     }
+}
+
+/// The decision supersede that follows a written move.
+fn supersede_moved<W: WorkItemStore>(
+    store: &W,
+    card: &CardSnapshot<'_>,
+) -> Result<MoveOutcome, DependencyError> {
     match store.supersede_decisions(&SupersedeDecisions {
         org_id: card.org_id,
         factory_project_id: card.factory_project_id,

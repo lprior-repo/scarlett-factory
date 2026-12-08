@@ -34,10 +34,9 @@ record() {
         --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
-# Rust Anything writes its transport authority as Host; test the two custom
-# Host cases with curl below.
-jq -c 'select(.name | endswith("-delegated") | not)' "$inputs" > "$recording/native-inputs.jsonl"
-record "$recording/native" "$recording/native-inputs.jsonl"
+# Every input, including the custom-Host cases, is recorded against the original
+# and compared with the native replay below; no native-only expectation is used.
+record "$recording/native" "$inputs"
 cases=$recording/native/rust/app-cases/http
 jq -e '.reason == "missing_config" and .diagnostics == {linearAppConfigured:false,factoryAuthEnabled:true,appDbConfigured:true}' "$cases/linear-status-absent-loopback.body" >/dev/null
 jq -e '.reason == "missing_config" and .diagnostics == {jiraConfigured:false,factoryAuthEnabled:true,appDbConfigured:true}' "$cases/jira-status-absent-loopback.body" >/dev/null
@@ -53,37 +52,15 @@ chmod +x "$native"
     cat "$recording/native.json"
     exit 1
 }
-count=$(wc -l < "$recording/native-inputs.jsonl")
+count=$(wc -l < "$inputs")
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$recording/native.json"
 
-comparison_inputs=$recording/comparison-inputs.jsonl
-jq -c 'select(.name | contains("-nonloopback-") | not)' "$inputs" > "$comparison_inputs"
+comparison_inputs=$inputs
 record "$recording/comparison" "$comparison_inputs"
 SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes "$recorder" app replay "$recording/comparison" \
     --build "$candidate" --json > "$recording/comparison.json" || {
     cat "$recording/comparison.json"
     exit 1
 }
-expected=$(jq -sc '[.[] | select(.name | endswith("-delegated")) | .name] | sort' "$comparison_inputs")
 count=$(wc -l < "$comparison_inputs")
-jq -e --argjson count "$count" --argjson expected "$expected" \
-    '.total == $count and .passed == .total and (.fallback.names | sort) == $expected' "$recording/comparison.json"
-
-# Exercise the actual authority guard with no Node process to mask a fallback.
-PORT=44312 "$native" > "$recording/direct.log" 2>&1 &
-server=$!
-stop() {
-    kill -TERM "$server"
-    wait "$server"
-}
-trap stop EXIT
-url=http://127.0.0.1:44312
-curl -fsS --retry 20 --retry-delay 0 --retry-connrefused --retry-max-time 4 \
-    --max-time 2 "$url/health" >/dev/null
-while IFS=$'\t' read -r name path host accept; do
-    status=$(curl -sS --max-time 2 -o "$recording/$name.body" -w '%{http_code}' \
-        -H "Host: $host" -H "Accept: $accept" "$url$path")
-    [[ $status == 501 ]]
-    jq -e '. == {error:"native_route_unavailable"}' "$recording/$name.body" >/dev/null
-    printf '%s: %s\n' "$name" "$status"
-done < <(jq -r 'select(.name | contains("-nonloopback-")) | [.name, .path, .headers.Host, .headers.Accept] | @tsv' "$inputs")
+jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$recording/comparison.json"

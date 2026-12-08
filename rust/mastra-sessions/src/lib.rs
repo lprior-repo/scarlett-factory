@@ -28,11 +28,13 @@ pub enum Visibility {
     Private,
 }
 
-/// A controller thread: its id and the memory resource it lives on.
+/// A controller thread: its id, the memory resource it lives on, and its
+/// `updatedAt` in epoch milliseconds (used to pick the newest thread).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thread {
     pub id: String,
     pub resource_id: Option<String>,
+    pub updated_at_ms: i64,
 }
 
 /// JavaScript truthiness for an optional string: absent and empty are both falsy.

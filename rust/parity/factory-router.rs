@@ -26,8 +26,9 @@ async fn native_route_registry_guard(
     request: Request,
     next: Next,
 ) -> Response {
+    let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(&original, Original::Disabled)
-        && !factory_route_registry::is_registered(request.method(), request.uri().path())
+        && !factory_route_registry::is_registered(request.method(), &routed)
     {
         return factory_route_registry::fallback(State(original), request).await;
     }
@@ -60,31 +61,24 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
 }
 
 async fn projects_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    // The native slice is restricted to the local single user from Scarlett's auth config.
-    // Delegate requests with other authorities or Origin handling to the original service.
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     match factory_projects::list(&storage.pool, "local", storage.integrations).await {
         Ok(body) => native_json(StatusCode::OK, body, request.headers()),
         Err(error) => {
             eprintln!("Native projects storage error: {error}");
-            original::proxy(State(original), request).await
+            internal_error(request.headers())
         }
     }
 }
 
 async fn project_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() == Method::PATCH && local_mutation_request(&request) {
+    if request.method() == Method::PATCH {
         let Ok(Path(id)) = path else {
             return native_json(
                 StatusCode::NOT_FOUND,
@@ -93,9 +87,6 @@ async fn project_or_original(
             );
         };
         return patch_project(&storage.pool, &id, request).await;
-    }
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
         return native_json(
@@ -113,10 +104,20 @@ async fn project_or_original(
         ),
         Err(error) => {
             eprintln!("Native project storage error: {error}");
-            original::proxy(State(original), request).await
+            internal_error(request.headers())
         }
     }
 }
+
+// Mastra's custom-route error boundary answers uncaught factory route throws with this JSON body.
+fn internal_error(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({ "error": "Internal Server Error" }),
+        headers,
+    )
+}
+
 async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
     match *request.method() {
         Method::GET => factory_health::get(request.headers()),
@@ -787,7 +788,6 @@ async fn features_or_original(
     if request.method() == Method::GET
         && plain_loopback_request(&request)
         && let Some(configuration) = &storage.mcp_configuration
-        && configuration.dotenv.still_absent().await
     {
         factory_features::get(request.headers(), configuration.mcp_enabled)
     } else {
@@ -900,6 +900,62 @@ pub fn router(
         )
         .route(
             "/api/mcp/{server_id}/mcp",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/resources",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/sse",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tools/{tool_id}",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tools/{tool_id}/execute",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/messages",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/resources/read",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/poll",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/emit",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/stream",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/find",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/{task_key}/cancel",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/{task_key}/input",
             any(factory_mastra_api_mcp::handle),
         )
         .route(
@@ -1381,6 +1437,10 @@ pub fn router(
         .route(
             "/web/user-sessions/{session_id}/owner",
             any(factory_session_mutations::owner),
+        )
+        .route(
+            "/web/user-sessions/{session_id}/sandbox/recreate",
+            any(factory_session_mutations::sandbox_recreate),
         )
         .route(
             "/web/user-sessions/{session_id}/visibility",

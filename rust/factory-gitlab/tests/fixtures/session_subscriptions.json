@@ -1,0 +1,9035 @@
+{
+ "cases": [
+  {
+   "name": "parseUrl:canonical",
+   "op": "parseUrl",
+   "input": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "gitlab.example.com",
+     "projectPath": "grp/app",
+     "iid": 7
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:http-upper-scheme",
+   "op": "parseUrl",
+   "input": "HTTP://gitlab.example.com/grp/app/-/merge_requests/7",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "gitlab.example.com",
+     "projectPath": "grp/app",
+     "iid": 7
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:trailing-slash",
+   "op": "parseUrl",
+   "input": "https://gitlab.example.com/grp/app/-/merge_requests/7/",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "gitlab.example.com",
+     "projectPath": "grp/app",
+     "iid": 7
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:surrounding-space",
+   "op": "parseUrl",
+   "input": "  https://gitlab.example.com/grp/app/-/merge_requests/7 \n",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "gitlab.example.com",
+     "projectPath": "grp/app",
+     "iid": 7
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:host-upper-and-dot",
+   "op": "parseUrl",
+   "input": "https://GitLab.Example.COM./grp/app/-/merge_requests/7",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "gitlab.example.com",
+     "projectPath": "grp/app",
+     "iid": 7
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:nested-group",
+   "op": "parseUrl",
+   "input": "https://h.example/a/b/c/-/merge_requests/12",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "h.example",
+     "projectPath": "a/b/c",
+     "iid": 12
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:ci-merge-requests",
+   "op": "parseUrl",
+   "input": "https://h.example/a/-/MERGE_REQUESTS/3",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "h.example",
+     "projectPath": "a",
+     "iid": 3
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:project-trailing-slashes",
+   "op": "parseUrl",
+   "input": "https://h.example/a///-/merge_requests/4",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "h.example",
+     "projectPath": "a",
+     "iid": 4
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:leading-zero-iid",
+   "op": "parseUrl",
+   "input": "https://h.example/a/-/merge_requests/007",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "h.example",
+     "projectPath": "a",
+     "iid": 7
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:iid-zero",
+   "op": "parseUrl",
+   "input": "https://h.example/a/-/merge_requests/0",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:iid-unsafe",
+   "op": "parseUrl",
+   "input": "https://h.example/a/-/merge_requests/9007199254740993",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:iid-safe-max",
+   "op": "parseUrl",
+   "input": "https://h.example/a/-/merge_requests/9007199254740991",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "h.example",
+     "projectPath": "a",
+     "iid": 9007199254740991
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:empty-project",
+   "op": "parseUrl",
+   "input": "https://h.example//-/merge_requests/1",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:extra-segment",
+   "op": "parseUrl",
+   "input": "https://h.example/a/-/merge_requests/7/diffs",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:ftp-scheme",
+   "op": "parseUrl",
+   "input": "ftp://h.example/a/-/merge_requests/7",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:no-scheme",
+   "op": "parseUrl",
+   "input": "h.example/a/-/merge_requests/7",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:newline-in-path",
+   "op": "parseUrl",
+   "input": "https://h.example/a\nb/-/merge_requests/7",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:two-markers",
+   "op": "parseUrl",
+   "input": "https://h.example/a/-/merge_requests/1/-/merge_requests/2",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "host": "h.example",
+     "projectPath": "a/-/merge_requests/1",
+     "iid": 2
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "parseUrl:host-only",
+   "op": "parseUrl",
+   "input": "https://h.example/-/merge_requests/9",
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:gitlab-ok",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_create_change_request",
+    "output": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7/"
+    }
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:gitlab-space",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_create_change_request",
+    "output": {
+     "url": " https://gitlab.example.com/grp/app/-/merge_requests/7 "
+    }
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:error-set",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_create_change_request",
+    "error": "boom",
+    "output": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    }
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:error-empty-string",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_create_change_request",
+    "error": "",
+    "output": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    }
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:other-tool",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_other",
+    "output": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    }
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:not-gitlab-url",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_create_change_request",
+    "output": {
+     "url": "https://github.com/o/r/pull/7"
+    }
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:no-output",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_create_change_request"
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:null-output",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_create_change_request",
+    "output": null
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "parseCreated:url-not-string",
+   "op": "parseCreated",
+   "input": {
+    "toolName": "source_control_create_change_request",
+    "output": {
+     "url": 7
+    }
+   },
+   "session": null,
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:number",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:digit-string",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "7",
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:zero-iid",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 0,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 0
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "0"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:0"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:0",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "0",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:canonical-url",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:url-trailing-slash-host-case",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://GITLAB.example.com/grp/app/-/merge_requests/7/",
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:url-wrong-host",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://other.example.com/grp/app/-/merge_requests/7",
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request must belong to gitlab.example.com/grp/app."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:url-wrong-project",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/other/-/merge_requests/7",
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request must belong to gitlab.example.com/grp/app."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:not-a-reference",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "abc",
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request must belong to gitlab.example.com/grp/app."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:mr-not-found",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": null,
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request !7 was not found in grp/app."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:mr-zero-not-found",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 0,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": null,
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request !0 was not found in grp/app."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "0"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:pr-other-project",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/other/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request project does not match the active project repository."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:pr-unparseable-url",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "not a url"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:no-thread",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": null,
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "GitLab subscriptions require an authenticated repository session with an active thread."
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:no-org",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": null,
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "GitLab subscriptions require an authenticated repository session with an active thread."
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:no-user",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": null,
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "GitLab subscriptions require an authenticated repository session with an active thread."
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:no-factory-project",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": null,
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "GitLab subscriptions require an authenticated repository session with an active thread."
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:no-source-control",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": false,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "GitLab source control is unavailable."
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:state-empty-project-repo",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": ""
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "The active session is not backed by a GitLab repository."
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:no-project-repo-anywhere",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": null
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {},
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "The active session is not backed by a GitLab repository."
+   },
+   "calls": [
+    {
+     "method": "sessions.getBySessionId",
+     "args": [
+      "sess-1"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:project-repo-from-session-row",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": null
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "sessions.getBySessionId",
+     "args": [
+      "sess-1"
+     ]
+    },
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:project-repo-missing",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {},
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "The active session is not backed by a GitLab repository."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:connection-not-gitlab",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "github",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "The active session is not backed by a GitLab repository."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:repository-missing",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {},
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Repository not found for this organization."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:installation-missing",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {},
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Source-control installation not found for this organization."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:installation-host-missing",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {}
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "GitLab installation is missing its instance host."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:installation-host-normalized",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": " GitLab.Example.COM. "
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:reopens-closed-row",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [
+     {
+      "id": "sub-1",
+      "orgId": "org_1",
+      "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+      "sessionId": "sess-1",
+      "resourceId": "fp-1",
+      "threadId": "thr-1",
+      "status": "closed",
+      "data": {
+       "projectPath": "grp/app"
+      }
+     }
+    ],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "updateStatus",
+     "args": [
+      "sub-1",
+      "open"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:fail-session-lookup",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": null
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": "sessions.getBySessionId"
+   },
+   "result": {
+    "kind": "error",
+    "message": "sessions.getBySessionId failed"
+   },
+   "calls": [
+    {
+     "method": "sessions.getBySessionId",
+     "args": [
+      "sess-1"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:fail-repository-target",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": "versionControl.getRepositoryTarget"
+   },
+   "result": {
+    "kind": "error",
+    "message": "versionControl.getRepositoryTarget failed"
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:fail-pull-request",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": "versionControl.getPullRequest"
+   },
+   "result": {
+    "kind": "error",
+    "message": "versionControl.getPullRequest failed"
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:fail-create",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": "create"
+   },
+   "result": {
+    "kind": "error",
+    "message": "create failed"
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:auto-url",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+    "source": "auto-create-change-request"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "auto-create-change-request",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:auto-number",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "auto-create-change-request"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "auto-create-change-request",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:auto-not-repo-session",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+    "source": "auto-create-change-request"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": null,
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:auto-empty-project-repo",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+    "source": "auto-create-change-request"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": ""
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:auto-no-project-repo-anywhere",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+    "source": "auto-create-change-request"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": null
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {},
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": [
+    {
+     "method": "sessions.getBySessionId",
+     "args": [
+      "sess-1"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:auto-connection-not-gitlab",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+    "source": "auto-create-change-request"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "github",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "undefined"
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:auto-wrong-project",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/other/-/merge_requests/7",
+    "source": "auto-create-change-request"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request must belong to gitlab.example.com/grp/app."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:auto-mr-not-found",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+    "source": "auto-create-change-request"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": null,
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request !7 was not found in grp/app."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "unsubscribe:number",
+   "op": "unsubscribe",
+   "input": {
+    "mergeRequest": 7
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "unsubscribe:url",
+   "op": "unsubscribe",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "unsubscribe:wrong-host",
+   "op": "unsubscribe",
+   "input": {
+    "mergeRequest": "https://other.example.com/grp/app/-/merge_requests/7"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "Merge request must belong to gitlab.example.com/grp/app."
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "unsubscribe:no-thread",
+   "op": "unsubscribe",
+   "input": {
+    "mergeRequest": 7
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": null,
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "GitLab subscriptions require an authenticated repository session with an active thread."
+   },
+   "calls": []
+  },
+  {
+   "name": "unsubscribe:not-backed",
+   "op": "unsubscribe",
+   "input": {
+    "mergeRequest": 7
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": ""
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "The active session is not backed by a GitLab repository."
+   },
+   "calls": []
+  },
+  {
+   "name": "unsubscribe:fail-delete-lookup",
+   "op": "unsubscribe",
+   "input": {
+    "mergeRequest": 7
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": "listByTarget"
+   },
+   "result": {
+    "kind": "error",
+    "message": "listByTarget failed"
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "tools:repo-session",
+   "op": "tools",
+   "input": {
+    "mergeRequest": 7
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "keys": [
+      "gitlab_subscribe_mr",
+      "gitlab_unsubscribe_mr"
+     ],
+     "descriptions": {
+      "gitlab_subscribe_mr": {
+       "id": "gitlab_subscribe_mr",
+       "description": "Subscribe this thread to GitLab merge request activity. MRs created with source_control_create_change_request are subscribed automatically. Call this when you start working on an existing MR you did not create in this thread (reviewing it, fixing merge conflicts, addressing review comments, fixing CI, pushing to its branch), or to recover when automatic subscription did not occur. Closed or merged MRs are unsubscribed automatically. Accepts an MR IID or canonical URL for the active project."
+      },
+      "gitlab_unsubscribe_mr": {
+       "id": "gitlab_unsubscribe_mr",
+       "description": "Manually unsubscribe this thread from GitLab merge request activity. You usually do not need this tool because closed or merged MRs are unsubscribed automatically. Use it to stop notifications before then. Accepts an MR IID or canonical URL for the active project."
+      }
+     },
+     "subscribe": {
+      "kind": "value",
+      "value": {
+       "subscribed": true,
+       "mergeRequestIid": 7
+      }
+     },
+     "unsubscribe": {
+      "kind": "value",
+      "value": {
+       "subscribed": false,
+       "mergeRequestIid": 7
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    },
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "tools:non-repo-session",
+   "op": "tools",
+   "input": {
+    "mergeRequest": 7
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": null,
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "keys": [],
+     "descriptions": {},
+     "subscribe": null,
+     "unsubscribe": null
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "tools:no-source-control",
+   "op": "tools",
+   "input": {
+    "mergeRequest": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": false,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "keys": [
+      "gitlab_subscribe_mr",
+      "gitlab_unsubscribe_mr"
+     ],
+     "descriptions": {
+      "gitlab_subscribe_mr": {
+       "id": "gitlab_subscribe_mr",
+       "description": "Subscribe this thread to GitLab merge request activity. MRs created with source_control_create_change_request are subscribed automatically. Call this when you start working on an existing MR you did not create in this thread (reviewing it, fixing merge conflicts, addressing review comments, fixing CI, pushing to its branch), or to recover when automatic subscription did not occur. Closed or merged MRs are unsubscribed automatically. Accepts an MR IID or canonical URL for the active project."
+      },
+      "gitlab_unsubscribe_mr": {
+       "id": "gitlab_unsubscribe_mr",
+       "description": "Manually unsubscribe this thread from GitLab merge request activity. You usually do not need this tool because closed or merged MRs are unsubscribed automatically. Use it to stop notifications before then. Accepts an MR IID or canonical URL for the active project."
+      }
+     },
+     "subscribe": {
+      "kind": "error",
+      "message": "GitLab source control is unavailable."
+     },
+     "unsubscribe": {
+      "kind": "error",
+      "message": "GitLab source control is unavailable."
+     }
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "schema:int-one",
+   "op": "schema",
+   "input": 1,
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "subscribed": true,
+     "mergeRequestIid": 1
+    }
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "1"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:1"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:1",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "1",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "schema:int-zero",
+   "op": "schema",
+   "input": 0,
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "error": true,
+     "message": "Tool input validation failed for gitlab_subscribe_mr. Please fix the following errors and try again:\n- mergeRequest: Too small: expected number to be >0\n\nProvided arguments: {\n  \"mergeRequest\": 0\n}",
+     "validationErrors": {
+      "errors": [],
+      "fields": {
+       "mergeRequest": {
+        "errors": [
+         "Too small: expected number to be >0"
+        ],
+        "fields": {}
+       }
+      }
+     }
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "schema:negative",
+   "op": "schema",
+   "input": -1,
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "error": true,
+     "message": "Tool input validation failed for gitlab_subscribe_mr. Please fix the following errors and try again:\n- mergeRequest: Too small: expected number to be >0\n\nProvided arguments: {\n  \"mergeRequest\": -1\n}",
+     "validationErrors": {
+      "errors": [],
+      "fields": {
+       "mergeRequest": {
+        "errors": [
+         "Too small: expected number to be >0"
+        ],
+        "fields": {}
+       }
+      }
+     }
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "schema:fraction",
+   "op": "schema",
+   "input": 1.5,
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "error": true,
+     "message": "Tool input validation failed for gitlab_subscribe_mr. Please fix the following errors and try again:\n- mergeRequest: Invalid input\n\nProvided arguments: {\n  \"mergeRequest\": 1.5\n}",
+     "validationErrors": {
+      "errors": [],
+      "fields": {
+       "mergeRequest": {
+        "errors": [
+         "Invalid input"
+        ],
+        "fields": {}
+       }
+      }
+     }
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "schema:digits",
+   "op": "schema",
+   "input": "7",
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "subscribed": true,
+     "mergeRequestIid": 7
+    }
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "schema:empty",
+   "op": "schema",
+   "input": "",
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "error": true,
+     "message": "Tool input validation failed for gitlab_subscribe_mr. Please fix the following errors and try again:\n- mergeRequest: Too small: expected string to have >=1 characters\n\nProvided arguments: {\n  \"mergeRequest\": \"\"\n}",
+     "validationErrors": {
+      "errors": [],
+      "fields": {
+       "mergeRequest": {
+        "errors": [
+         "Too small: expected string to have >=1 characters"
+        ],
+        "fields": {}
+       }
+      }
+     }
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "schema:url",
+   "op": "schema",
+   "input": "https://gitlab.example.com/grp/app/-/merge_requests/7",
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "subscribed": true,
+     "mergeRequestIid": 7
+    }
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "schema:null",
+   "op": "schema",
+   "input": null,
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "error": true,
+     "message": "Tool input validation failed for gitlab_subscribe_mr. Please fix the following errors and try again:\n- mergeRequest: Invalid input\n\nProvided arguments: {\n  \"mergeRequest\": null\n}",
+     "validationErrors": {
+      "errors": [],
+      "fields": {
+       "mergeRequest": {
+        "errors": [
+         "Invalid input"
+        ],
+        "fields": {}
+       }
+      }
+     }
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "schema:bool",
+   "op": "schema",
+   "input": true,
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "error": true,
+     "message": "Tool input validation failed for gitlab_subscribe_mr. Please fix the following errors and try again:\n- mergeRequest: Invalid input\n\nProvided arguments: {\n  \"mergeRequest\": true\n}",
+     "validationErrors": {
+      "errors": [],
+      "fields": {
+       "mergeRequest": {
+        "errors": [
+         "Invalid input"
+        ],
+        "fields": {}
+       }
+      }
+     }
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "schema:object",
+   "op": "schema",
+   "input": {},
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "error": true,
+     "message": "Tool input validation failed for gitlab_subscribe_mr. Please fix the following errors and try again:\n- mergeRequest: Invalid input\n\nProvided arguments: {\n  \"mergeRequest\": {}\n}",
+     "validationErrors": {
+      "errors": [],
+      "fields": {
+       "mergeRequest": {
+        "errors": [
+         "Invalid input"
+        ],
+        "fields": {}
+       }
+      }
+     }
+    }
+   },
+   "calls": []
+  },
+  {
+   "name": "subscribe:wrapper-user",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "wrapper": true
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "user_1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:workos-id-user",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "workosId": "wos_9"
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getRepositoryTarget",
+     "args": [
+      {
+       "orgId": "org_1",
+       "repositoryId": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "versionControl.getPullRequest",
+     "args": [
+      {
+       "provider": "gitlab",
+       "projectId": 42,
+       "pullRequestId": "7"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    },
+    {
+     "method": "create",
+     "args": [
+      {
+       "orgId": "org_1",
+       "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+       "sessionId": "sess-1",
+       "resourceId": "fp-1",
+       "threadId": "thr-1",
+       "status": "open",
+       "data": {
+        "host": "gitlab.example.com",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "ext-1",
+        "changeRequestId": "7",
+        "ownerId": "owner-1",
+        "source": "explicit-tool",
+        "subscribedByUserId": "wos_9"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "subscribe:flat-user-no-org",
+   "op": "subscribe",
+   "input": {
+    "mergeRequest": 7,
+    "source": "explicit-tool"
+   },
+   "session": {
+    "orgId": null,
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "error",
+    "message": "GitLab subscriptions require an authenticated repository session with an active thread."
+   },
+   "calls": []
+  },
+  {
+   "name": "unsubscribe:wrapper-user",
+   "op": "unsubscribe",
+   "input": {
+    "mergeRequest": 7
+   },
+   "session": {
+    "orgId": "org_1",
+    "userId": "user_1",
+    "controller": {
+     "threadId": "thr-1",
+     "sessionId": "sess-1",
+     "session": {
+      "id": "sess-1",
+      "ownerId": "owner-1"
+     },
+     "state": {
+      "factoryProjectId": "fp-1",
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "wrapper": true
+   },
+   "world": {
+    "sourceControl": true,
+    "sessions": {
+     "sess-1": {
+      "projectRepositoryId": "repo-1"
+     }
+    },
+    "projectRepositories": {
+     "repo-1": {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "r-1"
+     }
+    },
+    "connections": {
+     "conn-1": {
+      "id": "conn-1",
+      "integrationId": "gitlab",
+      "installationId": "inst-1",
+      "factoryProjectId": "fp-1"
+     }
+    },
+    "repositories": {
+     "r-1": {
+      "id": "r-1",
+      "externalId": 42,
+      "slug": "grp/app"
+     }
+    },
+    "installations": {
+     "inst-1": {
+      "id": "inst-1",
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     }
+    },
+    "repositoryTarget": {
+     "provider": "gitlab",
+     "projectId": 42
+    },
+    "pullRequest": {
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/7"
+    },
+    "rows": [],
+    "fail": null
+   },
+   "result": {
+    "kind": "value",
+    "value": 7
+   },
+   "calls": [
+    {
+     "method": "projectRepositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "repo-1"
+      }
+     ]
+    },
+    {
+     "method": "connections.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "conn-1"
+      }
+     ]
+    },
+    {
+     "method": "repositories.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "r-1"
+      }
+     ]
+    },
+    {
+     "method": "installations.get",
+     "args": [
+      {
+       "orgId": "org_1",
+       "id": "inst-1"
+      }
+     ]
+    },
+    {
+     "method": "listByTarget",
+     "args": [
+      "change-request:gitlab:gitlab.example.com:42:7"
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -14,3 +14,15 @@
 {"name":"board-detail-custom-uppercase-project-id","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000003/boards/parity-custom"}
 {"name":"board-detail-custom-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards/parity-custom"}
 {"name":"board-detail-retired-review","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/boards/review"}
+{"name":"board-detail-work-unseeded","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000011/boards/work"}
+{"name":"boards-list-unseeded-work","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/boards"}
+{"name":"boards-list-malformed-definitions","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards"}
+{"name":"board-detail-malformed-empty-phases","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-empty"}
+{"name":"board-detail-malformed-blank-name","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-name"}
+{"name":"board-detail-malformed-working-initial","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-initial"}
+{"name":"board-detail-malformed-invalid-context","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-context"}
+{"name":"board-detail-malformed-bad-agent","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-agent"}
+{"name":"board-detail-malformed-bad-tool","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-tool"}
+{"name":"board-detail-malformed-model","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-model"}
+{"name":"board-detail-malformed-model-agent","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-model-agent"}
+{"name":"board-detail-malformed-agent-name","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-agent-name"}

@@ -3,14 +3,15 @@
 
 use axum::{
     body::to_bytes,
-    extract::{Extension, Request, State},
+    extract::{Extension, Request},
     http::{Method, StatusCode},
     response::Response,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+use super::factory_mastra_api_stored_agent_schema::snapshot_config_issues;
+use super::{ProjectReads, local_mutation_request, native_json};
 
 const BODY_LIMIT: usize = 1_048_576;
 const CONFIG: [&str; 21] = [
@@ -208,6 +209,36 @@ async fn make_version(
 async fn get_versions(pool: &PgPool, id: &str) -> Result<Vec<Value>, sqlx::Error> {
     sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.\"agentId\"=$1 ORDER BY v.\"versionNumber\" DESC")
         .bind(id).fetch_all(pool).await.map(|rows| rows.into_iter().map(|row| parsed_version(row.get("version"))).collect())
+}
+/// Original: a compared version that is absent, or owned by another agent, fails with the
+/// version-lookup message.
+async fn version_missing_response(
+    pool: &PgPool,
+    id: &str,
+    version_id: &str,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    match sqlx::query("SELECT \"agentId\" FROM mastra_agent_versions WHERE id=$1")
+        .bind(version_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(row)) if row.get::<String, _>(0) != id => response(
+            StatusCode::NOT_FOUND,
+            format!("Version with id {version_id} not found for agent {id}"),
+            headers,
+        ),
+        Ok(_) => response(
+            StatusCode::NOT_FOUND,
+            format!("Version with id {version_id} not found"),
+            headers,
+        ),
+        Err(_) => response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        ),
+    }
 }
 fn parsed_version(mut version: Value) -> Value {
     if let Some(record) = version.as_object_mut() {
@@ -574,8 +605,11 @@ async fn versions(
         let to_version = versions
             .iter()
             .find(|version| version.get("id").and_then(Value::as_str) == Some(to));
-        let (Some(from_version), Some(to_version)) = (from_version, to_version) else {
-            return response(StatusCode::NOT_FOUND, "Version not found", headers);
+        let Some(from_version) = from_version else {
+            return version_missing_response(pool, id, from, headers).await;
+        };
+        let Some(to_version) = to_version else {
+            return version_missing_response(pool, id, to, headers).await;
         };
         let diffs = CONFIG
             .iter()
@@ -591,20 +625,43 @@ async fn versions(
             headers,
         );
     }
-    let Some(version_selector) = tail.get(1).copied() else {
+    let Some(raw_selector) = tail.get(1).copied() else {
         return response(StatusCode::NOT_FOUND, "Not Found", headers);
     };
-    let version_id = if version_selector == "@latest" {
-        match sqlx::query_scalar::<_, String>("SELECT id FROM mastra_agent_versions WHERE \"agentId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1")
-            .bind(id).fetch_optional(pool).await {
-            Ok(Some(version_id)) => version_id,
-            Ok(None) => return response(StatusCode::NOT_FOUND, "Version not found", headers),
-            Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+    let version_id = hono_param(raw_selector);
+    let version = match sqlx::query(
+        "SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.id=$1",
+    )
+    .bind(&version_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(row)) => {
+            let version: Value = row.get("version");
+            if version.get("agentId").and_then(Value::as_str) != Some(id) {
+                return response(
+                    StatusCode::NOT_FOUND,
+                    format!("Version with id {version_id} not found for agent {id}"),
+                    headers,
+                );
+            }
+            parsed_version(version)
         }
-    } else {
-        version_selector.to_owned()
+        Ok(None) => {
+            return response(
+                StatusCode::NOT_FOUND,
+                format!("Version with id {version_id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
-    let version=match sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.id=$1 AND v.\"agentId\"=$2").bind(&version_id).bind(id).fetch_optional(pool).await {Ok(Some(row))=>parsed_version(row.get::<Value,_>("version")),Ok(None)=>return response(StatusCode::NOT_FOUND,format!("Version with id {version_id} not found for agent {id}"),headers),Err(_)=>return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)};
     if tail.len() == 2 && method == Method::GET {
         return native_json(StatusCode::OK, version, headers);
     }
@@ -680,14 +737,527 @@ async fn versions(
     response(StatusCode::NOT_FOUND, "Not Found", headers)
 }
 
+// Source branch: stored-agents.js:771-826 (no caller identity: author filter resolves to unrestricted, hiddenCount stays 0).
+async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) -> Response {
+    let exists = match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(exists) => exists,
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if !exists {
+        return response(
+            StatusCode::NOT_FOUND,
+            format!("Stored agent with id {id} not found"),
+            headers,
+        );
+    }
+    let rows = match sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" WHERE a.status='published' ORDER BY a.\"createdAt\" DESC")
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let mut dependents = Vec::new();
+    for row in rows {
+        let mut record: Value = row.get("parent");
+        let version: Value = row.get("version");
+        if !version.is_null() {
+            merged(&mut record, &version);
+        }
+        if record.get("id").and_then(Value::as_str) == Some(id) {
+            continue;
+        }
+        if !references_target(record.get("agents").unwrap_or(&Value::Null), id) {
+            continue;
+        }
+        let record_id = record.get("id").cloned().unwrap_or(Value::Null);
+        let name = match record.get("name") {
+            Some(name) if !name.is_null() => name.clone(),
+            _ => record_id.clone(),
+        };
+        dependents.push(json!({"id": record_id, "name": name}));
+    }
+    native_json(
+        StatusCode::OK,
+        json!({"dependents": dependents, "hiddenCount": 0}),
+        headers,
+    )
+}
+
+/// Original `CODE_AGENT_OVERRIDE_FIELDS` filtered by the code agent's default ownership
+/// (`ownsInstructions` and `ownsTools` true, `ownsModel` false): `modelList` is never exported.
+const CODE_AGENT_EXPORT_FIELDS: [&str; 5] = [
+    "instructions",
+    "tools",
+    "integrationTools",
+    "mcpClients",
+    "requestContextSchema",
+];
+
+/// Original `AGENT_SNAPSHOT_CONFIG_FIELDS`: the snapshot fields an export keeps.
+const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
+    "name",
+    "description",
+    "instructions",
+    "model",
+    "modelList",
+    "tools",
+    "defaultOptions",
+    "workflows",
+    "agents",
+    "integrationTools",
+    "toolProviders",
+    "inputProcessors",
+    "outputProcessors",
+    "memory",
+    "scorers",
+    "requestContextSchema",
+    "mcpClients",
+    "skills",
+    "workspace",
+    "browser",
+    "durable",
+];
+
+/// zod's name for the type of a received value in `Invalid input: expected ..., received ...`.
+pub(super) fn received(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// Original `sortForStableJson`: recursively sorts object keys.
+fn sort_for_stable_json(value: Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.into_iter().map(sort_for_stable_json).collect()),
+        Value::Object(map) => {
+            let mut entries = map.into_iter().collect::<Vec<_>>();
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, entry)| (key, sort_for_stable_json(entry)))
+                    .collect(),
+            )
+        }
+        other => other,
+    }
+}
+
+/// JavaScript `encodeURIComponent`.
+fn encode_uri_component(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    out
+}
+
+/// Original `POST /stored/agents/:id/export`: validates the partial snapshot body,
+/// then returns the sorted export of the stored draft merged with that body.
+async fn export(
+    pool: &PgPool,
+    id: &str,
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let body = match export_body(request, headers).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let issues = snapshot_config_issues(&body);
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            headers,
+        );
+    }
+    let code_agent = id == "code-agent";
+    let stored = match get_resolved(pool, id, "draft").await {
+        Ok(Some(stored)) => stored,
+        Ok(None) if code_agent => Value::Object(serde_json::Map::new()),
+        Ok(None) => {
+            return response(
+                StatusCode::NOT_FOUND,
+                format!("Agent with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let fields: &[&str] = if code_agent {
+        &CODE_AGENT_EXPORT_FIELDS
+    } else {
+        &SNAPSHOT_CONFIG_FIELDS
+    };
+    let config = sort_for_stable_json(Value::Object(
+        fields
+            .iter()
+            .filter_map(|field| {
+                body.get(*field)
+                    .or_else(|| stored.get(*field))
+                    .map(|value| ((*field).to_owned(), value.clone()))
+            })
+            .collect(),
+    ));
+    let content = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&config).unwrap_or_default()
+    );
+    native_json(
+        StatusCode::OK,
+        json!({
+            "agentId": id,
+            "fileName": format!("agents/{}.json", encode_uri_component(id)),
+            "content": content,
+            "config": config,
+        }),
+        headers,
+    )
+}
+
+async fn export_body(
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Result<serde_json::Map<String, Value>, Response> {
+    match read_body(request).await {
+        Ok(Value::Object(body)) => Ok(body),
+        Ok(other) => Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
+            headers,
+        )),
+        Err(BodyError::Json) => Err(malformed_json(headers)),
+        Err(BodyError::Read) => Err(invalid_body(headers)),
+    }
+}
+
+/// Zod-style type issue for one body field; absent fields are optional.
+fn type_issue(field: &str, kind: &str, value: &Value) -> Option<Value> {
+    let valid = if kind == "boolean" {
+        value.is_boolean()
+    } else {
+        value.is_string()
+    };
+    (!valid).then(|| json!({"field":field,"message":format!("Invalid input: expected {kind}, received {}", received(value))}))
+}
+
+/// `String.prototype.trim` (WhiteSpace + LineTerminator): Rust's `char::is_whitespace`
+/// adds U+0085 and omits U+FEFF.
+fn js_trim(value: &str) -> &str {
+    value.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+}
+
+/// zod's `string().trim().min(min?).max(max)` length issue; zod 4 counts code points.
+fn length_issue(field: &str, value: &Value, min: Option<usize>, max: usize) -> Option<Value> {
+    let len = js_trim(value.as_str()?).chars().count();
+    match min {
+        Some(min) if len < min => Some(json!({"field":field,"message":format!("Too small: expected string to have >={min} characters")})),
+        _ => (len > max).then(|| json!({"field":field,"message":format!("Too big: expected string to have <={max} characters")})),
+    }
+}
+
+/// Zod issues for the open-change-request fields that follow the snapshot config fields.
+fn change_request_extra_issues(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let fields: [(&str, &str); 3] = [
+        ("changeMessage", "string"),
+        ("userName", "string"),
+        ("inspectOnly", "boolean"),
+    ];
+    fields
+        .iter()
+        .filter_map(|(field, kind)| {
+            let value = body.get(*field)?;
+            if let Some(issue) = type_issue(field, kind, value) {
+                return Some(issue);
+            }
+            match *field {
+                "changeMessage" => length_issue(field, value, None, 500),
+                "userName" => length_issue(field, value, Some(1), 120),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Original: the body is validated by zod before the handler, then the handler throws
+/// HTTPException(400) because the shipped editor exposes no source-control provider.
+async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) -> Response {
+    let body = match export_body(request, headers).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let mut issues = snapshot_config_issues(&body);
+    issues.extend(change_request_extra_issues(&body));
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            headers,
+        );
+    }
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Source control provider cannot open change requests"}),
+        headers,
+    )
+}
+
+/// zod's message for a discriminated union whose `type` matches no block variant.
+const PREVIEW_DISCRIMINATOR_MESSAGE: &str =
+    "Invalid discriminator value. Expected 'text' | 'prompt_block_ref' | 'prompt_block'";
+
+/// zod's name for a value that may be absent: `undefined` when the key is missing.
+pub(super) fn received_or_undefined(value: Option<&Value>) -> &'static str {
+    value.map_or("undefined", received)
+}
+
+fn push_issue(issues: &mut Vec<Value>, field: &str, message: &str) {
+    issues.push(json!({"field": field, "message": message}));
+}
+
+fn expect_string_field(
+    map: &serde_json::Map<String, Value>,
+    key: &str,
+    path: &str,
+    issues: &mut Vec<Value>,
+) {
+    if !map.get(key).is_some_and(Value::is_string) {
+        let message = format!(
+            "Invalid input: expected string, received {}",
+            received_or_undefined(map.get(key))
+        );
+        push_issue(issues, &format!("{path}.{key}"), &message);
+    }
+}
+
+/// Original `agentInstructionBlockSchema` discriminated union; rule groups are not validated here.
+fn preview_block_issues(block: &Value, path: &str, issues: &mut Vec<Value>) {
+    let Value::Object(map) = block else {
+        let message = format!(
+            "Invalid input: expected object, received {}",
+            received(block)
+        );
+        push_issue(issues, path, &message);
+        return;
+    };
+    match map.get("type").and_then(Value::as_str) {
+        Some("text" | "prompt_block") => expect_string_field(map, "content", path, issues),
+        Some("prompt_block_ref") => expect_string_field(map, "id", path, issues),
+        _ => push_issue(
+            issues,
+            &format!("{path}.type"),
+            PREVIEW_DISCRIMINATOR_MESSAGE,
+        ),
+    }
+}
+
+/// Original `POST /stored/agents/preview-instructions`: validates the blocks/context body with
+/// zod's messages, then reports the missing editor (the shipped app configures none).
+async fn preview_instructions(request: Request, headers: &axum::http::HeaderMap) -> Response {
+    let body = match read_body(request).await {
+        Ok(Value::Object(body)) => body,
+        Ok(other) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
+                headers,
+            );
+        }
+        Err(BodyError::Json) => return malformed_json(headers),
+        Err(BodyError::Read) => return invalid_body(headers),
+    };
+    let mut issues = Vec::new();
+    match body.get("blocks") {
+        Some(Value::Array(blocks)) => {
+            for (index, block) in blocks.iter().enumerate() {
+                preview_block_issues(block, &format!("blocks.{index}"), &mut issues);
+            }
+        }
+        other => push_issue(
+            &mut issues,
+            "blocks",
+            &format!(
+                "Invalid input: expected array, received {}",
+                received_or_undefined(other)
+            ),
+        ),
+    }
+    match body.get("context") {
+        None | Some(Value::Object(_)) => {}
+        Some(other) => push_issue(
+            &mut issues,
+            "context",
+            &format!(
+                "Invalid input: expected record, received {}",
+                received(other)
+            ),
+        ),
+    }
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            headers,
+        );
+    }
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Editor is not configured",
+        headers,
+    )
+}
+
+// Source: stored-agents.js:771-826 referencesTarget: static object or array of `{ value, rules? }` variants.
+fn references_target(sub_agents: &Value, target_id: &str) -> bool {
+    match sub_agents {
+        Value::Array(variants) => variants.iter().any(|variant| {
+            variant.get("value").is_some_and(|value| {
+                matches!(value, Value::Object(_) | Value::Array(_)) && has_own(value, target_id)
+            })
+        }),
+        Value::Object(map) => map.contains_key(target_id),
+        _ => false,
+    }
+}
+
+fn has_own(value: &Value, key: &str) -> bool {
+    match value {
+        Value::Object(map) => map.contains_key(key),
+        Value::Array(items) => {
+            key == "length"
+                || key
+                    .parse::<usize>()
+                    .is_ok_and(|index| index < items.len() && index.to_string() == key)
+        }
+        _ => false,
+    }
+}
+
+/// Hono's routed path: `decodeURI` with `%25` protected, so reserved escapes such as `%2F` keep their segment.
+pub(super) fn hono_routed_path(raw: &str) -> String {
+    decode_percent(&raw.replace("%25", "%2525"), is_uri_reserved)
+}
+
+/// Hono's `tryDecodeURIComponent` applied to one route param.
+fn hono_param(raw: &str) -> String {
+    decode_percent(raw, never_keep)
+}
+
+fn is_uri_reserved(byte: u8) -> bool {
+    matches!(
+        byte,
+        b';' | b'/' | b'?' | b':' | b'@' | b'&' | b'=' | b'+' | b'$' | b',' | b'#'
+    )
+}
+
+fn never_keep(_: u8) -> bool {
+    false
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    u8::try_from(char::from(byte).to_digit(16)?).ok()
+}
+
+/// Value of the `%XX` escape starting at `at`, if one starts there.
+fn escape_at(bytes: &[u8], at: usize) -> Option<u8> {
+    let [b'%', high, low, ..] = bytes.get(at..)? else {
+        return None;
+    };
+    Some((hex_value(*high)? << 4) | hex_value(*low)?)
+}
+
+/// Decodes maximal `%XX` runs like JavaScript `tryDecode`: a run that is not
+/// valid UTF-8 stays literal.
+fn decode_percent(raw: &str, keep_escape: fn(u8) -> bool) -> String {
+    if !raw.contains('%') {
+        return raw.to_owned();
+    }
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let mut end = index;
+        while escape_at(bytes, end).is_some() {
+            end += 3;
+        }
+        if end == index {
+            out.push(bytes[index]);
+            index += 1;
+            continue;
+        }
+        let run = &bytes[index..end];
+        match decode_run(run, keep_escape) {
+            Some(decoded) => out.extend_from_slice(&decoded),
+            None => out.extend_from_slice(run),
+        }
+        index = end;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+/// Decodes one run of escapes; `None` when the decoded bytes are not UTF-8.
+fn decode_run(run: &[u8], keep_escape: fn(u8) -> bool) -> Option<Vec<u8>> {
+    let values = run
+        .chunks_exact(3)
+        .map(|escape| escape_at(escape, 0))
+        .collect::<Option<Vec<u8>>>()?;
+    std::str::from_utf8(&values).ok()?;
+    let mut out = Vec::with_capacity(run.len());
+    for (escape, value) in run.chunks_exact(3).zip(values) {
+        if keep_escape(value) {
+            out.extend_from_slice(escape);
+        } else {
+            out.push(value);
+        }
+    }
+    Some(out)
+}
+
 pub(super) async fn handle(
-    State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     request: Request,
 ) -> Response {
     if !request.uri().path().starts_with("/api/stored/agents") {
-        return original::proxy(State(original_state), request).await;
+        return super::factory_route_registry::not_found(request.headers());
     }
     let headers = request.headers().clone();
     if request.method() == Method::OPTIONS {
@@ -700,7 +1270,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let path = request.uri().path().to_owned();
+    let path = hono_routed_path(request.uri().path());
     if ensure_tables(&storage.pool, &readiness).await.is_err() {
         return response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -724,14 +1294,51 @@ pub(super) async fn handle(
         return response(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
     let segments = tail.split('/').collect::<Vec<_>>();
+    if segments.len() == 2
+        && segments[1] == "dependents"
+        && !segments[0].is_empty()
+        && method == Method::GET
+    {
+        return dependents(&storage.pool, &hono_param(segments[0]), &headers).await;
+    }
+    if segments.len() == 2
+        && segments[1] == "export"
+        && method == Method::POST
+        && !segments[0].is_empty()
+    {
+        return export(&storage.pool, &hono_param(segments[0]), request, &headers).await;
+    }
+    if segments.len() == 1 && segments[0] == "preview-instructions" && method == Method::POST {
+        return preview_instructions(request, &headers).await;
+    }
+    if segments.len() == 2
+        && segments[1] == "favorite"
+        && (method == Method::PUT || method == Method::DELETE)
+    {
+        // Original: requireBuilderFeature(mastra, "favorites") throws HTTPException(404, "Not Found"); the shipped app has no builder config, so the gate is always closed.
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not Found"}),
+            &headers,
+        );
+    }
+    if segments.len() == 2
+        && segments[1] == "change-request"
+        && method == Method::POST
+        && !segments[0].is_empty()
+    {
+        return open_change_request(request, &headers).await;
+    }
     if segments.first() == Some(&"preview-instructions")
         || (segments.len() > 1 && segments.get(1) != Some(&"versions"))
     {
-        return original::proxy(State(original_state), request).await;
+        return super::factory_route_registry::not_found(request.headers());
     }
-    let Some(id) = segments.first().filter(|value| !value.is_empty()).copied() else {
+    let Some(raw_id) = segments.first().filter(|value| !value.is_empty()).copied() else {
         return response(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
+    let id_param = hono_param(raw_id);
+    let id = id_param.as_str();
     if segments.len() == 1 {
         let status = request
             .uri()
@@ -765,16 +1372,24 @@ pub(super) async fn handle(
             ),
         };
     }
-    if segments.get(1) == Some(&"versions") {
+    if segments.get(1) == Some(&"versions") && !(method == Method::GET && segments.len() == 3) {
         let exists = sqlx::query("SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)")
             .bind(id)
             .fetch_one(&storage.pool)
             .await;
         match exists {
             Ok(row) if !row.get::<bool, _>(0) => {
-                return response(
+                // The original lists versions for a code agent without a stored row
+                // (`agent-versions.js` accepts `getAgentById`); the list is empty.
+                if method == Method::GET
+                    && segments.len() == 2
+                    && super::factory_mastra_api_agents::agent_is_registered(id)
+                {
+                    return versions(&storage.pool, id, &[], method, request, &headers).await;
+                }
+                return native_json(
                     StatusCode::NOT_FOUND,
-                    format!("Agent with id {id} not found"),
+                    json!({"error":format!("Agent with id {id} not found")}),
                     &headers,
                 );
             }

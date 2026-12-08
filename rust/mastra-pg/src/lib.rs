@@ -1,7 +1,22 @@
 //! PostgreSQL persistence for Scarlett's Mastra workflow runs.
 
 pub mod factory_board_workflow;
+pub mod factory_dispatch_cycle;
+pub mod factory_dispatch_lease_renewal;
 pub mod factory_dispatch_leases;
+pub mod factory_dispatch_settle;
+pub mod factory_run_bindings;
+pub mod js_json;
+pub mod js_value;
+mod locale_order;
+pub mod memory_message_include;
+pub mod memory_message_list;
+pub mod memory_message_query;
+pub mod memory_message_save;
+pub mod memory_message_write;
+pub mod memory_messages;
+pub mod memory_thread_list;
+pub mod memory_threads;
 pub mod workflow_append;
 pub mod workflow_delete;
 pub mod workflow_execution_lease;

@@ -22,10 +22,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
 use super::factory_request_gate;
-use super::{Original, local_mutation_request, native_json, original};
+use super::{Original, native_json, original};
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
 const PROVIDER_REGISTRY: &str = include_str!("factory-mastra-provider-registry.json");
+/// The compiled-in registry snapshot, parsed once. The unit test `registry_snapshot_parses` pins
+/// that the embedded JSON is valid, so the `Null` fallback is unreachable in a built binary.
+static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
+    std::sync::LazyLock::new(|| serde_json::from_str(REGISTRY).unwrap_or(Value::Null));
 /// Registry views that carry each agent's resolved instructions.
 const INSTRUCTION_VIEWS: [&str; 3] = ["agents", "partialAgents", "agentDetails"];
 const COMMON_BINARIES: [&str; 20] = [
@@ -39,8 +44,8 @@ static COMMON_BINARIES_LINE: OnceLock<String> = OnceLock::new();
 /// The snapshot freezes its generation day into the prompt's `Date: YYYY-MM-DD` line; the
 /// original renders that line per request from the UTC date
 /// (`@mastra/code-sdk/dist/agents/instructions.js:44`).
-pub(super) fn registry() -> Option<Value> {
-    let mut registry: Value = serde_json::from_str(REGISTRY).ok()?;
+pub(super) fn registry() -> Value {
+    let mut registry = REGISTRY_SNAPSHOT.clone();
     let today = chrono::Utc::now().date_naive().to_string();
     let binaries = common_binaries_line();
     for view in INSTRUCTION_VIEWS {
@@ -54,7 +59,7 @@ pub(super) fn registry() -> Option<Value> {
             }
         }
     }
-    Some(registry)
+    registry
 }
 
 /// Resolves common executable locations once per process.
@@ -125,20 +130,22 @@ fn date_prompt(instructions: &mut String, today: &str) {
     }
 }
 
-#[allow(dead_code)] // Used by the schedule-run module.
+#[allow(dead_code)] // Used by the schedule-run and stored-agents modules.
 pub(super) fn agent_is_registered(agent_id: &str) -> bool {
-    registry().is_some_and(|r| r.get("agents").and_then(|map| map.get(agent_id)).is_some())
+    registry()
+        .get("agents")
+        .and_then(|map| map.get(agent_id))
+        .is_some()
 }
 
 /// Whether the original's `getMemory()` throws for this agent when the schedule worker calls it
 /// with no tenant, recorded and checked in as `factory-mastra-registry.json`.
 pub(super) fn agent_memory_resolution_threw(agent_id: &str) -> bool {
-    registry().is_some_and(|r| {
-        r.get("memoryResolution")
-            .and_then(|map| map.get(agent_id))
-            .and_then(Value::as_str)
-            == Some("threw")
-    })
+    registry()
+        .get("memoryResolution")
+        .and_then(|map| map.get(agent_id))
+        .and_then(Value::as_str)
+        == Some("threw")
 }
 
 fn not_found(message: String, request: &Request) -> Response {
@@ -778,9 +785,7 @@ pub(super) async fn list_agents(request: Request) -> Response {
     } else {
         "agents"
     };
-    let Some(agents) = registry().and_then(|value| value.get(key).cloned()) else {
-        return snapshot_unavailable(&request);
-    };
+    let agents = registry().get(key).cloned().unwrap_or_default();
     native_json(StatusCode::OK, agents, request.headers())
 }
 /// Mirrors `agents-BahA1CGQ.js:1476-1511` using the shipped provider registry.
@@ -886,13 +891,49 @@ fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
     })
 }
 
+/// Original `c.req.json()` failure: the V8 SyntaxError text for the body, as the stored
+/// routes report it.
+fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
+    let text = String::from_utf8_lossy(bytes);
+    let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),
+        headers,
+    )
+}
+
+/// Zod's root-object failure for a JSON body that parsed to a non-object value.
+fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
+    let received = match payload {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
+        headers,
+    )
+}
+
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.
 pub(super) async fn enhance_instructions(
     State(original): State<Original>,
     Path(_agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST || !local_mutation_request(&request) {
+    if !factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
+    if request.method() != Method::POST {
         return original::proxy(State(original), request).await;
     }
     let (parts, body) = request.into_parts();
@@ -912,23 +953,11 @@ pub(super) async fn enhance_instructions(
     } else {
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(payload) => payload,
-            Err(_) => return original::proxy(State(original), request).await,
+            Err(error) => return malformed_json(&bytes, &error, request.headers()),
         }
     };
     let Some(object) = payload.as_object() else {
-        let received = match payload {
-            Value::Null => "null",
-            Value::Bool(_) => "boolean",
-            Value::Number(_) => "number",
-            Value::String(_) => "string",
-            Value::Array(_) => "array",
-            Value::Object(_) => "object",
-        };
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
-            request.headers(),
-        );
+        return root_not_object(&payload, request.headers());
     };
     let issues = ["instructions", "comment"]
         .into_iter()
@@ -953,7 +982,14 @@ pub(super) async fn execute_tool(
     Path(tool_id): Path<String>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST || !local_mutation_request(&request) {
+    if !factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
+    if request.method() != Method::POST {
         return original::proxy(State(original), request).await;
     }
     if tool_id != "list-available-agents" {
@@ -976,11 +1012,11 @@ pub(super) async fn execute_tool(
     } else {
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(payload) => payload,
-            Err(_) => return original::proxy(State(original), request).await,
+            Err(error) => return malformed_json(&bytes, &error, request.headers()),
         }
     };
     let Some(object) = payload.as_object() else {
-        return original::proxy(State(original), request).await;
+        return root_not_object(&payload, request.headers());
     };
     let Some(data) = object.get("data") else {
         return native_json(
@@ -1000,12 +1036,11 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
-    let Some(agents) = registry()
-        .and_then(|value| value.get("agents").cloned())
-        .and_then(|value| value.as_object().cloned())
-    else {
-        return original::proxy(State(original), request).await;
-    };
+    let agents = registry()
+        .get("agents")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let agents = agents
         .iter()
         .filter(|(id, _)| id.as_str() != "workflow-builder")
@@ -1035,9 +1070,7 @@ pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) ->
     if let Some(response) = invalid_query(issues, &request) {
         return response;
     }
-    let Some(registry) = registry() else {
-        return snapshot_unavailable(&request);
-    };
+    let registry = registry();
     let Some(agent) = registry
         .get("agentDetails")
         .and_then(|agents| agents.get(&agent_id))
@@ -1052,7 +1085,7 @@ pub(super) async fn list_tools(request: Request) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let Some(tools) = registry().and_then(|value| value.get("tools").cloned()) else {
+    let Some(tools) = registry().get("tools").cloned() else {
         return snapshot_unavailable(&request);
     };
     native_json(StatusCode::OK, tools, request.headers())
@@ -1062,9 +1095,7 @@ pub(super) async fn get_tool(Path(tool_id): Path<String>, request: Request) -> R
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let Some(registry) = registry() else {
-        return snapshot_unavailable(&request);
-    };
+    let registry = registry();
     let Some(tool) = registry
         .get("toolDetails")
         .and_then(|tools| tools.get(&tool_id))
@@ -1082,9 +1113,7 @@ pub(super) async fn get_agent_tool(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let Some(registry) = registry() else {
-        return snapshot_unavailable(&request);
-    };
+    let registry = registry();
     let Some(agent) = registry
         .get("agentDetails")
         .and_then(|agents| agents.get(&agent_id))
@@ -1107,16 +1136,13 @@ pub(super) async fn get_agent_tool(
 }
 
 pub(super) async fn get_agent_skill(
-    State(original): State<Original>,
     Path((agent_id, skill_name)): Path<(String, String)>,
     request: Request,
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let Some(registry) = registry() else {
-        return original::proxy(State(original), request).await;
-    };
+    let registry = registry();
     if registry
         .get("agents")
         .and_then(|agents| agents.get(&agent_id))
@@ -1155,9 +1181,7 @@ pub(super) async fn get_agent_plan(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let Some(registry) = registry() else {
-        return original::proxy(State(original), request).await;
-    };
+    let registry = registry();
     let Some(agent) = registry
         .get("agents")
         .and_then(|agents| agents.get(&agent_id))
@@ -1187,9 +1211,7 @@ pub(super) async fn get_agent_speakers(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let Some(registry) = registry() else {
-        return original::proxy(State(original), request).await;
-    };
+    let registry = registry();
     if registry
         .get("agents")
         .and_then(|agents| agents.get(&agent_id))
@@ -1221,9 +1243,7 @@ pub(super) async fn get_agent_listener(
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    let Some(registry) = registry() else {
-        return original::proxy(State(original), request).await;
-    };
+    let registry = registry();
     if registry
         .get("agents")
         .and_then(|agents| agents.get(&agent_id))
@@ -1251,12 +1271,19 @@ mod tests {
     use serde_json::Value;
 
     #[test]
+    fn registry_snapshot_parses() {
+        assert!(
+            super::REGISTRY_SNAPSHOT
+                .get("agents")
+                .is_some_and(Value::is_object)
+        );
+    }
+
+    #[test]
     fn agent_prompts_carry_todays_utc_date_in_every_view() {
         let before = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
         let registry = super::registry();
         let after = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
-        assert!(registry.is_some());
-        let Some(registry) = registry else { return };
         for view in super::INSTRUCTION_VIEWS {
             let instructions = registry
                 .pointer(&format!("/{view}/code-agent/instructions"))

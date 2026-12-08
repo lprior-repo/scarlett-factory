@@ -27,25 +27,6 @@ pub enum MergeRequestStateEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeRequestListState {
-    Opened,
-    Closed,
-    Merged,
-    All,
-}
-
-impl MergeRequestListState {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Opened => "opened",
-            Self::Closed => "closed",
-            Self::Merged => "merged",
-            Self::All => "all",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitStatusState {
     Pending,
     Running,
@@ -133,7 +114,7 @@ fn some(value: impl Into<String>) -> Option<String> {
     Some(value.into())
 }
 
-fn page_query(page: Option<u32>, per_page: u32) -> [(&'static str, Option<String>); 2] {
+fn page_query(page: Option<i64>, per_page: u32) -> [(&'static str, Option<String>); 2] {
     [
         ("page", some(page.unwrap_or(1).to_string())),
         ("per_page", some(per_page.to_string())),
@@ -161,7 +142,7 @@ impl GitLabApiClient<'_> {
         self.request("GET", &project_path(project_id), &[], None)
     }
 
-    pub fn list_projects(&self, page: Option<u32>) -> Result<Option<Value>, GitLabClientError> {
+    pub fn list_projects(&self, page: Option<i64>) -> Result<Option<Value>, GitLabClientError> {
         let query = [
             ("membership", some("true")),
             ("simple", some("true")),
@@ -179,7 +160,7 @@ impl GitLabApiClient<'_> {
     pub fn list_issues(
         &self,
         project_id: &str,
-        page: Option<u32>,
+        page: Option<i64>,
         labels: &[&str],
     ) -> Result<Vec<Map<String, Value>>, GitLabClientError> {
         let labels_query = (!labels.is_empty()).then(|| labels.join(","));
@@ -246,7 +227,7 @@ impl GitLabApiClient<'_> {
         &self,
         project_id: &str,
         issue_iid: i64,
-        page: Option<u32>,
+        page: Option<i64>,
     ) -> Result<Option<Value>, GitLabClientError> {
         let path = format!("{}/issues/{issue_iid}/notes", project_path(project_id));
         let query = [
@@ -295,15 +276,12 @@ impl GitLabApiClient<'_> {
     pub fn list_merge_requests(
         &self,
         project_id: &str,
-        page: Option<u32>,
-        state: Option<MergeRequestListState>,
+        page: Option<i64>,
+        state: Option<&str>,
     ) -> Result<Option<Value>, GitLabClientError> {
         let path = format!("{}/merge_requests", project_path(project_id));
         let query = [
-            (
-                "state",
-                some(state.unwrap_or(MergeRequestListState::Opened).as_str()),
-            ),
+            ("state", some(state.unwrap_or("opened"))),
             ("order_by", some("updated_at")),
             ("sort", some("desc")),
             ("page", some(page.unwrap_or(1).to_string())),
@@ -399,7 +377,7 @@ impl GitLabApiClient<'_> {
         &self,
         project_id: &str,
         merge_request_iid: i64,
-        page: Option<u32>,
+        page: Option<i64>,
     ) -> Result<Option<Value>, GitLabClientError> {
         let path = format!(
             "{}/merge_requests/{merge_request_iid}/notes",
@@ -481,7 +459,7 @@ impl GitLabApiClient<'_> {
         &self,
         project_id: &str,
         merge_request_iid: i64,
-        page: Option<u32>,
+        page: Option<i64>,
     ) -> Result<Option<Value>, GitLabClientError> {
         let path = format!(
             "{}/merge_requests/{merge_request_iid}/discussions",
@@ -679,7 +657,7 @@ impl GitLabApiClient<'_> {
         &self,
         project_id: &str,
         query: Option<&str>,
-        page: Option<u32>,
+        page: Option<i64>,
     ) -> Result<Option<Value>, GitLabClientError> {
         let path = format!("{}/members/all", project_path(project_id));
         let request_query = [

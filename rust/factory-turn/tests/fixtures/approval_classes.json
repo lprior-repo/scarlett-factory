@@ -1,0 +1,268 @@
+{
+  "scenarios": {
+    "approve_then_second_stale": [
+      {
+        "op": "respond",
+        "result": {
+          "accepted": true
+        }
+      },
+      {
+        "op": "respond",
+        "result": {
+          "accepted": false,
+          "reason": "not_pending"
+        }
+      },
+      {
+        "waiter": "c1",
+        "released": {
+          "decision": "approve"
+        }
+      }
+    ],
+    "respond_unknown_when_empty": [
+      {
+        "op": "respond",
+        "result": {
+          "accepted": false,
+          "reason": "not_pending"
+        }
+      }
+    ],
+    "respond_unknown_when_other_parked": [
+      {
+        "op": "respond",
+        "result": {
+          "accepted": false,
+          "reason": "stale_tool_call"
+        }
+      }
+    ],
+    "decline_with_context": [
+      {
+        "op": "respond",
+        "result": {
+          "accepted": true
+        }
+      },
+      {
+        "waiter": "c1",
+        "released": {
+          "decision": "decline",
+          "declineContext": "no"
+        }
+      }
+    ],
+    "duplicate_arm_shares_promise": [
+      {
+        "op": "same_promise",
+        "same": true,
+        "armed": [
+          {
+            "toolCallId": "c1",
+            "toolName": "write",
+            "threadId": "t1",
+            "runId": "r1"
+          }
+        ]
+      },
+      {
+        "op": "respond",
+        "result": {
+          "accepted": true
+        }
+      },
+      {
+        "waiter": "c1",
+        "released": {
+          "decision": "approve"
+        }
+      }
+    ],
+    "always_allow_grants_thread": [
+      {
+        "op": "respond",
+        "result": {
+          "accepted": true
+        }
+      },
+      {
+        "op": "grants",
+        "grants": [
+          [
+            "write",
+            "t1"
+          ]
+        ]
+      },
+      {
+        "waiter": "c1",
+        "released": {
+          "decision": "approve"
+        }
+      }
+    ],
+    "cancel_one_thread_only": [
+      {
+        "op": "cancel",
+        "released": [
+          "c1"
+        ],
+        "armed": [
+          {
+            "toolCallId": "c2",
+            "toolName": "write",
+            "threadId": "t2",
+            "runId": "r2"
+          }
+        ]
+      },
+      {
+        "waiter": "c1",
+        "released": {
+          "decision": "decline"
+        }
+      }
+    ],
+    "cancel_untagged_filter_skips_tagged": [
+      {
+        "op": "cancel",
+        "released": [
+          "c2"
+        ],
+        "armed": [
+          {
+            "toolCallId": "c1",
+            "toolName": "write",
+            "threadId": "t1",
+            "runId": "r1"
+          }
+        ]
+      },
+      {
+        "waiter": "c2",
+        "released": {
+          "decision": "decline"
+        }
+      }
+    ],
+    "detach_keeps_run_parked": [
+      {
+        "op": "detach",
+        "released": [
+          "c1"
+        ],
+        "armed": false
+      },
+      {
+        "waiter": "c1",
+        "released": {
+          "decision": "detached"
+        }
+      }
+    ],
+    "cancel_no_filter_releases_all": [
+      {
+        "op": "cancel",
+        "released": [
+          "c1",
+          "c2"
+        ],
+        "armed": false
+      },
+      {
+        "waiter": "c1",
+        "released": {
+          "decision": "decline"
+        }
+      },
+      {
+        "waiter": "c2",
+        "released": {
+          "decision": "decline"
+        }
+      }
+    ],
+    "suspension_register_and_resolve": [
+      {
+        "op": "resolve",
+        "result": {
+          "threadId": "t1",
+          "resourceId": "res",
+          "runId": "r1",
+          "toolCallId": "c1"
+        }
+      },
+      {
+        "op": "has_pending",
+        "value": true
+      }
+    ],
+    "suspension_ambiguous_partial_address": [
+      {
+        "op": "resolve_partial"
+      },
+      {
+        "op": "resolve_exact",
+        "result": {
+          "threadId": "t1",
+          "resourceId": "res",
+          "runId": "r1",
+          "toolCallId": "c2"
+        }
+      }
+    ],
+    "suspension_other_thread_invisible": [
+      {
+        "op": "resolve"
+      },
+      {
+        "op": "clear_active",
+        "dropped": []
+      },
+      {
+        "op": "still_parked_other_thread",
+        "has": true
+      }
+    ],
+    "suspension_delete_for_run": [
+      {
+        "op": "delete_for_run",
+        "dropped": [
+          {
+            "toolCallId": "c1",
+            "runId": "r1",
+            "toolName": "ask_user",
+            "threadId": "t1",
+            "resourceId": "res"
+          }
+        ]
+      },
+      {
+        "op": "list_run_r2",
+        "list": [
+          {
+            "toolCallId": "c2",
+            "runId": "r2",
+            "toolName": "ask_user",
+            "threadId": "t1",
+            "resourceId": "res"
+          }
+        ]
+      }
+    ],
+    "suspension_reregister_keeps_binding": [
+      {
+        "op": "get",
+        "result": {
+          "toolCallId": "c1",
+          "runId": "r1",
+          "toolName": "submit_plan",
+          "threadId": "t1",
+          "resourceId": "res"
+        }
+      }
+    ]
+  }
+}

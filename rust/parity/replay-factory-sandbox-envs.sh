@@ -63,10 +63,8 @@ start() {
     local mode=$1 ready=0
     if [[ $mode == original ]]; then
         setsid env PORT="$port" HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$recording/$mode.log" 2>&1 &
-    elif [[ $mode == native ]]; then
-        setsid env PORT="$port" "$native" >"$recording/$mode.log" 2>&1 &
     else
-        setsid env -u FACTORY_CREDENTIAL_ENCRYPTION_KEY PORT="$port" "$native" >"$recording/$mode.log" 2>&1 &
+        setsid env PORT="$port" "$native" >"$recording/$mode.log" 2>&1 &
     fi
     pid=$!
     for ((attempt = 0; attempt < 150; attempt++)); do
@@ -248,17 +246,14 @@ http 500 PUT "/$name" -H 'Content-Type: application/json' \
 stop
 cleanup_lifecycle
 
-# Native safe mode: removing the key is not a port of Scarlett startup (the
-# original launch requires a key). It exercises the Factory handler's refusal
-# contract without ever permitting plaintext writes.
-start no-key
-http 200 GET ''
-jq -e '. == {envs:[],writable:false}' "$request_body" >/dev/null
-http 409 PUT "/$name" -H 'Content-Type: text/plain' -d '{'
-jq -e '.error == "encryption_not_configured"' "$request_body" >/dev/null
-http 400 PATCH '/GH_TOKEN' -H 'Content-Type: text/plain' -d '{'
-jq -e '.error == "invalid_name"' "$request_body" >/dev/null
-http 404 DELETE "/$name"
-jq -e '.error == "Variable not found"' "$request_body" >/dev/null
-stop
-printf '21 original/native HTTP cases matched; encrypted CRUD, Unicode limits, revisions, audit, rollback, and no-key refusals passed.\n'
+# Keyless startup: the shipped entry reads FACTORY_CREDENTIAL_ENCRYPTION_KEY with
+# requiredEnv while loading (src/mastra/index.ts:137), so the original never serves
+# the Factory handler without a key. Native must refuse startup the same way.
+no_key_log=$recording/no-key.log
+no_key_status=0
+env -u FACTORY_CREDENTIAL_ENCRYPTION_KEY PORT="$port" timeout 30 "$native" >"$no_key_log" 2>&1 || no_key_status=$?
+[[ $no_key_status == 1 ]] || { cat "$no_key_log" >&2; printf 'keyless native exited %s, expected 1\n' "$no_key_status" >&2; exit 1; }
+grep -Fqx 'Error: FACTORY_CREDENTIAL_ENCRYPTION_KEY is required. See .env.example.' "$no_key_log" \
+    || { cat "$no_key_log" >&2; printf 'keyless native did not refuse like the original\n' >&2; exit 1; }
+! curl -fs --max-time 1 "http://127.0.0.1:$port/health" >/dev/null
+printf '21 original/native HTTP cases matched; encrypted CRUD, Unicode limits, revisions, audit, rollback, and keyless startup refusal passed.\n'

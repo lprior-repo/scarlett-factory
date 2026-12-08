@@ -1,4 +1,4 @@
-//! Persist the sessionless project deletion branch in the cold local lab.
+//! Persist the project deletion branch in the cold local lab.
 
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
@@ -16,26 +16,25 @@ const LOCAL: &str = "local";
 const PROJECT_FOUND: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 const CONNECTIONS: &str = "\
-    SELECT c.id::text AS id,
-           EXISTS (SELECT 1 FROM factory_project_repositories pr
-                   JOIN source_control_sessions s ON s.project_repository_id = pr.id::text
-                   WHERE pr.connection_id = c.id::text) AS has_session
+    SELECT c.id::text
     FROM factory_project_source_control_connections c
     WHERE c.factory_project_id = $2 AND c.integration_id = ANY($3::text[])
       AND EXISTS (SELECT 1 FROM factory_projects p
                   WHERE p.id::text = c.factory_project_id AND p.org_id = $1)
     ORDER BY array_position($3::text[], c.integration_id), c.created_at, c.id";
-
-#[derive(sqlx::FromRow)]
-struct Connection {
-    id: String,
-    has_session: bool,
-}
+// Sessions retired before a connection is removed. Retirement only acts on rows
+// in the tenant org (session-retirement.js #retireSession); foreign-org rows are
+// removed by the connection cleanup, which matches by project repository alone.
+const RETIRABLE_SESSIONS: &str = "\
+    SELECT s.id::text, s.session_id
+    FROM source_control_sessions s
+    JOIN factory_project_repositories pr ON pr.id::text = s.project_repository_id
+    WHERE pr.connection_id = $1 AND s.org_id = $2
+    ORDER BY s.created_at, s.id";
 
 enum Preflight {
     NotFound,
-    SessionRetirementUnavailable,
-    Ready(Vec<Connection>),
+    Ready(Vec<String>),
 }
 
 pub(super) async fn handle(
@@ -44,10 +43,6 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // The shipped DELETE handler checks the project, retires sessions, then
-    // removes connections and the project (projects.js:399-429). The native
-    // adapter has no live session-retirement controller; it delegates
-    // session-backed deletion to the shipped route.
     // Shared request middleware resolves Host/Origin and unsupported methods.
     if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
@@ -61,15 +56,6 @@ pub(super) async fn handle(
     }
     match preflight(&storage.pool, &project_id, storage.integrations).await {
         Ok(Preflight::NotFound) => not_found(headers),
-        // Source-control handles enumerate each project's connections by org
-        // and integration (projects.js:410-422); native cleanup mirrors that set.
-        // Session retirement failure maps to 409 in the shipped handler
-        // (projects.js:414-417); the cold native process cannot retire sessions.
-        Ok(Preflight::SessionRetirementUnavailable) => native_json(
-            StatusCode::CONFLICT,
-            json!({"error":"session_retirement_unavailable"}),
-            headers,
-        ),
         Ok(Preflight::Ready(connections)) => {
             if let Err(error) = delete_connections(&storage.pool, &connections).await {
                 return internal(&error, headers);
@@ -102,42 +88,96 @@ async fn preflight(
     if integrations.is_empty() {
         return Ok(Preflight::Ready(Vec::new()));
     }
-    let connections = sqlx::query_as::<_, Connection>(CONNECTIONS)
+    let connections = sqlx::query_scalar::<_, String>(CONNECTIONS)
         .bind(LOCAL)
         .bind(project_id)
         .bind(integrations)
         .fetch_all(&mut *conn)
         .await?;
-    if connections.iter().any(|connection| connection.has_session) {
-        return Ok(Preflight::SessionRetirementUnavailable);
-    }
     Ok(Preflight::Ready(connections))
 }
 
-// The original commits connection cleanup before attempting project and intake
-// deletion. In particular, a late project failure does not restore the links.
-async fn delete_connections(pool: &PgPool, connections: &[Connection]) -> Result<(), sqlx::Error> {
-    if connections.is_empty() {
-        return Ok(());
-    }
-    let mut conn = pool.acquire().await?;
+// Mirrors projects.js:410-422: each connection's sessions are retired, then the
+// connection is removed, before the project. Retirement commits per session and
+// connection cleanup commits per statement, so a later failure keeps earlier
+// effects, as the shipped handler does.
+async fn delete_connections(pool: &PgPool, connections: &[String]) -> Result<(), sqlx::Error> {
     for connection in connections {
-        sqlx::query(
-            "DELETE FROM source_control_session_repositories sr USING factory_project_repositories pr \
-             WHERE pr.connection_id = $1 AND sr.project_repository_id = pr.id::text",
-        )
-        .bind(&connection.id)
+        let sessions = sqlx::query_as::<_, (String, String)>(RETIRABLE_SESSIONS)
+            .bind(connection)
+            .bind(LOCAL)
+            .fetch_all(pool)
+            .await?;
+        for (id, session_id) in &sessions {
+            retire_session(pool, id, session_id).await?;
+        }
+        remove_connection(pool, connection).await?;
+    }
+    Ok(())
+}
+
+// Mirrors SessionRetirementCoordinator with deleteSession. The lab's sandbox
+// teardown is a no-op (no in-process memo, LocalSandbox.destroy without mounts),
+// so the remaining effects are the board references and the session rows.
+async fn retire_session(pool: &PgPool, id: &str, session_id: &str) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query(
+        "UPDATE factory_board_items SET \
+         sessions = (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
+         FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' <> $2), \
+         revision = revision + 1, updated_at = now() \
+         WHERE org_id = $1 AND EXISTS \
+         (SELECT 1 FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' = $2)",
+    )
+    .bind(LOCAL)
+    .bind(session_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query("DELETE FROM source_control_session_repositories WHERE session_id = $1")
+        .bind(session_id)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query("DELETE FROM source_control_sessions WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await
+}
+
+// Mirrors SourceControlStorage connections.delete: session links and sessions of
+// the connection's repositories are removed regardless of org, then the
+// repositories and the connection.
+async fn remove_connection(pool: &PgPool, connection: &str) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query(
+        "DELETE FROM source_control_session_repositories sr USING source_control_sessions s, factory_project_repositories pr \
+         WHERE pr.connection_id = $1 AND s.project_repository_id = pr.id::text AND sr.session_id = s.session_id",
+    )
+    .bind(connection)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "DELETE FROM source_control_session_repositories sr USING factory_project_repositories pr \
+         WHERE pr.connection_id = $1 AND sr.project_repository_id = pr.id::text",
+    )
+    .bind(connection)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "DELETE FROM source_control_sessions s USING factory_project_repositories pr \
+         WHERE pr.connection_id = $1 AND s.project_repository_id = pr.id::text",
+    )
+    .bind(connection)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM factory_project_repositories WHERE connection_id = $1")
+        .bind(connection)
         .execute(&mut *conn)
         .await?;
-        sqlx::query("DELETE FROM factory_project_repositories WHERE connection_id = $1")
-            .bind(&connection.id)
-            .execute(&mut *conn)
-            .await?;
-        sqlx::query("DELETE FROM factory_project_source_control_connections WHERE id = $1::uuid")
-            .bind(&connection.id)
-            .execute(&mut *conn)
-            .await?;
-    }
+    sqlx::query("DELETE FROM factory_project_source_control_connections WHERE id = $1::uuid")
+        .bind(connection)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 

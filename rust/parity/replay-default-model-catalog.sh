@@ -21,7 +21,7 @@ root=$(mktemp -d "$lab/default-model-catalog.XXXXXX")
 printf 'Default model catalog replay: %s\n' "$root"
 mkdir -p "$root/home" "$root/empty" "$root/populated" "$root/data"
 inputs=$root/model-inputs.jsonl
-jq -c 'select((.path | startswith("/web/config/models")) and
+jq -c 'select(((.path | startswith("/web/config/models")) or (.path | startswith("/web/config/providers"))) and
     .name != "catalog-defaulted-session-address" and .name != "catalog-valid-session-precedes-scope")' \
     "$source_dir/model-catalog-inputs.jsonl" >"$inputs"
 count=$(jq -s length "$inputs"); [[ $count -gt 0 ]]
@@ -34,30 +34,35 @@ clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-model-catalog)
 original_env=("${clean[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 record() {
-    local profile=$1
-    "${original_env[@]}" "$recorder" app record "$root/$profile" --name default-model-catalog --http --no-traps \
-        --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json -- \
+    local profile=$1 cases_file=$2 expected=$3
+    shift 3
+    rm -f -- "$lab/.mastra/dev.lock"
+    "${original_env[@]}" "$@" "$recorder" app record "$root/$profile" --name default-model-catalog --http --no-traps \
+        --port "$port" --inputs "$cases_file" --ready 'GET /health' --ready-timeout 120 --json -- \
         npm --prefix "$lab" run dev >"$root/$profile-record.json"
-    jq -e --argjson n "$count" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null
-    "${original_env[@]}" "$recorder" app replay "$root/$profile" --json >"$root/$profile-original.json"
-    jq -e --argjson n "$count" '.total == $n and .passed == .total' "$root/$profile-original.json" >/dev/null
+    jq -e --argjson n "$expected" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null
+    rm -f -- "$lab/.mastra/dev.lock"
+    "${original_env[@]}" "$@" "$recorder" app replay "$root/$profile" --json >"$root/$profile-original.json"
+    jq -e --argjson n "$expected" '.total == $n and .passed == .total' "$root/$profile-original.json" >/dev/null
 }
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
     "$candidate" >"$root/run-native"
 chmod +x "$root/run-native"
 
+# Full native replay of a recorded profile: every case, with the same launch env the original recorded under.
 replay_native() {
-    local profile=$1
+    local profile=$1 expected=$2
+    shift 2
     local report=$root/$profile-native.json
-    if ! "${clean[@]}" "$recorder" app replay "$root/$profile" --build "$root/run-native" --json >"$report"; then
+    if ! "${clean[@]}" "SCARLETT_PARITY_ORIGINAL_ROOT=$lab" "$@" "$recorder" app replay "$root/$profile" --build "$root/run-native" --json >"$report"; then
         jq '{total,passed,fallback,failures}' "$report" >&2; return 1
     fi
-    jq -e --argjson n "$count" '.total == $n and .passed == .total and .fallback.cases == 0' "$report" >/dev/null
-    printf 'PASS: %s catalog, %s/%s exact native responses without the cold switch or fallback\n' "$profile" "$count" "$count"
+    jq -e --argjson n "$expected" '.total == $n and .passed == .total and .fallback.cases == 0' "$report" >/dev/null
+    printf 'PASS: %s catalog, %s/%s exact native responses without the cold switch or fallback\n' "$profile" "$expected" "$expected"
 }
 
 # Empty-state requests include valid scopes, malformed scopes, invalid session addresses and missing projects.
-record empty
+record empty "$inputs" "$count"
 empty=$root/empty/rust/app-cases/http
 for name in catalog-empty-scope catalog-case-sensitive-scope catalog-first-invalid-scope; do
     grep -Fxq 'status = 400' "$empty/$name.toml"
@@ -75,7 +80,7 @@ done
 jq -e '. == {fallbackModelId:null,models:[]}' "$empty/catalog-user-scope.body" >/dev/null
 jq -e '. == {fallbackModelId:null,models:[]}' "$empty/catalog-org-scope.body" >/dev/null
 jq -e '. == {models:[]}' "$empty/catalog-unscoped.body" >/dev/null
-replay_native empty
+replay_native empty "$count"
 
 # Save only synthetic check:false credentials through the original; no provider is contacted.
 server=
@@ -100,7 +105,7 @@ seed 'Zeta Oracle' '["beta","alpha","beta"]' user
 seed 'Alpha Oracle' '["omega","alpha"]' user
 seed 'Org Oracle' '["shared"]' org
 stop_original; trap - EXIT
-record populated
+record populated "$inputs" "$count"
 populated=$root/populated/rust/app-cases/http
 jq -e '.fallbackModelId == null and [.models[].id] == ["alpha-oracle/alpha","alpha-oracle/omega","zeta-oracle/alpha","zeta-oracle/beta"]
  and all(.models[]; .hasApiKey and .credentialHolder == "personal" and
@@ -112,9 +117,37 @@ jq -se '.[2] == {models:(.[0].models + .[1].models | sort_by(.id))}' \
 for name in catalog-unscoped catalog-user-scope catalog-org-scope catalog-first-valid-scope; do
     grep -Fxq 'status = 200' "$populated/$name.toml"
 done
-replay_native populated
+replay_native populated "$count"
 
-# A 501 in native-only mode proves an out-of-scope request was not answered by the native catalog.
+# Every runtime-state and launch-state branch is recorded from the original, then replayed natively with the same env.
+single_profile() {
+    local profile=$1 case_name=$2
+    shift 2
+    local inputs=$root/$profile-inputs.jsonl
+    jq -c --arg n "$case_name" 'select(.name == $n)' "$source_dir/model-catalog-inputs.jsonl" >"$inputs"
+    mkdir -p "$root/$profile"
+    record "$profile" "$inputs" 1 "$@"
+    replay_native "$profile" 1 "$@"
+}
+mkdir -p "$root/authless-data"
+single_profile authless catalog-defaulted-session-address "MASTRA_APP_DATA_DIR=$root/authless-data"
+mkdir -p "$root/authfree-data" "$root/authjson-data"
+single_profile authfree catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authfree-data"
+printf '{}\n' >"$root/authjson-data/auth.json"
+single_profile authjson catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authjson-data"
+mkdir -p "$root/authstored-data"
+printf '%s\n' '{"apikey:anthropic":{"type":"api_key","key":"synthetic-anthropic-key"}}' >"$root/authstored-data/auth.json"
+single_profile authstored catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authstored-data"
+mkdir -p "$root/authmastra-data"
+printf '%s\n' '{"apikey:mastra":{"type":"api_key","key":"synthetic-mastra-key"}}' >"$root/authmastra-data/auth.json"
+single_profile authmastra catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authmastra-data"
+mkdir -p "$root/authempty-data"
+printf '%s\n' '{"apikey:openai":{"type":"api_key","key":""}}' >"$root/authempty-data/auth.json"
+single_profile authempty catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authempty-data"
+mkdir -p "$root/authwhitespace-data"
+printf '%s\n' '{"apikey:openai":{"type":"api_key","key":"   "}}' >"$root/authwhitespace-data/auth.json"
+single_profile authwhitespace catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authwhitespace-data"
+
 native_port=4153
 native_base=http://127.0.0.1:$native_port
 [[ -z $(ss -Hln "sport = :$native_port") ]] || { echo "Port $native_port is occupied." >&2; exit 2; }
@@ -135,9 +168,10 @@ trap cleanup EXIT
 start_native() {
     local label=$1 i
     shift
-    "${clean[@]}" env "PORT=$native_port" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
-    for ((i=0;i<100;i++)); do
-        curl -q --noproxy '*' -fsS --max-time 1 "$native_base/health" >/dev/null 2>&1 && return 0
+    [[ -z $(ss -Hln "sport = :$native_port") ]] || { printf "Port %s is occupied before %s.\n" "$native_port" "$label" >&2; return 1; }
+    "${clean[@]}" env "PORT=$native_port" "SCARLETT_PARITY_ORIGINAL_ROOT=$lab" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
+    for ((i=0;i<600;i++)); do
+        curl -q --noproxy '*' -fsS --max-time 1 "$native_base/health" >/dev/null 2>&1 && ss -Hlnp "sport = :$native_port" | grep -q "pid=$native_pid," && return 0
         kill -0 "$native_pid" 2>/dev/null || break
         sleep .1
     done
@@ -145,44 +179,55 @@ start_native() {
     return 1
 }
 
-response=$root/native-response.json
-request_models() {
-    local expected=$1 path=${2:-/web/config/models} status
-    status=$(curl -q --noproxy '*' -sS --max-time 5 -o "$response" -w '%{http_code}' "$native_base$path")
-    if [[ $status != "$expected" ]]; then
-        printf '%s: expected HTTP %s, got %s\n' "$path" "$expected" "$status" >&2
-        jq -c . "$response" >&2
-        return 1
-    fi
-    if [[ $expected == 501 ]]; then
-        jq -e '. == {error:"native_route_unavailable"}' "$response" >/dev/null
-    fi
+live_request() {
+    local base=$1 dir=$2 n=$3
+    curl -q --noproxy '*' -sS --max-time 10 -o "$dir/$n.body" -w '%{http_code}' "$base/web/config/models" >"$dir/$n.status"
 }
-
-start_native auth-appears "MASTRA_APP_DATA_DIR=$root/data"
-request_models 200
-jq -se '.[0] == .[1]' "$response" "$populated/catalog-unscoped.body" >/dev/null
-request_models 501 '/web/config/models?resourceId=resource&threadId=thread'
-printf '{}\n' >"$root/data/auth.json"
-request_models 501
-rm -- "$root/data/auth.json"
-request_models 501
+live_sequence() {
+    local base=$1 dir=$2 data=$3
+    mkdir -p "$dir"
+    live_request "$base" "$dir" 1
+    printf '{}\n' >"$data/auth.json"
+    live_request "$base" "$dir" 2
+    rm -- "$data/auth.json"
+    live_request "$base" "$dir" 3
+}
+live_original() {
+    local pid i
+    mkdir -p "$root/live-original-data"
+    "${clean[@]}" "MASTRA_APP_DATA_DIR=$root/live-original-data" MASTRA_AUTO_REFRESH_PROVIDERS=false \
+        setsid npm --prefix "$lab" run dev >"$root/live-original.log" 2>&1 & pid=$!
+    for ((i=0;i<900;i++)); do
+        curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1 && break
+        kill -0 "$pid" 2>/dev/null || { cat "$root/live-original.log" >&2; return 1; }
+        sleep .1
+    done
+    live_sequence "$base" "$root/live-original" "$root/live-original-data"
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    rm -f -- "$lab/.mastra/dev.lock"
+}
+live_original
+mkdir -p "$root/live-native-data"
+start_native auth-appears "MASTRA_APP_DATA_DIR=$root/live-native-data"
+live_sequence "$native_base" "$root/live-native" "$root/live-native-data"
 stop_native
+for n in 1 2 3; do
+    cmp -s "$root/live-original/$n.status" "$root/live-native/$n.status"
+    jq -e -n --slurpfile a "$root/live-original/$n.body" --slurpfile b "$root/live-native/$n.body" '$a == $b' >/dev/null
+done
 
 for prefix in 'MASTRA_GATEWAY_VERSION=v2' 'MASTRA_GATEWAY_API_KEY=synthetic-placeholder' \
     'MASTRA_DEPLOYMENT_ID=synthetic-placeholder'; do
-    start_native "${prefix%%=*}" "$prefix"
-    request_models 501
-    stop_native
+    name=${prefix%%=*}
+    single_profile "launch-${name,,}" catalog-unscoped "$prefix"
 done
 
 # These paths must be relative to the original repo, not the Rust process's working directory.
 for dotenv_file in .env .env.local .env.development; do
     (set -o noclobber; printf 'MASTRA_GATEWAY_VERSION=v2\n' >"$lab/$dotenv_file")
     fixture=$lab/$dotenv_file
-    start_native "$dotenv_file"
-    request_models 501
-    stop_native
+    single_profile "dotenv-${dotenv_file#.}" catalog-unscoped
     rm -- "$fixture"
     fixture=
 done

@@ -1,0 +1,171 @@
+{
+  "source": "dist/session/session-threads.js listFactorySessionThreads",
+  "cases": [
+    {
+      "name": "own_and_stamped_on_owner_resource_and_legacy",
+      "session": {
+        "sessionId": "s1",
+        "userId": "u1",
+        "factoryProjectId": "f1",
+        "branch": null,
+        "originSessionId": null,
+        "visibility": "private",
+        "orgId": null
+      },
+      "runBound": false,
+      "threads": [
+        {
+          "id": "s1",
+          "resourceId": "u1",
+          "updatedAtMs": 10,
+          "factorySessionId": null
+        },
+        {
+          "id": "t2",
+          "resourceId": "u1",
+          "updatedAtMs": 30,
+          "factorySessionId": "s1"
+        },
+        {
+          "id": "t3",
+          "resourceId": "f1",
+          "updatedAtMs": 40,
+          "factorySessionId": "s1"
+        },
+        {
+          "id": "t4",
+          "resourceId": "s1",
+          "updatedAtMs": 50,
+          "factorySessionId": null
+        },
+        {
+          "id": "t5",
+          "resourceId": "u9",
+          "updatedAtMs": 60,
+          "factorySessionId": "s1"
+        }
+      ],
+      "listedIds": [
+        "s1",
+        "t2",
+        "t4"
+      ],
+      "newestId": "t4"
+    },
+    {
+      "name": "private_session_ignores_stamps_on_factory_resource",
+      "session": {
+        "sessionId": "s1",
+        "userId": "u1",
+        "factoryProjectId": "f1",
+        "branch": null,
+        "originSessionId": null,
+        "visibility": "private",
+        "orgId": null
+      },
+      "runBound": true,
+      "threads": [
+        {
+          "id": "t1",
+          "resourceId": "f1",
+          "updatedAtMs": 5,
+          "factorySessionId": "s1"
+        },
+        {
+          "id": "t2",
+          "resourceId": "u1",
+          "updatedAtMs": 7,
+          "factorySessionId": "s1"
+        }
+      ],
+      "listedIds": [
+        "t2"
+      ],
+      "newestId": "t2"
+    },
+    {
+      "name": "org_session_takes_factory_resource_and_duplicate_ids_keep_first_position",
+      "session": {
+        "sessionId": "s1",
+        "userId": "u1",
+        "factoryProjectId": "f1",
+        "branch": "slack/x",
+        "originSessionId": null,
+        "visibility": "org",
+        "orgId": null
+      },
+      "runBound": false,
+      "threads": [
+        {
+          "id": "s1",
+          "resourceId": "f1",
+          "updatedAtMs": 1,
+          "factorySessionId": null
+        },
+        {
+          "id": "t2",
+          "resourceId": "f1",
+          "updatedAtMs": 9,
+          "factorySessionId": "s1"
+        },
+        {
+          "id": "t2",
+          "resourceId": "s1",
+          "updatedAtMs": 12,
+          "factorySessionId": null
+        },
+        {
+          "id": "t3",
+          "resourceId": "f1",
+          "updatedAtMs": 9,
+          "factorySessionId": "s1"
+        }
+      ],
+      "listedIds": [
+        "s1",
+        "t2",
+        "t3"
+      ],
+      "newestId": "t2"
+    },
+    {
+      "name": "no_own_thread_falls_back_to_user_resource_newest_tie_first",
+      "session": {
+        "sessionId": "s1",
+        "userId": "u1",
+        "factoryProjectId": null,
+        "branch": null,
+        "originSessionId": null,
+        "visibility": "private",
+        "orgId": null
+      },
+      "runBound": false,
+      "threads": [
+        {
+          "id": "a",
+          "resourceId": "u1",
+          "updatedAtMs": 20,
+          "factorySessionId": "s1"
+        },
+        {
+          "id": "b",
+          "resourceId": "u1",
+          "updatedAtMs": 20,
+          "factorySessionId": "s1"
+        },
+        {
+          "id": "c",
+          "resourceId": "s1",
+          "updatedAtMs": 3,
+          "factorySessionId": null
+        }
+      ],
+      "listedIds": [
+        "a",
+        "b",
+        "c"
+      ],
+      "newestId": "a"
+    }
+  ]
+}

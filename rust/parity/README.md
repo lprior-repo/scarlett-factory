@@ -146,7 +146,7 @@ The printed recording directories are separate from the canonical HTTP tapes. Ke
 
 ### Factory MCP discovery
 
-With a nonblank `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` in the process environment, Rust serves `GET` and `HEAD /.well-known/oauth-protected-resource/mcp`. The resource URL uses `MASTRACODE_PUBLIC_URL`, defaulting to `http://localhost:4111`. `GET /web/config/features` reports the same MCP availability on loopback. If a runtime dotenv file may have configured the original, both reads delegate. A missing or blank issuer leaves discovery disabled. The `/mcp` tool endpoint still delegates; discovery neither validates tokens nor contacts the authorization server. To compare against the isolated original with the candidate built using `RUST_ANYTHING_REPO="$lab"`, run `bash rust/parity/replay-mcp-metadata.sh "$lab" /path/to/native-rust-anything "$candidate"`.
+With a nonblank `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` in the launch environment, Rust serves `GET` and `HEAD /.well-known/oauth-protected-resource/mcp`. The launch environment is the process environment plus `.env`, `.env.local`, and `.env.development` read once at startup, as the original's dev command does; the process environment wins. The resource URL uses `MASTRACODE_PUBLIC_URL`, defaulting to `http://localhost:4111`. `GET /web/config/features` reports the same MCP availability on loopback. A dotenv file created after startup is not read, matching the original. A missing or blank issuer leaves discovery disabled. The `/mcp` tool endpoint still delegates; discovery neither validates tokens nor contacts the authorization server. To compare against the isolated original with the candidate built using `RUST_ANYTHING_REPO="$lab"`, run `bash rust/parity/replay-mcp-metadata.sh "$lab" /path/to/native-rust-anything "$candidate"`.
 
 ### Disconnected local model catalog
 
@@ -154,7 +154,7 @@ On a fresh database in the same isolated lab, `bash rust/parity/record-model-cat
 
 `SCARLETT_PARITY_COLD_MODEL_CATALOG=yes` is for this disconnected profile with an empty `HOME`, no gateway key, no v2 gateway, and no deployment-provided models. Session billing policy and model packs are available with `SCARLETT_PARITY_NATIVE_ONLY=yes`, when no live controller can override model selection. Visible stored built-in credentials and live sessions still require the original. The comparison does not exercise model calls or credentialed gateway discovery.
 
-The local settings catalog (`GET /web/config/models` without a session address) can also use Rust without that switch. The front door checks for a gateway key, a deployment, runtime dotenv files, and the Code SDK credential file; it continues to delegate if the original may have loaded those settings. Run `bash rust/parity/replay-default-model-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"` on a fresh lab database with the candidate compiled against `RUST_ANYTHING_REPO="$lab"`. The test compares empty and populated scopes and confirms that adding an auth file sends subsequent reads back to the original.
+The local settings catalog (`GET /web/config/models` without a session address) can also use Rust without that switch. The front door reads a gateway key, a deployment, and the gateway version from the launch environment (startup dotenv files included), and checks the app data directory's `auth.json`: a missing file or an empty JSON object holds no credentials and stays native, while any other content delegates, because the original adds built-in provider models when a stored key grants access and the native side does not yet model that. It continues to delegate when launch configuration is outside those cases, including any launch argument: the shipped `npm run dev` (`mastra factory dev`) and `npm start` never pass `--env`, so a custom env file is not supported natively and is not a parity case. Run `bash rust/parity/replay-default-model-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"` on a fresh lab database with the candidate compiled against `RUST_ANYTHING_REPO="$lab"`. The test compares empty and populated scopes and confirms that adding an auth file sends subsequent reads back to the original. The stored-key profiles (`authstored`, `authmastra`) are a known native gap: that replay fails at `authstored` until built-in provider access is ported.
 
 The replay also checks that unreadable custom provider credentials hide models from the affected catalog without hiding models from a separate, healthy scope.
 
@@ -162,7 +162,7 @@ The same replay exercises native personal defaults and model-pack saves, includi
 
 In the disconnected native profile, saving or editing a custom provider updates only the selected owner's list. Moving a provider to a different origin requires new secrets. The save replay checks both scopes, duplicate names, redaction, and whether saved connection results are retained. To run only the unchecked save cases with an already migrated disposable database, set `SCARLETT_PARITY_PROVIDER_SAVE_ONLY=yes` when invoking the catalog recorder.
 
-With `SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS=yes` in the native-only profile, you can test a draft or saved connection, or require a successful test before saving. A test of a saved connection won't overwrite settings edited while the test was running. To compare with the shipped server, build the fixture with `rustc --edition 2024 rust/parity/provider-check-fixture.rs -o "$fixture"` and run `bash rust/parity/replay-factory-provider-checks.sh "$lab" "$output" "$recorder" "$fixture" "$candidate"` against the disposable database in the same isolated lab. It uses synthetic credentials and a loopback provider, checks the outbound calls and PostgreSQL results, and exercises concurrent edits. It does not verify live providers or hosted deployments.
+In the native-only profile, you can test a draft or saved connection, or require a successful test before saving. A test of a saved connection won't overwrite settings edited while the test was running. To compare with the shipped server, build the fixture with `rustc --edition 2024 rust/parity/provider-check-fixture.rs -o "$fixture"` and run `bash rust/parity/replay-factory-provider-checks.sh "$lab" "$output" "$recorder" "$fixture" "$candidate"` against the disposable database in the same isolated lab. It uses synthetic credentials and a loopback provider, checks the outbound calls and PostgreSQL results, and exercises concurrent edits. It does not verify live providers or hosted deployments.
 
 ### Populated Factory read comparison
 
@@ -200,7 +200,7 @@ With the disposable database populated and both servers stopped, compare manual 
 bash rust/parity/replay-build-history.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-All 17 cases matched without fallback or changes to stored build metadata. Scarlett's local sandbox cannot build templates: a project in the current organization returns `404 no_builds`, regardless of its stored build metadata or the POST body. Malformed, missing, and other-organization project IDs return `404 Project not found` first.
+All 18 cases matched without fallback or changes to stored build metadata. Scarlett's local sandbox cannot build templates: a project in the current organization returns `404 no_builds`, regardless of its stored build metadata or the POST body. Malformed, missing, and other-organization project IDs return `404 Project not found` first.
 
 With the same populated database and both servers stopped, record the intake and static UI cases:
 
@@ -234,22 +234,18 @@ Eight cold and eight warm cases matched without fallback. The cold replay also v
 `replay-board-create.sh` compares ordinary custom board creation on the original and Rust-only
 servers. It checks the POST, immediate GET and catalog, project-scoped runner skills, durable phase
 order and audit events, concurrent attempts at the same key, and rollback on an insert failure.
-Review takeover and complex validation errors still require the original. Proxy comparison mode
+Review takeover is native. Unsupported inputs and complex validation errors still require the original. Proxy comparison mode
 continues to send all board writes to the original rather than sharing a native writer with Node.
 
 `replay-board-delete.sh` checks delete refusals and compares successful ordinary custom board
 removal against the original. It verifies phases and target routes are removed, explicit intake
 order is pruned and derived order invalidated, a stale deletion still seeds missing defaults,
 and the board and route audits identify what was removed. It also checks simultaneous deletes and
-rollback on a late version write. Rust-only mode owns supported deletions; comparison mode answers
-refusals natively and leaves every successful delete with the original. Review still requires
-the original. With `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` set, every board delete uses the
-original, as board create and replace do.
+rollback on a late version write. Rust-only mode owns supported deletions, including orphan-item refusals and the pending split for unseeded defaults. Comparison mode answers refusals natively but sends a successful delete to the original when the stored revision matches (`factory-board-delete.rs`, `Preflight::Delegate`). Review deletes have no Review-specific delegate. Requests that are not local mutations go to the original (`factory-board-routes.rs`). With `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` set, the shipped Factory adds its MCP routes and the `mcp` feature flag but leaves board-delete auth unchanged; the Rust server turns off `native_features` (`factory-units.rs`, `factory-board-routes.rs:158`), so every board delete proxies to the original.
 
 `replay-board-replace.sh` compares local custom board edits with the original. It checks
 revision validation, unchanged definitions with equivalent defaults, occupied phases,
-the updated board and catalog, concurrency, audits, and rollback. Work edits, Review
-takeover, and some definition diagnostics still require the original.
+the updated board and catalog, concurrency, audits, and rollback. Work edits and Review-key POSTs always go to the original (`factory-board-replace.rs`, the proxy branch near its top). Work reset delegates while the registry is unprepared or retired Review cards are in use. A Review replace delegates unless Review is an untouched seed. Stored definitions that fail to parse or compile still go to the original.
 
 `replay-board-reset.sh` compares Work's reset on the original and Rust-only servers. It
 checks first-use seeding with Triage, the current Work default without Triage for new
@@ -684,7 +680,7 @@ In the isolated lab with the original stopped and `project-storage-fixtures.sql`
 bash rust/parity/replay-project-delete.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay compares the empty 204 response, subsequent reads and repeat deletes, and the final PostgreSQL rows for linked and unlinked projects. A late project-delete failure rolls back intake release but keeps the earlier repository-link cleanup, as in the original. Native deletion requires the quiescent, native-only lab with `SCARLETT_PARITY_COLD_PROJECT_DELETES=yes`; live session retirement still uses the original.
+The replay compares the empty 204 response, subsequent reads and repeat deletes, and the final PostgreSQL rows for linked and unlinked projects. A late project-delete failure rolls back intake release but keeps the earlier repository-link cleanup, as in the original. Projects with source-control sessions retire each session natively (board references cleared, session rows removed) before the connection is removed, as in the original; the `with-sessions` scenarios cover this, including a late failure after it. Native deletion requires the quiescent, native-only lab with `SCARLETT_PARITY_COLD_PROJECT_DELETES=yes`.
 
 ### Project settings writes
 
@@ -733,7 +729,7 @@ Keep the Dioxus `release/web/public` build output outside the original source co
 
 For the native-only settings scenario, keep the populated database from the [disconnected local model catalog replay](#disconnected-local-model-catalog). Start the Rust front door with `SCARLETT_PARITY_NATIVE_ONLY=yes`, `SCARLETT_PARITY_COLD_MODEL_CATALOG=yes`, the same fixture encryption key, and the release UI distribution. Run `browser-parity 4127 --native-settings-fixture` in the lab. Chromium opens the deep link, checks the Wasm resource, and reloads after setting a theme. Under **Models**, it switches between **Factory defaults** and **Personal defaults**, verifies that model pack edits persist independently, and checks that clearing personal defaults leaves the Factory unchanged. It also verifies that Factory details edits persist and saves `native-settings.png` in the working directory.
 
-To test custom endpoints, also enable `SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS=yes` on the native front door and start the loopback fixture with `"$fixture" provider-requests.jsonl` in the same lab. Run `browser-parity 4127 --native-provider-settings-fixture`. The scenario checks draft model discovery and replies, checked saves, saved secret preservation, failure diagnostics, and removal of same-named endpoints from separate scopes. It also checks that endpoint changes refresh the personal model picker without a page reload.
+To test custom endpoints, start the loopback fixture with `"$fixture" provider-requests.jsonl` in the same lab. Run `browser-parity 4127 --native-provider-settings-fixture`. The scenario checks draft model discovery and replies, checked saves, saved secret preservation, failure diagnostics, and removal of same-named endpoints from separate scopes. It also checks that endpoint changes refresh the personal model picker without a page reload.
 
 The disconnected browser run also checks that neither built-in provider list shows the unconnected gateway or custom endpoints. If the server supplies built-in credentials, the list displays the Factory and Personal credentials separately. Managing built-in keys and OAuth connections is not covered by this scenario.
 

@@ -58,7 +58,7 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
     let failed = waiting_cards(&mut tx, org, project, CardDecision::Failed).await?;
     tx.commit().await?;
     Ok(
-        work_starter_counts(board, &cards, &failed, Utc::now().timestamp_millis())
+        work_starter_counts(&board, &cards, &failed, Utc::now().timestamp_millis())
             .map_or(Read::Delegate, Read::Native),
     )
 }

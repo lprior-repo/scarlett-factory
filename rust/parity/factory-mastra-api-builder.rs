@@ -7,7 +7,10 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{Original, ProjectReads, factory_health, factory_mastra_api_workflows, native_json};
+use super::{
+    Original, ProjectReads, factory_health, factory_mastra_api_workflows, native_json,
+    native_raw_json,
+};
 
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
 #[derive(serde::Deserialize)]
@@ -43,7 +46,7 @@ fn invalid_body(fields: &[&str]) -> Value {
     json!({"error": "Invalid request body", "issues": issues})
 }
 
-fn plain_not_found(headers: &HeaderMap) -> Response {
+pub(super) fn plain_not_found(headers: &HeaderMap) -> Response {
     let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -51,30 +54,6 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
     );
     factory_health::add_cors(headers, response.headers_mut());
     response
-}
-
-/// V8 `JSON.parse` wording for the malformed bodies the shipped app reports.
-fn json_parse_message(body: &[u8], error: &serde_json::Error) -> String {
-    if body == b"{" {
-        return "Expected property name or '}' in JSON at position 1 (line 1 column 2)".to_owned();
-    }
-    if error.classify() == serde_json::error::Category::Eof {
-        return "Unexpected end of JSON input".to_owned();
-    }
-    if error.to_string().starts_with("trailing comma") {
-        let line = error.line();
-        let lines_before: usize = body
-            .split(|byte| *byte == b'\n')
-            .take(line - 1)
-            .map(|text| text.len() + 1)
-            .sum();
-        let position = lines_before + error.column() - 1;
-        return format!(
-            "Expected double-quoted property name in JSON at position {position} (line {line} column {})",
-            error.column()
-        );
-    }
-    "Invalid JSON".to_owned()
 }
 
 fn decode_segment(segment: &str) -> String {
@@ -223,12 +202,14 @@ pub(crate) async fn handle(
     let request = Request::from_parts(parts, axum::body::Body::from(body_bytes.clone()));
     if is_json
         && !body_bytes.trim_ascii().is_empty()
-        && let Err(error) = serde_json::from_slice::<Value>(&body_bytes)
+        && let Some(message) = super::factory_js_text::json_parse_error(&body_bytes)
     {
-        let message = json_parse_message(&body_bytes, &error);
-        return native_json(
+        return native_raw_json(
             StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),
+            format!(
+                r#"{{"error":"Invalid request body","issues":[{{"field":"body","message":{}}}]}}"#,
+                super::factory_js_text::json_string_literal(&message)
+            ),
             request.headers(),
         );
     }

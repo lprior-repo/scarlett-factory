@@ -1,0 +1,689 @@
+[
+  {
+    "name": "connectionCredential basic",
+    "type": "connectionCredential",
+    "input": {
+      "prefix": "platform-managed",
+      "connectionId": "conn-123"
+    },
+    "expected": {
+      "type": "oauth",
+      "accessToken": "platform-managedconn-123"
+    }
+  },
+  {
+    "name": "connectionCredential with separator",
+    "type": "connectionCredential",
+    "input": {
+      "prefix": "platform-managed:",
+      "connectionId": "conn-abc"
+    },
+    "expected": {
+      "type": "oauth",
+      "accessToken": "platform-managed:conn-abc"
+    }
+  },
+  {
+    "name": "connectionCredential empty id",
+    "type": "connectionCredential",
+    "input": {
+      "prefix": "platform-",
+      "connectionId": ""
+    },
+    "expected": {
+      "type": "oauth",
+      "accessToken": "platform-"
+    }
+  },
+  {
+    "name": "connectionIdOf matching prefix",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "platform-managedconn-456"
+      }
+    },
+    "expected": "conn-456"
+  },
+  {
+    "name": "connectionIdOf matching with separator",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed:",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "platform-managed:conn-789"
+      }
+    },
+    "expected": "conn-789"
+  },
+  {
+    "name": "connectionIdOf wrong type",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed",
+      "connection": {
+        "type": "password",
+        "accessToken": "platform-managedconn-101"
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "connectionIdOf no prefix match",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "other-prefixconn-202"
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "connectionIdOf exact prefix only",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "platform-managed"
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "connectionIdOf longer prefix",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed-longer",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "platform-managedconn-303"
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "activeConnectionById finds active",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "conn-A",
+      "connections": [
+        {
+          "id": "conn-A",
+          "status": "active"
+        },
+        {
+          "id": "conn-B",
+          "status": "inactive"
+        }
+      ]
+    },
+    "expected": {
+      "found": true,
+      "id": "conn-A"
+    }
+  },
+  {
+    "name": "activeConnectionById finds among inactives",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "conn-C",
+      "connections": [
+        {
+          "id": "conn-A",
+          "status": "inactive"
+        },
+        {
+          "id": "conn-B",
+          "status": "inactive"
+        },
+        {
+          "id": "conn-C",
+          "status": "active"
+        }
+      ]
+    },
+    "expected": {
+      "found": true,
+      "id": "conn-C"
+    }
+  },
+  {
+    "name": "activeConnectionById not found",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "conn-Z",
+      "connections": [
+        {
+          "id": "conn-A",
+          "status": "active"
+        },
+        {
+          "id": "conn-B",
+          "status": "active"
+        }
+      ]
+    },
+    "expected": {
+      "found": false,
+      "error": {
+        "name": "Error",
+        "message": "Linear workspace conn-Z is not connected to this Factory.",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "activeConnectionById wrong status",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "conn-A",
+      "connections": [
+        {
+          "id": "conn-A",
+          "status": "inactive"
+        }
+      ]
+    },
+    "expected": {
+      "found": false,
+      "error": {
+        "name": "Error",
+        "message": "Linear workspace conn-A is not connected to this Factory.",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "activeConnectionById empty list",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "conn-X",
+      "connections": []
+    },
+    "expected": {
+      "found": false,
+      "error": {
+        "name": "Error",
+        "message": "Linear workspace conn-X is not connected to this Factory.",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "activeConnectionById missing id row does not match empty id",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "",
+      "connections": [
+        {
+          "status": "active"
+        }
+      ]
+    },
+    "expected": {
+      "found": false,
+      "error": {
+        "name": "Error",
+        "message": "Linear workspace  is not connected to this Factory.",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "activeConnectionById empty id matches explicit empty id",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "",
+      "connections": [
+        {
+          "id": "",
+          "status": "active"
+        }
+      ]
+    },
+    "expected": {
+      "found": true,
+      "id": ""
+    }
+  },
+  {
+    "name": "activeConnectionById empty id row with inactive status",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "",
+      "connections": [
+        {
+          "id": "",
+          "status": "inactive"
+        }
+      ]
+    },
+    "expected": {
+      "found": false,
+      "error": {
+        "name": "Error",
+        "message": "Linear workspace  is not connected to this Factory.",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "activeConnectionById missing id row skipped for real match",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "conn-A",
+      "connections": [
+        {
+          "status": "active"
+        },
+        {
+          "id": "conn-A",
+          "status": "active"
+        }
+      ]
+    },
+    "expected": {
+      "found": true,
+      "id": "conn-A"
+    }
+  },
+  {
+    "name": "activeConnectionById non-string id never matches",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "7",
+      "connections": [
+        {
+          "id": 7,
+          "status": "active"
+        }
+      ]
+    },
+    "expected": {
+      "found": false,
+      "error": {
+        "name": "Error",
+        "message": "Linear workspace 7 is not connected to this Factory.",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "activeConnectionById missing status never matches",
+    "type": "activeConnectionById",
+    "input": {
+      "provider": "linear",
+      "connectionId": "conn-A",
+      "connections": [
+        {
+          "id": "conn-A"
+        }
+      ]
+    },
+    "expected": {
+      "found": false,
+      "error": {
+        "name": "Error",
+        "message": "Linear workspace conn-A is not connected to this Factory.",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "error message format",
+    "type": "errorMessage",
+    "input": {
+      "connectionId": "conn-err-1"
+    },
+    "expected": {
+      "name": "PlatformConnectionNotConnectedError",
+      "message": "Connection conn-err-1 needs to be reconnected in Mastra Platform.",
+      "status": 401,
+      "connectionId": "conn-err-1",
+      "cause": null
+    }
+  },
+  {
+    "name": "error message format special chars",
+    "type": "errorMessage",
+    "input": {
+      "connectionId": "conn:abc/def"
+    },
+    "expected": {
+      "name": "PlatformConnectionNotConnectedError",
+      "message": "Connection conn:abc/def needs to be reconnected in Mastra Platform.",
+      "status": 401,
+      "connectionId": "conn:abc/def",
+      "cause": null
+    }
+  },
+  {
+    "name": "linear error message format",
+    "type": "providerNotConnectedError",
+    "input": {
+      "provider": "linear",
+      "connectionId": "ws-123"
+    },
+    "expected": {
+      "message": "Linear workspace ws-123 is not connected to this Factory.",
+      "status": 401
+    }
+  },
+  {
+    "name": "linear error message special chars",
+    "type": "providerNotConnectedError",
+    "input": {
+      "provider": "linear",
+      "connectionId": "acme-inc"
+    },
+    "expected": {
+      "message": "Linear workspace acme-inc is not connected to this Factory.",
+      "status": 401
+    }
+  },
+  {
+    "name": "isPlatformNeedsReauth typed platform reauth",
+    "type": "isPlatformNeedsReauth",
+    "input": {
+      "error": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "m",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": true
+  },
+  {
+    "name": "isPlatformNeedsReauth typed provider reauth",
+    "type": "isPlatformNeedsReauth",
+    "input": {
+      "error": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "m",
+        "status": 401,
+        "source": "provider",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": false
+  },
+  {
+    "name": "isPlatformNeedsReauth typed platform other problem",
+    "type": "isPlatformNeedsReauth",
+    "input": {
+      "error": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "m",
+        "status": 429,
+        "source": "platform",
+        "problemCode": "rate_limited"
+      }
+    },
+    "expected": false
+  },
+  {
+    "name": "isPlatformNeedsReauth typed client-side no source",
+    "type": "isPlatformNeedsReauth",
+    "input": {
+      "error": {
+        "kind": "mastra",
+        "code": "invalid_options",
+        "message": "m"
+      }
+    },
+    "expected": false
+  },
+  {
+    "name": "isPlatformNeedsReauth plain object matching fields",
+    "type": "isPlatformNeedsReauth",
+    "input": {
+      "error": {
+        "kind": "plain",
+        "message": "m",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": false
+  },
+  {
+    "name": "isPlatformNeedsReauth Error instance matching fields",
+    "type": "isPlatformNeedsReauth",
+    "input": {
+      "error": {
+        "kind": "errorInstance",
+        "message": "m",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": false
+  },
+  {
+    "name": "proxy typed platform reauth 401",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "conn-1",
+      "error": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Needs reauth",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": {
+      "outcome": "notConnected",
+      "name": "PlatformConnectionNotConnectedError",
+      "message": "Connection conn-1 needs to be reconnected in Mastra Platform.",
+      "status": 401,
+      "connectionId": "conn-1",
+      "cause": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Needs reauth",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    }
+  },
+  {
+    "name": "proxy typed platform reauth 403 keeps 401 status and cause status",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "conn-1",
+      "error": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Needs reauth",
+        "status": 403,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": {
+      "outcome": "notConnected",
+      "name": "PlatformConnectionNotConnectedError",
+      "message": "Connection conn-1 needs to be reconnected in Mastra Platform.",
+      "status": 401,
+      "connectionId": "conn-1",
+      "cause": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Needs reauth",
+        "status": 403,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    }
+  },
+  {
+    "name": "proxy typed platform reauth without status",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "conn-2",
+      "error": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Needs reauth",
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": {
+      "outcome": "notConnected",
+      "name": "PlatformConnectionNotConnectedError",
+      "message": "Connection conn-2 needs to be reconnected in Mastra Platform.",
+      "status": 401,
+      "connectionId": "conn-2",
+      "cause": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Needs reauth",
+        "status": null,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    }
+  },
+  {
+    "name": "proxy typed platform reauth with empty connection id",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "",
+      "error": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Needs reauth",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": {
+      "outcome": "notConnected",
+      "name": "PlatformConnectionNotConnectedError",
+      "message": "Connection  needs to be reconnected in Mastra Platform.",
+      "status": 401,
+      "connectionId": "",
+      "cause": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Needs reauth",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    }
+  },
+  {
+    "name": "proxy typed provider reauth passes through",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "conn-3",
+      "error": {
+        "kind": "mastra",
+        "code": "unauthorized",
+        "message": "Provider says no",
+        "status": 401,
+        "source": "provider",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": {
+      "outcome": "passthrough"
+    }
+  },
+  {
+    "name": "proxy typed platform 409 other problem passes through",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "conn-4",
+      "error": {
+        "kind": "mastra",
+        "code": "platform_error",
+        "message": "Conflict",
+        "status": 409,
+        "source": "platform",
+        "problemCode": "conflict"
+      }
+    },
+    "expected": {
+      "outcome": "passthrough"
+    }
+  },
+  {
+    "name": "proxy typed client-side error passes through",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "conn-5",
+      "error": {
+        "kind": "mastra",
+        "code": "invalid_options",
+        "message": "Bad options"
+      }
+    },
+    "expected": {
+      "outcome": "passthrough"
+    }
+  },
+  {
+    "name": "proxy plain object with matching fields passes through",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "conn-6",
+      "error": {
+        "kind": "plain",
+        "message": "Needs reauth",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": {
+      "outcome": "passthrough"
+    }
+  },
+  {
+    "name": "proxy Error instance with matching fields passes through",
+    "type": "proxyError",
+    "input": {
+      "connectionId": "conn-7",
+      "error": {
+        "kind": "errorInstance",
+        "message": "Needs reauth",
+        "status": 401,
+        "source": "platform",
+        "problemCode": "connection_needs_reauth"
+      }
+    },
+    "expected": {
+      "outcome": "passthrough"
+    }
+  }
+]

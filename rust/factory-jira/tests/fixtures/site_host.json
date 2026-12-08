@@ -1,0 +1,68 @@
+[
+  {
+    "name": "diagnostics_site",
+    "baseUrl": "http://[::1]:8080/jira",
+    "out": {
+      "baseUrl": "http://[::1]:8080/jira",
+      "site": "[::1]:8080"
+    }
+  },
+  {
+    "name": "diagnostics_site",
+    "baseUrl": "https://[2001:db8::1]/jira/",
+    "out": {
+      "baseUrl": "https://[2001:db8::1]/jira",
+      "site": "[2001:db8::1]"
+    }
+  },
+  {
+    "name": "diagnostics_site",
+    "baseUrl": "https://[::1]:443",
+    "out": {
+      "baseUrl": "https://[::1]:443",
+      "site": "[::1]"
+    }
+  },
+  {
+    "name": "diagnostics_site",
+    "baseUrl": "https://[2001:db8::1]:8443/",
+    "out": {
+      "baseUrl": "https://[2001:db8::1]:8443",
+      "site": "[2001:db8::1]:8443"
+    }
+  },
+  {
+    "name": "diagnostics_site",
+    "baseUrl": "http://127.0.0.1:8080/",
+    "out": {
+      "baseUrl": "http://127.0.0.1:8080",
+      "site": "127.0.0.1:8080"
+    }
+  },
+  {
+    "name": "diagnostics_site",
+    "baseUrl": "https://acme.atlassian.net:8443/x",
+    "out": {
+      "baseUrl": "https://acme.atlassian.net:8443/x",
+      "site": "acme.atlassian.net:8443"
+    }
+  },
+  {
+    "name": "diagnostics_site",
+    "baseUrl": "https://acme.atlassian.net",
+    "out": {
+      "baseUrl": "https://acme.atlassian.net",
+      "site": "acme.atlassian.net"
+    }
+  },
+  {
+    "name": "refuse_base_url",
+    "baseUrl": "not a url",
+    "error": "JiraIntegration baseUrl is not an absolute URL: \"not a url\"."
+  },
+  {
+    "name": "refuse_base_url",
+    "baseUrl": "ftp://acme.atlassian.net",
+    "error": "JiraIntegration baseUrl must be an http(s) URL: \"ftp://acme.atlassian.net\"."
+  }
+]

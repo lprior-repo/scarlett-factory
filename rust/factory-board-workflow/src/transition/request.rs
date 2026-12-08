@@ -1,6 +1,8 @@
 //! The move a transition request asks for, as the pure rules read it. Storage
 //! fields (org, work item id, causal chain) are not part of these rules.
 
+use serde_json::Value;
+
 use super::actor::TransitionActor;
 
 /// How the request arrived (`request.ingress`): its idempotency identity, the
@@ -25,6 +27,10 @@ pub struct TransitionRequest {
     pub reenter: bool,
     pub cause: Option<String>,
     pub expected_revision: u64,
+    /// The actor's profile as the request carries it (`actorProfile`), recorded on the audit entry.
+    pub actor_profile: Option<Value>,
+    /// The request's context (`context`), recorded on the audit entry when truthy.
+    pub context: Option<Value>,
 }
 
 impl TransitionRequest {

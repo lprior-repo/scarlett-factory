@@ -30,3 +30,10 @@
 {"name":"schedules-patch-collection","method":"PATCH","path":"/api/schedules"}
 {"name":"schedules-delete-collection","method":"DELETE","path":"/api/schedules"}
 {"name":"schedules-put-item","method":"PUT","path":"/api/schedules/unknown-schedule"}
+{"name":"schedules-options-collection","method":"OPTIONS","path":"/api/schedules"}
+{"name":"schedules-options-item","method":"OPTIONS","path":"/api/schedules/unknown-schedule"}
+{"name":"system-api-schema-post","method":"POST","path":"/api/system/api-schema"}
+{"name":"system-packages-patch","method":"PATCH","path":"/api/system/packages"}
+{"name":"background-tasks-delete-collection","method":"DELETE","path":"/api/background-tasks"}
+{"name":"background-task-put-item","method":"PUT","path":"/api/background-tasks/unknown-task-id"}
+{"name":"background-tasks-options-collection","method":"OPTIONS","path":"/api/background-tasks"}

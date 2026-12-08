@@ -353,7 +353,7 @@ fn error_detail(body: &str) -> Option<String> {
     .map(js_string)
 }
 
-fn is_truthy(value: &Value) -> bool {
+pub(crate) fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,

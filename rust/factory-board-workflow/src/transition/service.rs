@@ -1,16 +1,26 @@
 //! The transition service (`FactoryTransitionService` in `rules/transition-service.js`):
 //! replays a stored answer, reconciles a stale move, decides the move and commits it.
 
+use serde_json::{Map, Value, json};
+
+use super::audit::{AuditEntry, AuditRecorder, AuditTarget, audit_actor_of};
 use super::board::TransitionBoard;
 use super::consent::{ConsentEffect, consent_effect};
 use super::evaluation::Evaluation;
 use super::pipeline::{self, BUSY_CARD_MOVE_REFUSAL, Refusal, refuse};
 use super::policy::TransitionPolicy;
+use super::pr_rejection::CardShape;
 use super::rejection::{
     CurrentPosition, Rejection, is_revision_conflict, rejection, stale_rejection,
 };
 use super::request::{TransitionRequest, reached_target};
-use super::store::{CommitInput, TransitionResult, TransitionStore, WorkItem};
+use super::store::{
+    BUSY_DEFERRED_STATUSES, BusyQuery, CommitInput, CommitOutcome, TransitionResult,
+    TransitionStore, WorkItem,
+};
+
+/// The rejection reason for a move whose work item the store does not hold.
+const ITEM_NOT_FOUND: &str = "Work item not found.";
 
 /// A board the service routes moves over, with the policy its phases answer to.
 pub struct InstalledBoard {
@@ -26,12 +36,15 @@ pub struct TransitionCall {
     pub factory_project_id: String,
     pub work_item_id: String,
     pub request: TransitionRequest,
-    pub causal_chain: Vec<String>,
+    pub causal_chain: Vec<Value>,
     pub plan_approved: bool,
+    pub plans_auto_approved: bool,
     pub completed_tool: Option<String>,
-    /// Set by the board engine that stopped the card's run for this move (`markRunInterrupted`):
-    /// a move within its board isn't refused as `card_busy`.
     pub run_interrupted: bool,
+    /// The move files the card past its board's edges (`routeFiling`).
+    pub route_filing: bool,
+    /// The move came from an untrusted pull request event (`untrustedPullRequestEvent`).
+    pub untrusted_pull_request_event: bool,
 }
 
 /// The transition service over the installed boards and a store.
@@ -39,6 +52,8 @@ pub struct TransitionService<'s> {
     boards: Vec<InstalledBoard>,
     store: &'s dyn TransitionStore,
     mint_id: &'s dyn Fn() -> String,
+    audit: Option<&'s dyn AuditRecorder>,
+    config_version: Option<String>,
 }
 
 impl<'s> TransitionService<'s> {
@@ -53,12 +68,32 @@ impl<'s> TransitionService<'s> {
             boards,
             store,
             mint_id,
+            audit: None,
+            config_version: None,
         }
     }
 
-    /// Answers a transition request (`transition`).
+    /// Sets an optional audit recorder.
+    pub fn with_audit(&mut self, audit: &'s dyn AuditRecorder) -> &mut Self {
+        self.audit = Some(audit);
+        self
+    }
+
+    /// Sets the config version the service runs under (`configVersion`), recorded on each audit
+    /// entry's metadata.
+    pub fn with_config_version(&mut self, version: String) -> &mut Self {
+        self.config_version = Some(version);
+        self
+    }
+
+    /// Answers a transition request (`transition`). Records the transition exactly once. An `Err`
+    /// is the exception JS throws instead of answering; nothing is recorded for it.
     pub fn transition(&self, mut call: TransitionCall) -> TransitionResult {
-        if let Some(stored) = self.store.result_by_ingress(&call.request.ingress.identity) {
+        let identity = call.request.ingress.identity.clone();
+        if let Some(stored) =
+            self.store
+                .result_by_ingress(&call.org_id, &call.factory_project_id, &identity)
+        {
             return stored;
         }
         let transition_id = call
@@ -67,47 +102,44 @@ impl<'s> TransitionService<'s> {
             .transition_id
             .clone()
             .unwrap_or_else(|| (self.mint_id)());
-        let Some(item) = self.store.get(&call.work_item_id) else {
-            let refusal = refuse("invalid_transition", "Work item not found.");
-            return self.refused(&call, &transition_id, refusal);
-        };
-        let request = &mut call.request;
-        if request.is_human_transition() && !request.event_route && request.to_board.is_none() {
-            let item_board = item.board_id();
-            if request.board != item_board {
-                let original = std::mem::replace(&mut request.board, item_board.to_owned());
-                request.to_board = Some(original);
-            }
-        }
-        let result = self.evaluate_and_commit(&call, &transition_id, &item, false);
-        if !conflicts(&result) {
-            return result;
-        }
-        let Some(current) = self.store.get(&call.work_item_id) else {
+        let Some(item) = self.store.get(&call.org_id, &call.work_item_id) else {
+            let result = self.refused(
+                &call,
+                &transition_id,
+                refuse("invalid_transition", ITEM_NOT_FOUND),
+            );
+            self.record_transition(&call, &result, &transition_id, None);
             return result;
         };
-        let TransitionResult::Rejected(conflict) = result else {
-            return result;
-        };
-        if reached_target(&call.request, current.board_id(), &current.stages) {
-            let mut retry = call.clone();
-            retry.request.expected_revision = current.revision;
-            let again = self.evaluate_and_commit(&retry, &transition_id, &current, true);
-            return match again {
-                TransitionResult::Rejected(again) if is_revision_conflict(&again) => {
-                    match self.store.get(&call.work_item_id) {
-                        Some(latest) => stale(&again, &latest),
-                        None => TransitionResult::Rejected(again),
+        adopt_card_board(&mut call.request, &item);
+        let mut from = item;
+        let mut result = self.decide_and_commit(&call, &transition_id, &from, false);
+        let conflict = conflict_of(&result).cloned();
+        if let Some(conflict) = conflict {
+            match self.store.get(&call.org_id, &call.work_item_id) {
+                Some(current)
+                    if reached_target(&call.request, current.board_id(), &current.stages) =>
+                {
+                    call.request.expected_revision = current.revision;
+                    result = self.decide_and_commit(&call, &transition_id, &current, true);
+                    from = current;
+                    if let Some(again) = conflict_of(&result).cloned() {
+                        result = self
+                            .store
+                            .get(&call.org_id, &call.work_item_id)
+                            .map_or(result, |latest| stale(&again, &latest));
                     }
                 }
-                other => other,
-            };
+                Some(current) => result = stale(&conflict, &current),
+                None => {}
+            }
         }
-        stale(&conflict, &current)
+        self.record_transition(&call, &result, &transition_id, Some(&from));
+        result
     }
 
-    /// Routes and decides the move, then commits its evaluation (`#evaluateAndCommit`).
-    fn evaluate_and_commit(
+    /// Routes and decides the move, then commits it (`#evaluateAndCommit`).
+    fn decide_and_commit(
         &self,
         call: &TransitionCall,
         transition_id: &str,
@@ -118,29 +150,33 @@ impl<'s> TransitionService<'s> {
             Ok(route) => route,
             Err(refusal) => return self.refused(call, transition_id, refusal),
         };
-        if pipeline::busy_check_applies(call, &route) && self.store.card_busy(&call.work_item_id) {
-            let refusal = refuse("card_busy", BUSY_CARD_MOVE_REFUSAL);
-            return self.refused(call, transition_id, refusal);
+        let busy = BusyQuery {
+            org_id: &call.org_id,
+            factory_project_id: &call.factory_project_id,
+            statuses: &BUSY_DEFERRED_STATUSES,
+            work_item_id: &call.work_item_id,
+        };
+        if pipeline::busy_check_applies(call, &route) && self.store.card_busy(&busy) {
+            return self.refused(
+                call,
+                transition_id,
+                refuse("card_busy", BUSY_CARD_MOVE_REFUSAL),
+            );
         }
-        let request = &call.request;
-        match pipeline::decide(call, transition_id, item, &route) {
-            Err(refusal) => self.refused(call, transition_id, refusal),
-            Ok(accepted) => {
-                let consent = if reached {
-                    ConsentEffect {
-                        autonomy: None,
-                        consented_by: None,
-                    }
-                } else {
-                    consent_effect(request, accepted.works, accepted.human_move)
-                };
-                let evaluation = Evaluation::Accepted {
-                    accepted_intent: accepted.accepted_intent,
-                    decisions: accepted.decisions,
-                };
-                self.commit(call, transition_id, evaluation, consent)
-            }
-        }
+        let accepted = match pipeline::decide(call, transition_id, item, &route) {
+            Ok(accepted) => accepted,
+            Err(refusal) => return self.refused(call, transition_id, refusal),
+        };
+        let consent = if reached {
+            no_consent()
+        } else {
+            consent_effect(&call.request, accepted.works, accepted.human_move)
+        };
+        let evaluation = Evaluation::Accepted {
+            accepted_intent: accepted.accepted_intent,
+            decisions: accepted.decisions,
+        };
+        self.commit(call, transition_id, evaluation, consent)
     }
 
     /// Commits a refusal, which carries no consent.
@@ -154,14 +190,11 @@ impl<'s> TransitionService<'s> {
             code: refusal.code,
             reason: refusal.reason,
         };
-        let none = ConsentEffect {
-            autonomy: None,
-            consented_by: None,
-        };
-        self.commit(call, transition_id, evaluation, none)
+        self.commit(call, transition_id, evaluation, no_consent())
     }
 
-    /// Hands the evaluation to the store (`#commit`).
+    /// Hands the evaluation to the store (`#commit`). A missing work item is the
+    /// `invalid_transition` rejection JS returns.
     fn commit(
         &self,
         call: &TransitionCall,
@@ -190,20 +223,177 @@ impl<'s> TransitionService<'s> {
             causal_chain: call.causal_chain.clone(),
             evaluation,
         };
-        self.store.commit(input).unwrap_or_else(|| {
-            TransitionResult::Rejected(rejection(
+        match self.store.commit(input) {
+            CommitOutcome::Committed(result) => result,
+            CommitOutcome::Missing => TransitionResult::Rejected(rejection(
                 transition_id,
                 &call.work_item_id,
                 "invalid_transition",
-                "Work item not found.",
-            ))
-        })
+                ITEM_NOT_FOUND,
+            )),
+        }
+    }
+
+    /// Constructs an audit entry for a transition.
+    fn build_audit_entry(
+        &self,
+        call: &TransitionCall,
+        result: &TransitionResult,
+        transition_id: &str,
+        item: Option<&WorkItem>,
+    ) -> AuditEntry {
+        let actor_info = audit_actor_of(&call.request.actor);
+        let action = match result {
+            TransitionResult::Accepted { .. } => "factory.work_item.stage_moved",
+            TransitionResult::Rejected(_) => "factory.work_item.transition_rejected",
+        };
+        AuditEntry {
+            org_id: call.org_id.to_owned(),
+            factory_project_id: call.factory_project_id.to_owned(),
+            actor_id: actor_info.actor_id,
+            actor_type: actor_info.actor_type,
+            actor_profile: call.request.actor_profile.clone(),
+            context: call.request.context.clone().filter(is_truthy),
+            action: action.to_owned(),
+            idempotency_key: transition_id.to_owned(),
+            targets: vec![AuditTarget {
+                r#type: "work_item".to_owned(),
+                id: call.work_item_id.clone(),
+                name: item.map(|i| i.title.clone()),
+            }],
+            metadata: transition_metadata(
+                call,
+                result,
+                transition_id,
+                item,
+                self.config_version.as_deref(),
+            ),
+        }
+    }
+
+    /// JS skips audit when an accepted move doesn't actually move the card.
+    fn no_move_for_record(
+        &self,
+        call: &TransitionCall,
+        result: &TransitionResult,
+        item: Option<&WorkItem>,
+    ) -> bool {
+        match (result, item) {
+            (TransitionResult::Accepted { stage, .. }, Some(item)) => {
+                single_stage(&item.stages) == Some(stage.as_str())
+                    && !call.request.reenter
+                    && !call.request.moves_between_boards()
+            }
+            _ => false,
+        }
+    }
+
+    /// Records the transition in the audit log (`#recordTransition`).
+    fn record_transition(
+        &self,
+        call: &TransitionCall,
+        result: &TransitionResult,
+        transition_id: &str,
+        item: Option<&WorkItem>,
+    ) {
+        let Some(audit) = self.audit else { return };
+        if self.no_move_for_record(call, result, item) {
+            return;
+        }
+        audit.record(self.build_audit_entry(call, result, transition_id, item));
     }
 }
 
-/// Whether a result is the commit losing the card's revision race.
-fn conflicts(result: &TransitionResult) -> bool {
-    matches!(result, TransitionResult::Rejected(r) if is_revision_conflict(r))
+/// The consent of a move that files nothing new: a refusal, or a reached-target retry.
+fn no_consent() -> ConsentEffect {
+    ConsentEffect {
+        autonomy: None,
+        consented_by: None,
+    }
+}
+
+/// The card's stage when it has exactly one stage (JS `item.stages.length === 1`).
+fn single_stage(stages: &[String]) -> Option<&str> {
+    match stages {
+        [only] => Some(only.as_str()),
+        _ => None,
+    }
+}
+
+/// JavaScript truthiness of a request value: `null`, `false`, `0`, and `""` are falsy.
+fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+/// Moves a human's card-board request onto the card's own board (`isHumanTransition` branch of
+/// `transition`): the request asked for the board it was on, the card lives on another.
+fn adopt_card_board(request: &mut TransitionRequest, item: &WorkItem) {
+    if !(request.is_human_transition() && !request.event_route && request.to_board.is_none()) {
+        return;
+    }
+    let item_board = item.board_id();
+    if request.board != item_board {
+        let original = std::mem::replace(&mut request.board, item_board.to_owned());
+        request.to_board = Some(original);
+    }
+}
+
+/// The audit metadata of a transition (`#recordTransition`), with the JS value types.
+fn transition_metadata(
+    call: &TransitionCall,
+    result: &TransitionResult,
+    transition_id: &str,
+    item: Option<&WorkItem>,
+    config_version: Option<&str>,
+) -> Map<String, Value> {
+    let request = &call.request;
+    let mut metadata = Map::new();
+    metadata.insert("transitionId".to_owned(), json!(transition_id));
+    metadata.insert("ingressType".to_owned(), json!(request.ingress.kind));
+    metadata.insert("cause".to_owned(), json!(request.cause));
+    if let Some(version) = config_version {
+        metadata.insert("configVersion".to_owned(), json!(version));
+    }
+    if let Some(from) = item.and_then(|i| single_stage(&i.stages)) {
+        metadata.insert("from".to_owned(), json!(from));
+    }
+    if request.moves_between_boards() {
+        metadata.insert("fromBoard".to_owned(), json!(request.board));
+        if let Some(to_board) = &request.to_board {
+            metadata.insert("toBoard".to_owned(), json!(to_board));
+        }
+    }
+    if request.reenter {
+        metadata.insert("reenter".to_owned(), json!(true));
+    }
+    match result {
+        TransitionResult::Accepted {
+            stage, revision, ..
+        } => {
+            metadata.insert("to".to_owned(), json!(stage));
+            metadata.insert("revision".to_owned(), json!(revision));
+        }
+        TransitionResult::Rejected(rejection) => {
+            metadata.insert("to".to_owned(), json!(request.stage));
+            metadata.insert("code".to_owned(), json!(rejection.code));
+            metadata.insert("reason".to_owned(), json!(rejection.reason));
+        }
+    }
+    metadata
+}
+
+/// The rejection of a commit that lost the card's revision race, if this is one.
+fn conflict_of(result: &TransitionResult) -> Option<&Rejection> {
+    match result {
+        TransitionResult::Rejected(r) if is_revision_conflict(r) => Some(r),
+        _ => None,
+    }
 }
 
 /// The stale rejection that names where the card is now (`staleRejection`).
@@ -217,4 +407,28 @@ fn stale(result: &Rejection, current: &WorkItem) -> TransitionResult {
         &result.item_id,
         &position,
     ))
+}
+
+/// The card's pull request shape (`hasPullRequest`, `isPullRequestCard`, `pullRequestSources`).
+pub(super) fn item_card_shape(item: &WorkItem) -> CardShape {
+    let source = &item.external_source;
+    let is_pr = matches!(
+        source
+            .get("integrationId")
+            .and_then(serde_json::Value::as_str),
+        Some("github" | "gitlab")
+    ) && source.get("type").and_then(serde_json::Value::as_str) == Some("pull-request");
+    let attached = item
+        .work_item
+        .get("sources")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|sources| {
+            sources.iter().any(|s| {
+                s.get("sourceType").and_then(serde_json::Value::as_str) == Some("pull-request")
+            })
+        });
+    CardShape {
+        standalone_pull_request: is_pr,
+        has_pull_request: is_pr || attached,
+    }
 }
