@@ -24,6 +24,9 @@ use super::{STABLE_UUID, output_text, tokenx};
 const TASKLIST: &str = include_str!("memory-tasklist.txt");
 const RECALL: &str = include_str!("memory-recall.txt");
 
+/// The route's 400 for a memory object with no resource (no server-side resource mapping is configured).
+const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
+
 /// Number of prior messages Mastra replays into the provider input.
 const HISTORY_LIMIT: i64 = 10;
 
@@ -65,17 +68,31 @@ pub(super) async fn prepare(
     let Some(memory) = input.get("memory").and_then(Value::as_object) else {
         return Ok(None);
     };
-    let (Some(thread), Some(resource)) = (
-        memory
-            .get("thread")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty()),
-        memory
-            .get("resource")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty()),
-    ) else {
-        return Ok(None);
+    // The route rejects a memory object without a resource before any thread check, for every provider.
+    let resource = match memory.get("resource") {
+        None => "",
+        Some(Value::String(resource)) => resource.as_str(),
+        Some(_) => return Ok(None),
+    };
+    if resource.is_empty() {
+        return Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": RESOURCE_REQUIRED}),
+            headers,
+        ));
+    }
+    let thread = match memory.get("thread") {
+        Some(Value::String(thread)) if thread.is_empty() => {
+            return Err(native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": format!(
+                    "A resourceId and a threadId must be provided when using Memory. Saw threadId \"undefined\" and resourceId \"{resource}\""
+                )}),
+                headers,
+            ));
+        }
+        Some(Value::String(thread)) => thread.as_str(),
+        _ => return Ok(None),
     };
     let [turn] = turns else {
         return Ok(None);
