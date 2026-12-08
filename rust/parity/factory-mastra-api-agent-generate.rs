@@ -158,10 +158,10 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let Some(instructions) = instructions else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
+    if input.get("memory").is_some() {
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+    }
     if agent_id == "code-agent" {
-        if input.get("memory").is_some() {
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-        }
         if action == "stream" {
             if turns.len() != 1 || turns[0].role != "user" {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
