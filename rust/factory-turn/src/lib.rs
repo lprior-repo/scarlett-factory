@@ -27,6 +27,7 @@ pub mod ports;
 pub mod provider;
 pub mod provider_endpoint;
 pub mod provider_resolution;
+pub mod signal_queue;
 pub mod provider_ids;
 pub mod reply_credential;
 pub mod reply_source;
