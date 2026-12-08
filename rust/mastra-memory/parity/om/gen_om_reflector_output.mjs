@@ -126,7 +126,64 @@ const cases = [
 		output: '<extracted-values>{"k":"v"}</extracted-values>\n<observations>* w</observations>',
 		source: null,
 	},
+	{
+		name: "extracted-values-ascii-case-insensitive-tags",
+		output: "<EXTRACTED-VALUES>[1]</extracted-values>\n<Extracted-Values>{}</extracted-VALUES>\n<observations>* v</observations>",
+		source: null,
+	},
+	{
+		name: "extracted-values-deep-nesting-error",
+		output: '<extracted-values>{"a":[[[{"b":[1,2,{"c":</extracted-values>\n<observations>* u</observations>',
+		source: null,
+	},
+	{
+		name: "extracted-values-trailing-js-space-stripped",
+		output: "<observations>* t</observations>\u00a0<extracted-values>[]</extracted-values>\u2028\u2028<observations>* s</observations>",
+		source: null,
+	},
+	{
+		name: "group-headings-split-on-js-line-terminators",
+		output: "<observations>\r## Group `O1`\u2028_range: `1:4`_\n\n* 🔴 (14:00) one\r\u2029## Group\u00a0`O2`\n_range: `5:9`_\n\n* 🟡 (14:10) two\n</observations>",
+		source: SOURCE_TWO,
+	},
+	{
+		name: "group-heading-bom-does-not-split",
+		output: "\ufeff## Group `O1`\n* leading bom line",
+		source: SOURCE_TWO,
+	},
+	{
+		name: "range-metadata-js-line-terminator",
+		output: "## Group `O1`\n_range: `1:4`_\u2028* kept after LS\n\n## Group `O2`\n_range: `5:9`_\n* two",
+		source: SOURCE_TWO,
+	},
+	{
+		name: "range-metadata-first-occurrence-only",
+		output: "## Group `O1`\n_range: `1:4`_\n_range: `7:8`_\n* body",
+		source: SOURCE_TWO,
+	},
 ];
+
+// Seeded fuzz over JS-significant fragments: exercises the hand-rolled scanners against V8 directly.
+const FRAGMENTS = [
+	"<extracted-values>", "</extracted-values>", "<EXTRACTED-VALUES>", "</Extracted-Values>",
+	"{", "}", "[", "]", '"k"', ":", ",", "1", "null", " ", "\t", "\n", "\r", "\u2028", "\u2029", "\u00a0", "\ufeff",
+	"Write only the extracted values JSON object here.", "## Group ", "##", "Group", "`O1`", "_range: `1:4`_",
+	"<observations>", "</observations>", "* 🔴 (09:00) fuzz line", "* x",
+];
+let seed = 0x9e3779b9;
+const nextRandom = () => {
+	seed = (seed + 0x6d2b79f5) >>> 0;
+	let t = seed;
+	t = Math.imul(t ^ (t >>> 15), t | 1);
+	t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+	return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+for (let i = 0; i < 1500; i++) {
+	const length = 1 + Math.floor(nextRandom() * 24);
+	let output = "";
+	for (let j = 0; j < length; j++) output += FRAGMENTS[Math.floor(nextRandom() * FRAGMENTS.length)];
+	cases.push({ name: `fuzz-${i}`, output, source: nextRandom() < 0.5 ? SOURCE_TWO : null });
+}
 
 const results = cases.map((c) => {
 	const parsed = __parse(c.output, c.source ?? undefined);
@@ -139,8 +196,8 @@ const results = cases.map((c) => {
 			suggestedContinuation: parsed.suggestedContinuation ?? null,
 			extractionFailures: (parsed.extractionFailures ?? []).map((failure) => ({
 				slug: failure.slug,
-				// JSON.parse messages are V8 wording; only the explicit non-object message is compared verbatim.
-				error: failure.error === "extracted-values must contain a JSON object." ? failure.error : null,
+				// Exact message: V8 `JSON.parse` wording, or the reflector's own non-object message.
+				error: failure.error,
 			})),
 		},
 	};
