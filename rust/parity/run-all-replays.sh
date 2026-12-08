@@ -104,11 +104,9 @@ if [[ -d $lab/node_modules/.cache || -L $lab/node_modules/.cache ]]; then
 fi
 mkdir -p "$lab/node_modules/.cache"
 
-# One trap owns every per-run resource: servers, the per-run database, the Postgres cluster, the workspace.
+# One trap owns the per-run workspace and servers; the database and Postgres are dropped inside the sandbox.
 cleanup() {
   if [[ -n ${server_pid:-} ]]; then kill -TERM -- "-$server_pid" 2>/dev/null || true; fi
-  dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force "$SCARLETT_PARITY_DB" >/dev/null 2>&1 || true
-  if [[ -n ${pgdata:-} ]]; then pg_ctl -D "$pgdata" -w stop -m fast >/dev/null 2>&1 || true; fi
   if [[ ${SCARLETT_REPLAY_KEEP_TMP:-no} == yes ]]; then
     printf "Replay workspace retained: %s\n" "$run_root" >&2
   else
@@ -144,6 +142,8 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
 set -uo pipefail
 
 pgdata="$RUN_ROOT/pgdata"
+# The per-run database and Postgres live in the sandbox's network and PID namespaces, so only this shell can drop and stop them.
+trap 'dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force "$SCARLETT_PARITY_DB" >/dev/null 2>&1; pg_ctl -D "$pgdata" -w stop -m fast >/dev/null 2>&1' EXIT
 template_db=scarlett_rust_parity_template
 template_url="postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/$template_db"
 server_pid=
