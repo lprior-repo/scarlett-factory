@@ -18,6 +18,7 @@ pub mod ports;
 pub mod provider;
 pub mod provider_ids;
 pub mod reply_credential;
+pub mod reply_source;
 pub mod request;
 pub mod responses_stream;
 pub mod responses_tool_loop;

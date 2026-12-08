@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use factory_turn::FactoryError;
 use factory_turn::provider::{AsyncProvider, ProviderReply, WireRequest};
 use factory_turn::turn_loop::{
-    Authorization, RunLifecycle, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn,
+    Authorization, ParkedCall, RunLifecycle, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn,
 };
 use factory_turn::turn_messages::{Message, Part, ToolOutput};
 use factory_turn::turn_registry::{Registry, TurnTools};
@@ -281,5 +281,64 @@ fn cancelled_turn_stops_before_its_next_model_call() -> TestResult {
         "only the step before the checkpoint is sent"
     );
     assert_eq!(COUNTER.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+/// Parks any call whose input text is "hold"; everything else is allowed.
+struct ParkOnHold;
+
+impl ToolAuthorizer for ParkOnHold {
+    fn authorize(&self, _name: &str, input: &Value) -> Authorization {
+        if input["text"] == "hold" {
+            Authorization::Park
+        } else {
+            Authorization::Allow
+        }
+    }
+}
+
+#[test]
+fn parked_call_stops_the_turn_before_any_call_in_its_step_runs() -> TestResult {
+    static COUNTER: CountingEcho = CountingEcho {
+        calls: AtomicUsize::new(0),
+    };
+    let provider = ScriptedProvider::new(vec![json!({
+        "content": [
+            {"type": "tool_use", "id": "tu_1", "name": "echo", "input": {"text": "a"}},
+            {"type": "tool_use", "id": "tu_2", "name": "echo", "input": {"text": "hold"}},
+        ],
+        "stop": "tool_use",
+    })]);
+    let tools = echo_tools(&COUNTER)?;
+    let output = futures_executor::block_on(drive_turn(
+        &provider,
+        &ParkOnHold,
+        &Recorder::default(),
+        &config(),
+        "hi",
+        &tools,
+    ))
+    .map_err(|failure| format!("turn failed: {failure:?}"))?;
+
+    assert_eq!(
+        output.parked,
+        Some(ParkedCall {
+            id: "tu_2".to_owned(),
+            name: "echo".to_owned(),
+            input: json!({"text": "hold"}),
+        })
+    );
+    assert_eq!(
+        COUNTER.calls.load(Ordering::SeqCst),
+        0,
+        "the allowed call in the parked step must not run"
+    );
+    assert_eq!(provider.sent()?.len(), 1, "no model call follows a park");
+    let has_result = output
+        .transcript
+        .iter()
+        .flat_map(|message| &message.parts)
+        .any(|part| matches!(part, Part::ToolResult { .. }));
+    assert!(!has_result, "a parked step carries no tool results");
     Ok(())
 }

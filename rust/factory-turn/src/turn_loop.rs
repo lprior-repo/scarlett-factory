@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
+use crate::reply_source::ReplySource;
 use crate::turn_messages::{Message, Part, ToolOutput, to_outcome};
 use crate::turn_registry::TurnTools;
 use crate::turn_tools::unknown_tool_message;
@@ -36,6 +37,16 @@ pub struct TurnOutput<T = Vec<Message>> {
     pub finish_reason: &'static str,
     pub steps: usize,
     pub transcript: T,
+    /// The call the turn stopped at, if it is waiting for an answer.
+    pub parked: Option<ParkedCall>,
+}
+
+/// A call the turn stopped at. Its step is in the transcript, without results.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParkedCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
 }
 
 /// Why a turn did not finish.
@@ -53,6 +64,9 @@ pub enum Authorization {
     Deny {
         reason: String,
     },
+    /// The call waits for an answer from outside this turn. No call in the step
+    /// runs; the turn ends with this call as [`TurnOutput::parked`].
+    Park,
 }
 
 /// Decides, per call, whether the tool runs.
@@ -152,7 +166,7 @@ pub async fn drive_turn_with<P, A, L, W>(
     tools: &TurnTools,
 ) -> Result<TurnOutput<W::Transcript>, TurnFailure>
 where
-    P: AsyncProvider,
+    P: ReplySource,
     A: ToolAuthorizer,
     L: RunLifecycle,
     W: TurnWire,
@@ -171,7 +185,7 @@ where
                 let request = wire
                     .request(&transcript, &tools.set)
                     .map_err(TurnFailure::Other)?;
-                let reply = provider.send(&request).await.map_err(TurnFailure::Other)?;
+                let reply = provider.reply(&request).await.map_err(TurnFailure::Other)?;
                 if !(200..300).contains(&reply.status) {
                     return Err(api_error(reply));
                 }
@@ -191,8 +205,7 @@ where
                 }
             }
             Ok(AgentRunStep::CallTools { calls }) => {
-                let mut answers = Vec::with_capacity(calls.len());
-                let mut parts = Vec::with_capacity(calls.len());
+                let mut decided = Vec::with_capacity(calls.len());
                 for call in calls {
                     let PendingToolCall::Execute(call) = call else {
                         return Err(TurnFailure::Other(FactoryError::new(
@@ -200,14 +213,33 @@ where
                         )));
                     };
                     let input = call.arguments();
-                    let (result, output) = match authorizer.authorize(call.name().as_str(), &input)
-                    {
-                        Authorization::Allow => {
+                    match authorizer.authorize(call.name().as_str(), &input) {
+                        Authorization::Allow => decided.push((call, input, None)),
+                        Authorization::Deny { reason } => {
+                            decided.push((call, input, Some(reason)));
+                        }
+                        Authorization::Park => {
+                            let parked = ParkedCall {
+                                id: call.id().to_string(),
+                                name: call.name().to_string(),
+                                input,
+                            };
+                            let mut output = finished(text, finish_reason, steps, transcript);
+                            output.parked = Some(parked);
+                            return Ok(output);
+                        }
+                    }
+                }
+                let mut answers = Vec::with_capacity(decided.len());
+                let mut parts = Vec::with_capacity(decided.len());
+                for (call, input, denial) in decided {
+                    let (result, output) = match denial {
+                        None => {
                             let result = run_tool(tools, call.name(), &input).await;
                             let output = to_output(&result);
                             (result, output)
                         }
-                        Authorization::Deny { reason } => (
+                        Some(reason) => (
                             ToolResult::skipped(reason.as_str()),
                             ToolOutput::Denied(reason),
                         ),
@@ -246,6 +278,7 @@ fn finished<T>(
         finish_reason,
         steps,
         transcript,
+        parked: None,
     }
 }
 

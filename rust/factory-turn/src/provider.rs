@@ -2,7 +2,10 @@
 //! lives outside this crate; tests replay captured exchanges through it.
 
 use std::collections::BTreeMap;
+use std::pin::Pin;
 
+use bytes::Bytes;
+use futures_util::Stream;
 use serde_json::Value;
 
 use crate::FactoryError;
@@ -33,4 +36,22 @@ pub trait AsyncProvider {
         &self,
         request: &WireRequest,
     ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send;
+}
+
+/// A streamed body: the transport's chunks, with transport errors as [`FactoryError`].
+pub type BodyStream = Pin<Box<dyn Stream<Item = Result<Bytes, FactoryError>> + Send + 'static>>;
+
+/// A reply whose body is read as the provider sends it. A non-success status
+/// carries its whole body as one chunk.
+pub struct StreamedReply {
+    pub status: u16,
+    pub body: BodyStream,
+}
+
+/// Sends one request and streams its reply, with the same contract as [`AsyncProvider`].
+pub trait StreamingProvider {
+    fn send_stream(
+        &self,
+        request: &WireRequest,
+    ) -> impl Future<Output = Result<StreamedReply, FactoryError>> + Send;
 }
