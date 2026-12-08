@@ -19,7 +19,7 @@ use factory_github::request::{
     DeliveryHeaders, ParsedWebhook, acknowledged, is_supported_event, parse as parse_github_webhook,
 };
 use factory_github::sender::{
-    AUTHOR_GATED_KINDS, CollaboratorPermissions, GithubContext, is_authorized_sender,
+    AUTHOR_GATED_KINDS, CollaboratorPermissions, GithubContext, is_authorized_sender, is_bot_sender,
 };
 use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use mastra_contracts::gitlab_webhook_request::{
@@ -387,6 +387,10 @@ async fn sender_authorized(app: Option<&GithubAppAuth>, notification: &Notificat
         }),
     ) {
         return true;
+    }
+    // The original answers a bot from the allowlist alone, with no collaborator lookup.
+    if is_bot_sender(notification) {
+        return false;
     }
     let (Some(app), Some(repository), Some(sender)) = (
         app,
