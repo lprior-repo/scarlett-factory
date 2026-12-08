@@ -25,14 +25,14 @@ fn load_fixtures() -> Vec<Value> {
     vec![]
 }
 
-fn make_phase(phase_id: &str, kind: &str, next_phases: Vec<&str>) -> PhaseDecl {
+fn make_phase(name: &str, kind: &str, next_phases: Vec<&str>) -> PhaseDecl {
     let tools = if kind == "working" {
         Some(vec![])
     } else {
         None
     };
     PhaseDecl {
-        name: Some(phase_id.to_string()),
+        name: Some(name.to_string()),
         title: None,
         kind: kind.to_string(),
         next: None,
@@ -49,48 +49,14 @@ fn make_phase(phase_id: &str, kind: &str, next_phases: Vec<&str>) -> PhaseDecl {
     }
 }
 
-#[expect(dead_code)]
-fn make_phase_with_tools(
-    phase_id: &str,
-    kind: &str,
-    next_phases: Vec<&str>,
-    tools: Vec<&str>,
-) -> PhaseDecl {
-    let runner_context = if tools.contains(&"factory_review_source") {
-        "review"
-    } else {
-        "builder"
-    };
-    PhaseDecl {
-        name: Some(phase_id.to_string()),
-        title: None,
-        kind: kind.to_string(),
-        next: None,
-        next_phases: next_phases.into_iter().map(|p| p.to_string()).collect(),
-        role: Some(runner_context.to_string()),
-        runner: None,
-        auto_start: None,
-        auto_start_when: false,
-        exit_tool: None,
-        tools: Some(tools.into_iter().map(|t| t.to_string()).collect()),
-        outcomes: None,
-        on_enter: false,
-        on_exit: false,
-    }
-}
-
 fn make_phase_with_runner(
-    phase_id: &str,
+    name: &str,
     kind: &str,
     next_phases: Vec<&str>,
     runner_context: &str,
 ) -> PhaseDecl {
-    let mut name = phase_id.to_string();
-    if let Some(first) = name.chars().next() {
-        name = first.to_uppercase().to_string() + &name[1..];
-    }
     PhaseDecl {
-        name: Some(format!("{} phase", name)),
+        name: Some(name.to_string()),
         title: None,
         kind: kind.to_string(),
         next: None,
@@ -108,18 +74,14 @@ fn make_phase_with_runner(
 }
 
 fn make_phase_with_runner_and_tools(
-    phase_id: &str,
+    name: &str,
     kind: &str,
     next_phases: Vec<&str>,
     runner_context: &str,
     tools: Vec<&str>,
 ) -> PhaseDecl {
-    let mut name = phase_id.to_string();
-    if let Some(first) = name.chars().next() {
-        name = first.to_uppercase().to_string() + &name[1..];
-    }
     PhaseDecl {
-        name: Some(format!("{} phase", name)),
+        name: Some(name.to_string()),
         title: None,
         kind: kind.to_string(),
         next: None,
@@ -136,12 +98,12 @@ fn make_phase_with_runner_and_tools(
     }
 }
 
-fn make_work_board() -> Board {
+fn make_work_board() -> Result<Board, String> {
     let phases = vec![
         (
             "intake".to_string(),
             make_phase(
-                "intake",
+                "Intake",
                 "resting",
                 vec!["planning", "pr-review", "done", "canceled"],
             ),
@@ -149,40 +111,40 @@ fn make_work_board() -> Board {
         (
             "planning".to_string(),
             make_phase_with_runner_and_tools(
-                "planning",
+                "Planning",
                 "working",
                 vec!["building", "pr-review", "done", "canceled"],
                 "planner",
-                vec!["factory_plan"],
+                vec![],
             ),
         ),
         (
             "building".to_string(),
             make_phase_with_runner_and_tools(
-                "building",
+                "Building",
                 "working",
                 vec!["pr-review", "done", "canceled"],
                 "builder",
-                vec!["factory_build"],
+                vec![],
             ),
         ),
         (
             "pr-review".to_string(),
             make_phase_with_runner_and_tools(
-                "pr-review",
+                "PR review",
                 "working",
                 vec!["building", "done", "canceled"],
                 "review",
-                vec!["factory_review"],
+                vec!["factory_review_source", "factory_record_review_verdict"],
             ),
         ),
-        ("done".to_string(), make_phase("done", "terminal", vec![])),
+        ("done".to_string(), make_phase("Done", "terminal", vec![])),
         (
             "canceled".to_string(),
-            make_phase("canceled", "terminal", vec![]),
+            make_phase("Canceled", "terminal", vec![]),
         ),
     ];
-    let decl = BoardDecl {
+    define_board(BoardDecl {
         id: "work".to_string(),
         name: Some("work".to_string()),
         title: None,
@@ -193,59 +155,31 @@ fn make_work_board() -> Board {
             canceled: "canceled".to_string(),
         }),
         phases,
-    };
-    if let Ok(board) = Board::define(&decl) {
-        return board;
-    }
-    // If board definition fails, create a minimal board for testing
-    let fallback_decl = BoardDecl {
-        id: "fallback".to_string(),
-        name: Some("fallback".to_string()),
-        title: None,
-        transition_policy: None,
-        initial_phase: "intake".to_string(),
-        source_closed: None,
-        phases: vec![(
-            "intake".to_string(),
-            PhaseDecl {
-                name: Some("intake".to_string()),
-                title: None,
-                kind: "resting".to_string(),
-                next: None,
-                next_phases: vec![],
-                role: None,
-                runner: None,
-                auto_start: None,
-                auto_start_when: false,
-                exit_tool: None,
-                tools: None,
-                outcomes: None,
-                on_enter: false,
-                on_exit: false,
-            },
-        )],
-    };
-    #[allow(clippy::unwrap_used)]
-    Board::define(&fallback_decl).unwrap()
+    })
 }
 
-fn make_deploy_board() -> Board {
+/// Defines a board from its declaration; an invalid fixture board is a test bug, so it panics.
+fn define_board(decl: BoardDecl) -> Result<Board, String> {
+    Board::define(&decl).map_err(|err| format!("fixture board {} must define: {err:?}", decl.id))
+}
+
+fn make_deploy_board() -> Result<Board, String> {
     let phases = vec![
         (
             "queued".to_string(),
-            make_phase("queued", "resting", vec!["deploying", "done"]),
+            make_phase("Queued", "resting", vec!["deploying", "done"]),
         ),
         (
             "deploying".to_string(),
-            make_phase_with_runner("deploying", "working", vec!["done", "canceled"], "deploy"),
+            make_phase_with_runner("Deploying", "working", vec!["done", "canceled"], "deploy"),
         ),
-        ("done".to_string(), make_phase("done", "terminal", vec![])),
+        ("done".to_string(), make_phase("Done", "terminal", vec![])),
         (
             "canceled".to_string(),
-            make_phase("canceled", "terminal", vec![]),
+            make_phase("Canceled", "terminal", vec![]),
         ),
     ];
-    let decl = BoardDecl {
+    define_board(BoardDecl {
         id: "deploy".to_string(),
         name: Some("deploy".to_string()),
         title: None,
@@ -256,405 +190,261 @@ fn make_deploy_board() -> Board {
             canceled: "canceled".to_string(),
         }),
         phases,
-    };
-    if let Ok(board) = Board::define(&decl) {
-        return board;
-    }
-    // If board definition fails, create a minimal board for testing
-    let fallback_decl = BoardDecl {
-        id: "fallback".to_string(),
-        name: Some("fallback".to_string()),
-        title: None,
-        transition_policy: None,
-        initial_phase: "queued".to_string(),
-        source_closed: None,
-        phases: vec![(
-            "queued".to_string(),
-            PhaseDecl {
-                name: Some("queued".to_string()),
-                title: None,
-                kind: "resting".to_string(),
-                next: None,
-                next_phases: vec![],
-                role: None,
-                runner: None,
-                auto_start: None,
-                auto_start_when: false,
-                exit_tool: None,
-                tools: None,
-                outcomes: None,
-                on_enter: false,
-                on_exit: false,
-            },
-        )],
-    };
-    #[allow(clippy::unwrap_used)]
-    Board::define(&fallback_decl).unwrap()
+    })
 }
 
-fn run_fixture(fixtures: &[Value]) {
-    let work = make_work_board();
-    let deploy = make_deploy_board();
-    let mut boards = HashMap::new();
-    boards.insert("work".to_string(), work);
-    boards.insert("deploy".to_string(), deploy);
+type Boards = HashMap<String, Board>;
 
-    let mut passed = 0;
-    let mut failed = 0;
+fn field<'a>(inputs: &'a Value, key: &str, label: &str) -> Result<&'a str, String> {
+    inputs[key]
+        .as_str()
+        .ok_or_else(|| format!("FAIL (missing {key}): {label}"))
+}
 
-    for fixture in fixtures {
-        let name = match fixture["fn"].as_str() {
-            Some(n) => n,
-            None => {
-                failed += 1;
-                println!("FAIL (missing fn field)");
-                continue;
-            }
-        };
-        let inputs = &fixture["inputs"];
-        let expected = fixture.get("output").cloned();
-        let expected_error = fixture.get("error");
+fn board_arg<'a>(boards: &'a Boards, inputs: &Value, label: &str) -> Result<&'a Board, String> {
+    let board_id = field(inputs, "boardId", label)?;
+    boards
+        .get(board_id)
+        .ok_or_else(|| format!("FAIL (missing board): {label}"))
+}
 
-        let result = match name {
-            "awaitsAcceptance" => {
-                let stage = match inputs["stage"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing stage): awaitsAcceptance");
-                        continue;
-                    }
-                };
-                json!(awaits_acceptance(boards.get("work"), stage))
-            }
-            "boardEventHandlers" => {
-                let board_id = match inputs["boardId"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing boardId): boardEventHandlers");
-                        continue;
-                    }
-                };
-                let integration = match inputs["integration"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing integration): boardEventHandlers");
-                        continue;
-                    }
-                };
-                let result = board_event_handlers(&boards, Some(board_id), integration);
-                json!(result)
-            }
-            "boardFlow" => {
-                let board_id = match inputs["boardId"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing boardId): boardFlow");
-                        continue;
-                    }
-                };
-                let board = match boards.get(board_id) {
-                    Some(b) => b,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing board): boardFlow");
-                        continue;
-                    }
-                };
-                let result = board_flow(board);
-                let mut result_map = Map::new();
-                result_map.insert("initialPhase".to_string(), json!(result.initial_phase));
-                if let Some(t) = &result.triage {
-                    result_map.insert("triage".to_string(), json!(t));
-                }
-                if let Some(p) = &result.pull_request_review {
-                    result_map.insert("pullRequestReview".to_string(), json!(p));
-                }
-                if let Some(s) = &result.self_review {
-                    result_map.insert("selfReview".to_string(), json!(s));
-                }
-                if let Some(b) = &result.build {
-                    result_map.insert("build".to_string(), json!(b));
-                }
-                if let Some(r) = &result.build_role {
-                    result_map.insert("buildRole".to_string(), json!(r));
-                }
-                if let Some(c) = &result.completed {
-                    result_map.insert(
-                        "completed".to_string(),
-                        json!({
-                            "phase": c.phase,
-                            "title": c.title
-                        }),
-                    );
-                }
-                if let Some(c) = &result.canceled {
-                    result_map.insert(
-                        "canceled".to_string(),
-                        json!({
-                            "phase": c.phase,
-                            "title": c.title
-                        }),
-                    );
-                }
-                json!(result_map)
-            }
-            "boardForWorkItem" => {
-                let item = &inputs["item"];
-                json!(board_for_work_item(item))
-            }
-            "boardPhaseOutcomes" => {
-                let outcomes = board_phase_outcomes(&boards);
-                let _ = outcomes; // closure is returned for later use
-                json!("function")
-            }
-            "boundChangeRequestNumber" => {
-                let item = &inputs["item"];
-                let result = bound_change_request_number(&boards, item);
-                json!(result)
-            }
-            "cardBoardFlow" => {
-                let item = &inputs["item"];
-                card_board_flow(&boards, item)
-            }
-            "cardOwnsBranch" => {
-                let item = &inputs["item"];
-                let branch = inputs["branch"].as_str();
-                json!(card_owns_branch(item, branch))
-            }
-            "eventBoardId" => {
-                let context = &inputs["context"];
-                let result = event_board_id(context);
-                json!(result)
-            }
-            "hasPullRequest" => {
-                let item = &inputs["item"];
-                json!(has_pull_request(item))
-            }
-            "hasRecordedVerdict" => {
-                let item = &inputs["item"];
-                let result = factory_boards::semantics::has_recorded_verdict(item);
-                json!(result)
-            }
-            "intakeTarget" => {
-                let result = intake_target(&boards);
-                json!(result)
-            }
-            "isPullRequestReviewPhase" => {
-                let stage = match inputs["stage"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing stage): isPullRequestReviewPhase");
-                        continue;
-                    }
-                };
-                json!(is_pull_request_review_phase(boards.get("work"), stage))
-            }
-            "isTerminalWorkItem" => {
-                let item = &inputs["item"];
-                json!(is_terminal_work_item(&boards, item))
-            }
-            "newestOwnedOpenPullRequestNumber" => {
-                let item = &inputs["item"];
-                let except = inputs["except"].as_i64();
-                json!(newest_owned_open_pull_request_number(item, except))
-            }
-            "pullRequestCardRejection" => {
-                let board_id = match inputs["boardId"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing boardId): pullRequestCardRejection");
-                        continue;
-                    }
-                };
-                let board = match boards.get(board_id) {
-                    Some(b) => b,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing board): pullRequestCardRejection");
-                        continue;
-                    }
-                };
-                let to_stage = match inputs["toStage"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing toStage): pullRequestCardRejection");
-                        continue;
-                    }
-                };
-                let result = pull_request_card_rejection(board, &inputs["card"], to_stage);
-                json!(result)
-            }
-            "resolveBoardClosure" => {
-                let item = &inputs["item"];
-                let result = resolve_board_closure(&boards, item);
-                json!(result)
-            }
-            "resolveBoardToolRule" => {
-                let board_id = match inputs["boardId"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing boardId): resolveBoardToolRule");
-                        continue;
-                    }
-                };
-                let tool = match inputs["tool"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing tool): resolveBoardToolRule");
-                        continue;
-                    }
-                };
-                json!(resolve_board_tool_rule(&boards, board_id, tool))
-            }
-            "resolvePhaseSemantics" => {
-                let board_id = match inputs["boardId"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing boardId): resolvePhaseSemantics");
-                        continue;
-                    }
-                };
-                let phase = match inputs["phase"].as_str() {
-                    Some(s) => s,
-                    None => {
-                        failed += 1;
-                        println!("FAIL (missing phase): resolvePhaseSemantics");
-                        continue;
-                    }
-                };
-                json!(resolve_phase_semantics(&boards, board_id, phase))
-            }
-            "reviewedChangeRequest" => {
-                let item = &inputs["item"];
-                json!(reviewed_change_request(item))
-            }
-            "reviewsPullRequest" => {
-                let context = &inputs["context"];
-                json!(reviews_pull_request(context))
-            }
-            "rulePhaseContext" => {
-                let item = &inputs["item"];
-                json!(rule_phase_context(&boards, item))
-            }
-            "rulePhaseField" => {
-                let item = &inputs["item"];
-                rule_phase_field(&boards, item)
-            }
-            "sourceExternalId" => {
-                let source = &inputs["source"];
-                json!(source_external_id(source))
-            }
-            "withBoardClosure" => {
-                let item = &inputs["item"];
-                with_board_closure(&boards, item)
-            }
-            "withBoardFlow" => {
-                let item = &inputs["item"];
-                with_board_flow(&boards, item)
-            }
-            "withIntakeTarget" => with_intake_target(&boards),
-            "workItemPhaseSemantics" => {
-                let item = &inputs["item"];
-                let result = work_item_phase_semantics(&boards, item);
-                json!(result)
-            }
-            _ => {
-                failed += 1;
-                println!("FAIL (unknown fn): {}", name);
-                continue;
-            }
-        };
-
-        if expected_error.is_some() {
-            // Expected error - Rust should have returned None/null
-            if result.is_null() {
-                passed += 1;
-            } else {
-                failed += 1;
-                println!("FAIL (expected error): {} - got {}", name, result);
-            }
-        } else if expected.is_none() && !result.is_null() {
-            failed += 1;
-            println!("FAIL (unexpected output): {} - got {}", name, result);
-        } else if expected.is_some() && result.is_null() {
-            failed += 1;
-            println!("FAIL (expected output): {} - got null", name);
-        } else if result.is_null() {
-            passed += 1;
-        } else {
-            if let Some(exp) = expected.clone() {
-                if result == exp {
-                    passed += 1;
-                } else {
-                    failed += 1;
-                    println!("FAIL: {} - expected {} but got {}", name, exp, result);
-                }
-            } else {
-                // This branch should not be reached
-                passed += 1;
-            }
-        }
+fn eval_board_flow(inputs: &Value, boards: &Boards) -> Result<Value, String> {
+    let board = board_arg(boards, inputs, "boardFlow")?;
+    let result = board_flow(board);
+    let mut map = Map::new();
+    map.insert("initialPhase".to_string(), json!(result.initial_phase));
+    if let Some(t) = &result.triage {
+        map.insert("triage".to_string(), json!(t));
     }
-
-    // Assert all 28 exports have >=8 rows
-    let mut fn_counts = HashMap::new();
-    for fixture in fixtures {
-        if let Some(name) = fixture["fn"].as_str() {
-            *fn_counts.entry(name).or_insert(0) += 1;
-        }
+    if let Some(p) = &result.pull_request_review {
+        map.insert("pullRequestReview".to_string(), json!(p));
     }
-    let expected_fns = [
-        "awaitsAcceptance",
-        "boardEventHandlers",
-        "boardFlow",
-        "boardForWorkItem",
-        "boardPhaseOutcomes",
-        "boundChangeRequestNumber",
-        "cardBoardFlow",
-        "cardOwnsBranch",
-        "eventBoardId",
-        "hasPullRequest",
-        "hasRecordedVerdict",
-        "intakeTarget",
-        "isPullRequestReviewPhase",
-        "isTerminalWorkItem",
-        "newestOwnedOpenPullRequestNumber",
-        "pullRequestCardRejection",
-        "resolveBoardClosure",
-        "resolveBoardToolRule",
-        "resolvePhaseSemantics",
-        "reviewedChangeRequest",
-        "reviewsPullRequest",
-        "rulePhaseContext",
-        "rulePhaseField",
-        "sourceExternalId",
-        "withBoardClosure",
-        "withBoardFlow",
-        "withIntakeTarget",
-        "workItemPhaseSemantics",
-    ];
-    for fn_name in &expected_fns {
-        let count = fn_counts.get(*fn_name).unwrap_or(&0);
-        assert!(
-            *count >= 8,
-            "Function {} has only {} rows (expected >=8)",
-            fn_name,
-            count
+    if let Some(s) = &result.self_review {
+        map.insert("selfReview".to_string(), json!(s));
+    }
+    if let Some(b) = &result.build {
+        map.insert("build".to_string(), json!(b));
+    }
+    if let Some(r) = &result.build_role {
+        map.insert("buildRole".to_string(), json!(r));
+    }
+    if let Some(c) = &result.completed {
+        map.insert(
+            "completed".to_string(),
+            json!({ "phase": c.phase, "title": c.title }),
         );
     }
+    if let Some(c) = &result.canceled {
+        map.insert(
+            "canceled".to_string(),
+            json!({ "phase": c.phase, "title": c.title }),
+        );
+    }
+    Ok(json!(map))
+}
 
-    println!("Passed: {}, Failed: {}", passed, failed);
-    assert_eq!(failed, 0, "Some fixtures failed");
+fn eval_pull_request_rejection(inputs: &Value, boards: &Boards) -> Result<Value, String> {
+    let label = "pullRequestCardRejection";
+    let board = board_arg(boards, inputs, label)?;
+    let to_stage = field(inputs, "toStage", label)?;
+    Ok(json!(pull_request_card_rejection(
+        board,
+        &inputs["card"],
+        to_stage
+    )))
+}
+
+/// Evaluates one fixture row against the Rust export it names.
+fn eval_row(name: &str, inputs: &Value, boards: &Boards) -> Result<Value, String> {
+    match name {
+        "awaitsAcceptance" => {
+            let stage = field(inputs, "stage", name)?;
+            Ok(json!(awaits_acceptance(boards.get("work"), stage)))
+        }
+        "boardEventHandlers" => {
+            let board_id = field(inputs, "boardId", name)?;
+            let integration = field(inputs, "integration", name)?;
+            Ok(json!(board_event_handlers(
+                boards,
+                Some(board_id),
+                integration
+            )))
+        }
+        "boardFlow" => eval_board_flow(inputs, boards),
+        "boardForWorkItem" => Ok(json!(board_for_work_item(&inputs["item"]))),
+        "boardPhaseOutcomes" => {
+            let outcomes = board_phase_outcomes(boards);
+            let stage = field(inputs, "stage", name)?;
+            Ok(json!(outcomes(&inputs["item"], stage)))
+        }
+        "boundChangeRequestNumber" => {
+            Ok(json!(bound_change_request_number(boards, &inputs["item"])))
+        }
+        "cardBoardFlow" => Ok(card_board_flow(boards, &inputs["item"])),
+        "cardOwnsBranch" => Ok(json!(card_owns_branch(
+            &inputs["item"],
+            inputs["branch"].as_str()
+        ))),
+        "eventBoardId" => Ok(json!(event_board_id(&inputs["context"]))),
+        "hasPullRequest" => Ok(json!(has_pull_request(&inputs["item"]))),
+        "hasRecordedVerdict" => Ok(json!(factory_boards::semantics::has_recorded_verdict(
+            &inputs["item"]
+        ))),
+        "intakeTarget" => Ok(json!(intake_target(boards))),
+        "isPullRequestReviewPhase" => {
+            let stage = field(inputs, "stage", name)?;
+            Ok(json!(is_pull_request_review_phase(
+                boards.get("work"),
+                stage
+            )))
+        }
+        "isTerminalWorkItem" => Ok(json!(is_terminal_work_item(boards, &inputs["item"]))),
+        "newestOwnedOpenPullRequestNumber" => {
+            let except = inputs["except"].as_i64();
+            Ok(json!(newest_owned_open_pull_request_number(
+                &inputs["item"],
+                except
+            )))
+        }
+        "pullRequestCardRejection" => eval_pull_request_rejection(inputs, boards),
+        _ => eval_rule_row(name, inputs, boards),
+    }
+}
+
+/// Evaluates the rule, phase, and closure fixture rows.
+fn eval_rule_row(name: &str, inputs: &Value, boards: &Boards) -> Result<Value, String> {
+    match name {
+        "resolveBoardClosure" => Ok(json!(resolve_board_closure(boards, &inputs["item"]))),
+        "resolveBoardToolRule" => {
+            let board_id = field(inputs, "boardId", name)?;
+            let tool = field(inputs, "tool", name)?;
+            Ok(json!(resolve_board_tool_rule(boards, board_id, tool)))
+        }
+        "resolvePhaseSemantics" => {
+            let board_id = field(inputs, "boardId", name)?;
+            let phase = field(inputs, "phase", name)?;
+            Ok(json!(resolve_phase_semantics(boards, board_id, phase)))
+        }
+        "reviewedChangeRequest" => Ok(json!(reviewed_change_request(&inputs["item"]))),
+        "reviewsPullRequest" => Ok(json!(reviews_pull_request(&inputs["context"]))),
+        "rulePhaseContext" => Ok(json!(rule_phase_context(boards, &inputs["item"]))),
+        "rulePhaseField" => Ok(rule_phase_field(boards, &inputs["item"])),
+        "sourceExternalId" => Ok(json!(source_external_id(&inputs["source"]))),
+        "withBoardClosure" => Ok(with_board_closure(boards, &inputs["item"])),
+        "withBoardFlow" => Ok(with_board_flow(boards, &inputs["item"])),
+        "withIntakeTarget" => Ok(with_intake_target(boards)),
+        "workItemPhaseSemantics" => Ok(json!(work_item_phase_semantics(boards, &inputs["item"]))),
+        _ => Err(format!("FAIL (unknown fn): {name}")),
+    }
+}
+
+/// Compares a row's result with its fixture expectation, printing any mismatch.
+fn judge(name: &str, result: &Value, expected: Option<&Value>, expects_error: bool) -> bool {
+    if expects_error {
+        if !result.is_null() {
+            println!("FAIL (expected error): {name} - got {result}");
+            return false;
+        }
+        return true;
+    }
+    match (expected, result.is_null()) {
+        (None, false) => {
+            println!("FAIL (unexpected output): {name} - got {result}");
+            false
+        }
+        (Some(_), true) => {
+            println!("FAIL (expected output): {name} - got null");
+            false
+        }
+        (_, true) => true,
+        (Some(exp), false) => {
+            let same = exp == result;
+            if !same {
+                println!("FAIL: {name} - expected {exp} but got {result}");
+            }
+            same
+        }
+    }
+}
+
+/// Replays one fixture row, returning whether it passed.
+fn replay_row(fixture: &Value, boards: &Boards) -> bool {
+    let Some(name) = fixture["fn"].as_str() else {
+        println!("FAIL (missing fn field)");
+        return false;
+    };
+    let expected = fixture.get("output").filter(|v| !v.is_null());
+    let expects_error = fixture.get("error").is_some();
+    match eval_row(name, &fixture["inputs"], boards) {
+        Ok(result) => judge(name, &result, expected, expects_error),
+        Err(msg) => {
+            println!("{msg}");
+            false
+        }
+    }
+}
+
+const EXPECTED_FNS: [&str; 28] = [
+    "awaitsAcceptance",
+    "boardEventHandlers",
+    "boardFlow",
+    "boardForWorkItem",
+    "boardPhaseOutcomes",
+    "boundChangeRequestNumber",
+    "cardBoardFlow",
+    "cardOwnsBranch",
+    "eventBoardId",
+    "hasPullRequest",
+    "hasRecordedVerdict",
+    "intakeTarget",
+    "isPullRequestReviewPhase",
+    "isTerminalWorkItem",
+    "newestOwnedOpenPullRequestNumber",
+    "pullRequestCardRejection",
+    "resolveBoardClosure",
+    "resolveBoardToolRule",
+    "resolvePhaseSemantics",
+    "reviewedChangeRequest",
+    "reviewsPullRequest",
+    "rulePhaseContext",
+    "rulePhaseField",
+    "sourceExternalId",
+    "withBoardClosure",
+    "withBoardFlow",
+    "withIntakeTarget",
+    "workItemPhaseSemantics",
+];
+
+/// Every exported function needs at least eight fixture rows.
+fn check_fn_coverage(fixtures: &[Value]) -> Result<(), String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for name in fixtures.iter().filter_map(|f| f["fn"].as_str()) {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    for name in EXPECTED_FNS {
+        let count = counts.get(name).copied().unwrap_or(0);
+        if count < 8 {
+            return Err(format!(
+                "Function {name} has only {count} rows (expected >=8)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn run_fixture(fixtures: &[Value]) -> Result<(), String> {
+    let mut boards = Boards::new();
+    boards.insert("work".to_string(), make_work_board()?);
+    boards.insert("deploy".to_string(), make_deploy_board()?);
+    let failed = fixtures.iter().filter(|f| !replay_row(f, &boards)).count();
+    let passed = fixtures.len() - failed;
+    println!("Passed: {passed}, Failed: {failed}");
+    check_fn_coverage(fixtures)?;
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(format!("{failed} fixture rows failed"))
+    }
 }
 
 #[test]
@@ -664,7 +454,7 @@ fn all_fixtures_load() {
 }
 
 #[test]
-fn replay_all_fixtures() {
+fn replay_all_fixtures() -> Result<(), String> {
     let fixtures = load_fixtures();
-    run_fixture(&fixtures);
+    run_fixture(&fixtures)
 }

@@ -333,24 +333,17 @@ pub fn reviewed_change_request(item: &Value) -> Option<Value> {
 }
 
 /// Whether a pass already recorded a verdict on `change`.
-#[allow(clippy::collapsible_if)]
 pub fn has_recorded_verdict(item: &Value) -> bool {
     let metadata = item.get("metadata").and_then(Value::as_object);
     let covered = metadata
         .and_then(|m| m.get("reviewedPullRequestNumber"))
         .and_then(Value::as_f64);
-    let change = reviewed_change_request(item);
-    let change_number = if let Some(c) = change {
-        c.get("number").and_then(Value::as_f64)
-    } else {
-        None
-    };
-    if let Some(covered) = covered {
-        if let Some(change_number) = change_number {
-            if covered != change_number {
-                return false;
-            }
-        }
+    let change_number =
+        reviewed_change_request(item).and_then(|c| c.get("number").and_then(Value::as_f64));
+    if let (Some(covered), Some(change_number)) = (covered, change_number)
+        && covered != change_number
+    {
+        return false;
     }
     let verdict = metadata
         .and_then(|m| m.get("reviewVerdict"))
@@ -385,11 +378,25 @@ pub fn resolve_phase_semantics(
 ) -> Option<Value> {
     let board = boards.get(board_id)?;
     let phase_info = board.phases().iter().find(|p| p.key == phase)?;
-    let result = json!({
-        "kind": phase_info.kind.as_str(),
-        "role": phase_info.runner_context.as_deref().unwrap_or("builder")
-    });
-    Some(result)
+    Some(phase_semantics_value(phase_info))
+}
+
+/// The role a phase carries: its runner context, for working phases only.
+/// Resting and terminal phases declare none, as the installed board does.
+fn role_of(phase_info: &crate::phase::Phase) -> Option<&str> {
+    match phase_info.kind {
+        crate::phase::PhaseKind::Working => phase_info.runner_context.as_deref(),
+        _ => None,
+    }
+}
+
+/// `{kind, role?}` for a phase.
+fn phase_semantics_value(phase_info: &crate::phase::Phase) -> Value {
+    let mut value = json!({ "kind": phase_info.kind.as_str() });
+    if let Some(role) = role_of(phase_info) {
+        value["role"] = json!(role);
+    }
+    value
 }
 
 /// Tool-result rule the installed board declares for `toolName`.
@@ -458,18 +465,17 @@ pub fn rule_phase_context(boards: &HashMap<String, Board>, item: &Value) -> Opti
     let board_id = board_for_work_item(item);
     let board = boards.get(&board_id)?;
     let phase_info = board.phases().iter().find(|p| p.key == stage)?;
-    let next_phases = if phase_info.kind == crate::phase::PhaseKind::Resting {
-        vec![]
-    } else {
-        phase_info.next_phases.clone()
-    };
-    let result = json!({
+    let mut result = json!({
         "id": stage,
         "kind": phase_info.kind.as_str(),
-        "context": phase_info.runner_context.as_deref().unwrap_or("builder"),
-        "role": phase_info.runner_context.as_deref().unwrap_or("builder"),
-        "nextPhases": next_phases
+        "nextPhases": phase_info.next_phases,
     });
+    if let Some(context) = phase_info.runner_context.as_deref() {
+        result["context"] = json!(context);
+    }
+    if let Some(role) = role_of(phase_info) {
+        result["role"] = json!(role);
+    }
     Some(result)
 }
 
@@ -496,15 +502,10 @@ pub fn work_item_phase_semantics(boards: &HashMap<String, Board>, item: &Value) 
     let board_id = board_for_work_item(item);
     let board = boards.get(&board_id)?;
     let phase_info = board.phases().iter().find(|p| p.key == stage)?;
-    let result = json!({
-        "kind": phase_info.kind.as_str(),
-        "role": phase_info.runner_context.as_deref().unwrap_or("builder")
-    });
-    Some(result)
+    Some(phase_semantics_value(phase_info))
 }
 
 /// Flow-metric outcomes of each board's phases.
-#[allow(clippy::collapsible_if)]
 pub fn board_phase_outcomes(boards: &HashMap<String, Board>) -> impl Fn(&Value, &str) -> String {
     move |item, stage| {
         let board_id = board_for_work_item(item);
@@ -540,17 +541,14 @@ pub fn board_phase_outcomes(boards: &HashMap<String, Board>) -> impl Fn(&Value, 
                     .find(|p| p.kind == crate::phase::PhaseKind::Terminal)
                     .map(|p| p.key.as_str())
             });
-        if let Some(completed) = completed {
-            if stage == completed {
-                return "completed".to_string();
-            }
+        if completed.is_some_and(|c| c == stage) {
+            return "completed".to_string();
         }
         "canceled".to_string()
     }
 }
 
 /// Where source-closed rules send a persisted card.
-#[allow(clippy::collapsible_if)]
 pub fn resolve_board_closure(boards: &HashMap<String, Board>, item: &Value) -> Option<Value> {
     let board_id = board_for_work_item(item);
     let board = boards.get(&board_id)?;
@@ -593,7 +591,6 @@ pub fn resolve_board_closure(boards: &HashMap<String, Board>, item: &Value) -> O
 }
 
 /// Rule-context fragment carrying the card's `boardClosure`.
-#[allow(clippy::collapsible_if)]
 pub fn with_board_closure(boards: &HashMap<String, Board>, item: &Value) -> Value {
     match resolve_board_closure(boards, item) {
         Some(closure) => json!({ "boardClosure": closure }),
@@ -613,7 +610,6 @@ pub fn rule_phase_field(boards: &HashMap<String, Board>, item: &Value) -> Value 
 }
 
 /// The change request a review session on this card may publish checks for.
-#[allow(clippy::collapsible_if)]
 pub fn bound_change_request_number(
     boards: &HashMap<String, Board>,
     item: &Value,
@@ -640,14 +636,13 @@ pub fn bound_change_request_number(
             return None;
         }
     }
-    let change = reviewed_change_request(item);
-    if let Some(c) = change {
-        if let Some(number) = c.get("number") {
-            if number.is_null() {
-                return None;
-            }
-            return Some(number.to_string());
+    if let Some(c) = reviewed_change_request(item)
+        && let Some(number) = c.get("number")
+    {
+        if number.is_null() {
+            return None;
         }
+        return Some(number.to_string());
     }
     // Fallback: trailing digits of external ID
     let external_id = external_source
