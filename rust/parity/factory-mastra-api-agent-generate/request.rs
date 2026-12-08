@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 /// Mastra filters the agent's tools by `activeTools`; a request with no
 /// overlapping names sends no tools upstream and runs the tool-less path.
-/// An absent or non-string `activeTools` keeps the proxied path.
+/// An absent `activeTools` or one naming a non-string keeps the proxied path; a non-array value is rejected before this check.
 pub(super) fn active_tools_are_inert(input: &Value, agent: &Value) -> bool {
     let Some(active) = input.get("activeTools").and_then(Value::as_array) else {
         return false;

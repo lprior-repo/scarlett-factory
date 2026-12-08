@@ -6,9 +6,9 @@ use axum::body::{HttpBody, to_bytes};
 
 use axum::extract::{Extension, Request, State};
 
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 
 use serde_json::{Value, json};
 
@@ -72,6 +72,20 @@ fn received_type(value: &Value) -> &'static str {
     }
 }
 
+/// JavaScript `Number#toString` for the doubles the shipped app puts in error text.
+fn js_number_text(value: f64) -> String {
+    if value.abs() >= 1e21 || (value != 0.0 && value.abs() < 1e-6) {
+        let text = format!("{value:e}");
+        return match text.split_once('e') {
+            Some((mantissa, exponent)) if !exponent.starts_with('-') => {
+                format!("{mantissa}e+{exponent}")
+            }
+            _ => text,
+        };
+    }
+    format!("{value}")
+}
+
 pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -87,6 +101,9 @@ pub(super) async fn handle(
         );
     }
     let Some((agent_id, action)) = parse_path(&path) else {
+        if is_extra_segment(&path) {
+            return plain_not_found(&headers);
+        }
         return original::proxy(State(original), request).await;
     };
     let Some(agent) = super::factory_mastra_api_agents::registry().and_then(|registry| {
@@ -102,7 +119,7 @@ pub(super) async fn handle(
         );
     };
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
-        return original::proxy(State(original), request).await;
+        return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
     let invalid_body = || {
@@ -144,6 +161,16 @@ pub(super) async fn handle(
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
     };
+    if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
+        return invalid_request(
+            &headers,
+            "activeTools",
+            &format!(
+                "Invalid input: expected array, received {}",
+                received_type(active)
+            ),
+        );
+    }
     if !active_tools_are_inert(&input, &agent) {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
@@ -192,17 +219,25 @@ pub(super) async fn handle(
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
     };
+    let agent_instructions = agent.get("instructions").and_then(Value::as_str);
     let instructions = match input.get("instructions") {
-        None => agent.get("instructions").and_then(Value::as_str),
-        Some(Value::String(text)) if text.is_empty() => {
-            agent.get("instructions").and_then(Value::as_str)
-        }
+        None | Some(Value::Null | Value::Bool(false)) => agent_instructions,
+        Some(Value::String(text)) if text.is_empty() => agent_instructions,
+        Some(Value::Number(number)) if number.as_f64() == Some(0.0) => agent_instructions,
         Some(Value::String(text)) => Some(text.as_str()),
-        Some(Value::Number(number)) if number.is_i64() => {
+        Some(Value::Bool(true)) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Cannot use 'in' operator to search for 'content' in true"}),
+                &headers,
+            );
+        }
+        Some(Value::Number(number)) => {
+            let text = js_number_text(number.as_f64().unwrap_or_default());
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":format!(
-                    "Cannot use 'in' operator to search for 'content' in {number}"
+                    "Cannot use 'in' operator to search for 'content' in {text}"
                 )}),
                 &headers,
             );
@@ -234,10 +269,14 @@ pub(super) async fn handle(
     };
     if agent_id == "code-agent" && memory_run.is_none() {
         if action == "stream" {
-            if turns.len() != 1 || turns[0].role != "user" {
+            if turns.is_empty()
+                || turns
+                    .iter()
+                    .any(|turn| !matches!(turn.role, "user" | "assistant"))
+            {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
-            return code_agent_stream_error(turns[0].text, &headers);
+            return code_agent_stream_error(&turns, &headers);
         }
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -398,6 +437,21 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/api/agents/")?;
     let (agent_id, action) = rest.split_once('/')?;
     (agent_id.find('/').is_none() && action.find('/').is_none()).then_some((agent_id, action))
+}
+
+fn is_extra_segment(path: &str) -> bool {
+    path.strip_prefix("/api/agents/")
+        .is_some_and(|rest| rest.matches('/').count() > 1)
+}
+
+fn plain_not_found(headers: &HeaderMap) -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    super::factory_health::add_cors(headers, response.headers_mut());
+    response
 }
 
 async fn proxy_with_body(
