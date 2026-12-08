@@ -33,6 +33,7 @@ mastra-contracts = { path = "../mastra-contracts" }
 mastra-harness = { path = "../mastra-harness" }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }
 ring = "0.17"
+uuid = { version = "1", features = ["v4"] }
 rustix = { version = "1", features = ["fs"] }
 ryu-js = "=1.0.4"
 saphyr = "=0.0.6"

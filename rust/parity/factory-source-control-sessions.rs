@@ -6,6 +6,9 @@
 
 use super::factory_request_gate::local_request;
 use super::factory_source_control_reads::date_string;
+use super::factory_source_control_session_create::{
+    CreateError, NewSession, by_session_id, create, parse_create_body,
+};
 use super::{ProjectReads, native_json};
 use axum::{
     Extension,
@@ -14,7 +17,8 @@ use axum::{
     response::Response,
 };
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use dev::session_runtime::{SessionError, SessionRegistry, SessionSpec};
+use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgExecutor, PgPool};
 
 // The authenticated tenant. `LocalFactoryAuth` resolves the local request to org and user `local`
@@ -30,7 +34,8 @@ pub(super) const LOCAL_TENANT: Tenant = Tenant {
 };
 
 // Mirrors `resolveProjectRepository` (source-control-sessions.js:146-171): org-scoped through the connection and limited to the configured version-control integrations.
-const REPOSITORY: &str = "SELECT pr.id::text AS id FROM factory_project_repositories pr \
+const REPOSITORY: &str = "SELECT pr.id::text AS id, COALESCE(pr.branch, r.default_branch) AS default_branch, \
+c.factory_project_id FROM factory_project_repositories pr \
 JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id \
 JOIN source_control_installations i ON i.id::text = c.installation_id \
 JOIN source_control_repositories r ON r.id::text = pr.repository_id AND r.installation_id = c.installation_id \
@@ -47,6 +52,8 @@ s.first_meaningful_exec_at, s.created_at, s.updated_at";
 #[derive(FromRow)]
 pub(super) struct Repository {
     pub(super) id: String,
+    pub(super) default_branch: String,
+    pub(super) factory_project_id: String,
 }
 
 #[derive(FromRow)]
@@ -254,4 +261,185 @@ pub(super) async fn source_control_sessions(
             internal_error(request.headers())
         }
     }
+}
+
+// Recorded original accepts a 4 MiB+ body on this route (replay-factory-source-control-session-create.sh,
+// create-body-over-4mib-accepted); the original's own ceiling beyond that is not measured.
+const BODY_LIMIT: usize = 16 * 1024 * 1024;
+
+/// `POST /web/source-control/projects/{id}/sessions` (`source-control-sessions.js:286-357`).
+pub(super) async fn create_source_control_session(
+    Extension(storage): Extension<ProjectReads>,
+    Path(project_repository_id): Path<String>,
+    request: Request,
+) -> Response {
+    // `resolveOrgTenant` (source-control-sessions.js:128-146), as in the list read.
+    if !local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized", "reason": "auth_required"}),
+            request.headers(),
+        );
+    }
+    let repository = match project_repository(
+        &storage.pool,
+        storage.integrations,
+        &LOCAL_TENANT,
+        &project_repository_id,
+    )
+    .await
+    {
+        Ok(Lookup::Found(repository)) => repository,
+        Ok(Lookup::Missing) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Project repository not found" }),
+                request.headers(),
+            );
+        }
+        Ok(Lookup::Malformed) => return malformed_id(&project_repository_id, request.headers()),
+        Err(error) => {
+            eprintln!("Native source-control session create failed: {error}");
+            return internal_error(request.headers());
+        }
+    };
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    let Ok(bytes) = axum::body::to_bytes(body, BODY_LIMIT).await else {
+        return native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error": "Request body too large"}),
+            headers,
+        );
+    };
+    let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(&bytes) else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid JSON body"}),
+            headers,
+        );
+    };
+    let draft = match parse_create_body(&body, &repository.default_branch, || {
+        uuid::Uuid::new_v4().to_string()
+    }) {
+        Ok(draft) => draft,
+        Err(message) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": message }),
+                headers,
+            );
+        }
+    };
+    let (session_id, branch) = (draft.session_id.as_str(), draft.branch.as_str());
+    let requested = draft.requested_session_id.is_some();
+    if requested {
+        match by_session_id(&storage.pool, session_id).await {
+            Ok(Some(existing)) if differs(&existing, &repository.id, branch) => {
+                return conflict(headers);
+            }
+            Ok(Some(existing)) => return answer(&storage.sessions, &existing, headers).await,
+            Ok(None) => {}
+            Err(error) => return database_failure(&error, headers),
+        }
+    }
+    let new = NewSession {
+        session_id,
+        project_repository_id: &repository.id,
+        factory_project_id: &repository.factory_project_id,
+        org_id: LOCAL_TENANT.org,
+        user_id: LOCAL_TENANT.user,
+        branch,
+        base_branch: &draft.base_branch,
+        title: draft.title.as_deref(),
+        visibility: draft.visibility,
+    };
+    let session = match create(&storage.pool, &new, Utc::now()).await {
+        Ok(session) => session,
+        // The `.catch` (source-control-sessions.js:343-350): a requested id answers with its own row.
+        Err(CreateError::UniqueViolation(error)) if requested => {
+            match by_session_id(&storage.pool, session_id).await {
+                Ok(Some(conflict_row)) => conflict_row,
+                Ok(None) => return database_failure(&error, headers),
+                Err(lookup) => return database_failure(&lookup, headers),
+            }
+        }
+        Err(error) => {
+            eprintln!("Native source-control session create failed: {error}");
+            return internal_error(headers);
+        }
+    };
+    if requested && (differs(&session, &repository.id, branch) || session.session_id != session_id)
+    {
+        return conflict(headers);
+    }
+    answer(&storage.sessions, &session, headers).await
+}
+
+/// The original's `differs` checks: the row belongs to another repository, org, user or branch.
+fn differs(session: &Session, repository_id: &str, branch: &str) -> bool {
+    session.project_repository_id.as_deref() != Some(repository_id)
+        || session.org_id != LOCAL_TENANT.org
+        || session.user_id != LOCAL_TENANT.user
+        || session.branch != branch
+}
+
+fn conflict(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error": "Session ID conflict"}),
+        headers,
+    )
+}
+
+fn database_failure(error: &sqlx::Error, headers: &HeaderMap) -> Response {
+    eprintln!("Native source-control session create failed: {error}");
+    internal_error(headers)
+}
+
+/// `startUserSessionConversation` (source-control-sessions.js:198-218), then the 200 body with
+/// `withCapabilities` (`recreateSandbox` false: the sandbox recreate gate is not ported here).
+async fn answer(registry: &SessionRegistry, session: &Session, headers: &HeaderMap) -> Response {
+    if let Err(error) = start_conversation(registry, session).await {
+        eprintln!("Native source-control session start failed: {error}");
+        return internal_error(headers);
+    }
+    let mut body = session_json(session);
+    body["capabilities"] = json!({
+        "recreateSandbox": false,
+        "takeOwnership": false,
+        "switchModel": true,
+    });
+    native_json(StatusCode::OK, json!({ "session": body }), headers)
+}
+
+/// Seeds the live session under the org-visible factory resource (or the user's private one), then
+/// merges the factory and repository ids into its state (source-control-sessions.js:198-218).
+async fn start_conversation(
+    registry: &SessionRegistry,
+    session: &Session,
+) -> Result<(), SessionError> {
+    let factory = session.factory_project_id.as_deref();
+    let resource_id = match factory {
+        Some(factory) if !is_private(session) => factory,
+        _ => session.user_id.as_str(),
+    };
+    let live = registry
+        .create_session(SessionSpec {
+            id: session.session_id.clone(),
+            owner_id: session.user_id.clone(),
+            resource_id: resource_id.to_owned(),
+            org_id: Some(session.org_id.clone()),
+            initial_state: Map::new(),
+        })
+        .await?;
+    if let Some(factory) = factory {
+        let mut updates = Map::new();
+        updates.insert("factoryProjectId".to_owned(), json!(factory));
+        if let Some(repository) = &session.project_repository_id {
+            updates.insert("projectRepositoryId".to_owned(), json!(repository));
+        }
+        live.state().merge(updates);
+    }
+    Ok(())
 }

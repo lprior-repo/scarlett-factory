@@ -466,6 +466,7 @@ pub struct ProjectReads {
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,
+    pub(crate) sessions: Arc<dev::session_runtime::SessionRegistry>,
 }
 
 #[derive(serde::Deserialize)]

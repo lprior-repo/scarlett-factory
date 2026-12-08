@@ -1703,7 +1703,9 @@ pub fn router(
         )
         .route(
             "/web/source-control/projects/{id}/sessions",
-            any(original::proxy).get(factory_source_control_sessions::source_control_sessions),
+            any(original::proxy)
+                .get(factory_source_control_sessions::source_control_sessions)
+                .post(factory_source_control_sessions::create_source_control_session),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),

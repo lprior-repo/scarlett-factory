@@ -1,5 +1,3 @@
-#![allow(dead_code)] // Wired by the POST route once the concrete ConversationController lands (RunStartPrepareH).
-
 //! Pure pieces of `POST /web/source-control/projects/{id}/sessions`.
 //!
 //! Original: `@mastra/factory/dist/routes/source-control-sessions.js:286-357` (handler),
@@ -68,14 +66,6 @@ pub(super) fn normalize_session_title(title: &str) -> Option<String> {
     let clipped: String = collapsed.chars().take(MAX_SESSION_TITLE_LENGTH).collect();
     let trimmed = clipped.trim_end_matches(is_js_space);
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
-}
-
-/// `isJsonObject` (source-control-sessions.js:219-221); any other parsed value is "Invalid JSON body".
-pub(super) fn json_object(value: Value) -> Result<Map<String, Value>, &'static str> {
-    match value {
-        Value::Object(object) => Ok(object),
-        _ => Err("Invalid JSON body"),
-    }
 }
 
 /// The validated fields of a session create. `session_id` is the requested id, or the id the
@@ -173,28 +163,35 @@ async fn by_branch(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<Option<S
     .await
 }
 
-/// The held-branch probe in `create`'s unique-violation catch (base.js:1197-1265): any session of
-/// this user on the branch inside the factory.
-async fn branch_held(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<bool> {
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
-         WHERE factory_project_id = $1 AND user_id = $2 AND branch = $3)",
+/// The held-branch probe in `create`'s unique-violation catch (base.js:1258): the session id of
+/// the first session of this user on the branch inside the factory, `findOne` order not defined.
+async fn branch_held(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT session_id FROM source_control_sessions \
+         WHERE factory_project_id = $1 AND user_id = $2 AND branch = $3 LIMIT 1",
     )
     .bind(new.factory_project_id)
     .bind(new.user_id)
     .bind(new.branch)
-    .fetch_one(pool)
+    .fetch_optional(pool)
     .await
 }
 
 /// Failures of `sessions.create` that the route does not answer with a row.
+#[derive(Debug, thiserror::Error)]
 pub(super) enum CreateError {
-    /// The unhandled unique violation; the route may still answer a requested session id from its row.
-    UniqueViolation,
-    /// `SessionBranchHeldError`: another session holds the branch in this factory.
-    BranchHeld,
-    /// `SessionOwnershipMismatchError`: the branch row predates factory ownership.
-    OwnershipMismatch,
+    /// The unhandled unique violation, rethrown as-is; a requested session id may still answer from its row.
+    #[error(transparent)]
+    UniqueViolation(sqlx::Error),
+    /// `SessionBranchHeldError` (base.js:1264): another session holds the branch in this factory.
+    #[error(
+        "Branch {branch} is already held by session {session_id} on another repository of this factory. Session branches are unique per user across a factory: name the branch per card, or delete that session."
+    )]
+    BranchHeld { branch: String, session_id: String },
+    /// `SessionOwnershipMismatchError` (base.js:1219): the branch row predates factory ownership.
+    #[error("Session {0} already holds this branch but does not belong to this factory.")]
+    OwnershipMismatch(String),
+    #[error(transparent)]
     Database(sqlx::Error),
 }
 
@@ -239,10 +236,13 @@ pub(super) async fn create(
             if let Some(existing) = by_branch(pool, new).await? {
                 return reuse(existing, new.factory_project_id);
             }
-            if branch_held(pool, new).await? {
-                return Err(CreateError::BranchHeld);
+            match branch_held(pool, new).await? {
+                Some(session_id) => Err(CreateError::BranchHeld {
+                    branch: new.branch.to_owned(),
+                    session_id,
+                }),
+                None => Err(CreateError::UniqueViolation(error)),
             }
-            Err(CreateError::UniqueViolation)
         }
         Err(error) => Err(CreateError::Database(error)),
     }
@@ -250,7 +250,7 @@ pub(super) async fn create(
 
 fn reuse(existing: Session, factory_project_id: &str) -> Result<Session, CreateError> {
     if existing.factory_project_id.as_deref() != Some(factory_project_id) {
-        return Err(CreateError::OwnershipMismatch);
+        return Err(CreateError::OwnershipMismatch(existing.session_id));
     }
     Ok(existing)
 }
@@ -283,7 +283,9 @@ mod tests {
     use serde_json::json;
 
     fn parse(body: Value) -> Result<SessionDraft, &'static str> {
-        let object = json_object(body).expect("object body");
+        let Value::Object(object) = body else {
+            panic!("object body");
+        };
         parse_create_body(&object, "main", || "generated-id".to_owned())
     }
 
@@ -367,12 +369,5 @@ mod tests {
         assert_eq!(parse(bad_all), Err("Invalid baseBranch"));
         let bad_session = json!({"sessionId": "x", "title": 1});
         assert_eq!(parse(bad_session), Err("Invalid sessionId"));
-    }
-
-    #[test]
-    fn non_object_bodies_are_invalid_json() {
-        assert_eq!(json_object(json!([])).unwrap_err(), "Invalid JSON body");
-        assert_eq!(json_object(json!(null)).unwrap_err(), "Invalid JSON body");
-        assert_eq!(json_object(json!("x")).unwrap_err(), "Invalid JSON body");
     }
 }
