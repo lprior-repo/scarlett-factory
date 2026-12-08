@@ -10,6 +10,8 @@
 
 use std::convert::Infallible;
 use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::extract::Request;
@@ -19,7 +21,7 @@ use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tower::Service;
 
@@ -51,12 +53,18 @@ where
                     let service = service.clone();
                     tokio::spawn(async move {
                         let mut stream = stream;
-                        if starts_with_h2_preface(&mut stream).await {
-                            refuse_h2_preface(&mut stream).await;
-                            return;
-                        }
-                        let connection = http1::Builder::new()
-                            .serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
+                        let buffered = match probe_h2_preface(&mut stream).await {
+                            Ok(Probe::H2Preface) => {
+                                refuse_h2_preface(&mut stream).await;
+                                return;
+                            }
+                            Ok(Probe::Http1(buffered)) => buffered,
+                            Err(_) => return,
+                        };
+                        let connection = http1::Builder::new().serve_connection(
+                            TokioIo::new(PrefixedIo::new(buffered, stream)),
+                            TowerToHyperService::new(service),
+                        );
                         drop(watcher.watch(connection).await);
                     });
                 }
@@ -72,33 +80,86 @@ where
     Ok(())
 }
 
-/// Waits until the peeked bytes either match the HTTP/2 preface or diverge from it. Peeking leaves
-/// the bytes in the socket so an HTTP/1 connection is handed to hyper unchanged.
-async fn starts_with_h2_preface(stream: &mut TcpStream) -> bool {
-    let mut buffer = [0_u8; H2_PREFACE.len()];
+enum Probe {
+    H2Preface,
+    Http1(Vec<u8>),
+}
+
+/// Reads until the bytes either match the HTTP/2 preface or diverge from it. Every byte read is
+/// kept and replayed to hyper, so an HTTP/1 connection sees its full request. Each `read` suspends
+/// until the client sends more bytes; a short matching prefix never leaves the socket ready.
+async fn probe_h2_preface(stream: &mut TcpStream) -> io::Result<Probe> {
+    let mut buffered = Vec::with_capacity(H2_PREFACE.len());
     loop {
-        let Ok(filled) = stream.peek(&mut buffer).await else {
-            return false;
-        };
-        if filled == 0 || buffer[..filled] != H2_PREFACE[..filled] {
-            return false;
+        let comparable = buffered.len().min(H2_PREFACE.len());
+        if buffered[..comparable] != H2_PREFACE[..comparable] {
+            return Ok(Probe::Http1(buffered));
         }
-        if filled == H2_PREFACE.len() {
-            return true;
+        if comparable == H2_PREFACE.len() {
+            return Ok(Probe::H2Preface);
         }
-        if stream.readable().await.is_err() {
-            return false;
+        if stream.read_buf(&mut buffered).await? == 0 {
+            return Ok(Probe::Http1(buffered));
         }
     }
 }
 
-/// Consumes the preface and whatever follows it, then answers exactly as the original did. The
-/// read side is drained until the client closes so the close does not reset the response.
-async fn refuse_h2_preface(stream: &mut TcpStream) {
-    let mut preface = [0_u8; H2_PREFACE.len()];
-    if stream.read_exact(&mut preface).await.is_err() {
-        return;
+/// Replays `prefix` before reading from `inner`; writes go straight to `inner`.
+struct PrefixedIo {
+    prefix: Vec<u8>,
+    position: usize,
+    inner: TcpStream,
+}
+
+impl PrefixedIo {
+    fn new(prefix: Vec<u8>, inner: TcpStream) -> Self {
+        Self {
+            prefix,
+            position: 0,
+            inner,
+        }
     }
+}
+
+impl AsyncRead for PrefixedIo {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        if this.position < this.prefix.len() {
+            let remaining = &this.prefix[this.position..];
+            let count = remaining.len().min(buf.remaining());
+            buf.put_slice(&remaining[..count]);
+            this.position += count;
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut this.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for PrefixedIo {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// Answers an already-consumed HTTP/2 preface exactly as the original did, then drains the read
+/// side until the client closes so the close does not reset the response.
+async fn refuse_h2_preface(stream: &mut TcpStream) {
     if stream.write_all(H2_PREFACE_RESPONSE).await.is_err() || stream.shutdown().await.is_err() {
         return;
     }
