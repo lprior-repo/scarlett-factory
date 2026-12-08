@@ -15,6 +15,7 @@ use sqlx::PgPool;
 use tokio::runtime::Handle;
 
 use super::{LiveSession, SessionError, SessionRegistry, SessionSpec};
+use super::send_message::AsyncThreadMetadata;
 
 /// A live session as the start route sees it: shared with the registry.
 pub struct SessionHandle(Arc<LiveSession>);
@@ -49,12 +50,19 @@ impl StartLive for SessionHandle {
     }
 }
 
+/// The `mastra_threads` metadata write both thread stores run: one key of the thread's metadata
+/// and its update stamps.
+const SET_METADATA_SQL: &str = r#"UPDATE mastra_threads
+    SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb),
+        "updatedAt" = NOW(), "updatedAtZ" = NOW()
+    WHERE id = $1"#;
+
 /// The thread metadata of the Mastra thread rows, read and written with the statements
 /// `@mastra/pg` runs. The start runs on a blocking thread, so each statement blocks on the
 /// captured runtime handle.
 pub struct PgThreadMetadata {
-    pub pool: PgPool,
-    pub handle: Handle,
+    pool: PgPool,
+    handle: Handle,
 }
 
 impl ThreadMetadataStore for PgThreadMetadata {
@@ -80,17 +88,45 @@ impl ThreadMetadataStore for PgThreadMetadata {
         let written = self
             .handle
             .block_on(
-                sqlx::query(
-                    r#"UPDATE mastra_threads
-                       SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb),
-                           "updatedAt" = NOW(), "updatedAtZ" = NOW()
-                       WHERE id = $1"#,
-                )
+                sqlx::query(SET_METADATA_SQL)
                 .bind(thread_id)
                 .bind(key)
                 .bind(value)
                 .execute(&self.pool),
             )
+            .map_err(sql_error)?;
+        if written.rows_affected() == 0 {
+            return Err(HostError(format!("Thread {thread_id} not found")));
+        }
+        Ok(())
+    }
+}
+
+/// The thread store the send path writes through. Each write awaits its statement on the
+/// caller's runtime, so the live send holds no blocking bridge.
+pub struct PgThreadStore {
+    pool: PgPool,
+}
+
+impl PgThreadStore {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+impl AsyncThreadMetadata for PgThreadStore {
+    async fn set_metadata(
+        &self,
+        thread_id: &str,
+        key: &str,
+        value: Value,
+    ) -> Result<(), HostError> {
+        let written = sqlx::query(SET_METADATA_SQL)
+            .bind(thread_id)
+            .bind(key)
+            .bind(value)
+            .execute(&self.pool)
+            .await
             .map_err(sql_error)?;
         if written.rows_affected() == 0 {
             return Err(HostError(format!("Thread {thread_id} not found")));

@@ -22,7 +22,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
-use dev::session_runtime::{DisplayState, SessionError, SessionRegistry, SessionSpec};
+use dev::session_runtime::{DisplayState, SessionRegistry};
 use serde_json::{Map, Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
@@ -169,39 +169,6 @@ fn random_uuid(random: &dyn SecureRandom) -> Result<String, Unspecified> {
         &hex[16..20],
         &hex[20..32]
     ))
-}
-
-/// Registers the session a successful controller create answered with (`sessionId`, `resourceId`,
-/// `threadId`), owned by `owner_id` within `org_id`, in the one live registry that reads and
-/// sends share.
-fn register_created_response(
-    sessions: &SessionRegistry,
-    owner_id: &str,
-    org_id: &str,
-    response: &Value,
-    resource_explicit: bool,
-) -> Result<(), SessionError> {
-    let text = |key: &str| {
-        response
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-    };
-    let thread_id = Some(text("threadId")).filter(|thread| !thread.is_empty());
-    sessions
-        .create_session(SessionSpec {
-            id: text("sessionId").to_owned(),
-            owner_id: owner_id.to_owned(),
-            resource_id: text("resourceId").to_owned(),
-            resource_explicit,
-            org_id: Some(org_id.to_owned()).filter(|org| !org.is_empty()),
-            thread_id: thread_id.map(str::to_owned),
-            project_id: None,
-            initial_state: Map::new(),
-            repo: None,
-            saved_usage: None,
-        })
-        .map(|_| ())
 }
 
 /// Builds the response Mastra gives for a session created without addressing ids.

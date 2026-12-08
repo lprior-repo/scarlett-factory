@@ -5,12 +5,10 @@ use std::sync::Arc;
 
 use dev::session_runtime::model_resolution::ModelCredentials;
 use dev::session_runtime::{
-    LiveSession, PgThreadMetadata, SessionError, SessionRegistry, SessionSpec, StartupPrompt,
+    LiveSession, PgThreadStore, SessionError, SessionRegistry, SessionSpec, StartupPrompt,
     harness_runtime, send_message,
 };
 use factory_live_sessions::live_runs::LiveRunRegistry;
-use factory_live_sessions::session_conversation::ThreadMetadataStore;
-use factory_live_sessions::session_sandbox_start::HostError;
 use factory_turn::models_dev;
 use factory_turn::ports::CredentialScope;
 use factory_turn::provider_resolution::ResolvedCredential;
@@ -18,7 +16,6 @@ use mastra_harness::messages::UserTurn;
 use mastra_harness::request::{Model, Wire};
 use serde_json::{Map, Value};
 use sqlx::PgPool;
-use tokio::runtime::Handle;
 
 /// Registers the session a successful controller create answered with (`sessionId`, `resourceId`,
 /// `threadId`), owned by controller `owner_id` within org `org_id`, in the live registry.
@@ -42,6 +39,7 @@ pub(crate) fn register_created_response(
             project_id: None,
             initial_state: Map::new(),
             repo: None,
+            saved_usage: None,
         })
         .map(|_| ())
 }
@@ -61,20 +59,6 @@ pub(crate) struct TurnPrincipal {
     pub scope: CredentialScope,
 }
 
-/// The thread store the send path writes through. `PgThreadMetadata` blocks on its runtime handle,
-/// so each call runs in place on the multi-thread runtime's worker, as `mastra-pg` does.
-struct InPlaceThreads(PgThreadMetadata);
-
-impl ThreadMetadataStore for InPlaceThreads {
-    fn metadata(&self, thread_id: &str) -> Result<Map<String, Value>, HostError> {
-        tokio::task::block_in_place(|| self.0.metadata(thread_id))
-    }
-
-    fn set_metadata(&self, thread_id: &str, key: &str, value: Value) -> Result<(), HostError> {
-        tokio::task::block_in_place(|| self.0.set_metadata(thread_id, key, value))
-    }
-}
-
 /// Runs `turn` as one turn on `session` in the background; the caller has already acknowledged
 /// the request, as the original's `ackBackgroundSessionWork` does.
 pub(crate) fn dispatch_message(
@@ -86,10 +70,7 @@ pub(crate) fn dispatch_message(
     model_id: String,
     turn: UserTurn,
 ) {
-    let threads = InPlaceThreads(PgThreadMetadata {
-        pool,
-        handle: Handle::current(),
-    });
+    let threads = PgThreadStore::new(pool);
     tokio::spawn(async move {
         if let Err(error) = run_message(
             &session,
@@ -111,7 +92,7 @@ async fn run_message(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
     credentials: &ModelCredentials,
-    threads: &InPlaceThreads,
+    threads: &PgThreadStore,
     principal: &TurnPrincipal,
     model_id: &str,
     turn: &UserTurn,
@@ -130,9 +111,11 @@ async fn run_message(
         .map_err(|error| error.to_string())?;
     let api_key = match resolved.credential {
         ResolvedCredential::ApiKey(key) => key,
-        ResolvedCredential::Deployment => models_dev::api_key(provider).ok_or_else(|| {
-            format!("no deployment API key configured for provider {provider:?}")
-        })?,
+        ResolvedCredential::Deployment => {
+            return Err(format!(
+                "deployment credentials for provider {provider:?} are not implemented in this port; refusing before the provider call"
+            ));
+        }
     };
     let base_url = models_dev::model_base_url(provider, model)
         .ok_or_else(|| format!("no base URL for provider {provider:?}"))?;

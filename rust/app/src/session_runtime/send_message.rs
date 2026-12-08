@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use factory_live_sessions::live_runs::{BlockingRun, LiveRunRegistry, Reservation};
-use factory_live_sessions::session_conversation::ThreadMetadataStore;
 use factory_live_sessions::session_sandbox_start::HostError;
 use factory_turn::FactoryError;
 use mastra_harness::messages::UserTurn;
 use mastra_harness::run::{EventSink, Turn};
+use serde_json::Value;
 
 use super::live::LiveSession;
 use super::prompt_context::{StartupPrompt, system_prompt};
@@ -35,10 +35,20 @@ pub trait TurnRunner: Sync {
     ) -> impl Future<Output = Result<Turn, FactoryError>> + Send;
 }
 
+/// Writes the thread metadata a send records, awaiting each write on the caller's runtime.
+pub trait AsyncThreadMetadata: Sync {
+    fn set_metadata(
+        &self,
+        thread_id: &str,
+        key: &str,
+        value: Value,
+    ) -> impl Future<Output = Result<(), HostError>> + Send;
+}
+
 /// Runs one turn of `prompt` on the session's current thread for its resource. The thread is
 /// held from admission until the turn returns, and the turn counts as in flight meanwhile.
 /// Its events update the pending approvals.
-pub async fn send_message<R: TurnRunner, T: ThreadMetadataStore>(
+pub async fn send_message<R: TurnRunner, T: AsyncThreadMetadata>(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
     runner: &R,
@@ -56,20 +66,21 @@ pub async fn send_message<R: TurnRunner, T: ThreadMetadataStore>(
     let turn = runner
         .run_turn(session, &thread, session.resource_id(), &system, prompt)
         .await?;
-    persist_token_usage(session, threads, &thread)?;
+    persist_token_usage(session, threads, &thread).await?;
     Ok(turn)
 }
 
 /// Write the session tally to the thread's `tokenUsage` metadata, so a later resume restores it.
 /// The shipped runtime writes it per step; this writes the tally once the turn's events are in,
 /// so a restart mid-turn loses that turn's steps (see the per-step feed the integrator owns).
-fn persist_token_usage<T: ThreadMetadataStore>(
+async fn persist_token_usage<T: AsyncThreadMetadata>(
     session: &LiveSession,
     threads: &T,
     thread: &str,
 ) -> Result<(), FactoryError> {
     threads
         .set_metadata(thread, "tokenUsage", session.token_usage())
+        .await
         .map_err(|HostError(message)| FactoryError(message))
 }
 
@@ -126,11 +137,10 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::{PARKED, TurnRunner, send_message};
+    use super::{AsyncThreadMetadata, PARKED, TurnRunner, send_message};
     use crate::session_runtime::prompt_context::StartupPrompt;
     use crate::session_runtime::{SessionRegistry, SessionSpec, test_registry};
     use factory_live_sessions::live_runs::LiveRunRegistry;
-    use factory_live_sessions::session_conversation::ThreadMetadataStore;
     use factory_live_sessions::session_sandbox_start::HostError;
 
     /// The real-dist recorded events of the `tool-then-text` case, where `ask_user` parks.
@@ -186,12 +196,13 @@ mod tests {
         written: Mutex<Vec<(String, String, Value)>>,
     }
 
-    impl ThreadMetadataStore for Metadata {
-        fn metadata(&self, _thread_id: &str) -> Result<Map<String, Value>, HostError> {
-            Ok(Map::new())
-        }
-
-        fn set_metadata(&self, thread_id: &str, key: &str, value: Value) -> Result<(), HostError> {
+    impl AsyncThreadMetadata for Metadata {
+        async fn set_metadata(
+            &self,
+            thread_id: &str,
+            key: &str,
+            value: Value,
+        ) -> Result<(), HostError> {
             self.written
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
