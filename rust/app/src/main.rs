@@ -53,6 +53,22 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| "DATABASE_URL is required".into())
 }
 
+// Matches the shell guards: scarlett_rust_parity, or the per-run scarlett_rust_parity_<pid>_<rand>.
+fn is_parity_database_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("scarlett_rust_parity") else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(ids) = rest.strip_prefix('_') else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let mut parts = ids.split('_');
+    matches!((parts.next(), parts.next(), parts.next()), (Some(pid), Some(rand), None) if digits(pid) && digits(rand))
+}
+
 #[cfg(not(feature = "native-only"))]
 fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
@@ -69,10 +85,13 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         }
         return Ok(database_url);
     }
-    let port = database_url
+    let (port, database) = database_url
         .strip_prefix("postgres://factory:factory@127.0.0.1:")
-        .and_then(|value| value.strip_suffix("/scarlett_rust_parity"))
+        .and_then(|value| value.split_once('/'))
         .ok_or("the Rust front door requires the isolated Scarlett parity database")?;
+    if !is_parity_database_name(database) {
+        return Err("the Rust front door requires the isolated Scarlett parity database".into());
+    }
     if port.parse::<u16>().is_err() {
         return Err("the Rust front door requires a loopback parity database port".into());
     }
