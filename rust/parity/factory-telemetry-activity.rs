@@ -38,10 +38,10 @@ pub(super) async fn handle(
         return preflight(request.headers());
     }
     if !local_loopback_host(&request) {
-        return original::proxy(State(original), request).await;
+        return json_error(StatusCode::UNAUTHORIZED, "unauthorized", request.headers());
     }
     if matches!(request.method(), &Method::GET | &Method::HEAD) {
-        return original::proxy(State(original), request).await;
+        return super::factory_route_registry::fallback(State(original), request).await;
     }
     if request.method() != Method::POST {
         return not_found(request.headers());
