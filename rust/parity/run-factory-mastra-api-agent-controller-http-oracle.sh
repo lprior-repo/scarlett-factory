@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/scratch-wrap.sh" "${BASH_SOURCE[0]}" "$@"
 
 app=$(realpath -e -- "${1:?usage: $0 SHIPPED_FACTORY_APP NATIVE_BINARY}")
 binary=$(realpath -e -- "${2:?usage: $0 SHIPPED_FACTORY_APP NATIVE_BINARY}")

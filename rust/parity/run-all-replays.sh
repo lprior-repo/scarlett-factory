@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/scratch-wrap.sh" "${BASH_SOURCE[0]}" "$@"
 
 if (($# != 4)); then
   printf 'Usage: %s LAB NATIVE_RUST_ANYTHING CANDIDATE DIOXUS_PUBLIC_DIR\n' "${0##*/}" >&2
@@ -37,11 +38,12 @@ if ((node_major < 22 || (node_major == 22 && node_minor < 19))); then
 fi
 node_bin=$(dirname -- "$node_path")
 recorder_bin=$(dirname -- "$recorder")
-host_tmp="$HOME/.cache/tmp"
+host_tmp="${SCARLETT_RUN_ROOT:-$HOME/.cache/tmp}"
 mkdir -p -- "$host_tmp"
 export TMPDIR="$host_tmp"
 replay_only=${SCARLETT_REPLAY_ONLY:-}
 run_root=$(mktemp -d "$host_tmp/scarlett-all-replays.XXXXXX")
+RUN_ROOT=$run_root
 chmod 700 "$run_root"
 mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
@@ -61,6 +63,11 @@ fi
 mkdir -p "$lab/node_modules/.cache"
 
 cleanup() {
+  if [[ -n ${SCARLETT_REPLAY_ARTIFACT_DIR:-} ]]; then
+    mkdir -p -- "$SCARLETT_REPLAY_ARTIFACT_DIR"
+    if [[ -f ${summary:-} ]]; then cp -a -- "$summary" "$SCARLETT_REPLAY_ARTIFACT_DIR/"; fi
+    if [[ -d $run_root/logs ]]; then cp -a -- "$run_root/logs" "$SCARLETT_REPLAY_ARTIFACT_DIR/"; fi
+  fi
   if [[ ${SCARLETT_REPLAY_KEEP_TMP:-no} == yes ]]; then
     printf 'Replay workspace retained: %s\n' "$run_root" >&2
   else

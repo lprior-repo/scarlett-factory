@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/scratch-wrap.sh" "${BASH_SOURCE[0]}" "$@"
 
 # Run the built Dioxus UI against the real Rust binary with its original-route
 # proxy disabled. Both PostgreSQL and the app run in a disposable network namespace.

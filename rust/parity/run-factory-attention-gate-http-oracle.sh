@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/scratch-wrap.sh" "${BASH_SOURCE[0]}" "$@"
 if (($# != 2)); then
     printf 'usage: %s SHIPPED_FACTORY_APP RUST_APP_BINARY\n' "${0##*/}" >&2
     exit 2

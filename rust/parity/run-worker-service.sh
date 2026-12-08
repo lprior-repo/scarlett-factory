@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/scratch-wrap.sh" "${BASH_SOURCE[0]}" "$@"
 
 usage() {
   printf 'usage: %s <node-bin> <native-merge-bin> <native-feeder-bin>\n' "$0" >&2

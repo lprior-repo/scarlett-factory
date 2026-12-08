@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/scratch-wrap.sh" "${BASH_SOURCE[0]}" "$@"
 
 app=$(realpath -e -- "${1:?usage: run-factory-session-reads-http-oracle.sh SHIPPED_FACTORY_APP NATIVE_DEV_BINARY}")
 probe=$(realpath -e -- "${2:?native dev binary required}")

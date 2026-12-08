@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/scratch-wrap.sh" "${BASH_SOURCE[0]}" "$@"
 
 modules=$(realpath -e -- "${1:?usage: $0 PINNED_NODE_MODULES NATIVE_TEST_BINARY}")
 tests=$(realpath -e -- "${2:?usage: $0 PINNED_NODE_MODULES NATIVE_TEST_BINARY}")
