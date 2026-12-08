@@ -272,9 +272,7 @@ pub(super) async fn get(
         Err(_) => return Ok(Read::Delegate),
     }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
-    let Some(cards) = project_cards(&mut tx, LOCAL, project_id).await? else {
-        return Ok(Read::Delegate);
-    };
+    let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
     if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported())
     {
@@ -324,9 +322,7 @@ pub(super) async fn activity(
     if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.ready) {
         return Ok(Read::Delegate);
     }
-    let Some(cards) = project_cards(&mut tx, LOCAL, project_id).await? else {
-        return Ok(Read::Delegate);
-    };
+    let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
     tx.commit().await?;
     let Some(activity) = cold_activity(&sessions, &cards, &awaiting) else {

@@ -61,7 +61,7 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
     let cards = if split_dry_run() {
         None
     } else {
-        project_cards(&mut tx, org, project).await?
+        Some(project_cards(&mut tx, org, project).await?)
     };
     let failed = waiting_cards(&mut tx, org, project, CardDecision::Failed).await?;
     tx.commit().await?;

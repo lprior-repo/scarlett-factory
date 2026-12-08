@@ -809,7 +809,6 @@ fn from_sources(card: &Value, wanted: &[&str]) -> bool {
 pub(super) enum BoardPhaseCards {
     Cards(Vec<Value>),
     ProjectNotFound,
-    Delegate,
 }
 
 /// Assemble the scoped project card wires used for phase placement and cross-board relations.
@@ -833,7 +832,7 @@ pub(super) async fn cards_for_board_phases(
     }
     let cards = project_cards(&mut tx, org_id, project_id).await?;
     tx.commit().await?;
-    Ok(cards.map_or(BoardPhaseCards::Delegate, BoardPhaseCards::Cards))
+    Ok(BoardPhaseCards::Cards(cards))
 }
 
 pub(super) async fn scoped_project_exists(
@@ -849,15 +848,15 @@ pub(super) async fn scoped_project_exists(
 }
 
 /// Read a project's complete card list (`#listWithOps`, base.js:1381-1385) in the caller's
-/// transaction. Split dry-run serves the legacy table (base.js:906, 1006); `None` is never returned.
+/// transaction. Split dry-run serves the legacy table (base.js:906, 1006).
 pub(super) async fn project_cards(
     connection: &mut PgConnection,
     org_id: &str,
     project_id: &str,
-) -> Result<Option<Vec<Value>>, WorkItemReadError> {
+) -> Result<Vec<Value>, WorkItemReadError> {
     if split_dry_run() {
         let cards = factory_legacy_work_items::list(&mut *connection, org_id, project_id).await?;
-        return Ok(Some(cards.into_iter().map(to_wire_work_item).collect()));
+        return Ok(cards.into_iter().map(to_wire_work_item).collect());
     }
     let scope = (org_id, project_id);
     missing_work(connection, scope, None).await?;
@@ -870,8 +869,7 @@ pub(super) async fn project_cards(
     let review_in_use = review_in_use(connection, scope, &rows).await?;
     rows.iter()
         .map(|row| wire_row(row, review_in_use))
-        .collect::<Result<_, _>>()
-        .map(Some)
+        .collect()
 }
 
 #[cfg(test)]

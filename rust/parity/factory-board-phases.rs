@@ -155,7 +155,6 @@ pub(super) async fn get(
                     BoardPhaseCards::ProjectNotFound => {
                         return Ok(BoardPhasesRead::ProjectNotFound);
                     }
-                    BoardPhaseCards::Delegate => return Ok(BoardPhasesRead::Delegate),
                 };
             Ok(BoardPhasesRead::Native(
                 snapshot(&cards, board_key, &phases, &view, user_id).respond(headers)?,
