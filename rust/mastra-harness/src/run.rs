@@ -148,9 +148,10 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     if self.recorder.stream_failed() {
                         return Err(FactoryError::new("provider stream failed"));
                     }
-                    if let Some(payload) = self.recorder.take_payload_error() {
+                    if let Some(failed) = self.recorder.take_payload_error() {
                         let Some(ms) = retry_delay_ms(attempt) else {
-                            return Err(FactoryError::new(payload.to_string()));
+                            self.recorder.fail_exhausted(&failed);
+                            return Err(FactoryError::new(failed.to_string()));
                         };
                         self.env.sleep_ms(ms);
                         attempt += 1;

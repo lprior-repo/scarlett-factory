@@ -92,5 +92,37 @@
     "text": "oracle:[stream-failed-type-only]"
    }
   ]
+ },
+ {
+  "name": "stream-failed-retry-success",
+  "prompt": "Fail then recover.",
+  "script": [
+   {
+    "kind": "text",
+    "text": "oracle:[stream-failed-type-only]"
+   },
+   {
+    "kind": "text",
+    "text": "Recovered."
+   }
+  ]
+ },
+ {
+  "name": "stream-failed-payload-exhausted",
+  "prompt": "Fail every attempt.",
+  "script": [
+   {
+    "kind": "text",
+    "text": "oracle:[stream-failed-type-only]"
+   },
+   {
+    "kind": "text",
+    "text": "oracle:[stream-failed-type-only]"
+   },
+   {
+    "kind": "text",
+    "text": "oracle:[stream-failed-type-only]"
+   }
+  ]
  }
 ]

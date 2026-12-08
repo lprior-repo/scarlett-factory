@@ -14,6 +14,8 @@ use crate::usage::usage_update;
 
 /// Status the harness records for an `invalid_request_error` frame.
 const INVALID_REQUEST_STATUS: u16 = 400;
+/// Status the harness records for a `response.failed` that exhausted its retries.
+const RESPONSE_FAILED_STATUS: u16 = 500;
 /// The finish reason the provider reports for a `response.failed` event.
 const FAILED_FINISH_REASON: &str = "error";
 
@@ -21,6 +23,8 @@ struct Text {
     id: String,
     item_id: String,
     text: String,
+    /// Parts in the open message, counting the one in progress.
+    parts: usize,
 }
 
 struct Tool {
@@ -60,7 +64,7 @@ pub struct Recorder<'a, E: Env> {
     tool: RefCell<Option<Tool>>,
     parked: Cell<bool>,
     error: RefCell<Option<FactoryError>>,
-    /// The error payload of a `response.failed`. The attempt is retried with it.
+    /// The `response.failed` event carrying an error payload. The attempt is retried with it.
     payload_error: RefCell<Option<Value>>,
     /// Set when the stream failed for good; the run ends with an error.
     stream_failed: Cell<bool>,
@@ -103,7 +107,7 @@ impl<'a, E: Env> Recorder<'a, E> {
         self.error.take()
     }
 
-    /// The error payload of a failed attempt that should be retried, if any.
+    /// The `response.failed` event of an attempt that should be retried, if any.
     pub fn take_payload_error(&self) -> Option<Value> {
         self.payload_error.take()
     }
@@ -128,17 +132,7 @@ impl<'a, E: Env> Recorder<'a, E> {
             "response.output_item.added" => {
                 let item = &ev["item"];
                 match str_of(item, "type") {
-                    "message" => {
-                        let id = self.env.new_id();
-                        let ts = self.env.now_iso();
-                        self.emit(json!({"type": "message_start",
-                            "message": text_start_event(&id, self.thread, &ts)}));
-                        *self.text.borrow_mut() = Some(Text {
-                            id,
-                            item_id: str_of(item, "id").to_owned(),
-                            text: String::new(),
-                        });
-                    }
+                    "message" => self.start_text(item),
                     "function_call" => {
                         let id = self.env.new_id();
                         let call_id = str_of(item, "call_id").to_owned();
@@ -211,6 +205,32 @@ impl<'a, E: Env> Recorder<'a, E> {
         Ok(())
     }
 
+    /// A text item. A retried attempt's item continues the open message as a new part, which
+    /// replaces the partial text of the failed attempt.
+    fn start_text(&self, item: &Value) {
+        let item_id = str_of(item, "id").to_owned();
+        if let Some(t) = self.text.borrow_mut().as_mut() {
+            let index = t.parts;
+            t.parts += 1;
+            t.item_id = item_id;
+            t.text.clear();
+            self.emit(json!({"type": "message_update", "id": t.id,
+                "event": {"type": "part", "index": index,
+                    "part": {"type": "text", "text": ""}}}));
+            return;
+        }
+        let id = self.env.new_id();
+        let ts = self.env.now_iso();
+        self.emit(json!({"type": "message_start",
+            "message": text_start_event(&id, self.thread, &ts)}));
+        *self.text.borrow_mut() = Some(Text {
+            id,
+            item_id,
+            text: String::new(),
+            parts: 1,
+        });
+    }
+
     /// An `error` frame: an invalid request. The run ends with it. The text streamed so far is
     /// kept, with the error after it, and without the provider's item id.
     fn frame_error(&self, ev: &Value) {
@@ -237,7 +257,7 @@ impl<'a, E: Env> Recorder<'a, E> {
     fn response_failed(&self, ev: &Value) {
         let payload = &ev["response"]["error"];
         if !payload.is_null() {
-            *self.payload_error.borrow_mut() = Some(payload.clone());
+            *self.payload_error.borrow_mut() = Some(ev.clone());
             return;
         }
         let message = format!(
@@ -261,6 +281,31 @@ impl<'a, E: Env> Recorder<'a, E> {
     fn fail(&self, error: Value, with_item: bool) {
         self.stream_failed.set(true);
         self.close_text_with(None, Some(error), with_item);
+    }
+
+    /// Ends the stream once payload retries are exhausted: the error goes out and the open text
+    /// closes with it.
+    pub fn fail_exhausted(&self, ev: &Value) {
+        let message = str_of(&ev["response"]["error"], "message");
+        let request = self.request.borrow().clone();
+        // The provider's schema keeps only these fields of the event.
+        let data = json!({"type": str_of(ev, "type"), "sequence_number": ev["sequence_number"],
+            "response": {"error": {"message": message}}});
+        self.emit(json!({"type": "error", "error": {
+            "type": "response.failed",
+            "statusCode": RESPONSE_FAILED_STATUS,
+            "isRetryable": true,
+            "data": data,
+            "stack": format!("Error: {message}"),
+            "requestBodyValues": request,
+        }}));
+        self.stream_failed.set(true);
+        self.close_text_with(
+            None,
+            Some(json!({"name": "Error", "message": message,
+            "statusCode": RESPONSE_FAILED_STATUS})),
+            false,
+        );
     }
 
     /// Ends the streamed text message with its usage (when the reply carried any) and its end,
