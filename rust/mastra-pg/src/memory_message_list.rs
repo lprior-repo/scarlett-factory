@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 
-use crate::locale_order::compare_ids;
+use crate::locale_order::id_collator;
 use crate::memory_message_include::{IncludeSpec, include_windows};
 use crate::memory_message_query::{
     DateRange, MessageFilter, count_rows, fetch_page, matches_metadata,
@@ -59,7 +59,7 @@ pub async fn list_messages(
         None => paged_in_sql(pool, &filter, args).await?,
     };
     let extra = include_windows(pool, args.include, args.resource_id).await?;
-    let messages = merge_includes(page.rows, extra, args.desc);
+    let messages = merge_includes(page.rows, extra, args.desc)?;
     let has_more = match page.more {
         MoreRule::As(value) => value,
         MoreRule::UnlessAllReturned(value) => {
@@ -214,7 +214,8 @@ fn merge_includes(
     page: Vec<MemoryMessage>,
     extra: Vec<MemoryMessage>,
     desc: bool,
-) -> Vec<MemoryMessage> {
+) -> Result<Vec<MemoryMessage>, MemoryThreadError> {
+    let collator = id_collator()?;
     let mut seen: HashSet<String> = page.iter().map(|m| m.id.clone()).collect();
     let mut out = page;
     for message in extra {
@@ -225,12 +226,12 @@ fn merge_includes(
     out.sort_by(|a, b| {
         a.created_at
             .cmp(&b.created_at)
-            .then_with(|| compare_ids(&a.id, &b.id))
+            .then_with(|| collator.compare(&a.id, &b.id))
     });
     if desc {
         out.reverse();
     }
-    out
+    Ok(out)
 }
 
 fn validate_args(args: &MessageListArgs<'_>) -> Result<(), MemoryThreadError> {
