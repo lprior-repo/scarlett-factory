@@ -70,7 +70,7 @@ pub async fn create_thread(pool: &PgPool, new: NewThread<'_>) -> Result<Option<V
            VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW())
            ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title, metadata=EXCLUDED.metadata, "updatedAt"=NOW(), "updatedAtZ"=NOW()
            WHERE mastra_threads."resourceId"=EXCLUDED."resourceId"
-           RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
+           RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char("createdAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))"#,
     )
     .bind(new.id)
     .bind(new.resource_id)
@@ -88,7 +88,7 @@ pub async fn get_thread(
     resource_id: &str,
 ) -> Result<Option<Value>, MemoryError> {
     sqlx::query_scalar::<_, Value>(
-        r#"SELECT jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")
+        r#"SELECT jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char("createdAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
            FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
     )
     .bind(thread_id)
