@@ -24,7 +24,7 @@ use super::{
     factory_health,
     factory_model_credential_readiness::{self as credential_readiness, ReadinessGate},
     factory_model_credential_reads::CredentialCatalog,
-    local_auth_host, native_json, original,
+    native_json, original,
 };
 
 const LOCAL: &str = "local";
@@ -176,30 +176,24 @@ impl CustomProviders {
 // the shipped LocalFactoryAuth hostname rule for Origin, not the narrower
 // cross-route guard for mutation requests.
 pub(super) fn local_origin(headers: &HeaderMap) -> bool {
-    // Node reads the combined `a, b` value, which is not a URL (`local-auth.js:19-27`).
-    let mut origins = headers.get_all(header::ORIGIN).iter();
-    let Some(origin) = origins.next() else {
-        return true;
-    };
-    if origins.next().is_some() {
-        return false;
-    }
-    origin
-        .to_str()
-        .ok()
-        .and_then(|origin| Url::parse(origin).ok())
-        .is_some_and(|origin| {
-            origin.host_str().is_some_and(|host| {
-                host.eq_ignore_ascii_case("localhost")
-                    || host
-                        .get(host.len().saturating_sub(".localhost".len())..)
-                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".localhost"))
-                    || host == "[::1]"
-                    || host
-                        .parse::<Ipv4Addr>()
-                        .is_ok_and(|address| address.is_loopback())
+    headers.get(header::ORIGIN).is_none_or(|origin| {
+        origin
+            .to_str()
+            .ok()
+            .and_then(|origin| Url::parse(origin).ok())
+            .is_some_and(|origin| {
+                origin.host_str().is_some_and(|host| {
+                    host.eq_ignore_ascii_case("localhost")
+                        || host
+                            .get(host.len().saturating_sub(".localhost".len())..)
+                            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".localhost"))
+                        || host == "[::1]"
+                        || host
+                            .parse::<Ipv4Addr>()
+                            .is_ok_and(|address| address.is_loopback())
+                })
             })
-        })
+    })
 }
 
 pub(super) async fn custom_providers(
@@ -214,7 +208,8 @@ pub(super) async fn custom_providers(
         return original::proxy(State(original), request).await;
     }
     let head = request.method() == Method::HEAD;
-    let response = custom_providers_response(&domain, &request).await;
+    let local = super::factory_request_gate::local_request(&request);
+    let response = custom_providers_response(&domain, local, request.headers()).await;
     if head {
         // Hono answers HEAD from the GET handler with no body (`hono-base.js:262`).
         let (mut parts, _) = response.into_parts();
@@ -227,9 +222,12 @@ pub(super) async fn custom_providers(
 /// Node's `LocalFactoryAuth` yields no user for a non-loopback Host or Origin (`local-auth.js:8-27`),
 /// so `customProviderOwner` finds no owner and the handler answers 401 before any readiness check.
 /// Bearer tokens are ignored by that provider. The 401 path does not depend on `hosted`.
-async fn custom_providers_response(domain: &CustomProviders, request: &Request) -> Response {
-    let headers = request.headers();
-    if !local_auth_host(request) || !local_origin(headers) {
+async fn custom_providers_response(
+    domain: &CustomProviders,
+    local: bool,
+    headers: &HeaderMap,
+) -> Response {
+    if !local {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
@@ -258,8 +256,23 @@ async fn custom_providers_response(domain: &CustomProviders, request: &Request) 
 
 #[cfg(test)]
 mod tests {
-    use super::{local_auth_host, local_origin};
-    use axum::{body::Body, extract::Request, http::HeaderMap};
+    use super::{CustomProviders, SandboxEnvKey, custom_providers_response, local_origin};
+    use axum::{
+        body::Body,
+        extract::Request,
+        http::{HeaderMap, StatusCode},
+    };
+    use base64::Engine;
+    use sqlx::postgres::PgPoolOptions;
+
+    fn domain() -> CustomProviders {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://scarlett@127.0.0.1:1/none")
+            .expect("lazy pool");
+        let encoded = base64::engine::general_purpose::STANDARD_NO_PAD.encode([7_u8; 32]);
+        let key = SandboxEnvKey::from_config(&encoded).expect("valid synthetic primary key");
+        CustomProviders::new(pool, key, false)
+    }
 
     fn headers_with_origins(origins: &[&str]) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -290,22 +303,45 @@ mod tests {
         assert!(!local_origin(&headers_with_origins(&["not a url"])));
     }
 
-    #[test]
-    fn repeated_origin_is_rejected_even_when_each_value_is_loopback() {
-        // Node reads one combined value `a, b`, which is not a URL, so the origin never matches.
-        assert!(!local_origin(&headers_with_origins(&[
-            "http://localhost:4111",
-            "http://127.0.0.1:4111",
-        ])));
+    async fn status_of(request: Request) -> StatusCode {
+        let local = super::super::factory_request_gate::local_request(&request);
+        custom_providers_response(&domain(), local, request.headers())
+            .await
+            .status()
     }
 
-    #[test]
-    fn non_loopback_host_fails_the_auth_host_guard() {
-        let request = Request::builder()
+    fn request(host: &str, origins: &[&str]) -> Request {
+        let mut builder = Request::builder()
             .uri("/api/factory/custom-providers")
-            .header("host", "tenant.example.com")
-            .body(Body::empty())
-            .expect("valid request");
-        assert!(!local_auth_host(&request));
+            .header("host", host)
+            .header("authorization", "Bearer unused");
+        for origin in origins {
+            builder = builder.header("origin", *origin);
+        }
+        builder.body(Body::empty()).expect("valid request")
+    }
+
+    #[tokio::test]
+    async fn non_loopback_host_is_unauthorized_even_with_bearer() {
+        let status = status_of(request("tenant.example.com", &[])).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn repeated_origin_is_unauthorized_even_when_each_value_is_loopback() {
+        let status = status_of(request(
+            "127.0.0.1:4111",
+            &["http://localhost:4111", "http://127.0.0.1:4111"],
+        ))
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn foreign_or_empty_origin_is_unauthorized() {
+        let foreign = status_of(request("127.0.0.1:4111", &["https://evil.example"])).await;
+        assert_eq!(foreign, StatusCode::UNAUTHORIZED);
+        let empty = status_of(request("127.0.0.1:4111", &[""])).await;
+        assert_eq!(empty, StatusCode::UNAUTHORIZED);
     }
 }
