@@ -37,8 +37,8 @@ pub struct PendingSuspension {
 pub trait LiveSession {
     fn id(&self) -> &str;
     fn is_running(&self) -> bool;
-    fn thread_id(&self) -> Option<&str>;
-    fn project_id(&self) -> Option<&str>;
+    fn thread_id(&self) -> Option<String>;
+    fn project_id(&self) -> Option<String>;
     fn pending_suspensions(&self) -> Vec<PendingSuspension>;
 }
 
@@ -152,7 +152,7 @@ impl<S: LiveSession> LiveSessions<S> {
     pub fn session_on_thread(&self, thread_id: &str) -> Option<&str> {
         self.entries
             .iter()
-            .find(|(_, tracked)| tracked.session.thread_id() == Some(thread_id))
+            .find(|(_, tracked)| tracked.session.thread_id().as_deref() == Some(thread_id))
             .map(|(id, _)| id.as_str())
     }
 
@@ -184,7 +184,7 @@ impl<S: LiveSession> LiveSessions<S> {
     pub fn parked_in(&self, project_id: &str) -> Vec<ParkedSession> {
         self.entries
             .iter()
-            .filter(|(_, tracked)| tracked.session.project_id() == Some(project_id))
+            .filter(|(_, tracked)| tracked.session.project_id().as_deref() == Some(project_id))
             .filter_map(|(id, _)| {
                 self.parked(id).map(|run| ParkedSession {
                     session_id: id.clone(),
