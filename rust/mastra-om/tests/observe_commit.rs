@@ -14,6 +14,7 @@ use std::{
 
 use mastra_memory::om::record::ObservationalMemoryRecord;
 use mastra_om::observe::commit::{Composed, HeadCommit, commit_to_head};
+use mastra_om::observe::compose::ProcessedObservations;
 use mastra_pg::{
     om_lifecycle::{
         CommitInput, FixedClock, ReflectionInput, clear_observational_memory,
@@ -78,12 +79,23 @@ where
     outcome
 }
 
-fn composed(observations: &str, observed: &[&str]) -> Composed {
-    Composed {
-        observations: observations.to_owned(),
-        observation_tokens: 10.0,
-        last_observed_at_ms: 1_000,
-        observed_message_ids: json!(observed),
+fn processed(observations: &str, observed: &[&str]) -> ProcessedObservations<'static> {
+    ProcessedObservations {
+        composed: Composed {
+            observations: observations.to_owned(),
+            observation_tokens: 10.0,
+            last_observed_at_ms: 1_000,
+            observed_message_ids: json!(observed),
+        },
+        cycle_observation_tokens: 0,
+        new_observation_group: None,
+        last_observed_at_iso: String::new(),
+        suggested_continuation: None,
+        current_task: None,
+        thread_title: None,
+        extracted_values: Vec::new(),
+        extraction_failures: Vec::new(),
+        extractors: None,
     }
 }
 
@@ -120,14 +132,14 @@ async fn applies_on_the_live_origin_without_recomposing() -> Result<(), Box<dyn 
         let calls = Cell::new(0_usize);
         let recompose = async |_head: &ObservationalMemoryRecord| {
             calls.set(calls.get() + 1);
-            Ok::<Composed, String>(composed("unused", &[]))
+            Ok::<ProcessedObservations<'static>, String>(processed("unused", &[]))
         };
         let outcome = commit_to_head(
             &pool,
             &FixedClock(2_000),
             r1.clone(),
             String::new(),
-            composed("obs-1", &["m1"]),
+            processed("obs-1", &["m1"]),
             &ids(&["m1"]),
             recompose,
         )
@@ -164,7 +176,7 @@ async fn recomposes_against_the_newer_generation_when_the_origin_is_superseded()
         let seen = RefCell::new(Vec::<String>::new());
         let recompose = async |head: &ObservationalMemoryRecord| {
             seen.borrow_mut().push(head.id.clone());
-            Ok::<Composed, String>(composed(
+            Ok::<ProcessedObservations<'static>, String>(processed(
                 &format!("recomposed over {}", head.active_observations),
                 &["m2"],
             ))
@@ -174,7 +186,7 @@ async fn recomposes_against_the_newer_generation_when_the_origin_is_superseded()
             &FixedClock(4_000),
             r1,
             String::new(),
-            composed("stale", &["m2"]),
+            processed("stale", &["m2"]),
             &ids(&["m2"]),
             recompose,
         )
@@ -226,14 +238,14 @@ async fn reports_already_covered_when_the_head_observed_every_message() -> Resul
         let calls = Cell::new(0_usize);
         let recompose = async |_head: &ObservationalMemoryRecord| {
             calls.set(calls.get() + 1);
-            Ok::<Composed, String>(composed("unused", &[]))
+            Ok::<ProcessedObservations<'static>, String>(processed("unused", &[]))
         };
         let outcome = commit_to_head(
             &pool,
             &FixedClock(5_000),
             r1,
             String::new(),
-            composed("duplicate", &["m1"]),
+            processed("duplicate", &["m1"]),
             &ids(&["m1"]),
             recompose,
         )
@@ -269,7 +281,7 @@ async fn recomposes_when_the_same_generation_changed_under_the_cycle() -> Result
         )
         .await?;
         let recompose = async |head: &ObservationalMemoryRecord| {
-            Ok::<Composed, String>(composed(
+            Ok::<ProcessedObservations<'static>, String>(processed(
                 &format!("{} + m3", head.active_observations),
                 &["m3"],
             ))
@@ -279,7 +291,7 @@ async fn recomposes_when_the_same_generation_changed_under_the_cycle() -> Result
             &FixedClock(2_000),
             r1.clone(),
             String::new(),
-            composed("stale", &["m3"]),
+            processed("stale", &["m3"]),
             &ids(&["m3"]),
             recompose,
         )
@@ -302,14 +314,14 @@ async fn reports_no_live_head_when_the_lineage_was_cleared() -> Result<(), Box<d
         let r1 = init_r1(&pool).await?;
         clear_observational_memory(&pool, Some(THREAD), RESOURCE).await?;
         let recompose = async |_head: &ObservationalMemoryRecord| {
-            Ok::<Composed, String>(composed("unused", &[]))
+            Ok::<ProcessedObservations<'static>, String>(processed("unused", &[]))
         };
         let outcome = commit_to_head(
             &pool,
             &FixedClock(2_000),
             r1,
             String::new(),
-            composed("orphan", &["m1"]),
+            processed("orphan", &["m1"]),
             &ids(&["m1"]),
             recompose,
         )
