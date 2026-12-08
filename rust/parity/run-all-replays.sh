@@ -355,6 +355,11 @@ run_case() {
     run-factory-unknown-route-http-oracle.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$DIOXUS_PUBLIC_DIR" "$@"
       ;;
+    run-rust-anything-app-replay.sh)
+      # Its nested namespace is private; use the database address in the saved reset command.
+      SCARLETT_PARITY_PG_PORT=54347 SCARLETT_PARITY_DB=scarlett_rust_parity RUST_ANYTHING_BIN="$RECORDER" \
+        bash "$script" --build "$CANDIDATE" --port "$SCARLETT_PARITY_HTTP_PORT" "$@"
+      ;;
     run-*-http-oracle.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
@@ -417,7 +422,8 @@ else
   exit 1
 fi
 
-mapfile -d '' -t scripts < <(git -C "$REPO" ls-files -z -- 'rust/parity/replay-*.sh' 'rust/parity/run-*-http-oracle.sh')
+mapfile -d '' -t scripts < <(git -C "$REPO" ls-files -z -- \
+  'rust/parity/replay-*.sh' 'rust/parity/run-*-http-oracle.sh' 'rust/parity/run-rust-anything-app-replay.sh')
 if ((${#scripts[@]} == 0)); then
   printf 'No checked-in replay or HTTP oracle scripts found.\n' >&2
   exit 2
