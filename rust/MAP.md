@@ -455,6 +455,61 @@ Open dependencies (not ported, no behavior stubbed):
 - `events.js` (`factoryActivityEvent`) and the connector-session creation path (`ensureConnectorSession`, source session): owned by the sessions and events slices.
 - Tool annotations table (18 names): owned by the tool-definition slice.
 
+
+## factory-board-workflow (board run state, move path)
+
+Source: `@mastra/factory/dist/board-engine/workflow-engine.js` (`requestMove`, `#ask`, `#resume`, `#start`, `#stateAfterMove`) and `board-workflow.js`.
+
+Ported: a card's move path, plus `runEnded`, `runPaused` and `cardDeleted`. A move is answered by the transition service, then the card's run state is derived by the reducers in `mastra-contracts::factory_board_run` (`after_move`, `after_run_end`, `after_run_pause`, `description`). A card with no run gets one started with an empty payload; a transition error leaves that payload; a state error after an answered move is swallowed, as the original's `??=` does. A run end for a card that no longer exists writes nothing. The run end's pending phase outcome comes from `factory_phase_outcomes::pending_phase_outcome` over the board's phases; the board's probe rule and role check come from `board.rs`. `describe` returns the card's public run state.
+
+Fixture: `tests/fixtures/board_engine_journal.json`. Capture: the original JS run under node 20 (mise) from a throwaway script in /tmp; the transition service is faked to return the same results the original's fake gave, and the boards/work-item state is replayed from each captured step. All 9 captured scenarios are replayed, comparing each step's result and run payload exactly. Scenario names reflect what was captured (e.g. `run_end_probe_then_needs_attention`, `run_end_starts_missing_run`, `paused_then_deleted`, `run_end_for_deleted_card`).
+
+Dependency traits (narrow, owned elsewhere): `WorkItems`, `Transitions` (returns the raw result object), `Boards`, `RunStore` (payload only), `AutoStart` (`startsInAutoPhase`; body not ported, asked only where the reducer can read it).
+
+Not ported:
+- Phase-outcome application (`applyPhaseOutcome`, `rules/phase-outcome-move.js`). `PhaseOutcomes` is a narrow trait; no captured scenario produces an outcome-positive run end, and the test implementation fails on any call. The engine calls it only when the reducer leaves a running card with a pending outcome.
+- Run lifecycle: Mastra run status (`suspended`/ended), resume/restart, busy deadline and retry loop, run-taken errors, delete on ended.
+- Interrupts, `markRunInterrupted`, run control, in-flight stop, per-card queues and the run-fence scope (engine is synchronous, single caller).
+- `requestPlacement`, `submitMove` / movable checks, and the transition-service body (faked in tests).
+- startsInAutoPhase body, board registry, Mastra workflow adapter and registration, discoverPullRequests, real sleep/clock.
+- Input ids (UUID bookkeeping), workItemId mismatch guard (run id derives from the same card, so dead here).
+- Phase runner step: already ported in `mastra-agent::phase_runner`, not repeated here.
+## factory-board-workflow: transition service rules (`rules/transition-service.js`), service replayed
+
+Source: `@mastra/factory/dist/rules/transition-service.js`, `boards/semantics.js` (`boardFlow`, `pullRequestCardRejection`), `rules/phase-runner` decisions.
+
+Ported (`src/transition/`):
+- `board.rs`: the board's phase table as the rules read it (`TransitionBoard::from_json`), keeping declaration order because `boardFlow`'s `find`/`findLast` depend on it. Phases carry kind, name, `runner.context`, granted tools, and `exitTool.id`.
+- `flow.rs`: `board_flow` (`boardFlow`), replayed against the JS for the real Work board, a defined board with no build, and a synthetic review board.
+- `actor.rs`: `actorId`, `auditActorOf`, `isAgentActor`, `isFactoryPrincipalId`. Read against the JS, not replayed directly.
+- `request.rs`: `TransitionRequest`, `isHumanTransition`, `currentStage`, `reachedTarget`.
+- `rejection.rs`: `rejection` (reason cut to 512 UTF-16 units), `staleRejection`, `isRevisionConflict`. Deviation: a character straddling unit 512 is dropped whole (a Rust `String` cannot hold a lone surrogate).
+- `consent.rs` (`consentEffect`, `acceptsWork`, `stageTransitionMessage`), `decision.rs` (`startsRun`, `runAlreadyUnderway`), `phase_run.rs` (`phaseRunDecision`): reached only through the service in the JS (not exported from `dist`), so they are checked by the captured service scenarios, not by separate hand-written tests.
+- `pipeline.rs` (`evaluateAndCommit` decision steps): route and board checks, cross-board crossing, busy check (`TransitionStore::card_busy`), approval gate, policy call, run and stage-message decisions.
+- `evaluation.rs`: `Decision` and `Evaluation` as the store receives them.
+- `policy.rs`: `TransitionPolicy`, `PolicyContext`, `PolicyVerdict`, `RuleFailure` (`Error`, `Timeout`), `reason_failure`. The wall-clock timer is the caller's; the Rust side takes a `Timeout` failure and maps it to the JS rejection.
+- `store.rs`: `WorkItem`, `TransitionResult`, `CommitInput` (`to_json` matches the JS `commitTransition` argument), and the `TransitionStore` trait. Defined by this crate; the real store is another slice.
+- `service.rs`: `TransitionService::transition` (ingress replay, board swap, stale reconciliation) and `evaluate_and_commit`.
+
+Replay: `tests/transition_service_replay.rs` replays all 32 scenarios in `tests/fixtures/transition_service.json`. Each scenario's per-request results, the commits the store receives, and the final work items (`finalItems`) are compared exactly. The Rust store (`MemoryStore`) mirrors the JS fake: it answers a stale revision, stores each evaluated result under its ingress identity (so a replayed ingress returns the stored result), and does not store stale answers. Policies are installed from each scenario's `policy` (allow, reject with a reason, throw `boom`, or hang, which the fixture reports as `RuleFailure::Timeout`).
+
+Fixture capture (`tests/fixtures/transition_service.json`): the original JS under node 20 (mise) from a throwaway `transition_capture.mjs` in /tmp, not committed. It runs `FactoryTransitionService` over the real Work board and a `defineBoard()` board with a fake store that mirrors the `commitTransition` contract (stale on revision mismatch, rejected evaluations recorded as ingress results, accepted moves restage and bump revision). The script throws if any result is null, then writes the JSON.
+
+Rule-decision validation (`src/transition/decision_validation/`, `validateFactoryRuleDecision` and `validateFactoryRuleDecisions` from `rules/validation.js`) returns the normalized decision or the exact JS error message. `tests/decision_validation_replay.rs` compares every row of `tests/fixtures/decision_validation.json` (7,298 single-decision calls and 45 list calls, captured from the installed dist under Node 20.20.2 by a `/tmp` driver, not committed) on full output or on the exact error message, including five `__proto__` inputs. Coverage is limited to what the generator produces; the rejection messages the fixture reaches are not a proof that every branch is reached.
+
+Not ported / not covered:
+- `exitToolSucceeded` in the approval gate; `autoApprovedExitTool` and `plansAutoApproved`; the policy snapshot's `triageType`.
+- `validateFactoryRuleDecisions`: a policy whose decisions fail validation is not modelled; the Rust side does not reproduce the JS rule-error path for it.
+- `pullRequestCardRejection` and `routeFiling`; `untrustedPullRequestEvent`.
+- `interruptedRuns`: unreachable from the service path; not ported.
+- `audit`, `onAccepted`, `onTerminal`, `onContextLeft`, `onTransitionCommitted` hooks: not ported.
+- The 512-unit reason cut is not reached through the service: a policy reason over 512 units is a `rule_error` before `rejection` runs, so the cut is only covered by the unit-level `rejection.rs` logic, which has no captured case.
+- `is_revision_conflict` has no captured case of its own.
+- The policy timeout timer, and `commitTransition` storage (another slice).
+- `TransitionBoard` is separate from the engine's `Board` (a phase-kind view); they are not unified.
+
+
+
 ## factory-gitlab (slice 12): direct webhook ingress (partial)
 
 Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook.js`, `handleGitLabWebhook` (192-197) and `processGitLabWebhook` (155-191, no-controller branch). Crate: `rust/factory-gitlab`.
@@ -769,6 +824,8 @@ Already ported in `factory-slack` (not re-ported here): `slack/channel-reply-pro
 
 Also ported in this crate: the generic issue reconciler (`issue_reconciler.rs`, replay `issue_reconciler_replay.rs`), intake discovery (`intake_discovery.rs`), the issue reconcile worker (`issue_reconcile_worker.rs`) and linked-repositories-changed handling (`linked_repositories_changed.rs`), each with a replay test against a JS-captured fixture.
 
+
+
 Intake single-issue operations (`src/issue_ops.rs`, replay `tests/intake_ops_replay.rs`, fixture `tests/fixtures/linear-intake-ops.json`, 17 scenarios captured from the installed `integration.js` by `/tmp/linear-capture/capture_intake_ops.mjs` with a scripted `fetch`): `get_intake_issue` (`getIssue`), `create_intake_comment` (`createComment`), and `update_intake_issue` (`updateIssue`, matching the target state by `StateMatch::Type` or case-insensitive `StateMatch::Name`, skipping the write when the issue is already in that state).
 - Ported refusals: each of the three ops takes the connection type and refuses a non-OAuth connection (`NotOAuthConnection`, the JS `getLinearAccessToken` error) before any request, as the JS ops do internally. Missing issues, unmatched states, and a missing team resolve to `null`.
 - Ordering: comments sort by `createdAt` using a stable sort over the ISO strings, which matches JS `Date` order for the ISO timestamps Linear returns.
@@ -961,6 +1018,7 @@ Not ported, and still running in the original:
 
 Status: `cargo fmt --check`, `cargo clippy -q --all-targets -- -D warnings` and `cargo test` pass in the crate. Nothing is pushed.
 
+
 ## factory-board-engine: board-engine phase semantics (slice 10)
 
 Ported: `boards/phase-automation.js` (`phase_automation.rs`, see its replay test), `boards/transition-policy.js` (`transition_policy.rs`), `boards/phase-outcomes.js` via the shared `mastra-contracts::factory_phase_outcomes::pending_phase_outcome` (reused, not duplicated; the replay pins it to the original), and the pure helpers of `@mastra/factory` factory-contract:
@@ -969,6 +1027,7 @@ Ported: `boards/phase-automation.js` (`phase_automation.rs`, see its replay test
 - pull requests (`pull_requests.rs`): `pullRequestSources` (as indices), `pullRequestSourceNumber`, `isOpenPullRequestSource`, `workingPullRequest`, `pointedPullRequest`. `closedUnmerged` is private to the original, so it is ported as a private helper and covered through `workingPullRequest` and `pointedPullRequest` rows.
 - card relocation (`relocate.rs`, `rules/relocate.js` `moveCardToBoard`): target board and stage resolution, the legacy planner rule, the optimistic `update` with its expected revision and board, and the decision supersede call. Replay: `fixtures/relocate.json` (21 rows: success, refusal and store-failure paths, each with the exact writes).
 - phase outcome move (`phase_outcome_move.rs`, `rules/phase-outcome-move.js` `applyPhaseOutcome`): the pending-outcome lookup (through the shared `pending_phase_outcome`), stale retry up to three attempts, the refusal error (`code: message`, `settled` false only for stale), and the discovery call on review entry. Replay: `fixtures/phase_outcome_move.json` (12 rows, every `requestMove` payload compared exactly).
+  Linked-PR rows: `fixtures/phase_outcome_move_linked.json` (5 rows: linked clear, discovery then clear, discovery then move, no-discovery move, clear conflict then ok). Captured from the original with a throwaway node 20 script (`rules/phase-outcome-move.js`, recording fakes, phases from `boards/work.js`); the replay's `PrLinks` fake answers `reviewedOnLinkedCard` for linked cards (parent id, github/gitlab pull-request source). Not ported: `boardPhaseOutcomes` canceled check (no canceled row), `hasPullRequest` (caller input, false in all rows), and the clear patch shape (fixed in the replay, `metadata.phaseOutcome: null`).
 - store errors (`store.rs`): `DependencyError` (`Conflict`, `Failed`) shared by the traits below.
 
 Oracles (JSON only, committed under `rust/factory-board-engine/tests/fixtures/`): `phase_automation.json`, `phase_outcomes.json` (13 rows), `transition_policy.json` (35 rows), `board_events.json` (75 rows across the 11 event helpers), `board_events_gaps.json` (27 rows, see below), `contract_helpers.json` (74 rows: placesArrivals 17, kindsTakenWhole 17, endsInCatchAll 8, pullRequestSourceNumber 11, isOpenPullRequestSource 11, pullRequestSources 4, workingPullRequest 12, pointedPullRequest 6 (`closedUnmerged` covered through the working and pointer rows)).
@@ -994,6 +1053,8 @@ Not ported (owned by other slices or not covered by the oracle, no behavior stub
 - A board without an initial phase fails with `Failed` in relocation (the original throws); the JS `phases[stage]` prototype-key quirk is unprobed.
 - factory-contract helpers beyond those above: `isPullRequestCard`, `externallyAuthored`, `reviewedPullRequest` (a one-line wrapper over `workingPullRequest`, not captured), `deriveIntakeOrder`, `reconcileIntakeOrder`, `closedWorkItemIds`, and the route-facts builders. Not captured, so not ported.
 - `reportedStatus` draft and open statuses, and `fromSource` (status normalization): owned by the source-state slice.
+
+
 
 - `createChannelSessionStartHook`: only its owner decision is ported (`channel_start.rs`). Its state writes, tenant-credential priming, model hydration, setting migration, and subagent pinning are not ported; they belong to the session and model slices.
 - `createSlackChannelsConfig` wiring (the Chat SDK adapter, the handlers, and the resolvers it returns): not ported. Only its option defaults are, in `channels_config.rs` (`resolve_slack_options`).
@@ -1081,3 +1142,4 @@ MCP routes (round 6): nothing new. `factory-mcp` covers `/mcp` decisions (slice 
 
 
 `new Date(string)` parsing (`src/js_date.rs`, submodules `es5`, `legacy`, `token`, `compose`) reproduces V8's ISO reader and legacy fallback. The corpus test replays 4010 Node 20 `Date.parse` results (`tests/fixtures/js_date_corpus.json`) under TZ=UTC and TZ=Asia/Kolkata with zero mismatches. Years beyond chrono's ±262143 range are not represented.
+
