@@ -4561,5 +4561,458 @@
       "degenerate": true,
       "description": "strategy=shortLineLoop length=14399 windowTextLength=0 sampledWindows=0 duplicateRatio=n/a duplicateLineRatio=n/a countedLines=0 longestLine=23 topWindowCount=0 head=\"* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alp\" tail=\" loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\\n* short loop alpha beta\\n* short loop gamma delt\""
     }
+  ],
+  "extractorMetadata": [
+    {
+      "name": "mixed-paths",
+      "extractors": [
+        {
+          "slug": "current-task",
+          "metadataKeyPath": "currentTask"
+        },
+        {
+          "slug": "thread-title",
+          "metadataKeyPath": "threadTitle"
+        },
+        {
+          "slug": "custom",
+          "metadataKeyPath": "extracted.custom"
+        },
+        {
+          "slug": "free",
+          "metadataKeyPath": "a.b.c"
+        },
+        {
+          "slug": "off",
+          "metadataKeyPath": false
+        }
+      ],
+      "values": {
+        "current-task": "Ship it",
+        "thread-title": "T",
+        "custom": "5",
+        "free": "x1",
+        "off": "no",
+        "unlisted": "z"
+      },
+      "metadata": {
+        "currentTask": "Ship it",
+        "threadTitle": "T",
+        "extracted": {
+          "custom": "5"
+        },
+        "a": {
+          "b": {
+            "c": "x1"
+          }
+        }
+      }
+    },
+    {
+      "name": "empty-values-dropped",
+      "extractors": [
+        {
+          "slug": "current-task",
+          "metadataKeyPath": "currentTask"
+        },
+        {
+          "slug": "custom",
+          "metadataKeyPath": "extracted.custom"
+        }
+      ],
+      "values": {
+        "current-task": "",
+        "custom": "0"
+      },
+      "metadata": {
+        "extracted": {
+          "custom": "0"
+        }
+      }
+    },
+    {
+      "name": "no-values",
+      "extractors": [
+        {
+          "slug": "current-task",
+          "metadataKeyPath": "currentTask"
+        }
+      ],
+      "values": null,
+      "metadata": {}
+    },
+    {
+      "name": "empty-segments-trimmed",
+      "extractors": [
+        {
+          "slug": "s",
+          "metadataKeyPath": "..x."
+        }
+      ],
+      "values": {
+        "s": "v"
+      },
+      "metadata": {
+        "x": "v"
+      }
+    },
+    {
+      "name": "unsafe-segment",
+      "extractors": [
+        {
+          "slug": "bad",
+          "metadataKeyPath": "a.__proto__.x"
+        }
+      ],
+      "values": {
+        "bad": "v"
+      },
+      "error": "Extractor metadataKeyPath \"a.__proto__.x\" contains an unsafe path segment."
+    },
+    {
+      "name": "later-path-replaces-scalar",
+      "extractors": [
+        {
+          "slug": "s1",
+          "metadataKeyPath": "extracted"
+        },
+        {
+          "slug": "s2",
+          "metadataKeyPath": "extracted.s2"
+        }
+      ],
+      "values": {
+        "s1": "scalar",
+        "s2": "nested"
+      },
+      "metadata": {
+        "extracted": {
+          "s2": "nested"
+        }
+      }
+    }
+  ],
+  "omMetadata": [
+    {
+      "name": "no-metadata",
+      "metadata": "<undefined>",
+      "om": {
+        "currentTask": "c",
+        "threadTitle": "T",
+        "extracted": {}
+      },
+      "set": {
+        "mastra": {
+          "om": {
+            "currentTask": "c",
+            "threadTitle": "T",
+            "extracted": {}
+          }
+        }
+      }
+    },
+    {
+      "name": "non-object-mastra",
+      "metadata": {
+        "a": 1,
+        "mastra": "str"
+      },
+      "om": {
+        "suggestedResponse": "s",
+        "extracted": {},
+        "lastObservedMessageCursor": {
+          "createdAt": "2026-01-01T10:00:05.000Z",
+          "id": "b"
+        }
+      },
+      "set": {
+        "a": 1,
+        "mastra": {
+          "om": {
+            "suggestedResponse": "s",
+            "extracted": {},
+            "lastObservedMessageCursor": {
+              "createdAt": "2026-01-01T10:00:05.000Z",
+              "id": "b"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "keeps-siblings",
+      "metadata": {
+        "mastra": {
+          "other": 2,
+          "om": {
+            "suggestedResponse": "old",
+            "extracted": {
+              "k": "1"
+            }
+          }
+        }
+      },
+      "om": {
+        "extracted": {
+          "k": "1",
+          "j": "2"
+        }
+      },
+      "set": {
+        "mastra": {
+          "other": 2,
+          "om": {
+            "extracted": {
+              "k": "1",
+              "j": "2"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "undefined-clears-key",
+      "metadata": {
+        "mastra": {
+          "om": {
+            "threadTitle": "Old",
+            "currentTask": "keep"
+          }
+        }
+      },
+      "om": {
+        "currentTask": "keep",
+        "extracted": {}
+      },
+      "set": {
+        "mastra": {
+          "om": {
+            "currentTask": "keep",
+            "extracted": {}
+          }
+        }
+      }
+    }
+  ],
+  "omReads": [
+    {
+      "metadata": "<undefined>",
+      "om": "<undefined>"
+    },
+    {
+      "metadata": {
+        "mastra": []
+      },
+      "om": "<undefined>"
+    },
+    {
+      "metadata": {
+        "mastra": {
+          "om": []
+        }
+      },
+      "om": "<undefined>"
+    },
+    {
+      "metadata": {
+        "mastra": {
+          "om": null
+        }
+      },
+      "om": "<undefined>"
+    },
+    {
+      "metadata": {
+        "mastra": {
+          "om": {
+            "a": "1"
+          }
+        }
+      },
+      "om": {
+        "a": "1"
+      }
+    },
+    {
+      "metadata": {
+        "mastra": null
+      },
+      "om": "<undefined>"
+    }
+  ],
+  "cursors": [
+    {
+      "name": "empty",
+      "messages": [],
+      "cursor": null
+    },
+    {
+      "name": "latest-by-time",
+      "messages": [
+        {
+          "id": "a",
+          "createdAtMs": 1767261600000
+        },
+        {
+          "id": "b",
+          "createdAtMs": 1767261605000
+        },
+        {
+          "id": "c",
+          "createdAtMs": 1767261601000
+        }
+      ],
+      "cursor": {
+        "createdAt": "2026-01-01T10:00:05.000Z",
+        "id": "b"
+      }
+    },
+    {
+      "name": "tie-keeps-first",
+      "messages": [
+        {
+          "id": "a",
+          "createdAtMs": 1767261600000
+        },
+        {
+          "id": "b",
+          "createdAtMs": 1767261600000
+        }
+      ],
+      "cursor": {
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "id": "a"
+      }
+    },
+    {
+      "name": "skips-empty-id",
+      "messages": [
+        {
+          "id": "",
+          "createdAtMs": 1767270600000
+        },
+        {
+          "id": "a",
+          "createdAtMs": 1767261600001
+        }
+      ],
+      "cursor": {
+        "createdAt": "2026-01-01T10:00:00.001Z",
+        "id": "a"
+      }
+    },
+    {
+      "name": "only-empty-id",
+      "messages": [
+        {
+          "id": "",
+          "createdAtMs": 1767261600000
+        }
+      ],
+      "cursor": null
+    },
+    {
+      "name": "fractional-ms-truncated",
+      "messages": [
+        {
+          "id": "a",
+          "createdAtMs": 1767261600000
+        },
+        {
+          "id": "b",
+          "createdAtMs": 1767261600000
+        }
+      ],
+      "cursor": {
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "id": "a"
+      }
+    },
+    {
+      "name": "epoch-zero",
+      "messages": [
+        {
+          "id": "e",
+          "createdAtMs": 0
+        }
+      ],
+      "cursor": {
+        "createdAt": "1970-01-01T00:00:00.000Z",
+        "id": "e"
+      }
+    },
+    {
+      "name": "pre-epoch",
+      "messages": [
+        {
+          "id": "p",
+          "createdAtMs": -1
+        }
+      ],
+      "cursor": {
+        "createdAt": "1969-12-31T23:59:59.999Z",
+        "id": "p"
+      }
+    },
+    {
+      "name": "leap-day-2000",
+      "messages": [
+        {
+          "id": "l",
+          "createdAtMs": 951827696789
+        }
+      ],
+      "cursor": {
+        "createdAt": "2000-02-29T12:34:56.789Z",
+        "id": "l"
+      }
+    },
+    {
+      "name": "year-10000",
+      "messages": [
+        {
+          "id": "y",
+          "createdAtMs": 253402300800000
+        }
+      ],
+      "cursor": {
+        "createdAt": "+010000-01-01T00:00:00.000Z",
+        "id": "y"
+      }
+    },
+    {
+      "name": "year-minus-1",
+      "messages": [
+        {
+          "id": "m",
+          "createdAtMs": -62198755200000
+        }
+      ],
+      "cursor": {
+        "createdAt": "-000001-01-01T00:00:00.000Z",
+        "id": "m"
+      }
+    }
+  ],
+  "threadUpdateMarkers": [
+    {
+      "type": "data-om-thread-update",
+      "data": {
+        "cycleId": "cycle-1",
+        "threadId": "t1",
+        "oldTitle": "Old",
+        "newTitle": "New"
+      },
+      "timestampIso": true
+    },
+    {
+      "type": "data-om-thread-update",
+      "data": {
+        "cycleId": "cycle-2",
+        "threadId": "t2",
+        "newTitle": "Fresh"
+      },
+      "timestampIso": true
+    }
   ]
 }

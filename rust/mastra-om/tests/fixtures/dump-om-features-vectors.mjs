@@ -6,7 +6,7 @@
 // copied; they are supplied by the shim below (only where the dist body is outside this feature).
 //   TZ=UTC node rust/mastra-om/tests/fixtures/dump-om-features-vectors.mjs <dist src-CHDmfrJu.js>
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 
 const distPath = process.argv[2];
@@ -32,6 +32,7 @@ const ROOTS = [
   "getTemporalGapReminderAttributes", "isTemporalGapMarkerForMessage",
   "buildObserverSystemPrompt", "OBSERVER_EXTRACTION_INSTRUCTIONS", "OBSERVER_GUIDELINES",
   "currentTaskInstructions", "suggestedResponseInstructions", "threadTitleInstructions",
+  "buildThreadMetadataFromExtractedValues", "getLastObservedMessageCursor", "createThreadUpdateMarker",
 ];
 // Not copied: replaced by the shim, or the OBSERVER_SYSTEM_PROMPT default constant (unused by vectors).
 const STUBS = new Set([
@@ -292,6 +293,106 @@ const degenerateDescriptions = DEGENERATE_TEXTS.map((text) => ({
   degenerate: f.detectDegenerateRepetition(f.sanitizeObservationLines(text)),
   description: f.describeDegenerateOutput(text),
 }));
+console.log("wrote om-features-dist-vectors.json; closure decls:", ordered.length);
+
+// Thread metadata persisted after an observation cycle (persist, dist 34520-34575). Extracted
+// values are strings (the observer parser yields only strings). The om update always lists all
+// five keys, as persist does; `undefined` is dropped by JSON, which removes the key from the record.
+const core = await import(join(dirname(distPath), "../../core/dist/memory/index.js"));
+const plain = (value) => (value === undefined ? "<undefined>" : JSON.parse(JSON.stringify(value)));
+const EXTRACTOR_CASES = [
+  {
+    name: "mixed-paths",
+    extractors: [
+      { slug: "current-task", metadataKeyPath: "currentTask" },
+      { slug: "thread-title", metadataKeyPath: "threadTitle" },
+      { slug: "custom", metadataKeyPath: "extracted.custom" },
+      { slug: "free", metadataKeyPath: "a.b.c" },
+      { slug: "off", metadataKeyPath: false },
+    ],
+    values: { "current-task": "Ship it", "thread-title": "T", custom: "5", free: "x1", off: "no", unlisted: "z" },
+  },
+  { name: "empty-values-dropped", extractors: [{ slug: "current-task", metadataKeyPath: "currentTask" }, { slug: "custom", metadataKeyPath: "extracted.custom" }], values: { "current-task": "", custom: "0" } },
+  { name: "no-values", extractors: [{ slug: "current-task", metadataKeyPath: "currentTask" }], values: undefined },
+  { name: "empty-segments-trimmed", extractors: [{ slug: "s", metadataKeyPath: "..x." }], values: { s: "v" } },
+  { name: "unsafe-segment", extractors: [{ slug: "bad", metadataKeyPath: "a.__proto__.x" }], values: { bad: "v" } },
+  {
+    name: "later-path-replaces-scalar",
+    extractors: [{ slug: "s1", metadataKeyPath: "extracted" }, { slug: "s2", metadataKeyPath: "extracted.s2" }],
+    values: { s1: "scalar", s2: "nested" },
+  },
+];
+const extractorMetadata = EXTRACTOR_CASES.map(({ name, extractors, values }) => {
+  try {
+    return { name, extractors, values: values ?? null, metadata: plain(f.buildThreadMetadataFromExtractedValues(extractors, values)) };
+  } catch (error) {
+    return { name, extractors, values: values ?? null, error: String(error.message) };
+  }
+});
+
+const CURSOR_FOR_PERSIST = { createdAt: "2026-01-01T10:00:05.000Z", id: "b" };
+const OM_CASES = [
+  {
+    name: "no-metadata",
+    metadata: undefined,
+    om: { suggestedResponse: undefined, currentTask: "c", threadTitle: "T", extracted: {}, lastObservedMessageCursor: undefined },
+  },
+  {
+    name: "non-object-mastra",
+    metadata: { a: 1, mastra: "str" },
+    om: { suggestedResponse: "s", currentTask: undefined, threadTitle: undefined, extracted: {}, lastObservedMessageCursor: CURSOR_FOR_PERSIST },
+  },
+  {
+    name: "keeps-siblings",
+    metadata: { mastra: { other: 2, om: { suggestedResponse: "old", extracted: { k: "1" } } } },
+    om: { suggestedResponse: undefined, currentTask: undefined, threadTitle: undefined, extracted: { k: "1", j: "2" }, lastObservedMessageCursor: undefined },
+  },
+  {
+    name: "undefined-clears-key",
+    metadata: { mastra: { om: { threadTitle: "Old", currentTask: "keep" } } },
+    om: { suggestedResponse: undefined, currentTask: "keep", threadTitle: undefined, extracted: {}, lastObservedMessageCursor: undefined },
+  },
+];
+const omMetadata = OM_CASES.map(({ name, metadata, om }) => ({
+  name,
+  metadata: plain(metadata),
+  om: plain(om),
+  set: plain(core.setThreadOMMetadata(metadata, om)),
+}));
+const GET_CASES = [undefined, { mastra: [] }, { mastra: { om: [] } }, { mastra: { om: null } }, { mastra: { om: { a: "1" } } }, { mastra: null }];
+const omReads = GET_CASES.map((metadata) => ({ metadata: plain(metadata), om: plain(core.getThreadOMMetadata(metadata)) }));
+
+const T_BASE = Date.parse("2026-01-01T10:00:00.000Z");
+const cursorMsg = (id, offsetMs) => ({ id, createdAt: new Date(T_BASE + offsetMs) });
+const CURSOR_CASES = [
+  { name: "empty", messages: [] },
+  { name: "latest-by-time", messages: [cursorMsg("a", 0), cursorMsg("b", 5000), cursorMsg("c", 1000)] },
+  { name: "tie-keeps-first", messages: [cursorMsg("a", 0), cursorMsg("b", 0)] },
+  { name: "skips-empty-id", messages: [{ id: "", createdAt: new Date(T_BASE + 9e6) }, cursorMsg("a", 1)] },
+  { name: "only-empty-id", messages: [{ id: "", createdAt: new Date(T_BASE) }] },
+  { name: "fractional-ms-truncated", messages: [cursorMsg("a", 0.9), cursorMsg("b", 0.2)] },
+  { name: "epoch-zero", messages: [{ id: "e", createdAt: new Date(0) }] },
+  { name: "pre-epoch", messages: [{ id: "p", createdAt: new Date(-1) }] },
+  { name: "leap-day-2000", messages: [{ id: "l", createdAt: new Date(Date.UTC(2000, 1, 29, 12, 34, 56, 789)) }] },
+  { name: "year-10000", messages: [{ id: "y", createdAt: new Date(Date.UTC(10000, 0, 1)) }] },
+  { name: "year-minus-1", messages: [{ id: "m", createdAt: new Date(Date.UTC(-1, 0, 1)) }] },
+];
+const cursors = CURSOR_CASES.map(({ name, messages }) => {
+  const cursor = f.getLastObservedMessageCursor(messages);
+  return {
+    name,
+    messages: messages.map((m) => ({ id: m.id, createdAtMs: m.createdAt.getTime() })),
+    cursor: cursor ? plain(cursor) : null,
+  };
+});
+
+const markerData = f.createThreadUpdateMarker({ cycleId: "cycle-1", threadId: "t1", oldTitle: "Old", newTitle: "New" });
+const markerNoOld = f.createThreadUpdateMarker({ cycleId: "cycle-2", threadId: "t2", oldTitle: undefined, newTitle: "Fresh" });
+const threadUpdateMarkers = [markerData, markerNoOld].map(({ type, data }) => {
+  const { timestamp, ...rest } = data;
+  return { type, data: plain(rest), timestampIso: typeof timestamp === "string" };
+});
+
 const out = {
   source: "@mastra/memory dist src-CHDmfrJu.js (functions extracted verbatim via acorn; see dump-om-features-vectors.mjs)",
   timezone: process.env.TZ ?? "",
@@ -309,7 +410,11 @@ const out = {
   observerParse,
   observerParseMulti,
   degenerateDescriptions,
+  extractorMetadata,
+  omMetadata,
+  omReads,
+  cursors,
+  threadUpdateMarkers,
 };
 const here = new URL(".", import.meta.url).pathname;
 writeFileSync(join(here, "om-features-dist-vectors.json"), JSON.stringify(out, null, 2) + "\n");
-console.log("wrote om-features-dist-vectors.json; closure decls:", ordered.length);

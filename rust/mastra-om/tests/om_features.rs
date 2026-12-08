@@ -13,6 +13,11 @@ use mastra_om::observe::observer_output::{
 };
 use mastra_om::observe::prompt::{PromptExtractor, build_observer_system_prompt};
 use mastra_om::observe::temporal::{TemporalMessage, format_temporal_gap, plan_temporal_gap};
+use mastra_om::observe::thread_metadata::{
+    ExtractorSlot, InvalidTimestamp, ObservedCursor, ThreadOmUpdate,
+    build_thread_metadata_from_extracted_values, get_thread_om_metadata,
+    last_observed_message_cursor, set_thread_om_metadata, thread_update_marker,
+};
 use mastra_om::observe::thread_title::{
     ThreadState, parse_thread_block_title, parse_thread_title, resolve_thread_title_update,
 };
@@ -470,6 +475,192 @@ fn degenerate_detection_matches_dist() -> TestResult {
             description,
             "description: {text:?}"
         );
+    }
+    Ok(())
+}
+
+/// The fixture writes `undefined` as the string `"<undefined>"`.
+fn undefined_or_value(value: &Value) -> Option<&Value> {
+    match value {
+        Value::String(text) if text == "<undefined>" => None,
+        other => Some(other),
+    }
+}
+
+#[test]
+fn thread_metadata_from_extractors_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "extractorMetadata")? {
+        let name = str_field(entry, "name")?;
+        let specs = array(entry, "extractors")?
+            .iter()
+            .map(|slot| -> Result<(String, Option<String>), String> {
+                let key_path = match slot.get("metadataKeyPath") {
+                    Some(Value::Bool(false)) | None => None,
+                    Some(value) => Some(value.as_str().ok_or("metadataKeyPath")?.to_owned()),
+                };
+                Ok((str_field(slot, "slug")?.to_owned(), key_path))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let slots: Vec<ExtractorSlot<'_>> = specs
+            .iter()
+            .map(|(slug, key_path)| ExtractorSlot {
+                slug,
+                metadata_key_path: key_path.as_deref(),
+            })
+            .collect();
+        let values: Vec<(String, Value)> = match entry.get("values") {
+            Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            _ => Vec::new(),
+        };
+        match (
+            entry.get("error").and_then(Value::as_str),
+            build_thread_metadata_from_extracted_values(&slots, &values),
+        ) {
+            (Some(message), Err(error)) => assert_eq!(error.to_string(), message, "{name}"),
+            (None, Ok(metadata)) => assert_eq!(
+                Value::Object(metadata),
+                *entry.get("metadata").ok_or("metadata")?,
+                "{name}"
+            ),
+            (expected, actual) => {
+                return Err(format!("{name}: expected {expected:?}, got {actual:?}").into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn observed_cursor(value: &Value) -> Result<ObservedCursor, String> {
+    Ok(ObservedCursor {
+        created_at: str_field(value, "createdAt")?.to_owned(),
+        id: str_field(value, "id")?.to_owned(),
+    })
+}
+
+#[test]
+fn thread_om_metadata_write_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "omMetadata")? {
+        let name = str_field(entry, "name")?;
+        let metadata = undefined_or_value(entry.get("metadata").ok_or("metadata")?);
+        let om = entry.get("om").ok_or("om")?;
+        let update = ThreadOmUpdate {
+            suggested_response: om.get("suggestedResponse").cloned(),
+            current_task: om.get("currentTask").cloned(),
+            thread_title: om.get("threadTitle").cloned(),
+            extracted: om
+                .get("extracted")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
+            last_observed_message_cursor: om
+                .get("lastObservedMessageCursor")
+                .map(observed_cursor)
+                .transpose()?,
+        };
+        assert_eq!(
+            set_thread_om_metadata(metadata, &update),
+            *entry.get("set").ok_or("set")?,
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn thread_om_metadata_read_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "omReads")? {
+        let metadata = undefined_or_value(entry.get("metadata").ok_or("metadata")?);
+        let expected = undefined_or_value(entry.get("om").ok_or("om")?);
+        let actual = get_thread_om_metadata(metadata).map(|om| Value::Object(om.clone()));
+        assert_eq!(actual.as_ref(), expected, "{:?}", entry.get("metadata"));
+    }
+    Ok(())
+}
+
+fn cursor_message(value: &Value) -> Result<TemporalMessage, String> {
+    Ok(TemporalMessage {
+        id: str_field(value, "id")?.to_owned(),
+        created_at_ms: value
+            .get("createdAtMs")
+            .and_then(Value::as_f64)
+            .ok_or("createdAtMs")?,
+        part_created_at_ms: Vec::new(),
+        metadata: Value::Null,
+    })
+}
+
+#[test]
+fn last_observed_message_cursor_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "cursors")? {
+        let name = str_field(entry, "name")?;
+        let messages = array(entry, "messages")?
+            .iter()
+            .map(cursor_message)
+            .collect::<Result<Vec<_>, String>>()?;
+        let actual = last_observed_message_cursor(&messages)?;
+        match (actual, entry.get("cursor").ok_or("cursor")?) {
+            (None, Value::Null) => {}
+            (Some(cursor), expected) => {
+                assert_eq!(
+                    cursor.created_at,
+                    str_field(expected, "createdAt")?,
+                    "{name}"
+                );
+                assert_eq!(cursor.id, str_field(expected, "id")?, "{name}");
+            }
+            (actual, expected) => {
+                return Err(format!("{name}: expected {expected}, got {actual:?}").into());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn last_observed_message_cursor_nan_time_rules() {
+    let message = |id: &str, created_at_ms: f64| TemporalMessage {
+        id: id.to_owned(),
+        created_at_ms,
+        part_created_at_ms: Vec::new(),
+        metadata: Value::Null,
+    };
+    // A NaN first message stays latest, so the dist's toISOString throws.
+    assert_eq!(
+        last_observed_message_cursor(&[message("a", f64::NAN), message("b", 1000.0)]),
+        Err(InvalidTimestamp)
+    );
+    // A later NaN never replaces a valid latest message.
+    assert_eq!(
+        last_observed_message_cursor(&[message("a", 1000.0), message("b", f64::NAN)]),
+        Ok(Some(ObservedCursor {
+            created_at: "1970-01-01T00:00:01.000Z".to_owned(),
+            id: "a".to_owned(),
+        }))
+    );
+}
+
+#[test]
+fn thread_update_marker_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "threadUpdateMarkers")? {
+        let data = entry.get("data").ok_or("data")?;
+        let marker = thread_update_marker(
+            str_field(data, "cycleId")?,
+            str_field(data, "threadId")?,
+            data.get("oldTitle").and_then(Value::as_str),
+            str_field(data, "newTitle")?,
+            "2026-01-01T00:00:00.000Z",
+        );
+        assert_eq!(marker.get("type"), entry.get("type"));
+        let mut actual_data = marker.get("data").cloned().ok_or("data")?;
+        if let Some(object) = actual_data.as_object_mut() {
+            object.remove("timestamp");
+        }
+        assert_eq!(actual_data, *data);
     }
     Ok(())
 }
