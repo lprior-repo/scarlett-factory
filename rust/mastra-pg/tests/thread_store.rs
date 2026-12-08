@@ -15,8 +15,11 @@ use mastra_pg::thread_store::{get_thread_by_id, patch_thread, patch_thread_at};
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
-const LAB_MARKER_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
-const ADMIN_URL: &str = "postgres://factory:factory@127.0.0.1:54339/postgres";
+fn lab_url(database: &str) -> String {
+    let port = std::env::var("SCARLETT_PARITY_PG_PORT")
+        .expect("SCARLETT_PARITY_PG_PORT must name the disposable PostgreSQL port");
+    format!("postgres://factory:factory@127.0.0.1:{port}/{database}")
+}
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
 /// `mastra_threads` as `@mastra/pg` creates it: `resourceId` NOT NULL, `metadata` nullable jsonb,
@@ -41,7 +44,8 @@ where
     Fut: Future<Output = Result<(), Box<dyn Error>>>,
 {
     if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
-        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(LAB_MARKER_URL)
+        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").ok()
+            != Some(lab_url("scarlett_pg_workflow_test"))
     {
         return Err(
             io::Error::other("thread store tests require the disposable PostgreSQL lab").into(),
@@ -55,7 +59,7 @@ where
         std::process::id(),
         NEXT_DATABASE.fetch_add(1, Ordering::Relaxed)
     );
-    let mut admin = PgConnection::connect(ADMIN_URL).await?;
+    let mut admin = PgConnection::connect(&lab_url("postgres")).await?;
     sqlx::query(&format!("CREATE DATABASE \"{name}\""))
         .execute(&mut admin)
         .await?;
@@ -64,7 +68,7 @@ where
         .await?;
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect_with(PgConnectOptions::from_str(ADMIN_URL)?.database(&name))
+        .connect_with(PgConnectOptions::from_str(&lab_url("postgres"))?.database(&name))
         .await?;
     let outcome: Result<(), Box<dyn Error>> = async {
         sqlx::raw_sql(SCHEMA).execute(&pool).await?;

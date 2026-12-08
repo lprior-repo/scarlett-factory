@@ -18,7 +18,8 @@ const distPath =
   process.env.MASTRA_PG_DIST ??
   "/tmp/scarlett-rust-anything.DigTexDv/node_modules/@mastra/pg/dist/index.js";
 const adminUrl =
-  process.env.OM_ADMIN_URL ?? "postgres://factory:factory@127.0.0.1:54339/postgres";
+  process.env.OM_ADMIN_URL ??
+  `postgres://factory:factory@127.0.0.1:${process.env.SCARLETT_PARITY_PG_PORT ?? (() => { throw new Error("SCARLETT_PARITY_PG_PORT must name the disposable PostgreSQL port"); })()}/postgres`;
 const outDir = process.argv[2];
 if (!outDir) throw new Error("usage: node generate.mjs <outDir>");
 
