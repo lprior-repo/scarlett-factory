@@ -8,6 +8,7 @@ license = "Apache-2.0"
 [dependencies]
 indexmap = "2"
 log = "0.4"
+mastra-memory = { path = "../mastra-memory" }
 mastra-contracts = { path = "../mastra-contracts" }
 mastra-sessions = { path = "../mastra-sessions" }
 serde = { version = "1", features = ["derive"] }
