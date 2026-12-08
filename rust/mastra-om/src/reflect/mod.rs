@@ -1,5 +1,7 @@
 //! Reflection cycle types shared by the observe side. Port of `ObservationalMemory.maybeReflect`
 //! and `reflect` in `@mastra/memory` (`dist/src-CHDmfrJu.js`).
+
+pub mod config;
 use std::fmt::Display;
 
 use mastra_memory::om::reflector_ladder::ModelReply;
