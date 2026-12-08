@@ -39,6 +39,11 @@ mkdir -p "$root/recorded"
 # through a node preload that replaces Web Crypto's random source; the native build reads the same seed.
 cat > "$root/oauth-seed.mjs" <<'JS'
 import { createHash } from "node:crypto";
+// Same guard as `factory-oauth-random.rs`: the seed only ever applies inside the disposable parity database.
+if (process.env.SCARLETT_PARITY_DISPOSABLE_DB !== "yes"
+    || process.env.DATABASE_URL !== "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity") {
+    throw new Error("oauth seed preload requires the disposable parity database");
+}
 const seed = Buffer.from(process.env.SCARLETT_OAUTH_LAB_SEED, "utf8");
 let counter = 0n;
 let block = Buffer.alloc(32);
@@ -112,14 +117,41 @@ record() {
 }
 record recorded
 grep -Fq '{"sessionId":"[..]","instructions":' "$root/recorded/rust/app-cases/http/start-anthropic.body"
+# The original reaches the throwaway token host through a loopback redirect in `oauth-token-preload.cjs`;
+# the native candidate posts plain HTTP to the same fake upstream via its loopback seam.
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+tls_port=4155
+upstream_port=4156
+tls_dir=$root/tls
+mkdir -p "$tls_dir"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tls_dir/ca.key" -out "$tls_dir/ca.pem" -days 2 \
+    -subj "/CN=Scarlett parity throwaway CA" >/dev/null 2>&1
+openssl req -newkey rsa:2048 -nodes -keyout "$tls_dir/server.key" -out "$tls_dir/server.csr" \
+    -subj "/CN=console.anthropic.com" >/dev/null 2>&1
+printf 'subjectAltName=DNS:console.anthropic.com\n' > "$tls_dir/san.ext"
+openssl x509 -req -in "$tls_dir/server.csr" -CA "$tls_dir/ca.pem" -CAkey "$tls_dir/ca.key" -CAcreateserial \
+    -out "$tls_dir/server.pem" -days 2 -extfile "$tls_dir/san.ext" >/dev/null 2>&1
+upstream_log=$root/upstream.jsonl
+: > "$upstream_log"
+python3 "$here/oauth-token-fake.py" "$upstream_log" "$tls_port" "$upstream_port" "$tls_dir" > "$root/upstream.log" 2>&1 &
+upstream=$!
+for ((attempt=0; attempt<100; attempt++)); do
+    grep -Fqx ready "$root/upstream.log" 2>/dev/null && break
+    sleep .1
+done
+grep -Fqx ready "$root/upstream.log"
+native_token_env="SCARLETT_PARITY_ANTHROPIC_TOKEN_URL=http://127.0.0.1:$upstream_port/v1/oauth/token"
+live_original_env=("${original_env[@]}" "NODE_EXTRA_CA_CERTS=$tls_dir/ca.pem" "CONSOLE_TLS_PORT=$tls_port"
+    "NODE_OPTIONS=--import=$root/oauth-seed.mjs --require=$here/oauth-token-preload.cjs")
+
 
 # Cross-read: each side must read, write and delete rows the other side wrote.
 server=
 serve() {
     if [[ $1 == native ]]; then
-        setsid "${clean_env[@]}" SCARLETT_PARITY_NATIVE_ONLY=yes "$candidate" >"$root/$1.log" 2>&1 &
+        setsid "${clean_env[@]}" SCARLETT_PARITY_NATIVE_ONLY=yes "$native_token_env" "$candidate" >"$root/$1.log" 2>&1 &
     else
-        setsid "${original_env[@]}" npm --prefix "$lab" run dev >"$root/$1.log" 2>&1 &
+        setsid "${live_original_env[@]}" npm --prefix "$lab" run dev >"$root/$1.log" 2>&1 &
     fi
     server=$!
     for ((attempt=0; attempt<600; attempt++)); do
@@ -139,7 +171,7 @@ stop() {
 }
 trap stop EXIT
 psql_row() {
-    psql "$expected_db" -Xqt -v ON_ERROR_STOP=1 -c "$1"
+    psql "$expected_db" -XAtq -v ON_ERROR_STOP=1 -c "$1"
 }
 # Shape of a row, excluding the random id and wall-clock values.
 row_shape() {
@@ -205,4 +237,83 @@ trap - EXIT
     printf 'Expired delete differs:\n native:   %s\n original: %s\n' "$native_del_expired" "$original_del_expired" >&2
     exit 1
 }
+
+# Complete: both sides run the same paste-code exchanges against the fake upstream. Each side must
+# return the same responses, send the same token request bodies, and leave the same session and
+# credential rows.
+complete_path=/web/config/providers/anthropic/oauth/complete
+complete_post() {
+    curl -q --noproxy '*' -sS --max-time 20 -w ' %{http_code}' -H 'Content-Type: application/json' \
+        -X POST --data-binary "$1" "$base$complete_path"
+}
+complete_body() {
+    jq -cn --arg sessionId "$1" --arg code "$2" '{sessionId: $sessionId, code: $code}'
+}
+delete_oauth() {
+    curl -q --noproxy '*' -sS --max-time 5 -w ' %{http_code}' -X DELETE "$base/web/config/providers/anthropic/oauth?scope=user"
+}
+verifier_of() {
+    psql_row "SELECT pending->>'verifier' FROM oauth_login_sessions WHERE session_id = '$1'"
+}
+session_state() {
+    psql_row "SELECT CASE WHEN count(*) = 0 THEN 'absent' ELSE 'present next_poll_at_null=' || bool_or(next_poll_at IS NULL) END FROM oauth_login_sessions WHERE session_id = '$1'"
+}
+credential_state() {
+    psql_row "SELECT coalesce(string_agg(provider || '|' || type || '|' || org_id || '|' || coalesce(user_id, '-') || '|' || CASE jsonb_typeof(data) WHEN 'object' THEN (SELECT string_agg(key, ',' ORDER BY key) FROM jsonb_object_keys(data) AS key) ELSE jsonb_typeof(data) END || '|' || coalesce(data->>'access', '-') || '|' || coalesce(data->>'refresh', '-') || '|' || coalesce(jsonb_typeof(data->'expires'), '-'), E'\n' ORDER BY user_id), 'none') FROM model_provider_credentials WHERE provider = 'anthropic'"
+}
+complete_transcript() {
+    local side=$1 out=$root/complete-$1.txt before mismatch missing bad good bad_verifier good_verifier
+    psql_row "DROP TABLE IF EXISTS oauth_login_sessions" >/dev/null
+    psql_row "DELETE FROM model_provider_credentials WHERE provider = 'anthropic'" >/dev/null
+    before=$(wc -l < "$upstream_log")
+    serve "$side"
+    mismatch=$(jq -er '.sessionId' <<<"$(start_session)")
+    missing=$(jq -er '.sessionId' <<<"$(start_session)")
+    bad=$(jq -er '.sessionId' <<<"$(start_session)")
+    good=$(jq -er '.sessionId' <<<"$(start_session)")
+    bad_verifier=$(verifier_of "$bad")
+    good_verifier=$(verifier_of "$good")
+    {
+        printf 'invalid-state: %s\n' "$(complete_post "$(complete_body "$mismatch" 'auth-code#not-the-verifier')")"
+        printf 'session-after-invalid-state: %s\n' "$(session_state "$mismatch")"
+        printf 'missing-fields: %s\n' "$(complete_post "{\"sessionId\":\"$missing\"}")"
+        printf 'unknown-session: %s\n' "$(complete_post "$(complete_body no-such-session 'auth-code#x')")"
+        printf 'rejected-exchange: %s\n' "$(complete_post "$(complete_body "$bad" "bad-code#$(verifier_of "$bad")")")"
+        printf 'session-after-rejected-exchange: %s\n' "$(session_state "$bad")"
+        printf 'success: %s\n' "$(complete_post "$(complete_body "$good" "good-code#$(verifier_of "$good")")")"
+        printf 'session-after-success: %s\n' "$(session_state "$good")"
+        printf 'credentials-after-success: %s\n' "$(credential_state)"
+        printf 'delete-completed-session: %s\n' "$(delete_session "$good")"
+        printf 'delete-oauth: %s\n' "$(delete_oauth)"
+        printf 'credentials-after-delete: %s\n' "$(credential_state)"
+    } > "$out"
+    stop
+    tail -n +$((before + 1)) "$upstream_log" | jq -cS '{path, body: (.body | fromjson)}' > "$root/upstream-$side.raw.jsonl"
+    # Each side must send its own pending verifier as both code_verifier and state. The verifiers come from
+    # each process's seeded stream, and the original's Mastra boot draws from that stream first, so the raw
+    # values differ across sides by design; only those two fields are normalized before comparing.
+    jq -e -s --arg bad "$bad_verifier" --arg good "$good_verifier" '
+        length == 2
+        and .[0].body.code == "bad-code" and .[0].body.code_verifier == $bad
+        and .[1].body.code == "good-code" and .[1].body.code_verifier == $good
+        and all(.[]; .body.state == .body.code_verifier)' "$root/upstream-$side.raw.jsonl" >/dev/null
+    jq -cS '.body.code_verifier = "[..]" | .body.state = "[..]"' "$root/upstream-$side.raw.jsonl" > "$root/upstream-$side.jsonl"
+}
+trap 'stop; kill "$upstream" 2>/dev/null || true' EXIT
+complete_transcript native
+complete_transcript original
+trap - EXIT
+kill "$upstream"
+wait "$upstream" 2>/dev/null || true
+cmp -s "$root/complete-native.txt" "$root/complete-original.txt" || {
+    diff -u "$root/complete-original.txt" "$root/complete-native.txt" >&2
+    exit 1
+}
+cmp -s "$root/upstream-native.jsonl" "$root/upstream-original.jsonl" || {
+    diff -u "$root/upstream-original.jsonl" "$root/upstream-native.jsonl" >&2
+    exit 1
+}
+[[ $(wc -l < "$root/upstream-native.jsonl") == 2 ]]
+grep -Fq 'success: {"status":"complete","ok":true} 200' "$root/complete-native.txt"
+grep -Fq 'rejected-exchange: {"error":"Token exchange failed: 400"} 400' "$root/complete-native.txt"
 printf 'OAuth start replay passed: %s\n' "$root"

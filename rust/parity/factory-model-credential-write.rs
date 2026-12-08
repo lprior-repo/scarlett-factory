@@ -57,8 +57,8 @@ pub(super) async fn set_credential(
         }
         let inserted = sqlx::query(
             "INSERT INTO model_provider_credentials
-                (org_id, user_id, provider, type, data, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, now(), now())",
+                (id, org_id, user_id, provider, type, data, created_at, updated_at)
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, now(), now())",
         )
         .bind(tenant.org_id)
         .bind(tenant.user_id)
