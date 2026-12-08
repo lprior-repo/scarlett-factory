@@ -2,10 +2,14 @@
 //! (runner, autoStart, autoStartWhen, exitTool, tools, exit-needs-next, outcomes, name).
 
 use crate::board::{BoardResult, is_board_identifier, refuse};
-use crate::decl::{Flag, OutcomeDecl, PhaseDecl};
+use crate::decl::{Flag, GoalDecl, OutcomeDecl, PhaseDecl};
 use crate::exit_tool::{ExitTool, resolve_exit_tool};
 
 pub(crate) const MAX_NAME_LENGTH: usize = 128;
+pub(crate) const MAX_DESCRIPTION_LENGTH: usize = 2000;
+pub(crate) const MAX_INSTRUCTIONS_LENGTH: usize = 1000;
+pub(crate) const MAX_GOAL_OBJECTIVE_LENGTH: usize = 2000;
+const MAX_GOAL_RUNS: u32 = 50;
 const MAX_OUTCOMES: usize = 20;
 /// The session context a working phase runs in when it names none.
 const DEFAULT_PHASE_CONTEXT: &str = "work";
@@ -47,24 +51,41 @@ pub struct Outcome {
     pub to: String,
 }
 
-/// A resolved phase. `runner_context` is set only for working phases, as `role` is in the original.
+/// A resolved phase. `runner` is set only for working phases, as `role` is in the original.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phase {
     pub key: String,
     pub name: String,
+    pub description: Option<String>,
     pub kind: PhaseKind,
     pub next_phases: Vec<String>,
-    pub runner_context: Option<String>,
+    pub runner: Option<PhaseRunner>,
     pub auto_start: bool,
     pub exit_tool: Option<ExitTool>,
     pub tools: Vec<String>,
     pub outcomes: Vec<Outcome>,
 }
 
+/// A working phase's runner: its seat, and the skill, instructions and goal it runs with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhaseRunner {
+    pub context: String,
+    pub skill: Option<String>,
+    pub instructions: Option<String>,
+    pub goal: Option<Goal>,
+}
+
+/// `runner.goal`: the objective a skill's run pursues, and at most how many runs it may take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub objective: String,
+    pub max_runs: Option<u32>,
+}
+
 impl Phase {
     /// The seat a working phase runs in (`runner.context`); `None` for resting and terminal phases.
     pub fn role(&self) -> Option<&str> {
-        self.runner_context.as_deref()
+        self.runner.as_ref().map(|runner| runner.context.as_str())
     }
 }
 
@@ -134,8 +155,8 @@ pub(crate) fn resolve_phase(
     next_phases: Vec<String>,
 ) -> BoardResult<Phase> {
     let label = format!("Phase \"{key}\"");
-    let runner_context = match kind {
-        PhaseKind::Working => Some(resolve_context(key, phase)?),
+    let runner = match kind {
+        PhaseKind::Working => Some(resolve_runner(key, phase)?),
         _ => None,
     };
     let auto_start = kind == PhaseKind::Working && resolve_auto_start(&label, phase)?;
@@ -155,16 +176,102 @@ pub(crate) fn resolve_phase(
     }
     let outcomes = resolve_outcomes(key, phase, kind, &next_phases)?;
     let name = resolve_name(phase.name.as_deref(), phase.title.as_deref(), &label)?;
+    check_phase_description(&label, phase)?;
     Ok(Phase {
         key: key.to_owned(),
         name,
+        description: phase.description.clone(),
         kind,
         next_phases,
-        runner_context,
+        runner,
         auto_start,
         exit_tool,
         tools,
         outcomes,
+    })
+}
+
+/// `description`, when declared, is non-blank text of at most `MAX_DESCRIPTION_LENGTH`.
+fn check_phase_description(label: &str, phase: &PhaseDecl) -> BoardResult<()> {
+    match &phase.description {
+        Some(text) if !valid_text(text, MAX_DESCRIPTION_LENGTH) => refuse(format!(
+            "{label} description must be non-empty text of at most {MAX_DESCRIPTION_LENGTH} characters."
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// `resolveRunner` of the original, in its order: context, skill, instructions, goal, then the
+/// goal needs a skill.
+fn resolve_runner(key: &str, phase: &PhaseDecl) -> BoardResult<PhaseRunner> {
+    let label = format!("Phase \"{key}\"");
+    let context = resolve_context(key, phase)?;
+    let declared = phase.runner.as_ref();
+    let skill = declared.and_then(|runner| runner.skill.clone());
+    if skill.as_deref().is_some_and(|name| !is_skill_name(name)) {
+        return refuse(format!("{label} runner.skill must be a skill name."));
+    }
+    let instructions = declared.and_then(|runner| runner.instructions.clone());
+    if instructions
+        .as_deref()
+        .is_some_and(|text| !valid_text(text, MAX_INSTRUCTIONS_LENGTH))
+    {
+        return refuse(format!(
+            "{label} runner.instructions must be non-empty text of at most {MAX_INSTRUCTIONS_LENGTH} characters."
+        ));
+    }
+    let goal = match declared.and_then(|runner| runner.goal.as_ref()) {
+        Some(goal) => Some(resolve_goal(&label, goal)?),
+        None => None,
+    };
+    if goal.is_some() && skill.is_none() {
+        return refuse(format!(
+            "{label} runner.goal needs runner.skill: the skill's run pursues the goal."
+        ));
+    }
+    Ok(PhaseRunner {
+        context,
+        skill,
+        instructions,
+        goal,
+    })
+}
+
+/// `SKILL_NAME_RE`: lowercase letters and digits in hyphen-separated words, at most 128 long.
+fn is_skill_name(name: &str) -> bool {
+    name.len() <= 128
+        && name.split('-').all(|word| {
+            !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+/// `resolveGoal`: an objective of text, then `maxRuns` as a whole number from 1 to 50 when given.
+fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
+    let Some(objective) = goal.objective.clone() else {
+        return refuse(format!("{label} runner.goal must state an objective."));
+    };
+    if !valid_text(&objective, MAX_GOAL_OBJECTIVE_LENGTH) {
+        return refuse(format!(
+            "{label} runner.goal.objective must be non-empty text of at most {MAX_GOAL_OBJECTIVE_LENGTH} characters."
+        ));
+    }
+    let max_runs = match goal.max_runs {
+        None => None,
+        Some(runs) if runs.fract() == 0.0 && (1.0..=f64::from(MAX_GOAL_RUNS)).contains(&runs) => {
+            Some(runs as u32)
+        }
+        Some(_) => {
+            return refuse(format!(
+                "{label} runner.goal.maxRuns must be a whole number from 1 to {MAX_GOAL_RUNS}."
+            ));
+        }
+    };
+    Ok(Goal {
+        objective,
+        max_runs,
     })
 }
 

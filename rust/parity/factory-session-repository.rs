@@ -8,7 +8,7 @@ use axum::extract::{Path, Request};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
@@ -131,7 +131,7 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    match read(&storage.pool, &project, &card, storage.integrations).await {
+    match read(&storage, &project, &card).await {
         Ok(Read::Native(status, value)) => native_json(status, value, request.headers()),
         Err(error) => {
             eprintln!("Native session repository lookup failed: {error}");
@@ -144,12 +144,8 @@ pub(super) async fn handle(
     }
 }
 
-async fn read(
-    pool: &PgPool,
-    project: &str,
-    card: &str,
-    integrations: &[&str],
-) -> Result<Read, sqlx::Error> {
+async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read, sqlx::Error> {
+    let pool = &storage.pool;
     let project_not_found = || Read::error(StatusCode::NOT_FOUND, "Project not found");
     let card_not_found = || Read::error(StatusCode::NOT_FOUND, "Work item not found");
     if !is_uuid(project) {
@@ -191,10 +187,17 @@ async fn read(
         }
         None => return Ok(card_not_found()),
     };
+    // work-item-sessions: `sessionRepository` exists only with a source-control registration.
+    if !storage.session_repository_registered {
+        return Ok(Read::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "factory_session_repository_unavailable",
+        ));
+    }
     let links = sqlx::query_as::<_, Link>(LINKS)
         .bind(LOCAL)
         .bind(project)
-        .bind(integrations)
+        .bind(storage.integrations)
         .fetch_all(&mut *conn)
         .await?;
     // Once any integration registers this route, Factory always includes its

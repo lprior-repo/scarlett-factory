@@ -70,11 +70,11 @@ async fn dispatch(request: Request, next: Next) -> Response {
     if request.method() == Method::OPTIONS {
         return StatusCode::NO_CONTENT.into_response();
     }
-    let path = request.uri().path();
-    if !registered_method(request.method(), path) {
+    let path = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
+    if !registered_method(request.method(), &path) {
         return not_found();
     }
-    let limit = body_limit(request.method(), path);
+    let limit = body_limit(request.method(), &path);
     if let Some(limit) = limit {
         let (parts, body) = request.into_parts();
         let bytes = match to_bytes(body, limit).await {

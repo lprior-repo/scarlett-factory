@@ -27,7 +27,7 @@ pub struct BoardFlow {
 /// Whether a working phase grants `tool` in the review seat.
 fn grants(phase: &crate::phase::Phase, tool: &str) -> bool {
     phase.kind == PhaseKind::Working
-        && phase.runner_context.as_deref() == Some("review")
+        && phase.role() == Some("review")
         && phase.tools.iter().any(|granted| granted == tool)
 }
 
@@ -89,8 +89,8 @@ fn triage_phase<'a>(
             .find(|phase| {
                 phase.kind == PhaseKind::Working
                     && phase.key != build
-                    && phase.runner_context.as_deref() != Some("review")
-                    && phase.runner_context.as_deref() != build_role
+                    && phase.role() != Some("review")
+                    && phase.role() != build_role
             })
             .map(|phase| phase.key.as_str())
     })

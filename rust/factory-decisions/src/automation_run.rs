@@ -6,6 +6,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::js_compat::{js_string_len, js_trim};
 use crate::query::is_uuid;
 
 const REQUEST_KEYS: [&str; 5] = [
@@ -121,25 +122,27 @@ pub fn parse_run_body(body: &Value) -> Option<RunRequest> {
     })
 }
 
-/// `z.string().trim().min(1).max(max)`; length is counted in UTF-16 code units like JS.
+/// `z.string().trim().min(1).max(max)`; zod counts code points.
 fn non_empty_trimmed(value: &Value, max: usize) -> Option<String> {
-    let trimmed = value.as_str()?.trim();
-    let length = trimmed.encode_utf16().count();
+    let trimmed = js_trim(value.as_str()?);
+    let length = js_string_len(trimmed);
     (1..=max).contains(&length).then(|| trimmed.to_owned())
 }
 
 fn trimmed_uuid(value: &Value) -> Option<String> {
-    let trimmed = value.as_str()?.trim();
+    let trimmed = js_trim(value.as_str()?);
     is_uuid(trimmed).then(|| trimmed.to_owned())
 }
 
-/// `z.number().int().min(1)`: JSON integers, including `2.0`, are accepted.
+/// `z.number().int().min(1)`: JSON integers, including `2.0`, are accepted. Zod's `int` is a safe
+/// integer, so values above `Number.MAX_SAFE_INTEGER` (2^53 - 1) are rejected.
 fn expected_revision(value: &Value) -> Option<u64> {
+    const MAX_SAFE: u64 = 9_007_199_254_740_991;
     if let Some(whole) = value.as_u64() {
-        return (whole >= 1).then_some(whole);
+        return (1..=MAX_SAFE).contains(&whole).then_some(whole);
     }
     let float = value.as_f64()?;
-    let in_range = float.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&float);
+    let in_range = float.fract() == 0.0 && (1.0..=MAX_SAFE as f64).contains(&float);
     in_range.then_some(float as u64)
 }
 

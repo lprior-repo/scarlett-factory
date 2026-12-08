@@ -155,10 +155,10 @@ fn request_origin(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn allowed_origin(origin: &str) -> bool {
-    let public_origin = match std::env::var("MASTRACODE_PUBLIC_URL") {
-        Ok(value) => value.trim_end_matches('/').to_owned(),
-        Err(_) => LOCAL_PUBLIC_ORIGIN.to_owned(),
-    };
+    let public_origin = crate::launch_environment::var("MASTRACODE_PUBLIC_URL").map_or_else(
+        || LOCAL_PUBLIC_ORIGIN.to_owned(),
+        |value| value.trim_end_matches('/').to_owned(),
+    );
     origin == public_origin
 }
 

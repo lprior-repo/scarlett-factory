@@ -13,9 +13,8 @@ use super::factory_intake_order_store::{forget_derived_order, lock_order};
 use super::factory_intake_registry::bump_definition_version;
 use super::factory_intake_rules::{DEFAULT_INTAKE_ROUTE_KEYS, project_not_found_body};
 use super::factory_js_text::parse_expected_revision;
-use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_projects::is_uuid;
-use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs};
+use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs_lenient};
 
 const WORK_KEY: &str = "work";
 const WORK_DELETE_MESSAGE: &str =
@@ -60,9 +59,7 @@ pub(super) async fn handle(
     original: Original,
     request: Request,
 ) -> Response {
-    let Some(query) = query_pairs(&request) else {
-        return original::proxy(State(original), request).await;
-    };
+    let query = query_pairs_lenient(&request);
     let expected = query
         .iter()
         .find_map(|(key, value)| (key == "expectedRevision").then_some(value.as_ref()));
@@ -102,10 +99,8 @@ async fn preflight(
     if !is_uuid(project_id) {
         return Ok(refuse(StatusCode::NOT_FOUND, project_not_found_body()));
     }
-    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // The project lookup uses UUID, but the vendor scopes the board by the raw text.
-        return Ok(Preflight::Delegate);
-    }
+    // Boards are stored under the lowercase project id and the vendor matches the raw text,
+    // so an uppercase id finds no board below and takes the missing-board refusal.
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -152,9 +147,6 @@ async fn preflight(
             json!({"error":"board_not_found","message":format!("Board \"{board_key}\" does not exist.")}),
         ));
     };
-    if split_migration_pending_on(&mut tx, org_id, project_id).await? {
-        return Ok(Preflight::Delegate);
-    }
     let (cards, unsupported): (i64, bool) = sqlx::query_as(CENSUS)
         .bind(org_id)
         .bind(project_id)
@@ -186,10 +178,11 @@ async fn preflight(
         .bind(DEFAULT_INTAKE_ROUTE_KEYS)
         .fetch_one(&mut *tx)
         .await?;
+    // Unseeded defaults: delete() runs ensure() first, then refuses the stale revision.
     Ok(if intake_ready {
         Preflight::Refuse(stale(board_key, current, expected))
     } else {
-        Preflight::Delegate
+        Preflight::Ready(expected)
     })
 }
 

@@ -13,10 +13,10 @@ use sqlx::{Acquire, PgConnection, PgPool, types::Json};
 use crate::original::{self, Original};
 
 use super::factory_feed_events::{Feed, bump_board_version};
-use super::factory_metrics_storage::split_migration_pending_on;
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
-use super::factory_work_item_parent::needs_legacy_card;
 use super::factory_work_item_patch_source::json_changed;
+use super::factory_work_item_split_migration::copy_legacy_card;
 use super::factory_work_item_wire::{CardWireError, card_wire};
 use super::{ProjectReads, native_json};
 
@@ -125,7 +125,15 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    match select_working_pr(&storage.pool, &project, &work_item, selection).await {
+    match select_working_pr(
+        &storage.pool,
+        &storage.split_window,
+        &project,
+        &work_item,
+        selection,
+    )
+    .await
+    {
         Ok(Decision::Updated { item, changed }) => {
             if changed {
                 feed.touch(&project);
@@ -151,7 +159,6 @@ pub(super) async fn handle(
             json!({"error":"stale"}),
             &parts.headers,
         ),
-        // Preserve Node fallback only for migration-era legacy rows: base.js:1020-1025.
         // Retired Review cards still use the legacy projection in routes/work-items.js:289-324.
         Ok(Decision::Legacy) => {
             original::proxy(
@@ -205,23 +212,17 @@ fn parse_selection(value: &Value) -> Option<Selection> {
 
 async fn select_working_pr(
     pool: &PgPool,
+    window: &SplitWindow,
     project: &str,
     work_item: &str,
     selection: Selection,
 ) -> Result<Decision, WriteError> {
+    // base.js:1020-1025 copies a missed card on lookup while split is pending; a card that is
+    // already split is a no-op there, so this runs before every select, as factory-work-item-patch-store.rs does.
+    copy_legacy_card(pool, window, LOCAL, work_item).await?;
     let mut conn = pool.acquire().await?;
-    // The shipped split store copies a legacy row only while migration is pending (base.js:1020-1025).
     let Some(initial) = read_card(&mut conn, CARD, project, work_item).await? else {
-        if !needs_legacy_card(&mut conn, LOCAL, work_item).await? {
-            return Ok(Decision::NotFound);
-        }
-        return Ok(
-            if split_migration_pending_on(&mut conn, LOCAL, project).await? {
-                Decision::Legacy
-            } else {
-                Decision::NotFound
-            },
-        );
+        return Ok(Decision::NotFound);
     };
     let sources = read_sources(&mut conn, project, &initial.work_item_id).await?;
     let Some(source) = linked_source(&sources, selection.number) else {
@@ -265,13 +266,7 @@ async fn select_working_pr(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        return Ok(
-            if split_migration_pending_on(&mut tx, LOCAL, project).await? {
-                Decision::Legacy
-            } else {
-                Decision::NotFound
-            },
-        );
+        return Ok(Decision::NotFound);
     };
     let patch = json!({
         "openPullRequestNumber": selection.number,

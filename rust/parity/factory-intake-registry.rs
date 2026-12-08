@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use futures_util::StreamExt;
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
 use serde::Serialize;
@@ -72,7 +73,7 @@ impl StoredBoard {
         &self.id
     }
 
-    fn untouched_review(&self) -> bool {
+    pub(super) fn untouched_review(&self) -> bool {
         self.key == REVIEW
             && self.revision == 1
             && self.created_by == FACTORY
@@ -168,7 +169,7 @@ impl Split {
         scope: Scope<'_>,
     ) -> Result<bool, sqlx::Error> {
         const OPEN_PLACEMENT: &str = "WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review' \
-                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages) stage \
+                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages::jsonb) stage \
                              WHERE stage NOT IN ('done', 'canceled') OR stage IS NULL)";
         let tables: &[&str] = match self {
             Self::Legacy => &["work_items"],
@@ -374,6 +375,20 @@ pub(super) async fn create_custom_board(
     board: &BoardDefinition,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    let created = insert_custom_board(&mut tx, org, project, actor, board).await?;
+    tx.commit().await?;
+    Ok(created)
+}
+
+/// The insert half of {@link create_custom_board}, for callers that write more in the same
+/// transaction.
+pub(super) async fn insert_custom_board(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+    actor: &str,
+    board: &BoardDefinition,
+) -> Result<bool, sqlx::Error> {
     let inserted = sqlx::query(
         "INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, \
              description, position, revision, created_by, created_at, updated_by, updated_at) \
@@ -389,14 +404,19 @@ pub(super) async fn create_custom_board(
     .bind(&board.name)
     .bind(&board.description)
     .bind(actor)
-    .execute(&mut *tx)
+    .execute(&mut *connection)
     .await?;
     let created = inserted.rows_affected() == 1;
     if created {
-        insert_phases(&mut tx, Scope { org, project }, &board.key, &board.phases).await?;
-        bump_definition_version(&mut tx, org, project).await?;
+        insert_phases(
+            connection,
+            Scope { org, project },
+            &board.key,
+            &board.phases,
+        )
+        .await?;
+        bump_definition_version(connection, org, project).await?;
     }
-    tx.commit().await?;
     Ok(created)
 }
 
@@ -491,6 +511,34 @@ pub(super) async fn registry(
     project: &str,
 ) -> Result<Vec<RegisteredBoard>, RegistryError> {
     Ok(registry_snapshot(pool, org, project).await?.compile())
+}
+
+/// Startup preload: stores and migrates every project's boards before the first request, as
+/// Mastra Factory's `projectBoards.preload()` does. Failures are logged and the boards load on
+/// first use, so startup never aborts here.
+pub(crate) async fn preload(pool: &PgPool) {
+    const PRELOAD_CONCURRENCY: usize = 8;
+    let projects: Vec<(String, String)> = match sqlx::query_as(
+        "SELECT org_id, id::text FROM factory_projects ORDER BY updated_at DESC",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(projects) => projects,
+        Err(error) => {
+            eprintln!(
+                "loading project boards at startup failed; each project loads on first use: {error}"
+            );
+            return;
+        }
+    };
+    futures_util::stream::iter(projects)
+        .for_each_concurrent(PRELOAD_CONCURRENCY, |(org, project)| async move {
+            if let Err(error) = registry_snapshot(pool, &org, &project).await {
+                eprintln!("Boards for project {project} did not load at startup; they load on first use: {error}");
+            }
+        })
+        .await;
 }
 
 fn phase_kind(kind: &str) -> Option<PhaseKind> {

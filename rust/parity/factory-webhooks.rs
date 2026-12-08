@@ -8,7 +8,7 @@ use chrono::{SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
-use super::factory_metrics_storage::split_migration_pending_on;
+use super::factory_metrics_storage::SplitWindow;
 use super::github_collaborator::GithubAppAuth;
 use super::{Original, ProjectReads, native_json, original};
 use factory_github::classify::{Notification, classify};
@@ -108,7 +108,14 @@ pub(super) async fn github(
     let metadata =
         normalize_github_webhook_metadata(&parsed.event, &parsed.delivery_id, &parsed.payload);
     eprintln!("[GitHub Webhook] {metadata}");
-    match github_ingress(&projects.pool, projects.github_app.as_deref(), &parsed).await {
+    match github_ingress(
+        &projects.pool,
+        projects.github_app.as_deref(),
+        &projects.split_window,
+        &parsed,
+    )
+    .await
+    {
         Ok(GithubIngress::Acknowledged(ignored)) => {
             response(StatusCode::ACCEPTED, acknowledged(ignored), &parts.headers)
         }
@@ -138,6 +145,7 @@ pub(super) async fn github(
 async fn github_ingress(
     pool: &PgPool,
     app: Option<&GithubAppAuth>,
+    window: &SplitWindow,
     parsed: &ParsedWebhook,
 ) -> Result<GithubIngress, sqlx::Error> {
     if parsed.event == "push" {
@@ -183,7 +191,7 @@ async fn github_ingress(
     let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await? else {
         return Ok(GithubIngress::Proxy);
     };
-    if record_linked(pool, &linked, &ingest).await? {
+    if record_linked(pool, window, &linked, &ingest).await? {
         Ok(GithubIngress::Acknowledged(ignored))
     } else {
         Ok(GithubIngress::Proxy)
@@ -297,6 +305,7 @@ fn linked_ingest(
 /// delivery returns `false` before a write, so the original settles it.
 async fn record_linked(
     pool: &PgPool,
+    window: &SplitWindow,
     linked: &[(String, String)],
     ingest: &LinkedIngest,
 ) -> Result<bool, sqlx::Error> {
@@ -314,7 +323,7 @@ async fn record_linked(
             .bind(project)
             .fetch_one(&mut *tx)
             .await?;
-        if boards || split_migration_pending_on(&mut tx, org, project).await? {
+        if boards || window.pending() {
             return Ok(false);
         }
         let mentioned: bool = sqlx::query_scalar(WORK_ITEM_MENTIONED_SQL)
