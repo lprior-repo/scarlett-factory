@@ -197,20 +197,17 @@ impl TransitionStore for MemoryStore {
                     reason: "stale".to_owned(),
                 }));
             }
-            // Check evaluation to determine result
-            match &input.evaluation {
-                factory_board_workflow::transition::evaluation::Evaluation::Rejected {
-                    code,
-                    reason,
-                } => {
-                    return Some(TransitionResult::Rejected(Rejection {
-                        transition_id: input.transition_id,
-                        item_id: input.work_item_id,
-                        code: code.clone(),
-                        reason: reason.clone(),
-                    }));
-                }
-                _ => {}
+            if let factory_board_workflow::transition::evaluation::Evaluation::Rejected {
+                code,
+                reason,
+            } = &input.evaluation
+            {
+                return Some(TransitionResult::Rejected(Rejection {
+                    transition_id: input.transition_id,
+                    item_id: input.work_item_id,
+                    code: code.clone(),
+                    reason: reason.clone(),
+                }));
             }
             let revision = item.revision + 1;
             item.stages = vec![input.destination_stage.clone()];
@@ -335,7 +332,7 @@ fn extended_transition_scenarios_match_js() {
         let call = TransitionCall {
             org_id: str_field(input_value, "orgId").to_owned(),
             factory_project_id: str_field(input_value, "factoryProjectId").to_owned(),
-            work_item_id: work_item_id,
+            work_item_id,
             request,
             causal_chain: vec![],
             plan_approved: input_value
