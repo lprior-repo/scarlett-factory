@@ -69,3 +69,39 @@
 {"name":"voice-listener-code-agent","method":"GET","path":"/api/agents/code-agent/voice/listener"}
 {"name":"voice-listener-missing-agent","method":"GET","path":"/api/agents/missing-agent/voice/listener"}
 {"name":"session-create-valid","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"parity-resource\"}","headers":{"content-type":"application/json"}}
+{"name":"enhance-get-missing-agent","method":"GET","path":"/api/agents/missing-agent/instructions/enhance"}
+{"name":"enhance-put-array-body","method":"PUT","path":"/api/agents/code-agent/instructions/enhance","body":"[]","headers":{"content-type":"application/json"}}
+{"name":"enhance-get-foreign-origin","method":"GET","path":"/api/agents/code-agent/instructions/enhance","headers":{"Origin":"https://foreign.example"}}
+{"name":"controller-code-root-get","method":"GET","path":"/api/agent-controller/code"}
+{"name":"controller-trailing-slash-get","method":"GET","path":"/api/agent-controller/"}
+{"name":"controller-unknown-root-get","method":"GET","path":"/api/agent-controller/nope"}
+{"name":"controller-root-delete","method":"DELETE","path":"/api/agent-controller"}
+{"name":"controller-code-modes-post","method":"POST","path":"/api/agent-controller/code/modes","body":"{}","headers":{"content-type":"application/json"}}
+{"name":"controller-code-workspace-delete","method":"DELETE","path":"/api/agent-controller/code/workspace"}
+{"name":"session-permissions-delete","method":"DELETE","path":"/api/agent-controller/code/sessions/missing-session/permissions"}
+{"name":"session-category-get","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/permissions/category"}
+{"name":"session-threads-put-root","method":"PUT","path":"/api/agent-controller/code/sessions/missing-session/threads","body":"{}","headers":{"content-type":"application/json"}}
+{"name":"session-stream-post","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/stream","body":"{}","headers":{"content-type":"application/json"}}
+{"name":"session-goal-post-empty","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/goal","body":"{}","headers":{"content-type":"application/json"}}
+{"name":"session-create-bearer-resource","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"parity-resource\"}","headers":{"content-type":"application/json","authorization":"Bearer parity-token"}}
+{"name":"session-create-bearer-session-id","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"parity-session\"}","headers":{"content-type":"application/json","authorization":"Bearer parity-token"}}
+{"name":"session-create-cookie-resource","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"parity-resource\"}","headers":{"content-type":"application/json","cookie":"factory_session=parity"}}
+{"name":"session-create-cookie-session-id","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"parity-session\"}","headers":{"content-type":"application/json","cookie":"factory_session=parity"}}
+{"name":"session-create-bearer-empty-resource","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"\"}","headers":{"content-type":"application/json","authorization":"Bearer parity-token"}}
+{"name":"session-create-bearer-invalid-body","method":"POST","path":"/api/agent-controller/code/sessions","body":"{}","headers":{"content-type":"application/json","authorization":"Bearer parity-token"}}
+{"name":"session-create-bearer-malformed","method":"POST","path":"/api/agent-controller/code/sessions","body":"not-json","headers":{"content-type":"application/json","authorization":"Bearer parity-token"}}
+{"name":"session-create-cookie-no-body","method":"POST","path":"/api/agent-controller/code/sessions","headers":{"cookie":"factory_session=parity"}}
+{"name":"transcript-missing-limit","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?limit=2"}
+{"name":"transcript-missing-limit-zero","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?limit=0"}
+{"name":"transcript-missing-limit-nope","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?limit=nope"}
+{"name":"transcript-missing-limit-negative","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?limit=-1"}
+{"name":"transcript-missing-limit-perpage","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?limit=2&perPage=2"}
+{"name":"transcript-missing-orderby-object","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?orderBy[field]=createdAt&orderBy[direction]=ASC"}
+{"name":"transcript-missing-orderby-bad-field","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?orderBy[field]=bogus"}
+{"name":"transcript-missing-orderby-flat","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?orderBy=createdAt"}
+{"name":"transcript-missing-include","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?include[0][id]=m1&include[0][threadId]=missing-thread"}
+{"name":"transcript-missing-include-bad","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?include[0][id]=&include[0][withPreviousMessages]=nope"}
+{"name":"transcript-missing-filter-roles","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?filter[roles][0]=user"}
+{"name":"transcript-missing-filter-bad-role","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?filter[roles][0]=system"}
+{"name":"transcript-missing-filter-daterange","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?filter[dateRange][start]=2026-01-01T00:00:00Z"}
+{"name":"transcript-missing-filter-metadata","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?filter[metadata][k]=v"}

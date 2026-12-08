@@ -22,6 +22,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
+use super::factory_request_auth::resolve_request_auth;
 use super::{Original, local_mutation_request, native_json, original, plain_loopback_request};
 
 const BODY_LIMIT: usize = 1_048_576;
@@ -306,6 +307,7 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     if !no_session_route {
         return original::proxy(State(original_state), request).await;
     }
+    let viewer = resolve_request_auth(&request);
     let (parts, body) = request.into_parts();
     let contract = body_contract(&parts.method, &path);
     let raw_body = match contract {
@@ -329,23 +331,38 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
         );
     }
     if path.ends_with("/sessions") {
-        // Factory's session-access middleware (`@mastra/factory/dist/routes/session-access.js:173-181`)
-        // answers a body-addressed create with 404 when no tenant is authenticated; only bearer or
-        // cookie credentials can authenticate one.
-        let addresses_session = parsed_body.as_ref().is_some_and(|body| {
-            ["sessionId", "resourceId"].iter().any(|key| {
-                body.get(key)
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| !value.is_empty())
-            })
-        });
-        if addresses_session
-            && !parts.headers.contains_key("authorization")
-            && !parts.headers.contains_key("cookie")
-        {
+        // Factory's auth gate answers 401 `unauthorized` for a non-local request
+        // (`auth.js:683`); session-access then answers 404 `Session not found` for a body-addressed
+        // create whose resource the viewer cannot reach (`session-access.js:173-181`,
+        // `canReachResource`). A named session reaches the route, whose ownership lookup fails.
+        let addressed = |key: &str| {
+            parsed_body
+                .as_ref()
+                .and_then(|body| body.get(key))
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+        };
+        let viewer = match viewer {
+            Ok(viewer) => viewer,
+            Err(_) => {
+                return native_json(
+                    StatusCode::UNAUTHORIZED,
+                    json!({"error":"unauthorized"}),
+                    &parts.headers,
+                );
+            }
+        };
+        if addressed("resourceId").is_some_and(|resource| resource != viewer.user_id) {
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Session not found"}),
+                &parts.headers,
+            );
+        }
+        if addressed("sessionId").is_some() {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Factory session ownership is unavailable."}),
                 &parts.headers,
             );
         }
