@@ -67,7 +67,10 @@ fn run_case(case: &Path) -> Result<(), String> {
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&app_dir);
-    copy_dir(&case.join("input"), &app_dir).map_err(|e| format!("{name}: {e}"))?;
+    fs::create_dir_all(&app_dir).map_err(|e| format!("{name}: {e}"))?;
+    if case.join("input").is_dir() {
+        copy_dir(&case.join("input"), &app_dir).map_err(|e| format!("{name}: {e}"))?;
+    }
     let settings_path = app_dir.join("settings.json");
     let outcome = load_settings(&app_dir, &settings_path);
 
