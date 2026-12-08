@@ -176,6 +176,6 @@ stop_server
 unset SCARLETT_PARITY_COLD_SESSIONS
 start_server default 4128 "$candidate"
 curl -fsS --max-time 10 "$base$cold" | cmp -- "$recording/original-github.json" -
-[[ -s $recording/default.journal ]]
+[[ ! -s $recording/default.journal ]]
 stop_server
 printf 'Session snapshot bytes, validators, limits, and cold opt-in matched.\n'

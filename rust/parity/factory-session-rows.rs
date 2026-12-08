@@ -257,15 +257,14 @@ pub(super) async fn get(
             .bind(project_id)
             .fetch_one(&mut *tx)
             .await?;
-        if stored {
-            return Ok(Read::Delegate);
+        if !stored {
+            tx.commit().await?;
+            return Ok(Read::Native(serde_json::to_string(&project_view(
+                &[],
+                &view,
+                Utc::now().timestamp_millis(),
+            ))?));
         }
-        tx.commit().await?;
-        return Ok(Read::Native(serde_json::to_string(&project_view(
-            &[],
-            &view,
-            Utc::now().timestamp_millis(),
-        ))?));
     }
     match require_seeded_work(&mut *tx, LOCAL, project_id).await {
         Ok(()) => {}
@@ -528,7 +527,7 @@ struct CardWire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    work_item_url: Option<&'a str>,
+    work_item_url: Option<Option<&'a str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     external_source: Option<&'a Value>,
 }
@@ -655,7 +654,7 @@ impl<'a> Entry<'a> {
             row.card = Some(CardWire {
                 id: link.id,
                 title: card.pointer("/workItem/title").and_then(Value::as_str),
-                work_item_url: card.pointer("/workItem/url").and_then(Value::as_str),
+                work_item_url: card.pointer("/workItem/url").map(Value::as_str),
                 external_source: card.get("externalSource"),
             });
             row.item_id = Some(link.id);
@@ -969,10 +968,10 @@ fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Sn
             let limit = query.windows.get(name.as_ref()).copied().unwrap_or(WINDOW);
             let open_index = members.iter().position(|unit| unit.holds(query.open));
             let rows: Vec<Row<'a>> = match open_index {
-                // The open unit replaces the last visible slot when it falls past the window.
+                // Oracle `windowedGroup`: the first `limit` units, then the open unit appended.
                 Some(index) if index >= limit => members
                     .iter()
-                    .take(limit.saturating_sub(1))
+                    .take(limit)
                     .copied()
                     .chain(std::iter::once(members[index]))
                     .map(|unit| unit.wire(query.children))
