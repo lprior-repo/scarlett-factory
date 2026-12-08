@@ -241,6 +241,8 @@ mod factory_model_preferences;
 mod factory_model_projection;
 #[path = "factory-model-reasoning.rs"]
 mod factory_model_reasoning;
+#[path = "factory-om-config.rs"]
+mod factory_om_config;
 #[cfg(test)]
 #[path = "factory-model-selection.rs"]
 mod factory_model_selection;
@@ -498,10 +500,18 @@ pub(crate) use factory_stage_message::run as run_stage_messages;
 #[path = "factory-mcp-metadata.rs"]
 pub(crate) mod mcp_metadata;
 
+/// Boot settings the local OM route reads: `models.modeDefaults.build` and whether the boot shape is unmodelled.
+#[derive(Clone)]
+pub(crate) struct OmBoot {
+    pub(crate) mode_default: String,
+    pub(crate) unmodelled: bool,
+}
+
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
     pub(crate) split_window: SplitWindow,
+    pub(crate) om_boot: OmBoot,
     pub integrations: &'static [&'static str],
     /// Whether `sessionRepository` is registered (`surface.js` needs a source-control registration).
     pub session_repository_registered: bool,
