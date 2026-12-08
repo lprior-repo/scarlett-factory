@@ -185,3 +185,60 @@ pub fn build_initial_state(
 fn string_array<'a>(items: impl Iterator<Item = &'a String>) -> Value {
     Value::Array(items.map(|item| Value::String(item.clone())).collect())
 }
+
+/// The `globalInitialState` the original builds from the loaded settings, once per boot.
+///
+/// Every new session seeds `initialState` from this snapshot, so the settings are read once at
+/// boot, as JS `createMastraCodeAgentController` reads them once per controller. `yolo` and the
+/// subagent model keys are always seeded; the OM keys only when `disable_settings_om_seed` is
+/// false. The Factory passes `disableSettingsOmSeed: true` (`@mastra/factory` `factory.js`
+/// L1229), so it calls with `packs` empty and `disable_settings_om_seed` true.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BootSnapshot {
+    global_seed: Obj,
+}
+
+impl BootSnapshot {
+    pub fn new(
+        settings: &crate::model::Settings,
+        packs: &[OmPackChoice],
+        disable_settings_om_seed: bool,
+    ) -> Self {
+        let models = settings
+            .doc
+            .get("models")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut global_seed = om_global_seed(&models, packs, disable_settings_om_seed);
+        let yolo = settings
+            .doc
+            .get("preferences")
+            .and_then(|preferences| preferences.get("yolo"))
+            .filter(|value| !value.is_null());
+        if let Some(yolo) = yolo {
+            global_seed.insert("yolo".to_owned(), yolo.clone());
+        }
+        for (key, value) in subagent_model_seed(
+            models
+                .get("subagentModels")
+                .and_then(Value::as_object)
+                .unwrap_or(&Obj::new()),
+        ) {
+            global_seed.insert(key, value);
+        }
+        Self { global_seed }
+    }
+
+    /// The `initialState` literal for one session: project and plugin facts, then this snapshot,
+    /// then `config_initial`, then `configDir`.
+    pub fn initial_state(
+        &self,
+        project: &ProjectInfo,
+        plugins: &[PluginState],
+        config_initial: Option<&Obj>,
+        config_dir: &str,
+    ) -> Obj {
+        build_initial_state(project, plugins, &self.global_seed, config_initial, config_dir)
+    }
+}
