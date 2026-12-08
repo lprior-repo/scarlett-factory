@@ -399,7 +399,7 @@ fn encode_uri_component(raw: &str) -> String {
 
 fn redirect(location: &str, request_headers: &HeaderMap) -> Response {
     let mut response = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
-    add_gate_cors(request_headers, response.headers_mut());
+    super::factory_health::add_cors(request_headers, response.headers_mut());
     response
 }
 
@@ -531,29 +531,6 @@ fn route_matches(pattern: &str, path: &str) -> bool {
     }
 }
 
-pub(super) fn add_gate_cors(headers: &HeaderMap, response: &mut HeaderMap) {
-    super::factory_health::add_cors(headers, response);
-    let mut origins = headers.get_all(header::ORIGIN).iter();
-    let Some(first) = origins.next() else {
-        return;
-    };
-    let Some(second) = origins.next() else {
-        return;
-    };
-    // Hono's Headers.get comma-joins repeated values; the CORS middleware echoes that value.
-    let combined = std::iter::once(second).chain(origins).fold(
-        first.as_bytes().to_vec(),
-        |mut combined, origin| {
-            combined.extend_from_slice(b", ");
-            combined.extend_from_slice(origin.as_bytes());
-            combined
-        },
-    );
-    if let Ok(origin) = HeaderValue::from_bytes(&combined) {
-        response.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
-    }
-}
-
 fn unauthorized(mode: AuthMode, headers: &HeaderMap) -> Response {
     let body = match mode {
         AuthMode::Standard => r#"{"error":"unauthorized"}"#,
@@ -568,7 +545,7 @@ fn unauthorized(mode: AuthMode, headers: &HeaderMap) -> Response {
         Body::from(body),
     )
         .into_response();
-    add_gate_cors(headers, response.headers_mut());
+    super::factory_health::add_cors(headers, response.headers_mut());
     response
 }
 
@@ -579,7 +556,7 @@ pub(super) fn not_found(request: &Request) -> Response {
         Body::from("404 Not Found"),
     )
         .into_response();
-    add_gate_cors(request.headers(), response.headers_mut());
+    super::factory_health::add_cors(request.headers(), response.headers_mut());
     response
 }
 

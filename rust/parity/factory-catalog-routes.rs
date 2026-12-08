@@ -242,7 +242,7 @@ async fn custom_providers_response(
             headers,
         );
         // Hono's CORS echoes the comma-joined repeated Origin; the browser rejects that value.
-        super::factory_request_gate::add_gate_cors(headers, response.headers_mut());
+        super::factory_health::add_cors(headers, response.headers_mut());
         return response;
     }
     if !domain.ensure_ready().await {
