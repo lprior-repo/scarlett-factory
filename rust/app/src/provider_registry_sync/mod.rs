@@ -117,7 +117,8 @@ pub async fn sync_once(
     .await;
     let netlify = fetch_gateway(client, &upstreams.netlify_url, netlify::fetch_providers).await;
     let mastra = if let Some(config) = &upstreams.mastra {
-        Some(fetch_mastra(client, config).await)
+        let dist_registry = read_dist_registry(&targets.dist_json).await;
+        Some(fetch_mastra(client, config, dist_registry.as_ref()).await)
     } else {
         None
     };
@@ -131,6 +132,13 @@ pub async fn sync_once(
         None => {}
     }
     write_all(targets, merge(gateways)).await
+}
+
+/// The dist registry the original's `loadRegistry` reads. A missing or unparseable file is `None`, where the original
+/// falls back to its static registry.
+async fn read_dist_registry(path: &Path) -> Option<serde_json::Value> {
+    let bytes = tokio::fs::read(path).await.ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 async fn write_all(targets: &Targets, registry: Registry) -> Result<Outcome, SyncError> {
