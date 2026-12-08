@@ -14,6 +14,7 @@ pub mod complete_text;
 pub mod credential_policy;
 pub mod default_model;
 pub mod generate;
+pub mod goal_judge;
 pub mod goal_step;
 pub mod memory_settings;
 pub mod message_store;
