@@ -45,7 +45,11 @@ pub(super) async fn handle(
             .await
             {
                 Ok(Some(config)) => {
-                    native_json(StatusCode::OK, json!({"config":config}), request.headers())
+                    let body = format!(
+                        "{{\"config\":{}}}",
+                        super::factory_js_text::json_stringify(&config)
+                    );
+                    super::native_raw_json(StatusCode::OK, body, request.headers())
                 }
                 Ok(None) => original::proxy(State(original_state), request).await,
                 Err(error) => {
