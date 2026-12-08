@@ -8,7 +8,7 @@ if (($# != 4)); then
     printf 'usage: %s ORIGINAL_LAB OUTPUT_DIRECTORY NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The source-control replay requires the disposable Scarlett database.\n' >&2
     exit 2
@@ -34,7 +34,7 @@ project=a1000000-0000-4000-8000-000000000001
 repository=e1000000-0000-4000-8000-000000000001
 installation=b1000000-0000-4000-8000-000000000001
 env_common=("PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC
-    HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+    HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT="$SCARLETT_PARITY_PG_PORT" PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
     SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-source-control)
 wrapper=$root/run-native-only
