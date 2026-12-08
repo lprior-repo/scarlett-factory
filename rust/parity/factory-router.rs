@@ -511,6 +511,13 @@ async fn session_rows_or_original(
                 headers,
             );
         }
+        Ok(Read::ServerError(message)) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": message}),
+                headers,
+            );
+        }
         Ok(Read::Delegate) => {}
         Err(error) => eprintln!("Native session rows fallback: {error}"),
     }
