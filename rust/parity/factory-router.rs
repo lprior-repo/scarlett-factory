@@ -1249,6 +1249,10 @@ pub fn router(
             "/web/github/status",
             integration_readiness.guard("github", any(factory_status_voice::handle)),
         )
+        .route(
+            "/web/github/pat",
+            integration_readiness.guard("github", any(factory_github_pat::handle)),
+        )
         .route("/web/status", any(factory_status_voice::handle))
         .route("/web/voice/settings", any(factory_status_voice::handle))
         .route("/web/jira/status", any(integration_status_or_original))

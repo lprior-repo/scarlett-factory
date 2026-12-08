@@ -93,6 +93,8 @@ mod factory_features;
 mod factory_feed_events;
 #[path = "factory-filter-options.rs"]
 mod factory_filter_options;
+#[path = "factory-github-pat.rs"]
+mod factory_github_pat;
 #[path = "factory-gitlab-project-identity-store.rs"]
 mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
@@ -167,6 +169,8 @@ mod factory_intake_test_item;
 mod factory_intake_test_move;
 #[path = "factory-integration-readiness.rs"]
 mod factory_integration_readiness;
+#[path = "factory-integration-settings-store.rs"]
+mod factory_integration_settings_store;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
 #[path = "factory-manual-run-preflight.rs"]
