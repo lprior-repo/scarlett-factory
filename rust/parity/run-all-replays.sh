@@ -168,7 +168,7 @@ start_server() {
   local port=$1 log=$2
   shift 2
   stop_server
-  setsid env PORT="$port" "$@" >"$log" 2>&1 &
+  setsid env PORT="$port" "$@" </dev/null >"$log" 2>&1 &
   server_pid=$!
   for ((attempt=0; attempt<150; attempt++)); do
     if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
