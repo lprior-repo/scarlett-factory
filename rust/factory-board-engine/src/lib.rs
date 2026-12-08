@@ -1,5 +1,6 @@
 pub mod board;
 pub mod board_events;
+pub mod card_facts;
 pub mod event_routing;
 pub mod factory_contract;
 pub mod intake_routes;
