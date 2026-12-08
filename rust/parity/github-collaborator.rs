@@ -171,11 +171,11 @@ impl GithubAppAuth {
         login: &str,
     ) -> Option<String> {
         let token = self.installation_token(installation_id).await?;
+        let parts = factory_github::rest::split_repo_full_name(repository)?;
+        let path = factory_github::rest::collaborator_permission_path(&parts, login);
         let response = self
             .client
-            .get(format!(
-                "{API_BASE}/repos/{repository}/collaborators/{login}/permission"
-            ))
+            .get(format!("{API_BASE}{path}"))
             .bearer_auth(&token)
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .header(reqwest::header::USER_AGENT, "scarlett-factory")
