@@ -18,6 +18,7 @@ const privateNames = [
 	"validateCompression",
 	"buildReflectorSystemPrompt",
 	"buildReflectorPrompt",
+	"parseReflectorSectionXml",
 	"parseReflectorOutput",
 	"formatObserverMessage",
 	"buildObserverRequestMessage",
@@ -74,13 +75,19 @@ const reflectorOpts = [
 for (const c of reflectorOpts) {
 	reflectorCases.push({
 		name: `system:${c.level}`,
+		args: { instruction: null, extractors: "empty" },
 		output: m.buildReflectorSystemPrompt(undefined, []),
 	});
 	reflectorCases.push({
 		name: `user:${c.level}:${c.skipHints}`,
+		args: { observations: c.observations, manualPrompt: c.manualPrompt ?? null, level: c.level, skipHints: c.skipHints, extractors: "empty" },
 		output: m.buildReflectorPrompt(c.observations, c.manualPrompt, c.level, c.skipHints, [], undefined),
 	});
 }
+// Live path: reflectionConfig.extractors is undefined in Factory.
+reflectorCases.push({ name: "system:live", args: { instruction: null, extractors: "unconfigured" }, output: m.buildReflectorSystemPrompt(undefined, undefined) });
+reflectorCases.push({ name: "system:live:instruction", args: { instruction: "be terse", extractors: "unconfigured" }, output: m.buildReflectorSystemPrompt("be terse", undefined) });
+reflectorCases.push({ name: "system:empty:instruction", args: { instruction: "be terse", extractors: "empty" }, output: m.buildReflectorSystemPrompt("be terse", []) });
 const compressionCases = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((_, i) => {
 	const reflected = [100, 4000, 40000, 40001, 51200, 1, 0, 3, 2][i];
 	return { reflectedTokens: reflected, targetThreshold: 40000, output: m.validateCompression(reflected, 40000) };
@@ -116,6 +123,18 @@ writeFileSync(join(out, "prompts", "observer-output-format-live.txt"), m.buildOb
 writeFileSync(join(out, "prompts", "reflector-system-live.txt"), m.buildReflectorSystemPrompt(undefined, undefined));
 for (const level of [1, 2, 3, 4]) writeFileSync(join(out, "prompts", `compression-guidance-${level}.txt`), m.COMPRESSION_GUIDANCE[level]);
 writeFileSync(join(out, "prompts", "reflector-system-empty.txt"), m.buildReflectorSystemPrompt(undefined, []));
+// The reflector system prompt embeds the observer output format twice, so it splits into
+// head + outputFormat + middle + outputFormat + tail, where tail is the closing sentence plus the
+// two extractor-dependent sentences (in that order) and the custom-instructions suffix.
+{
+	const live = m.buildReflectorSystemPrompt(undefined, undefined);
+	const format = m.buildObserverOutputFormat(undefined);
+	const parts = live.split(format);
+	const tail = "\n\nUser messages are extremely important. If the user asks a question or gives a new task, make it clear in <current-task> that this is the priority. If the assistant needs to respond to the user, indicate in <suggested-response> that it should pause for user reply before continuing other tasks.";
+	if (parts.length !== 3 || parts[2] !== tail) throw new Error("reflector prompt layout changed");
+	writeFileSync(join(out, "prompts", "reflector-system-head.txt"), parts[0]);
+	writeFileSync(join(out, "prompts", "reflector-system-middle.txt"), parts[1]);
+}
 
 // Observation-group tag handling: stripObservationGroups/parseObservationGroups replay.
 const groupInputs = [
@@ -144,5 +163,31 @@ groupCases.push({
 	reflector: m.buildReflectorPrompt('<observation-group id="a" range="O1-O2">\n* 🔴 kept\n</observation-group>\n\n\n\n* 🟡 flat', "focus", 1, false, [], undefined),
 });
 writeFileSync(join(out, "observation_groups.json"), JSON.stringify(groupCases, null, 1) + "\n");
+
+// parseReflectorSectionXml replay: observation tags, current/suggested tags and the list-item fallback.
+const sectionInputs = [
+	"<observations>\n* a\n</observations>\n<current-task>Do X</current-task>\n<suggested-response>Reply</suggested-response>",
+	"  <OBSERVATIONS>\n* a\n   </Observations>",
+	"text <observations>\n* a\n</observations>",
+	"<observations>\r\n* a\r\n</observations>",
+	"<observations>\u2028* a\u2028</observations>",
+	"<observations>\n* a\n</observations>\nmid\n<observations>\n* b\n</observations>",
+	"<observations>\n</observations>\n- fallback item",
+	"intro\n- one\n* two\n1. three\n  not item\n",
+	"plain text",
+	"<observations>\n* a",
+	"<observations>* a</observations>",
+	"\u{feff}<observations>\n* a\n</observations>",
+	"\t<observations>\n* a\n</observations>",
+	"\u00a0- nbsp item\n- x\r\n- y\r\n",
+	"<CURRENT-TASK>\nline1\nline2\n</current-task>",
+	"<observations>\n* a\n</observations>\n<current-task>unclosed",
+	"",
+];
+const sectionCases = sectionInputs.map((input) => {
+	const r = m.parseReflectorSectionXml(input);
+	return { input, observations: r.observations, currentTask: r.currentTask, suggestedResponse: r.suggestedResponse };
+});
+writeFileSync(join(out, "reflector_sections.json"), JSON.stringify(sectionCases, null, 1) + "\n");
 
 console.log(`tokens=${tokens.length} reflector=${reflectorCases.length} compression=${compressionCases.length}`);

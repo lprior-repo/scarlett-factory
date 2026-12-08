@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::js::utf16_len;
+use crate::js::{is_js_space, utf16_len};
 
 const DEFAULT_CHARS_PER_TOKEN: f64 = 6.0;
 const SHORT_TOKEN_THRESHOLD: usize = 3;
@@ -21,22 +21,6 @@ const PUNCTUATION: &[char] = &[
     '.', ',', '!', '?', ';', '(', ')', '{', '}', '[', ']', '<', '>', ':', '/', '\\', '|', '@', '#',
     '$', '%', '^', '&', '*', '+', '=', '`', '~', '_', '"', '-',
 ];
-
-/// ECMAScript `\s`: WhiteSpace plus LineTerminator. Rust's `char::is_whitespace` differs (it has
-/// U+0085 and lacks U+FEFF), so it cannot be used here.
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
 
 fn is_punctuation(c: char) -> bool {
     PUNCTUATION.contains(&c)
