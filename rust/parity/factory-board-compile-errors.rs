@@ -27,7 +27,7 @@ pub(super) enum Problem {
 
 type Check = Result<(), Problem>;
 
-const KINDS: [&str; 3] = ["resting", "working", "terminal"];
+pub(super) const KINDS: [&str; 3] = ["resting", "working", "terminal"];
 const WORKING_ONLY_FIELDS: [&str; 5] =
     ["runner", "autoStart", "autoStartWhen", "exitTool", "tools"];
 const RUNNER_KEYS: [&str; 5] = ["agentId", "skill", "context", "instructions", "goal"];
@@ -35,7 +35,8 @@ const GOAL_KEYS: [&str; 2] = ["objective", "maxRuns"];
 const EXIT_TOOL_KEYS: [&str; 3] = ["id", "autoApprove", "autoApproveWhen"];
 const OUTCOME_KEYS: [&str; 3] = ["key", "label", "to"];
 const MOVE_TOOLS: [&str; 2] = ["factory_transition_work_item", "factory_report_outcome"];
-const PHASE_TOOLS: [&str; 2] = ["factory_record_review_verdict", "factory_review_source"];
+pub(super) const PHASE_TOOLS: [&str; 2] =
+    ["factory_record_review_verdict", "factory_review_source"];
 const FACTORY_AGENT_ID: &str = "code-agent";
 const MAX_INSTRUCTIONS: usize = 1000;
 const MAX_OBJECTIVE: usize = 2000;
