@@ -150,21 +150,25 @@ pub(crate) async fn begin_split_window(
 pub(crate) async fn backfill_legacy_cards(
     pool: &PgPool,
     window: &SplitWindow,
-) -> Result<usize, sqlx::Error> {
+    stop: &watch::Receiver<bool>,
+) -> Result<Option<usize>, sqlx::Error> {
     sqlx::query(STATE_DDL).execute(pool).await?;
     if !window.pending() {
-        return Ok(0);
+        return Ok(Some(0));
     }
     let mut connection = pool.acquire().await?;
     let newest = latest_legacy_watermark(&mut connection).await?;
     drop(connection);
     let Some(watermark) = newest else {
         window.set(SplitBootState::default());
-        return Ok(0);
+        return Ok(Some(0));
     };
     let mut copied = 0;
     let mut walk = Walk::of(window.since());
     loop {
+        if stop_requested(stop) {
+            return Ok(None);
+        }
         let page = walk.page(pool, PAGE_SIZE).await?;
         let Some(last) = page.last() else {
             break;
@@ -172,7 +176,13 @@ pub(crate) async fn backfill_legacy_cards(
         walk.advance(last)?;
         let full_page = page.len() as i64 == PAGE_SIZE;
         let mut written = BTreeSet::new();
+        let mut stopped = false;
         for row in &page {
+            // The stop is seen before each card, so a write already in flight finishes first.
+            if stop_requested(stop) {
+                stopped = true;
+                break;
+            }
             let (Some(org), Some(project)) = (
                 row.get("org_id").and_then(Value::as_str),
                 row.get("factory_project_id").and_then(Value::as_str),
@@ -186,6 +196,9 @@ pub(crate) async fn backfill_legacy_cards(
         }
         for (org, project) in &written {
             bump_board_version(pool, org, project).await?;
+        }
+        if stopped {
+            return Ok(None);
         }
         if !full_page {
             break;
@@ -204,12 +217,17 @@ pub(crate) async fn backfill_legacy_cards(
             epoch_ms: watermark.epoch_ms,
         }),
     });
-    Ok(copied)
+    Ok(Some(copied))
+}
+
+fn stop_requested(stop: &watch::Receiver<bool>) -> bool {
+    *stop.borrow()
 }
 
 /// split-backfill.js `backfillUntilDone`: runs the full backfill until a pass completes, waiting
 /// after each failure (5s, doubling, capped at 300s). Runs after the server listens, like factory.js:760-764.
-/// Returns as soon as `stop` is set, dropping any pass in flight, like the original's abort signal.
+/// Returns once `stop` is set: a pass stops before its next card, and a stopped pass records nothing,
+/// like the original's abort signal.
 pub(crate) async fn run_split_backfill(
     pool: &PgPool,
     window: &SplitWindow,
@@ -217,17 +235,16 @@ pub(crate) async fn run_split_backfill(
 ) {
     let mut delay = std::time::Duration::from_secs(5);
     loop {
-        let attempt = tokio::select! {
-            biased;
-            _ = stop.wait_for(|stopped| *stopped) => return,
-            result = backfill_legacy_cards(pool, window) => result,
-        };
-        match attempt {
-            Ok(copied) => {
+        match backfill_legacy_cards(pool, window, &stop).await {
+            Ok(Some(copied)) => {
                 eprintln!("work item split backfill copied {copied} legacy card(s)");
                 return;
             }
+            Ok(None) => return,
             Err(error) => {
+                if stop_requested(&stop) {
+                    return;
+                }
                 eprintln!(
                     "[factory] work item split backfill failed: {error}; retrying in {}s",
                     delay.as_secs()
@@ -331,9 +348,16 @@ async fn load_project_boards(
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+    use std::str::FromStr;
+    use std::time::Duration;
+
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use sqlx::{Connection, PgConnection};
+
     use super::super::factory_metrics_storage::{SplitBootState, SplitWindow};
     use super::super::factory_work_item_split_migration::plan_card;
-    use super::{run_split_backfill, watch};
+    use super::{backfill_legacy_cards, watch};
 
     #[test]
     fn already_split_card_is_not_copied_again() {
@@ -355,22 +379,134 @@ mod tests {
         assert_eq!(plan_card(false, Some(7), false), Some(7));
     }
 
+    const LEGACY_TABLE_DDL: &str = "CREATE TABLE work_items (\
+        id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL, board text, \
+        external_source json, source_key text, claim_key text, parent_work_item_id text, \
+        title text NOT NULL, description text, stages json NOT NULL, stage_history json NOT NULL, \
+        sessions json NOT NULL, metadata json, triage_type text, autonomy_armed_at timestamptz, \
+        plans_preapproved_at timestamptz, accepted_at timestamptz, comment_count integer DEFAULT 0, \
+        feed_activity_at timestamptz, revision integer DEFAULT 1, created_by text NOT NULL, \
+        created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)";
+    const LEGACY_ROWS_SQL: &str = "INSERT INTO work_items (id, org_id, factory_project_id, board, \
+        title, stages, stage_history, sessions, metadata, revision, created_by, created_at, updated_at) \
+        VALUES ('d6000000-0000-4000-8000-000000000201', 'local', 'a1000000-0000-4000-8000-000000000001', \
+        'work', 'First legacy card', '[\"planning\"]', '[]', '{}', '{}', 1, 'local', \
+        '2026-01-10T00:00:00Z', '2026-01-10T00:00:00Z'), \
+        ('d6000000-0000-4000-8000-000000000202', 'local', 'a1000000-0000-4000-8000-000000000001', \
+        'work', 'Second legacy card', '[\"planning\"]', '[]', '{}', '{}', 1, 'local', \
+        '2026-01-11T00:00:00Z', '2026-01-11T00:00:00Z')";
+
+    /// A stop that lands while the first card's board insert waits on a lock must let that write
+    /// finish, skip the rest, and leave the marker absent and the split pending, as the original's
+    /// abort does (split-migration.js `report.aborted`). A second connection holds the lock, so the
+    /// pass blocks at a known statement, and the stop is set only once that block is visible.
     #[tokio::test]
-    async fn stopped_backfill_returns_while_a_pass_is_in_flight() -> Result<(), sqlx::Error> {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgres://scarlett@127.0.0.1:1/none")?;
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn stop_mid_pass_leaves_marker_absent_and_resumed_pass_completes()
+    -> Result<(), Box<dyn Error>> {
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            eprintln!(
+                "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
+            );
+            return Ok(());
+        };
+        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+            eprintln!(
+                "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
+            );
+            return Ok(());
+        }
+        let mut admin = PgConnection::connect(&database_url).await?;
+        let name = format!("scarlett_split_abort_{}", std::process::id());
+        sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+            .execute(&mut admin)
+            .await?;
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&mut admin)
+            .await?;
+        let options = PgConnectOptions::from_str(&database_url)?.database(&name);
+        {
+            let mut schema = PgConnection::connect_with(&options).await?;
+            crate::fresh_schema::ensure_public_schema(&mut schema)
+                .await
+                .map_err(|error| format!("schema: {error:?}"))?;
+        }
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(options.clone())
+            .await?;
+        sqlx::query(LEGACY_TABLE_DDL).execute(&pool).await?;
+        sqlx::query(LEGACY_ROWS_SQL).execute(&pool).await?;
+
+        let mut holder = PgConnection::connect_with(&options).await?;
+        sqlx::query("BEGIN").execute(&mut holder).await?;
+        sqlx::query("LOCK TABLE factory_board_items IN SHARE MODE")
+            .execute(&mut holder)
+            .await?;
+
         let window = SplitWindow::default();
         window.set(SplitBootState {
             pending: true,
             since: None,
         });
         let (stop, stop_rx) = watch::channel(false);
-        let backfill =
-            tokio::spawn(async move { run_split_backfill(&pool, &window, stop_rx).await });
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let backfill = {
+            let (pool, window) = (pool.clone(), window.clone());
+            tokio::spawn(async move { backfill_legacy_cards(&pool, &window, &stop_rx).await })
+        };
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let blocked: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() \
+                     AND wait_event_type = 'Lock' AND query ILIKE 'INSERT INTO factory_board_items%')",
+                )
+                .fetch_one(&pool)
+                .await?;
+                if blocked {
+                    return Ok::<(), sqlx::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .map_err(|_| "the first card's board insert never blocked")??;
+
         stop.send_replace(true);
-        let finished = tokio::time::timeout(std::time::Duration::from_secs(2), backfill).await;
-        assert!(finished.is_ok_and(|joined| joined.is_ok()));
+        sqlx::query("ROLLBACK").execute(&mut holder).await?;
+        drop(holder);
+        let outcome = backfill.await??;
+        assert_eq!(outcome, None, "a stopped pass reports no completed copy");
+
+        assert!(
+            window.pending(),
+            "an aborted pass must leave the split pending"
+        );
+        let marker: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_work_item_split_state")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(marker, 0, "an aborted pass must not record the marker");
+        let copied_ids: Vec<String> =
+            sqlx::query_scalar("SELECT id::text FROM factory_board_items ORDER BY id")
+                .fetch_all(&pool)
+                .await?;
+        assert_eq!(
+            copied_ids,
+            vec!["d6000000-0000-4000-8000-000000000201".to_owned()],
+            "the in-flight card finishes and the next card is not written"
+        );
+
+        let (_resume_stop, resume_rx) = watch::channel(false);
+        let copied = backfill_legacy_cards(&pool, &window, &resume_rx).await?;
+        assert_eq!(
+            copied,
+            Some(1),
+            "the resumed pass copies only the card left behind"
+        );
+        assert!(!window.pending());
+        let marker: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_work_item_split_state")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(marker, 1, "the resumed pass records the marker");
         Ok(())
     }
 }
