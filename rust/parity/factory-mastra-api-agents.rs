@@ -169,7 +169,7 @@ fn route_gate_failure(request: &Request) -> Option<Response> {
     None
 }
 
-fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+pub(super) fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     let received = match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -189,7 +189,7 @@ fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Va
     value.and_then(|_| string_schema_issue(field, value))
 }
 
-fn json_type_name(value: Option<&Value>) -> &'static str {
+pub(super) fn json_type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -272,7 +272,7 @@ fn nested_execution_type_issues(
         .collect()
 }
 
-fn optional_execution_enum_issue(
+pub(super) fn optional_execution_enum_issue(
     field: &str,
     value: Option<&Value>,
     choices: &[&str],

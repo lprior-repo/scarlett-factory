@@ -1,0 +1,39 @@
+{"name":"seed-stored-create","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-agent\",\"name\":\"Oracle Agent\",\"instructions\":\"Be helpful\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"autoPublish\":false}"}
+{"name":"seed-thread-code-agent","method":"POST","path":"/api/memory/threads?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"obj-thread\",\"resourceId\":\"local\",\"title\":\"Objective thread\"}"}
+{"name":"seed-thread-oracle-agent","method":"POST","path":"/api/memory/threads?agentId=oracle-agent","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"obj-stored-thread\",\"resourceId\":\"local\",\"title\":\"Stored objective thread\"}"}
+{"name":"get-empty-code-agent","method":"GET","path":"/api/agents/code-agent/threads/obj-thread/objective"}
+{"name":"put-code-agent","method":"PUT","path":"/api/agents/code-agent/threads/obj-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"objective\":\"Ship the parity port\",\"maxRuns\":3,\"judgeModelId\":\"openai/gpt-4o-mini\"}"}
+{"name":"get-after-put-code-agent","method":"GET","path":"/api/agents/code-agent/threads/obj-thread/objective"}
+{"name":"patch-code-agent-paused","method":"PATCH","path":"/api/agents/code-agent/threads/obj-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"status\":\"paused\",\"maxRuns\":5}"}
+{"name":"get-after-patch-code-agent","method":"GET","path":"/api/agents/code-agent/threads/obj-thread/objective"}
+{"name":"patch-code-agent-done","method":"PATCH","path":"/api/agents/code-agent/threads/obj-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"status\":\"done\"}"}
+{"name":"patch-code-agent-bad-status","method":"PATCH","path":"/api/agents/code-agent/threads/obj-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"status\":\"bogus\"}"}
+{"name":"put-code-agent-bad-objective","method":"PUT","path":"/api/agents/code-agent/threads/obj-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"objective\":5}"}
+{"name":"put-code-agent-missing-objective","method":"PUT","path":"/api/agents/code-agent/threads/obj-thread/objective","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"delete-code-agent","method":"DELETE","path":"/api/agents/code-agent/threads/obj-thread/objective"}
+{"name":"get-after-delete-code-agent","method":"GET","path":"/api/agents/code-agent/threads/obj-thread/objective"}
+{"name":"delete-code-agent-again","method":"DELETE","path":"/api/agents/code-agent/threads/obj-thread/objective"}
+{"name":"get-missing-thread","method":"GET","path":"/api/agents/code-agent/threads/nope-thread/objective"}
+{"name":"put-missing-thread","method":"PUT","path":"/api/agents/code-agent/threads/nope-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"objective\":\"x\"}"}
+{"name":"get-missing-agent","method":"GET","path":"/api/agents/nope-agent/threads/obj-thread/objective"}
+{"name":"get-wrong-resource","method":"GET","path":"/api/agents/code-agent/threads/obj-thread/objective?resourceId=other"}
+{"name":"put-workflow-builder-memory-none","method":"PUT","path":"/api/agents/workflow-builder/threads/obj-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"objective\":\"x\"}"}
+{"name":"get-stored-oracle-agent-empty","method":"GET","path":"/api/agents/oracle-agent/threads/obj-stored-thread/objective"}
+{"name":"put-stored-oracle-agent","method":"PUT","path":"/api/agents/oracle-agent/threads/obj-stored-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"objective\":\"Stored objective\",\"maxRuns\":2}"}
+{"name":"patch-stored-oracle-agent-paused","method":"PATCH","path":"/api/agents/oracle-agent/threads/obj-stored-thread/objective","headers":{"Content-Type":"application/json"},"body":"{\"status\":\"paused\"}"}
+{"name":"get-after-patch-stored-oracle-agent","method":"GET","path":"/api/agents/oracle-agent/threads/obj-stored-thread/objective"}
+{"name":"delete-stored-oracle-agent","method":"DELETE","path":"/api/agents/oracle-agent/threads/obj-stored-thread/objective"}
+{"name":"put-code-agent-default-maxruns","method":"PUT","path":"/api/agents/code-agent/threads/obj-thread/objective","body":"{\"objective\":\"Default cap\"}","headers":{"Content-Type":"application/json"}}
+{"name":"patch-code-agent-zero-maxruns","method":"PATCH","path":"/api/agents/code-agent/threads/obj-thread/objective","body":"{\"maxRuns\":0}","headers":{"Content-Type":"application/json"}}
+{"name":"get-code-agent-default-maxruns","method":"GET","path":"/api/agents/code-agent/threads/obj-thread/objective"}
+{"name":"delete-code-agent-cleanup","method":"DELETE","path":"/api/agents/code-agent/threads/obj-thread/objective"}
+{"name":"patch-code-agent-no-record","method":"PATCH","path":"/api/agents/code-agent/threads/obj-thread/objective","body":"{\"status\":\"paused\"}","headers":{"Content-Type":"application/json"}}
+{"name":"get-code-agent-resource-match","method":"GET","path":"/api/agents/code-agent/threads/obj-thread/objective?resourceId=local"}
+{"name":"seed-stored-published","method":"POST","path":"/api/stored/agents","body":"{\"id\":\"oracle-published\",\"name\":\"Oracle Published\",\"instructions\":\"Be helpful\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"autoPublish\":true}","headers":{"Content-Type":"application/json"}}
+{"name":"seed-thread-published","method":"POST","path":"/api/memory/threads?agentId=oracle-published","body":"{\"threadId\":\"pub-thread\",\"resourceId\":\"local\",\"title\":\"Published objective thread\"}","headers":{"Content-Type":"application/json"}}
+{"name":"get-published-empty","method":"GET","path":"/api/agents/oracle-published/threads/pub-thread/objective"}
+{"name":"put-published","method":"PUT","path":"/api/agents/oracle-published/threads/pub-thread/objective","body":"{\"objective\":\"Published objective\"}","headers":{"Content-Type":"application/json"}}
+{"name":"get-after-put-published","method":"GET","path":"/api/agents/oracle-published/threads/pub-thread/objective"}
+{"name":"get-published-agent-detail","method":"GET","path":"/api/agents/oracle-published"}
+{"name":"get-published-stored-detail","method":"GET","path":"/api/stored/agents/oracle-published"}
+{"name":"get-code-agent-detail","method":"GET","path":"/api/agents/code-agent"}

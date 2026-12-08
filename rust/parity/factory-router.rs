@@ -837,6 +837,10 @@ pub fn router(
             any(factory_mastra_api_agents::get_agent),
         )
         .route(
+            "/api/agents/{agent_id}/threads/{thread_id}/objective",
+            any(factory_mastra_api_agent_objective::objective),
+        )
+        .route(
             "/api/agents/{agent_id}/plans/file",
             any(factory_mastra_api_agents::get_agent_plan),
         )
