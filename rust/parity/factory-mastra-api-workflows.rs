@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex};
+use dev::workflow::message_list::MessageListSnapshot;
 
 static EPHEMERAL_RUNS: LazyLock<Mutex<BTreeSet<(String, String)>>> =
     LazyLock::new(|| Mutex::new(BTreeSet::new()));
@@ -46,16 +47,27 @@ pub(crate) async fn run_exists(
     workflow_id: &str,
     run_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let exists = sqlx::query_scalar::<_, bool>(
+    Ok(stored_run_exists(pool, workflow_id, run_id).await? || ephemeral_run_exists(workflow_id, run_id))
+}
+
+/// Snapshot-only existence: a run a stream created but did not persist (a failed processor run)
+/// is not visible to `observe`, as the original answers 404 for it.
+async fn stored_run_exists(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
     )
     .bind(workflow_id)
     .bind(run_id)
     .fetch_one(pool)
-    .await?;
-    Ok(exists || ephemeral_run_exists(workflow_id, run_id))
+    .await
 }
 
+use super::factory_mastra_api_workflow_resume;
+use super::factory_mastra_api_workflow_stream;
 use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
     original,
@@ -94,6 +106,11 @@ fn workflow_map() -> Result<Value, serde_json::Error> {
     serde_json::from_str(WORKFLOWS)
 }
 
+/// getWorkflowById over the native workflow registry (resolveTarget, manager-BUIpgltB.js L58).
+pub(super) fn workflow_is_registered(workflow_id: &str) -> bool {
+    workflow_map().is_ok_and(|map| map.get(workflow_id).is_some())
+}
+
 fn iso_time(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
@@ -114,6 +131,44 @@ fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
         json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
         headers,
     )
+}
+
+/// Validates a time-travel body: a JSON object whose `step` is a string or a string list.
+fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<Value, Response> {
+    let body = if is_json {
+        serde_json::from_slice::<Value>(bytes).ok()
+    } else {
+        None
+    };
+    let Some(body) = body.filter(Value::is_object) else {
+        return Err(invalid_body(
+            "root",
+            "Invalid input: expected object, received undefined",
+            headers,
+        ));
+    };
+    let valid_step = body.get("step").is_some_and(|step| {
+        step.is_string()
+            || step
+                .as_array()
+                .is_some_and(|steps| steps.iter().all(Value::is_string))
+    });
+    if !valid_step {
+        return Err(invalid_body("step", "Invalid input", headers));
+    }
+    Ok(body)
+}
+
+async fn snapshot_for(pool: &PgPool, workflow_id: &str, run_id: &str) -> Option<Value> {
+    sqlx::query_scalar::<_, Value>(
+        "SELECT snapshot FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
@@ -498,12 +553,9 @@ async fn restart_async_terminal_result(
             }
             Some(native_json(StatusCode::OK, Value::Object(result), headers))
         }
-        Ok(Some(_)) => None,
-        Ok(None) => Some(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
-            headers,
-        )),
+        // `None` is a run that only the stream route created (its processor failed, so nothing was
+        // persisted); the caller already established that the run exists.
+        Ok(Some(_)) | Ok(None) => None,
         Err(_) => Some(error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Error getting workflow run",
@@ -537,12 +589,56 @@ async fn terminal_stream_error(
                 headers,
             ))
         }
-        Ok(Some(_)) => None,
-        Ok(None) => Some(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
+        // `None` is a run that only the stream route created (its processor failed, so nothing was
+        // persisted); the caller already established that the run exists.
+        Ok(Some(_)) | Ok(None) => None,
+        Err(_) => Some(error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Error getting workflow run",
             headers,
         )),
+    }
+}
+
+async fn run_state_conflict(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+    segment: Option<&str>,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let (rejected_status, response) = match segment {
+        Some("restart-async") => (
+            "suspended",
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "This workflow run was not active",
+                headers,
+            ),
+        ),
+        Some("time-travel-async") => (
+            "running",
+            native_json(
+                StatusCode::CONFLICT,
+                json!({
+                    "code":"WORKFLOW_TIME_TRAVEL_RUN_RUNNING",
+                    "error":"This workflow run is still running, cannot time travel"
+                }),
+                headers,
+            ),
+        ),
+        _ => return None,
+    };
+    let status = sqlx::query_scalar::<_, String>(
+        "SELECT COALESCE(snapshot->>'status', '') FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await;
+    match status {
+        Ok(Some(status)) if status == rejected_status => Some(response),
+        Ok(_) => None,
         Err(_) => Some(error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Error getting workflow run",
@@ -623,185 +719,215 @@ const OUTPUT_PROCESSOR_STEP_IDS: [&str; 2] = [
     "processor:factory-reply-credential",
 ];
 
-fn processor_message_list(messages: Value, system_messages: Vec<Value>) -> Value {
-    json!({
-        "messages": messages,
-        "systemMessages": system_messages,
-        "taggedSystemMessages": {},
-        "memoryInfo": null,
-        "stateManager": {
-            "memoryMessages": {},
-            "newUserMessages": {},
-            "newResponseMessages": {},
-            "userContextMessages": {},
-            "memoryMessagesPersisted": {},
-            "newUserMessagesPersisted": {},
-            "newResponseMessagesPersisted": {},
-            "userContextMessagesPersisted": {}
-        },
-        "assetDownloads": {},
-        "unavailableAttachmentUpdates": {},
-        "_agentNetworkAppend": false,
-        "filterIncompleteToolCalls": true,
-        "responseMessageSplits": {},
-        "isRecording": false,
-        "spanRecordings": {},
-        "recordedEvents": [],
-        "all": {"aiV5":{},"aiV6":{},"aiV7":{},"aiV4":{}},
-        "remembered": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "rememberedPersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "input": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "inputPersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "response": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "responsePersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "seenAsStored": {},
-        "livePlacement": {},
-        "liveArrivals": 0
-    })
+fn processor_phase_matches(workflow_id: &str, input: &Value) -> bool {
+    matches!(
+        (workflow_id, input.get("phase").and_then(Value::as_str)),
+        ("code-agent-input-processor", Some("input"))
+            | ("code-agent-output-processor", Some("outputStep"))
+    )
 }
 
-// Matches `TaskStateProcessor.processInput`; the phase switch invokes it for `input` runs.
-// See state-processor-B9kxpM53.js:708-715 and run-registry-CCh16a_c.js:7875-7893.
-fn task_state_input_success(input: Value, run_id: &str) -> Value {
-    const TASK_STATE_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
+fn is_processor_workflow(workflow_id: &str) -> bool {
+    matches!(
+        workflow_id,
+        "code-agent-input-processor" | "code-agent-output-processor"
+    )
+}
 
-    let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
-    let mut system_messages = input
-        .get("systemMessages")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    system_messages.push(json!({"role":"system","content":TASK_STATE_NOTICE}));
-    let message_list = processor_message_list(messages.clone(), system_messages.clone());
-    let output = json!({
-        "messageList": message_list,
-        "messages": messages,
-        "phase": "input",
-        "state": {},
-        "systemMessages": system_messages
-    });
-    let mut steps = Map::new();
-    steps.insert("input".to_owned(), input.clone());
-    for step_id in INPUT_PROCESSOR_STEP_IDS {
-        let started_at = Utc::now().timestamp_millis();
-        let ended_at = Utc::now().timestamp_millis();
-        steps.insert(
-            step_id.to_owned(),
-            json!({
-                "endedAt": ended_at,
-                "output": output,
-                "startedAt": started_at,
-                "status": "success"
-            }),
-        );
+// JS truthiness for a possibly-absent value.
+fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|value| value != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
     }
-    json!({
-        "input": input,
-        "result": output,
-        "runId": run_id,
-        "status": "success",
-        "stepExecutionPath": INPUT_PROCESSOR_STEP_IDS,
-        "steps": steps
-    })
 }
-fn empty_processor_success(input: Value, run_id: &str, step_ids: &[&str]) -> Value {
-    let mut steps = Map::new();
-    steps.insert("input".to_owned(), input.clone());
-    for step_id in step_ids {
-        let started_at = Utc::now().timestamp_millis();
-        let ended_at = Utc::now().timestamp_millis();
-        steps.insert(
-            (*step_id).to_owned(),
-            json!({
-                "endedAt": ended_at,
-                "output": {},
-                "startedAt": started_at,
-                "status": "success"
-            }),
-        );
-    }
-    json!({
-        "input": input,
-        "result": {},
-        "runId": run_id,
-        "status": "success",
-        "stepExecutionPath": step_ids,
-        "steps": steps
-    })
+
+// Shared state of one processor run. Every step's hook runs against one `MessageList`, and the
+// output of one step is the next step's input (run-registry-CCh16a_c.js:7779-7830).
+#[derive(Default)]
+struct ProcessorChain {
+    previous: Option<Value>,
+    list: Option<MessageListSnapshot>,
 }
-// These output hooks preserve an empty `outputStep`: the refusal hook sees no refusal
-// (run-registry-CCh16a_c.js:8123-8150), and credential stamping sees no response messages
-// (reply-credential-processor.js:31-41).
-fn output_step_success(input: Value, run_id: &str) -> Value {
-    let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
-    let system_messages = input
-        .get("systemMessages")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let message_list = processor_message_list(messages.clone(), system_messages.clone());
-    let output = json!({
-        "messageList": message_list,
-        "messages": messages,
-        "phase": "outputStep",
-        "state": {},
-        "stepNumber": input.get("stepNumber").cloned().unwrap_or(json!(0)),
-        "systemMessages": system_messages
-    });
-    let mut steps = Map::new();
-    steps.insert("input".to_owned(), input.clone());
-    for step_id in OUTPUT_PROCESSOR_STEP_IDS {
-        let started_at = Utc::now().timestamp_millis();
-        let ended_at = Utc::now().timestamp_millis();
-        steps.insert(
-            step_id.to_owned(),
-            json!({
-                "endedAt": ended_at,
-                "output": output,
-                "startedAt": started_at,
-                "status": "success"
-            }),
-        );
-    }
-    json!({
-        "input": input,
-        "result": output,
-        "runId": run_id,
-        "status": "success",
-        "stepExecutionPath": OUTPUT_PROCESSOR_STEP_IDS,
-        "steps": steps
-    })
-}
-fn failed_processor_start(
-    run_id: &str,
-    input: Option<Value>,
+
+// Instruction the task-state processor appends to the list (state-processor-B9kxpM53.js:708-716).
+const TASK_STATE_SYSTEM_MESSAGE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
+
+// Per-step hook output. A step whose phase does not match returns `{}`. A matching phase fails
+// PROCESSOR_MISSING_MESSAGE_LIST when `processorMessageList` is falsy (run-registry-CCh16a_c.js:7879-7884,
+// :8124-8129). `messages.map` runs after that gate and before `makeMessageSourceChecker` (:7881, :8131).
+// A missing input fails destructuring before any hook runs.
+fn processor_output(
+    workflow_id: &str,
     step_id: &str,
-    error: Value,
-    started_at: i64,
+    input: Option<&Value>,
+    list: &mut Option<MessageListSnapshot>,
+) -> Result<Value, Value> {
+    let Some(input) = input else {
+        return Err(json!({
+            "message": "Cannot destructure property 'phase' of 'input' as it is undefined.",
+            "name": "TypeError"
+        }));
+    };
+    let messages = input.get("messages");
+    // `processorMessageList = messageList ?? (Array.isArray(messages) ? MessageList : undefined)`
+    // (run-registry-CCh16a_c.js:7779); the hook gate tests its truthiness.
+    let message_list = match input.get("messageList") {
+        Some(Value::Null) | None => matches!(messages, Some(Value::Array(_))),
+        supplied => js_truthy(supplied),
+    };
+    if !processor_phase_matches(workflow_id, input) {
+        // `if (!hasPhaseMethod(phase)) return input` (run-registry-CCh16a_c.js:7749) echoes the input.
+        // A plain object without a message list then passes the step output schema, which strips
+        // keys it does not declare (ProcessorStepOutputSchema, run-registry-CCh16a_c.js:752).
+        const OUTPUT_SCHEMA_KEYS: &[&str] = &[
+            "phase", "messages", "messageList", "systemMessages", "stepNumber", "runId", "part",
+            "streamParts", "state", "result", "finishReason", "providerMetadata", "toolCalls", "text",
+            "usage", "toolName", "toolCallId", "args", "toolResultValue", "modelOutput",
+            "providerExecuted", "retryCount", "model", "tools", "toolChoice", "activeTools",
+            "providerOptions", "modelSettings", "structuredOutput", "steps", "messageId",
+            "rotateResponseMessageId",
+        ];
+        if message_list || !input.is_object() {
+            return Ok(input.clone());
+        }
+        let kept: serde_json::Map<String, Value> = input
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, _)| OUTPUT_SCHEMA_KEYS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        return Ok(Value::Object(kept));
+    }
+    if !message_list {
+        let processor = step_id.strip_prefix("processor:").unwrap_or(step_id);
+        let phase = if workflow_id == "code-agent-input-processor" {
+            "processInput"
+        } else {
+            "processOutputStep"
+        };
+        return Err(json!({
+            "message": format!("Processor {processor} requires messageList or messages for {phase} phase"),
+            "domain": "MASTRA_WORKFLOW",
+            "category": "USER",
+            "code": "PROCESSOR_MISSING_MESSAGE_LIST",
+            "details": {}
+        }));
+    }
+    // Empty `messages` array succeeds when no `messageList` was supplied, or an earlier step already
+    // produced the chain list (capture-verified). A supplied workflow `messageList` (even `{}`) reaches
+    // the `makeMessageSourceChecker` error below.
+    if matches!(messages, Some(Value::Array(items)) if items.is_empty())
+        && (list.is_some() || matches!(input.get("messageList"), None | Some(Value::Null)))
+    {
+        return Ok(input_processor_output(step_id, input, list));
+    }
+    let message = match messages {
+        Some(Value::Array(_)) => None,
+        None => Some("Cannot read properties of undefined (reading 'map')"),
+        Some(Value::Null) => Some("Cannot read properties of null (reading 'map')"),
+        Some(_) => Some("messages.map is not a function"),
+    };
+    if let Some(message) = message {
+        return Err(json!({"message": message, "name": "TypeError"}));
+    }
+    Err(json!({
+        "message": "checkedMessageList.makeMessageSourceChecker is not a function",
+        "name": "TypeError"
+    }))
+}
+
+// Input-phase success. The shared list starts from `input.systemMessages`; every step passes it on
+// unchanged except task-state, which appends its instruction.
+fn input_processor_output(
+    step_id: &str,
+    input: &Value,
+    list: &mut Option<MessageListSnapshot>,
 ) -> Value {
-    let mut steps = Map::new();
-    if let Some(input) = &input {
-        steps.insert("input".to_owned(), input.clone());
+    let list = list.get_or_insert_with(|| {
+        let system = input
+            .get("systemMessages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        MessageListSnapshot::new(system)
+    });
+    if step_id == "processor:task-state" {
+        list.push_system_message(json!({"content": TASK_STATE_SYSTEM_MESSAGE, "role": "system"}));
     }
-    steps.insert(
-        step_id.to_owned(),
-        json!({
-            "endedAt": Utc::now().timestamp_millis(),
-            "error": error.clone(),
-            "startedAt": started_at,
-            "status": "failed"
-        }),
+    let mut output = json!({
+        "messageList": list.to_json(),
+        "messages": [],
+        "phase": input.get("phase").cloned().unwrap_or(Value::Null),
+        "state": {},
+        "systemMessages": list.system_messages(),
+    });
+    if let (Some(step_number), Some(object)) = (input.get("stepNumber"), output.as_object_mut()) {
+        object.insert("stepNumber".to_string(), step_number.clone());
+    }
+    output
+}
+
+/// Runs processor steps in order over one shared chain. The first hook reads the workflow input;
+/// each later hook reads the previous output. When the run ends, every step output carries the final
+/// `messageList`, because the original serializes the one shared list at response time.
+pub(super) fn processor_chain_run<'a>(
+    workflow_id: &str,
+    step_ids: &[&'a str],
+    input: Option<Value>,
+    now: impl FnMut() -> i64,
+) -> dev::workflow::engine::StepRun<'a> {
+    let mut chain = ProcessorChain::default();
+    let mut run = dev::workflow::engine::run_steps_with_state(
+        step_ids,
+        input,
+        &mut chain,
+        now,
+        |step_id, input, chain| {
+            let previous = chain.previous.take();
+            let output = processor_output(
+                workflow_id,
+                step_id,
+                previous.as_ref().or(input),
+                &mut chain.list,
+            )?;
+            chain.previous = Some(output.clone());
+            Ok(output)
+        },
     );
-    let mut result = Map::new();
-    result.insert("error".to_owned(), error);
-    if let Some(input) = input {
-        result.insert("input".to_owned(), input);
+    if let Some(list) = chain.list {
+        let final_list = list.to_json();
+        for (id, record) in run.steps.iter_mut() {
+            if id.as_str() == "input" {
+                continue;
+            }
+            if let Some(slot) = record.pointer_mut("/output/messageList") {
+                *slot = final_list.clone();
+            }
+        }
+        if let Ok(Value::Object(output)) = &mut run.outcome {
+            if let Some(slot) = output.get_mut("messageList") {
+                *slot = final_list;
+            }
+        }
     }
-    result.insert("runId".to_owned(), json!(run_id));
-    result.insert("status".to_owned(), json!("failed"));
-    result.insert("stepExecutionPath".to_owned(), json!([step_id]));
-    result.insert("steps".to_owned(), Value::Object(steps));
-    Value::Object(result)
+    run
+}
+
+// Each step runs its own hook, so a missing-messages failure names its processor.
+fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value {
+    let step_ids: &[&str] = match workflow_id {
+        "code-agent-input-processor" => &INPUT_PROCESSOR_STEP_IDS,
+        "code-agent-output-processor" => &OUTPUT_PROCESSOR_STEP_IDS,
+        _ => &["processor:task-state"],
+    };
+    let run = processor_chain_run(workflow_id, step_ids, input, || {
+        Utc::now().timestamp_millis()
+    });
+    dev::workflow::engine::response(run_id, run)
 }
 
 /// Execute the deterministic processor workflow start path.
@@ -844,82 +970,13 @@ pub(super) async fn start_workflow_run(
     }
 
     let result = match input_data {
-        None => {
-            let step_id = match workflow_id {
-                "code-agent-output-processor" => OUTPUT_PROCESSOR_STEP_IDS[0],
-                "code-agent-input-processor" => INPUT_PROCESSOR_STEP_IDS[0],
-                _ => "processor:task-state",
-            };
-            let error = json!({
-                "message": "Cannot destructure property 'phase' of 'input' as it is undefined.",
-                "name": "TypeError"
-            });
-            failed_processor_start(run_id, None, step_id, error, timestamp.timestamp_millis())
-        }
-        Some(input_data)
-            if input_data
-                .get("messageList")
-                .is_some_and(|message_list| !message_list.is_null())
-                && matches!(
-                    (workflow_id, input_data.get("phase").and_then(Value::as_str)),
-                    ("code-agent-input-processor", Some("input"))
-                        | ("code-agent-output-processor", Some("outputStep"))
-                ) =>
-        {
-            // The runner calls MessageList methods in both phases:
-            // `run-registry-CCh16a_c.js:7885-7888` and `:8123-8132`.
-            let step_id = if workflow_id == "code-agent-output-processor" {
-                OUTPUT_PROCESSOR_STEP_IDS[0]
-            } else {
-                INPUT_PROCESSOR_STEP_IDS[0]
-            };
-            let error = json!({
-                "message": "checkedMessageList.makeMessageSourceChecker is not a function",
-                "name": "TypeError"
-            });
-            failed_processor_start(
-                run_id,
-                Some(input_data),
-                step_id,
-                error,
-                timestamp.timestamp_millis(),
-            )
-        }
-        // With no phase, the processor runner's switch does not invoke a processor hook
-        // (run-registry-CCh16a_c.js:7875-8160); the run graph reports empty successful steps.
-        Some(input_data)
-            if input_data.as_object().is_some_and(Map::is_empty)
-                && workflow_id == "code-agent-input-processor" =>
-        {
-            empty_processor_success(input_data, run_id, &INPUT_PROCESSOR_STEP_IDS)
-        }
-        Some(input_data)
-            if input_data.as_object().is_some_and(Map::is_empty)
-                && workflow_id == "code-agent-output-processor" =>
-        {
-            empty_processor_success(input_data, run_id, &OUTPUT_PROCESSOR_STEP_IDS)
-        }
-        Some(input_data)
-            if workflow_id == "code-agent-input-processor"
-                && input_data.get("phase").and_then(Value::as_str) == Some("input")
-                && input_data.get("messages").is_some_and(Value::is_array) =>
-        {
-            task_state_input_success(input_data, run_id)
-        }
-        Some(input_data)
-            if workflow_id == "code-agent-output-processor"
-                && input_data.get("phase").and_then(Value::as_str) == Some("outputStep")
-                && input_data.get("messages").is_some_and(Value::is_array) =>
-        {
-            output_step_success(input_data, run_id)
-        }
-
-        Some(input_data) => json!({
+        Some(input_data) if !is_processor_workflow(workflow_id) => json!({
             "runId": run_id,
             "status": "success",
             "result": {"output": input_data},
             "steps": {"input": input_data}
         }),
+        input_data => processor_run(workflow_id, run_id, input_data),
     };
     if !stored_run
         && !matches!(
@@ -1072,26 +1129,8 @@ pub(super) async fn handle(
                     Ok(bytes) => bytes,
                     Err(_) => return invalid_body("root", "Invalid input", headers),
                 };
-                let body = if is_json {
-                    serde_json::from_slice::<Value>(&bytes).ok()
-                } else {
-                    None
-                };
-                let Some(body) = body.filter(Value::is_object) else {
-                    return invalid_body(
-                        "root",
-                        "Invalid input: expected object, received undefined",
-                        headers,
-                    );
-                };
-                let valid_step = body.get("step").is_some_and(|step| {
-                    step.is_string()
-                        || step
-                            .as_array()
-                            .is_some_and(|steps| steps.iter().all(Value::is_string))
-                });
-                if !valid_step {
-                    return invalid_body("step", "Invalid input", headers);
+                if let Err(response) = time_travel_body(&bytes, is_json, headers) {
+                    return response;
                 }
                 let exists = run_exists(&storage.pool, workflow_id, run_id).await;
                 return match exists {
@@ -1156,7 +1195,28 @@ pub(super) async fn handle(
                         );
                     }
                 };
-                let exists = run_exists(&storage.pool, workflow_id, run_id).await;
+                let mut exists = match segments.get(1).copied() {
+                    Some("observe" | "observe-stream-legacy") => {
+                        stored_run_exists(&storage.pool, workflow_id, run_id).await
+                    }
+                    _ => run_exists(&storage.pool, workflow_id, run_id).await,
+                };
+                // Original createRun({runId}) without a lookup for these routes
+                // (workflows-BgvRRJka.js:458-500, :546-574, :1103-1140).
+                if matches!(exists, Ok(false))
+                    && matches!(
+                        segments.get(1).copied(),
+                        Some("start-async" | "stream" | "stream-legacy")
+                    )
+                {
+                    exists = match ephemeral_runs().lock() {
+                        Ok(mut runs) => {
+                            runs.insert((String::from(*workflow_id), String::from(run_id)));
+                            Ok(true)
+                        }
+                        Err(_) => Err(sqlx::Error::PoolClosed),
+                    };
+                }
                 match exists {
                     Ok(true) => {
                         if segments.get(1) == Some(&"stream")
@@ -1187,7 +1247,62 @@ pub(super) async fn handle(
                         {
                             return response;
                         }
-                        if segments.get(1) == Some(&"start-async") {
+                        if let Some(response) = run_state_conflict(
+                            &storage.pool,
+                            workflow_id,
+                            run_id,
+                            segments.get(1).copied(),
+                            headers,
+                        )
+                        .await
+                        {
+                            return response;
+                        }
+                        if let Some(
+                            route @ ("resume-async" | "resume-stream" | "time-travel-async"
+                            | "time-travel-stream" | "restart-async"),
+                        ) = segments.get(1).copied()
+                            && let Some(snapshot) =
+                                snapshot_for(&storage.pool, workflow_id, run_id).await
+                            && factory_mastra_api_workflow_resume::handles(route, &snapshot)
+                        {
+                            let is_json = request
+                                .headers()
+                                .get(header::CONTENT_TYPE)
+                                .and_then(|value| value.to_str().ok())
+                                .is_some_and(|value| value.starts_with("application/json"));
+                            let bytes = match to_bytes(request.into_body(), 1_048_576).await {
+                                Ok(bytes) => bytes,
+                                Err(_) => return invalid_body("root", "Invalid input", headers),
+                            };
+                            let body = match route {
+                                "time-travel-async" | "time-travel-stream" => {
+                                    match time_travel_body(&bytes, is_json, headers) {
+                                        Ok(body) => Some(body),
+                                        Err(response) => return response,
+                                    }
+                                }
+                                "resume-async" | "resume-stream" if !bytes.is_empty() => {
+                                    match serde_json::from_slice::<Value>(&bytes) {
+                                        Ok(body) if body.is_object() => Some(body),
+                                        _ => return invalid_body("root", "Invalid input", headers),
+                                    }
+                                }
+                                _ => None,
+                            };
+                            return factory_mastra_api_workflow_resume::native_response(
+                                route,
+                                workflow_id,
+                                run_id,
+                                &snapshot,
+                                body.as_ref(),
+                                Utc::now().timestamp_millis(),
+                                headers,
+                            );
+                        }
+                        if let Some("start-async" | "stream" | "stream-legacy") =
+                            segments.get(1).copied()
+                        {
                             let bytes = match to_bytes(request.into_body(), 1_048_576).await {
                                 Ok(bytes) => bytes,
                                 Err(_) => {
@@ -1212,13 +1327,33 @@ pub(super) async fn handle(
                             )
                             .await
                             {
-                                Ok(body) => native_json(StatusCode::OK, body, headers),
+                                Ok(body) => match segments.get(1).copied() {
+                                    Some("stream" | "stream-legacy") => {
+                                        factory_mastra_api_workflow_stream::record_run(
+                                            workflow_id,
+                                            run_id,
+                                            &body,
+                                            segments.get(1) == Some(&"stream-legacy"),
+                                            headers,
+                                        )
+                                    }
+                                    _ => native_json(StatusCode::OK, body, headers),
+                                },
                                 Err(_) => error(
                                     StatusCode::INTERNAL_SERVER_ERROR,
                                     "Error starting workflow run",
                                     headers,
                                 ),
                             };
+                        }
+                        if let Some("observe" | "observe-stream-legacy") = segments.get(1).copied()
+                        {
+                            return factory_mastra_api_workflow_stream::observe(
+                                workflow_id,
+                                run_id,
+                                segments.get(1) == Some(&"observe-stream-legacy"),
+                                headers,
+                            );
                         }
                     }
                     Ok(false) => {
