@@ -13,7 +13,7 @@ use axum::{
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_workflow_stream::{frame, respond};
-use super::factory_mastra_api_workflows::processor_output;
+use super::factory_mastra_api_workflows::processor_chain_run;
 use super::native_json;
 
 const TASK_STATE: &str = "processor:task-state";
@@ -91,11 +91,11 @@ pub(super) fn native_response(
 /// The resumed run: the remaining steps execute through the processor hook over the stored
 /// input, then the resumed task-state record is recorded with its resume fields.
 fn resume_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
-    let mut run = dev::workflow::engine::run_steps(
+    let mut run = processor_chain_run(
+        replay.workflow_id,
         &OTHER_STEPS,
         Some(replay.input.clone()),
         || replay.now,
-        |step_id, input| processor_output(replay.workflow_id, step_id, input),
     );
     if let Some(Value::Object(goal)) = run.steps.get_mut(GOAL_STATE) {
         goal.insert("payload".to_owned(), json!({}));

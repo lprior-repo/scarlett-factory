@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex};
+use dev::workflow::message_list::MessageListSnapshot;
 
 static EPHEMERAL_RUNS: LazyLock<Mutex<BTreeSet<(String, String)>>> =
     LazyLock::new(|| Mutex::new(BTreeSet::new()));
@@ -740,14 +741,26 @@ fn js_truthy(value: Option<&Value>) -> bool {
     }
 }
 
-// Per-step hook output. A step whose phase does not match returns `{}`. A matching phase
-// fails PROCESSOR_MISSING_MESSAGE_LIST when `processorMessageList` is falsy (run-registry-CCh16a_c.js:7879-7884,
+// Shared state of one processor run. Every step's hook runs against one `MessageList`, and the
+// output of one step is the next step's input (run-registry-CCh16a_c.js:7779-7830).
+#[derive(Default)]
+struct ProcessorChain {
+    previous: Option<Value>,
+    list: Option<MessageListSnapshot>,
+}
+
+// Instruction the task-state processor appends to the list (state-processor-B9kxpM53.js:708-716).
+const TASK_STATE_SYSTEM_MESSAGE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
+
+// Per-step hook output. A step whose phase does not match returns `{}`. A matching phase fails
+// PROCESSOR_MISSING_MESSAGE_LIST when `processorMessageList` is falsy (run-registry-CCh16a_c.js:7879-7884,
 // :8124-8129). `messages.map` runs after that gate and before `makeMessageSourceChecker` (:7881, :8131).
 // A missing input fails destructuring before any hook runs.
-pub(super) fn processor_output(
+fn processor_output(
     workflow_id: &str,
     step_id: &str,
     input: Option<&Value>,
+    list: &mut Option<MessageListSnapshot>,
 ) -> Result<Value, Value> {
     let Some(input) = input else {
         return Err(json!({
@@ -780,6 +793,14 @@ pub(super) fn processor_output(
             "details": {}
         }));
     }
+    // Empty `messages` array succeeds when no `messageList` was supplied, or an earlier step already
+    // produced the chain list (capture-verified). A supplied workflow `messageList` (even `{}`) reaches
+    // the `makeMessageSourceChecker` error below.
+    if matches!(messages, Some(Value::Array(items)) if items.is_empty())
+        && (list.is_some() || matches!(input.get("messageList"), None | Some(Value::Null)))
+    {
+        return Ok(input_processor_output(step_id, input, list));
+    }
     let message = match messages {
         Some(Value::Array(_)) => None,
         None => Some("Cannot read properties of undefined (reading 'map')"),
@@ -795,6 +816,83 @@ pub(super) fn processor_output(
     }))
 }
 
+// Input-phase success. The shared list starts from `input.systemMessages`; every step passes it on
+// unchanged except task-state, which appends its instruction.
+fn input_processor_output(
+    step_id: &str,
+    input: &Value,
+    list: &mut Option<MessageListSnapshot>,
+) -> Value {
+    let list = list.get_or_insert_with(|| {
+        let system = input
+            .get("systemMessages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        MessageListSnapshot::new(system)
+    });
+    if step_id == "processor:task-state" {
+        list.push_system_message(json!({"content": TASK_STATE_SYSTEM_MESSAGE, "role": "system"}));
+    }
+    let mut output = json!({
+        "messageList": list.to_json(),
+        "messages": [],
+        "phase": input.get("phase").cloned().unwrap_or(Value::Null),
+        "state": {},
+        "systemMessages": list.system_messages(),
+    });
+    if let (Some(step_number), Some(object)) = (input.get("stepNumber"), output.as_object_mut()) {
+        object.insert("stepNumber".to_string(), step_number.clone());
+    }
+    output
+}
+
+/// Runs processor steps in order over one shared chain. The first hook reads the workflow input;
+/// each later hook reads the previous output. When the run ends, every step output carries the final
+/// `messageList`, because the original serializes the one shared list at response time.
+pub(super) fn processor_chain_run<'a>(
+    workflow_id: &str,
+    step_ids: &[&'a str],
+    input: Option<Value>,
+    now: impl FnMut() -> i64,
+) -> dev::workflow::engine::StepRun<'a> {
+    let mut chain = ProcessorChain::default();
+    let mut run = dev::workflow::engine::run_steps_with_state(
+        step_ids,
+        input,
+        &mut chain,
+        now,
+        |step_id, input, chain| {
+            let previous = chain.previous.take();
+            let output = processor_output(
+                workflow_id,
+                step_id,
+                previous.as_ref().or(input),
+                &mut chain.list,
+            )?;
+            chain.previous = Some(output.clone());
+            Ok(output)
+        },
+    );
+    if let Some(list) = chain.list {
+        let final_list = list.to_json();
+        for (id, record) in run.steps.iter_mut() {
+            if id.as_str() == "input" {
+                continue;
+            }
+            if let Some(slot) = record.pointer_mut("/output/messageList") {
+                *slot = final_list.clone();
+            }
+        }
+        if let Ok(Value::Object(output)) = &mut run.outcome {
+            if let Some(slot) = output.get_mut("messageList") {
+                *slot = final_list;
+            }
+        }
+    }
+    run
+}
+
 // Each step runs its own hook, so a missing-messages failure names its processor.
 fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value {
     let step_ids: &[&str] = match workflow_id {
@@ -802,12 +900,9 @@ fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value
         "code-agent-output-processor" => &OUTPUT_PROCESSOR_STEP_IDS,
         _ => &["processor:task-state"],
     };
-    let run = dev::workflow::engine::run_steps(
-        step_ids,
-        input,
-        || Utc::now().timestamp_millis(),
-        |step_id, input| processor_output(workflow_id, step_id, input),
-    );
+    let run = processor_chain_run(workflow_id, step_ids, input, || {
+        Utc::now().timestamp_millis()
+    });
     dev::workflow::engine::response(run_id, run)
 }
 
