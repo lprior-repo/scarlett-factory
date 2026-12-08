@@ -1,0 +1,2 @@
+{"name":"board-phases-legacy-dry-run-work","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000001/boards/work/phases"}
+{"name":"board-phases-legacy-dry-run-ignored-query","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000001/boards/work/phases?cursor=ignored"}
