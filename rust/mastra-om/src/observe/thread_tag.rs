@@ -3,11 +3,8 @@
 //! `createObservationGroup` 33995, `wrapObservations` 34011). Vectors come from
 //! `fixtures/persist-thread-tag-dist-vectors.json`, produced by `dump-persist-thread-tag-vectors.mjs`.
 
-use std::sync::LazyLock;
-
 use mastra_memory::om::buffering::message_boundary;
 use mastra_memory::om::observation_groups::{ObservationGroup, wrap_observation_group};
-use regex::Regex;
 use xxhash_rust::xxh32::xxh32;
 
 use super::js_text::js_trim;
@@ -20,16 +17,55 @@ pub enum ObservationScope {
     Thread,
 }
 
-/// `/<\/?thread\b[^>]{0,1024}>/gi`, then trim. `\b` is ASCII-only, as in JavaScript.
-static THREAD_TAG: LazyLock<Regex> =
-    LazyLock::new(|| match Regex::new(r"(?i)</?thread(?-u:\b)[^>]{0,1024}>") {
-        Ok(regex) => regex,
-        Err(err) => unreachable!("invalid constant thread tag pattern: {err}"),
-    });
+/// `/<\/?thread\b[^>]{0,1024}>/gi`, then trim. `\b` is ASCII-only, as in JavaScript. The
+/// `{0,1024}` bound counts UTF-16 code units, so an astral char costs two.
+fn thread_tag_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = start + 1;
+    if bytes.get(i) == Some(&b'/') {
+        i += 1;
+    }
+    if !bytes.get(i..i + 6)?.eq_ignore_ascii_case(b"thread") {
+        return None;
+    }
+    i += 6;
+    if bytes
+        .get(i)
+        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        return None;
+    }
+    let mut units = 0usize;
+    for (offset, ch) in text[i..].char_indices() {
+        if ch == '>' {
+            return Some(i + offset + 1);
+        }
+        units += ch.len_utf16();
+        if units > 1024 {
+            return None;
+        }
+    }
+    None
+}
 
 /// Removes `<thread ...>` and `</thread>` tags and trims the result (`stripThreadTags`).
 pub fn strip_thread_tags(observations: &str) -> String {
-    js_trim(&THREAD_TAG.replace_all(observations, "")).to_owned()
+    let mut out = String::with_capacity(observations.len());
+    let mut copied = 0;
+    let mut pos = 0;
+    while let Some(offset) = observations[pos..].find('<') {
+        let start = pos + offset;
+        match thread_tag_end(observations, start) {
+            Some(end) => {
+                out.push_str(&observations[copied..start]);
+                copied = end;
+                pos = end;
+            }
+            None => pos = start + 1,
+        }
+    }
+    out.push_str(&observations[copied..]);
+    js_trim(&out).to_owned()
 }
 
 /// The display id of a thread in resource scope: xxHash32 (seed 0) of the UTF-8 id as eight
