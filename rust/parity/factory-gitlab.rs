@@ -1,6 +1,6 @@
 //! Native direct GitLab transport and routes for the disposable loopback profile.
 
-#[path = "factory-gitlab-loopback-config.rs"]
+#[path = "factory-gitlab-direct-config.rs"]
 mod configuration;
 #[path = "factory-gitlab-installation-store.rs"]
 mod installation_store;
@@ -100,7 +100,7 @@ use sqlx::PgPool;
 
 use mastra_contracts::{js_json::write_js_value, v8_json_diagnostic::json_parse_error};
 
-use self::configuration::parse_gitlab_loopback_config;
+use self::configuration::parse_gitlab_direct_config;
 use self::result::{
     StatusResponse, TransportOutcome, extract_error, fetch_failure, fetch_json_text, map_status,
     redact,
@@ -125,8 +125,8 @@ pub(crate) struct LoopbackGitLab {
 
 impl LoopbackGitLab {
     pub(crate) fn new(base_url: &str, access_token: &str) -> Result<Self, Box<dyn Error>> {
-        let config = parse_gitlab_loopback_config(base_url)
-            .ok_or("GitLab parity requires a plain HTTP 127.0.0.1 URL")?;
+        let config = parse_gitlab_direct_config(base_url)
+            .ok_or("GitLab base URL must be HTTPS, or HTTP on a loopback host, without credentials, query, or fragment")?;
         let access_token = access_token.trim_matches(factory_js_text::is_whitespace);
         if access_token.is_empty()
             || !access_token

@@ -433,24 +433,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         catalog_environment::CatalogState::Unavailable
     };
-    let gitlab = (native_only
-        && native_features
-        && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
-        && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
-    .then(|| {
-        let gitlab_auth = source_control_config
-            .gitlab
-            .as_ref()
-            .ok_or_else(|| environment::required_message("GITLAB_ACCESS_TOKEN"))?;
-        let base_url = gitlab_auth
-            .base_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| environment::required_message("GITLAB_BASE_URL"))?;
-        units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
-    })
-    .transpose()?;
+    let gitlab = match source_control_config.gitlab.as_ref() {
+        Some(gitlab_auth)
+            if native_only
+                && native_features
+                && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none() =>
+        {
+            let base_url = gitlab_auth
+                .base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| environment::required_message("GITLAB_BASE_URL"))?;
+            Some(Arc::new(units::gitlab::LoopbackGitLab::new(
+                base_url,
+                &gitlab_auth.access_token,
+            )?))
+        }
+        _ => None,
+    };
     #[cfg(feature = "native-only")]
     let original = original::Original::Disabled;
     #[cfg(not(feature = "native-only"))]
