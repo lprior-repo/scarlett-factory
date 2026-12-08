@@ -1,11 +1,20 @@
 //! Observational-memory helpers ported from `@mastra/memory`.
 pub mod buffering;
 pub mod degenerate;
+pub mod error;
+pub mod message;
 pub mod observation_groups;
 pub mod prompts;
+pub mod record;
 pub mod reflection_apply;
 pub mod reflector;
 pub mod reflector_ladder;
 pub mod reflector_output;
+pub mod status;
 pub mod thresholds;
 pub mod tokens;
+
+#[cfg(test)]
+mod count_tests;
+#[cfg(test)]
+mod status_tests;
