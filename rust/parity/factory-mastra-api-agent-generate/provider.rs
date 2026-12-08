@@ -30,6 +30,10 @@ pub(in super::super) async fn post_responses(
     post_provider(Provider::OpenAi, provider_body).await
 }
 
+/// The user-agent the shipped Mastra app sends on every OpenAI Responses POST.
+const OPENAI_USER_AGENT: &str =
+    "mastra/1.87.0-alpha.12 ai-sdk-openai/4.0.106 ai-sdk-provider-utils/5.0.81 node.js/24";
+
 pub(super) async fn post_provider(
     provider: Provider,
     provider_body: &Value,
@@ -41,7 +45,9 @@ pub(super) async fn post_provider(
         .post(url)
         .header(header::CONTENT_TYPE, "application/json");
     let request = match provider {
-        Provider::OpenAi => request.bearer_auth(api_key),
+        Provider::OpenAi => request
+            .bearer_auth(api_key)
+            .header(header::USER_AGENT, OPENAI_USER_AGENT),
         Provider::Anthropic => request
             .header("x-api-key", api_key)
             .header("anthropic-version", "2023-06-01"),

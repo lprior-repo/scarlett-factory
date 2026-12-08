@@ -64,3 +64,6 @@
 {"name":"memory-code-anthropic-messages-after-first","method":"GET","path":"/api/memory/threads/thread-code-anthropic/messages?resourceId=local"}
 {"name":"generate-code-agent-anthropic-memory-second","method":"POST","path":"/api/agents/code-agent/generate","headers":{"content-type":"application/json"},"body":"{\"messages\":[{\"role\":\"user\",\"content\":\"Say again exactly.\"}],\"model\":\"anthropic/claude-sonnet-4-5\",\"memory\":{\"thread\":\"thread-code-anthropic\",\"resource\":\"local\"},\"activeTools\":[]}"}
 {"name":"memory-code-anthropic-messages-after-second","method":"GET","path":"/api/memory/threads/thread-code-anthropic/messages?resourceId=local"}
+{"name":"memory-local-thread-tenant-denied","method":"GET","path":"/api/memory/threads/thread-local?resourceId=other"}
+{"name":"memory-local-messages-tenant-denied","method":"GET","path":"/api/memory/threads/thread-local/messages?resourceId=other"}
+{"name":"memory-anthropic-thread-tenant-denied","method":"GET","path":"/api/memory/threads/thread-anthropic?resourceId=other"}
