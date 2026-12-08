@@ -129,7 +129,21 @@ printf 'hosts: files dns\n' >"$LAB/nsswitch.conf"
 bwrap --unshare-net --die-with-parent --ro-bind / / --bind "$LAB" "$LAB" --dev /dev --proc /proc -- \
   postgres -D "$LAB/pgdata" -k "$LAB/pgsock" -c listen_addresses= >"$LAB/pg.log" 2>&1 &
 PG=$!
-pg_stop() { kill -INT "$PG" 2>/dev/null || true; wait "$PG" 2>/dev/null || true; }
+pg_stop() {
+  [[ -n ${PG:-} ]] || return 0
+  local postmaster
+  postmaster=$(head -n1 "$LAB/pgdata/postmaster.pid" 2>/dev/null || true)
+  kill -INT "${postmaster:-$PG}" 2>/dev/null || true
+  local i
+  for i in $(seq 100); do
+    if ! kill -0 "$PG" 2>/dev/null; then wait "$PG" 2>/dev/null || true; return 0; fi
+    sleep .2
+  done
+  echo "pg_stop: PostgreSQL ignored fast shutdown for 20s; sending KILL (lab DB is disposable)" >&2
+  kill -KILL "$PG" 2>/dev/null || true
+  wait "$PG" 2>/dev/null || true
+  exit 1
+}
 trap pg_stop EXIT
 ready=0
 for _ in $(seq 100); do

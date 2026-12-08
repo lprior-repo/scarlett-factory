@@ -558,7 +558,11 @@ pub(super) async fn gitlab(
                 "[GitLab Webhook] {metadata} deliveryId={}",
                 event.delivery_id
             );
-            route_to_ingress(original, parts, body).await
+            if gitlab_event_reaches_ingress(&event) {
+                route_to_ingress(original, parts, body).await
+            } else {
+                response(StatusCode::ACCEPTED, json!({"ok":true}), &parts.headers)
+            }
         }
         Ok(_) => response(
             StatusCode::ACCEPTED,
@@ -625,6 +629,22 @@ fn parse_gitlab(
 
 fn gitlab_event_supported(event: &ParsedGitLabWebhook) -> bool {
     ["Issue Hook", "Note Hook", "Merge Request Hook", "Push Hook"].contains(&event.event.as_str())
+}
+
+/// Whether Node's ingest or dispatch can act on this event. Push Hook and Note
+/// hooks on a noteable other than an Issue or MergeRequest are verified no-ops in
+/// `rules.js` (`eventName` returns undefined) and `webhook-dispatch.js`, so Node
+/// answers `{ok:true}` with no side effects and the native side need not proxy.
+fn gitlab_event_reaches_ingress(event: &ParsedGitLabWebhook) -> bool {
+    let attributes = event.payload.get("object_attributes").and_then(Value::as_object);
+    match event.event.as_str() {
+        "Issue Hook" | "Merge Request Hook" => true,
+        "Note Hook" => attributes
+            .and_then(|value| value.get("noteable_type"))
+            .and_then(Value::as_str)
+            .is_some_and(|noteable| noteable == "Issue" || noteable == "MergeRequest"),
+        _ => false,
+    }
 }
 fn normalize_github_webhook_metadata(
     event: &str,
