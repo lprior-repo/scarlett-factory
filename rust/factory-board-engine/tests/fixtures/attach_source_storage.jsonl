@@ -1,0 +1,5 @@
+{"scenario":"attach-source-direct","source":"acme/widgets#42","card":{"id":"17ad166e-b4d6-47ec-9132-5c2647402965","revision":1},"owner":null,"expectedRevision":1,"expected":{"step":"attached"}}
+{"scenario":"attach-source-direct","source":"acme/widgets#42","card":{"id":"17ad166e-b4d6-47ec-9132-5c2647402965","revision":2},"owner":"17ad166e-b4d6-47ec-9132-5c2647402965","expectedRevision":null,"expected":{"step":"alreadyAttached"}}
+{"scenario":"attach-source-direct","source":"acme/widgets#41","card":{"id":"17ad166e-b4d6-47ec-9132-5c2647402965","revision":2},"owner":"896e90da-266d-48e2-a077-a122e6d413df","expectedRevision":null,"expected":{"step":"ownedBy","owner":"896e90da-266d-48e2-a077-a122e6d413df"}}
+{"scenario":"attach-source-direct","source":"acme/widgets#43","card":{"id":"17ad166e-b4d6-47ec-9132-5c2647402965","revision":2},"owner":null,"expectedRevision":1,"expected":{"step":"revisionConflict"}}
+{"scenario":"attach-source-direct","source":"acme/widgets#44","card":null,"owner":null,"expectedRevision":null,"expected":{"step":"missing"}}

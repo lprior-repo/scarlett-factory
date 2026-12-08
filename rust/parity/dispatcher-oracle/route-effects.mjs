@@ -207,6 +207,41 @@ const SEEDS = {
     );
     return { clock: [0] };
   },
+  // Storage `attachSource` called directly: a fresh attach, a repeat on the same card, a source another
+  // card owns, a stale revision, and a card id that no longer exists.
+  "attach-source-direct": async () => {
+    const { externalSourceForWorkItem } = await import(
+      new URL(`file://${labDir}/node_modules/@mastra/factory/dist/packages/_internals/factory-contract/dist/index.js`).href
+    );
+    const prSource = (key) => externalSourceForWorkItem("github-pr", key, undefined);
+    const upsertWith = (type, key, title) =>
+      storage.upsert({
+        orgId: ORG,
+        userId: USER,
+        factoryProjectId: project.id,
+        input: {
+          externalSource: externalSourceForWorkItem(type, key, undefined),
+          title,
+          board: "work",
+          stages: ["planning"],
+          sessions: {},
+          metadata: {},
+        },
+        reuseMode: "preserve",
+      });
+    const { item: card } = await upsertWith("github-issue", "acme/widgets#40", "Attach target");
+    await upsertWith("github-pr", "acme/widgets#41", "Owner");
+    const attach = (id, key, expectedRevision) =>
+      storage
+        .attachSource({ orgId: ORG, id, source: prSource(key), metadata: null, expectedRevision })
+        .catch(() => undefined);
+    await attach(card.id, "acme/widgets#42", card.revision);
+    await attach(card.id, "acme/widgets#42", undefined);
+    await attach(card.id, "acme/widgets#41", undefined);
+    await attach(card.id, "acme/widgets#43", 1);
+    await attach("00000000-0000-4000-8000-000000000000", "acme/widgets#44", undefined);
+    return { clock: [0] };
+  },
   // A pull request decision that names an existing card to attach to: the dispatcher attaches the
   // pull request's source to that card (`attachSource`) when its board has a pull request review, and
   // otherwise routes the pull request as a card of its own.
