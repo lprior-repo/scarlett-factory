@@ -1,0 +1,439 @@
+{
+  "scenarios": [
+    {
+      "name": "get_empty_session",
+      "steps": [
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "state": {},
+          "events": []
+        }
+      ],
+      "finalState": {}
+    },
+    {
+      "name": "set_merges_and_emits_changed_keys",
+      "steps": [
+        {
+          "op": "set",
+          "updates": {
+            "a": 1,
+            "b": "x"
+          }
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "events": [
+            {
+              "state": {
+                "a": 1,
+                "b": "x"
+              },
+              "changedKeys": [
+                "a",
+                "b"
+              ]
+            }
+          ]
+        },
+        {
+          "state": {
+            "a": 1,
+            "b": "x"
+          },
+          "events": []
+        }
+      ],
+      "finalState": {
+        "a": 1,
+        "b": "x"
+      }
+    },
+    {
+      "name": "set_empty_emits_nothing",
+      "steps": [
+        {
+          "op": "set",
+          "updates": {}
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "events": []
+        },
+        {
+          "state": {},
+          "events": []
+        }
+      ],
+      "finalState": {}
+    },
+    {
+      "name": "set_overwrite_reports_only_written_keys",
+      "steps": [
+        {
+          "op": "set",
+          "updates": {
+            "a": 1,
+            "b": 2
+          }
+        },
+        {
+          "op": "set",
+          "updates": {
+            "a": 3
+          }
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "events": [
+            {
+              "state": {
+                "a": 1,
+                "b": 2
+              },
+              "changedKeys": [
+                "a",
+                "b"
+              ]
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "state": {
+                "a": 3,
+                "b": 2
+              },
+              "changedKeys": [
+                "a"
+              ]
+            }
+          ]
+        },
+        {
+          "state": {
+            "a": 3,
+            "b": 2
+          },
+          "events": []
+        }
+      ],
+      "finalState": {
+        "a": 3,
+        "b": 2
+      }
+    },
+    {
+      "name": "set_null_is_kept_and_reported",
+      "steps": [
+        {
+          "op": "set",
+          "updates": {
+            "a": 1
+          }
+        },
+        {
+          "op": "set",
+          "updates": {
+            "a": null
+          }
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "events": [
+            {
+              "state": {
+                "a": 1
+              },
+              "changedKeys": [
+                "a"
+              ]
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "state": {
+                "a": null
+              },
+              "changedKeys": [
+                "a"
+              ]
+            }
+          ]
+        },
+        {
+          "state": {
+            "a": null
+          },
+          "events": []
+        }
+      ],
+      "finalState": {
+        "a": null
+      }
+    },
+    {
+      "name": "set_nested_value_replaces_whole_value",
+      "steps": [
+        {
+          "op": "set",
+          "updates": {
+            "o": {
+              "x": 1,
+              "y": 2
+            }
+          }
+        },
+        {
+          "op": "set",
+          "updates": {
+            "o": {
+              "z": 3
+            }
+          }
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "events": [
+            {
+              "state": {
+                "o": {
+                  "x": 1,
+                  "y": 2
+                }
+              },
+              "changedKeys": [
+                "o"
+              ]
+            }
+          ]
+        },
+        {
+          "events": [
+            {
+              "state": {
+                "o": {
+                  "z": 3
+                }
+              },
+              "changedKeys": [
+                "o"
+              ]
+            }
+          ]
+        },
+        {
+          "state": {
+            "o": {
+              "z": 3
+            }
+          },
+          "events": []
+        }
+      ],
+      "finalState": {
+        "o": {
+          "z": 3
+        }
+      }
+    },
+    {
+      "name": "update_applies_returned_updates",
+      "steps": [
+        {
+          "op": "set",
+          "updates": {
+            "a": 1
+          }
+        },
+        {
+          "op": "update",
+          "updates": {
+            "c": 3
+          },
+          "result": "r"
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "events": [
+            {
+              "state": {
+                "a": 1
+              },
+              "changedKeys": [
+                "a"
+              ]
+            }
+          ]
+        },
+        {
+          "result": "r",
+          "events": [
+            {
+              "state": {
+                "a": 1,
+                "c": 3
+              },
+              "changedKeys": [
+                "c"
+              ]
+            }
+          ]
+        },
+        {
+          "state": {
+            "a": 1,
+            "c": 3
+          },
+          "events": []
+        }
+      ],
+      "finalState": {
+        "a": 1,
+        "c": 3
+      }
+    },
+    {
+      "name": "update_without_updates_emits_nothing",
+      "steps": [
+        {
+          "op": "update",
+          "updates": null,
+          "result": 7
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "result": 7,
+          "events": []
+        },
+        {
+          "state": {},
+          "events": []
+        }
+      ],
+      "finalState": {}
+    },
+    {
+      "name": "setIf_true_applies",
+      "steps": [
+        {
+          "op": "setIf",
+          "updates": {
+            "a": 9
+          },
+          "allow": true
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "applied": true,
+          "events": [
+            {
+              "state": {
+                "a": 9
+              },
+              "changedKeys": [
+                "a"
+              ]
+            }
+          ]
+        },
+        {
+          "state": {
+            "a": 9
+          },
+          "events": []
+        }
+      ],
+      "finalState": {
+        "a": 9
+      }
+    },
+    {
+      "name": "setIf_false_skips",
+      "steps": [
+        {
+          "op": "set",
+          "updates": {
+            "a": 1
+          }
+        },
+        {
+          "op": "setIf",
+          "updates": {
+            "a": 9
+          },
+          "allow": false
+        },
+        {
+          "op": "get"
+        }
+      ],
+      "expected": [
+        {
+          "events": [
+            {
+              "state": {
+                "a": 1
+              },
+              "changedKeys": [
+                "a"
+              ]
+            }
+          ]
+        },
+        {
+          "applied": false,
+          "events": []
+        },
+        {
+          "state": {
+            "a": 1
+          },
+          "events": []
+        }
+      ],
+      "finalState": {
+        "a": 1
+      }
+    }
+  ]
+}

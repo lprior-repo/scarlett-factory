@@ -92,6 +92,17 @@ pub fn session_threads_to_move(
     out
 }
 
+/// `sort((a, b) => b.updatedAt - a.updatedAt)[0]`: the newest thread. A stable sort keeps
+/// the first of equally recent threads, so only a strictly newer thread replaces it.
+pub fn newest_thread(threads: &[Thread]) -> Option<&Thread> {
+    threads
+        .iter()
+        .fold(None, |best: Option<&Thread>, t| match best {
+            Some(b) if b.updated_at_ms >= t.updated_at_ms => Some(b),
+            _ => Some(t),
+        })
+}
+
 /// `listFactorySessionThreads`: the session's own and stamped threads under its
 /// memory resource, then legacy threads keyed by the session id as resource.
 /// Thread ids are unique in the result; a later thread with the same id

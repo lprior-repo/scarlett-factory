@@ -16,6 +16,8 @@
 //! - Timestamps are epoch milliseconds, floored (JS `Date` precision).
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
@@ -41,22 +43,10 @@ const WORK_PHASES: &[(&str, &str)] = &[
 #[derive(Debug)]
 pub(super) enum MetricsStorageError {
     Sql(sqlx::Error),
-    /// The vendor's `ensureReady` would copy legacy `work_items` rows before listing.
-    SplitMigrationPending,
-    LegacyReviewPlacement {
-        id: String,
-    },
-    MissingWorkItem {
-        id: String,
-    },
-    MalformedRow {
-        id: String,
-        field: &'static str,
-    },
-    UnparsableTimestamp {
-        id: String,
-        field: &'static str,
-    },
+    LegacyReviewPlacement { id: String },
+    MissingWorkItem { id: String },
+    MalformedRow { id: String, field: &'static str },
+    UnparsableTimestamp { id: String, field: &'static str },
     UnsupportedBoard,
     Metrics(MetricsError),
 }
@@ -65,7 +55,6 @@ impl std::fmt::Display for MetricsStorageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sql(error) => write!(f, "{error}"),
-            Self::SplitMigrationPending => f.write_str("split card migration pending"),
             Self::LegacyReviewPlacement { id } => write!(f, "legacy review placement for {id}"),
             Self::MissingWorkItem { id } => write!(f, "no work item for card {id}"),
             Self::MalformedRow { id, field } => write!(f, "malformed card {id} field {field}"),
@@ -146,9 +135,6 @@ pub(super) async fn load_overview_inputs(
     org_id: &str,
     project_id: &str,
 ) -> Result<OverviewInputs, MetricsStorageError> {
-    if split_migration_pending(pool, org_id, project_id).await? {
-        return Err(MetricsStorageError::SplitMigrationPending);
-    }
     let sources = load_sources(pool, org_id, project_id).await?;
     require_seeded_work(pool, org_id, project_id).await?;
     let rows = sqlx::query(CARDS_SQL)
@@ -248,40 +234,59 @@ impl OverviewInputs {
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 
-const LEGACY_PENDING_SQL: &str = "SELECT EXISTS (\
-     SELECT 1 FROM work_items w \
-     WHERE w.org_id = $1 AND w.factory_project_id = $2 \
-     AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = w.id) \
-     AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = w.id))";
+const LATEST_LEGACY_SQL: &str = "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint \
+     FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1";
+const MARKER_TABLE_SQL: &str = "SELECT to_regclass('factory_work_item_split_state') IS NOT NULL";
+const FINISHED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_split_state \
+     WHERE id = 'work_item_split' AND legacy_id = $1 \
+     AND floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint = $2)";
 
-/// Whether the vendor's `ensureReady` would copy a legacy row. Reads the frozen table only when
-/// an earlier release created it.
-pub(super) async fn split_migration_pending(
-    pool: &PgPool,
-    org_id: &str,
-    project_id: &str,
-) -> Result<bool, sqlx::Error> {
-    let mut connection = pool.acquire().await?;
-    split_migration_pending_on(&mut connection, org_id, project_id).await
-}
-
-pub(super) async fn split_migration_pending_on(
+/// The original's `init` decides pending once for the whole legacy table (base.js:905-955): no
+/// legacy rows, or a marker that names the newest legacy row, means done. Project scope does not
+/// apply, so the arguments are kept only for the callers' signature.
+pub(super) async fn legacy_split_pending(
     connection: &mut PgConnection,
-    org_id: &str,
-    project_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    // A transaction caller needs both probes in the same snapshot.
     let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
         .fetch_one(&mut *connection)
         .await?;
     if !legacy_exists {
         return Ok(false);
     }
-    sqlx::query_scalar(LEGACY_PENDING_SQL)
-        .bind(org_id)
-        .bind(project_id)
+    let Some((latest_id, latest_ms)): Option<(String, i64)> = sqlx::query_as(LATEST_LEGACY_SQL)
+        .fetch_optional(&mut *connection)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let marker_exists: bool = sqlx::query_scalar(MARKER_TABLE_SQL)
         .fetch_one(&mut *connection)
-        .await
+        .await?;
+    if !marker_exists {
+        return Ok(true);
+    }
+    let finished: bool = sqlx::query_scalar(FINISHED_SQL)
+        .bind(latest_id)
+        .bind(latest_ms)
+        .fetch_one(&mut *connection)
+        .await?;
+    Ok(!finished)
+}
+
+/// The split window memo, owned by the storage instance. Set once at boot from
+/// `legacy_split_pending`, the original's init rule, and cleared when the boot backfill finishes.
+/// Copy-on-lookup helpers read it; nothing re-queries per request.
+#[derive(Clone, Default)]
+pub(crate) struct SplitWindow(Arc<AtomicBool>);
+
+impl SplitWindow {
+    pub(super) fn pending(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set(&self, pending: bool) {
+        self.0.store(pending, Ordering::Release);
+    }
 }
 
 const CARDS_SQL: &str = "SELECT b.id::text AS id, b.work_item_id, b.board, b.stages, \

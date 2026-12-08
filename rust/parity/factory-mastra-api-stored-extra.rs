@@ -3,14 +3,14 @@
 
 use axum::{
     body::to_bytes,
-    extract::{Extension, Request, State},
+    extract::{Extension, Request},
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+use super::{ProjectReads, local_mutation_request, native_json};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use sha2::{Digest, Sha256};
 use std::{
@@ -2220,7 +2220,6 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
 }
 
 pub(super) async fn handle(
-    State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     request: Request,
@@ -2236,7 +2235,7 @@ pub(super) async fn handle(
         .iter()
         .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
     {
-        return original::proxy(State(original_state), request).await;
+        return super::factory_route_registry::not_found(request.headers());
     }
     let headers = request.headers().clone();
     if request.method() == Method::OPTIONS {

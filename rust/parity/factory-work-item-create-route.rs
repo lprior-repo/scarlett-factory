@@ -186,7 +186,16 @@ pub(super) async fn handle(
         }
         Err(failure) => return internal(failure, headers),
     }
-    let written = match file_work_card(&storage.pool, LOCAL, LOCAL, &project, input).await {
+    let written = match file_work_card(
+        &storage.pool,
+        &storage.split_window,
+        LOCAL,
+        LOCAL,
+        &project,
+        input,
+    )
+    .await
+    {
         Ok(Placement::Written(written)) => written,
         Ok(Placement::OutsideContract) => {
             // Unrecognized upsert/reuse identities remain on the shipped path (create-work-item.js:86-101).

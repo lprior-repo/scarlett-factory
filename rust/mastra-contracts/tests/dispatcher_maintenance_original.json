@@ -1,0 +1,325 @@
+{
+  "source": "rules/dispatcher.js #maybeSweepStaleBindings, #worksOpenCard, #maybeReconcileToolResults (shipped dist, node 20)",
+  "capture": "fake storage/controller/boards; spied setTimeout; console silenced; see /tmp/decisions-capture/capture_maintenance.mjs",
+  "scenarios": [
+    {
+      "name": "sweep cadence: first cycle arms, then sweeps once the interval elapses",
+      "input": {
+        "intervalMs": 600000,
+        "ttlMs": 86400000,
+        "startMs": 1796644800000
+      },
+      "steps": [
+        {
+          "at": 0,
+          "sweepCalls": 0
+        },
+        {
+          "at": 599999,
+          "sweepCalls": 0
+        },
+        {
+          "at": 600000,
+          "sweepCalls": 1,
+          "sweep": {
+            "olderThanMs": 1796559000000,
+            "nowMs": 1796645400000
+          }
+        },
+        {
+          "at": 600001,
+          "sweepCalls": 1
+        }
+      ]
+    },
+    {
+      "name": "stale-binding keep predicate: card, session and read failures",
+      "input": {
+        "nowMs": 1796645400000,
+        "ttlMs": 86400000,
+        "bindings": [
+          {
+            "name": "cardWorksKept",
+            "threadId": "th1",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "build"
+              ],
+              "phase": {
+                "kind": "working",
+                "runner": {
+                  "context": "dev"
+                }
+              }
+            },
+            "session": null
+          },
+          {
+            "name": "twoStagesNotWorking",
+            "threadId": "th2",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "build",
+                "review"
+              ],
+              "phase": {
+                "kind": "working",
+                "runner": {
+                  "context": "dev"
+                }
+              }
+            },
+            "session": {
+              "threadId": "th2",
+              "pending": false,
+              "running": false
+            }
+          },
+          {
+            "name": "cardDoneNoSession",
+            "threadId": "th3",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "done"
+              ],
+              "phase": {
+                "kind": "terminal",
+                "runner": "absent"
+              }
+            },
+            "session": null
+          },
+          {
+            "name": "wrongRoleSessionMissing",
+            "threadId": "th4",
+            "role": "qa",
+            "card": {
+              "stages": [
+                "build"
+              ],
+              "phase": {
+                "kind": "working",
+                "runner": {
+                  "context": "dev"
+                }
+              }
+            },
+            "session": {
+              "threadId": "th4",
+              "pending": false,
+              "running": false
+            }
+          },
+          {
+            "name": "sessionThreadMismatch",
+            "threadId": "th5",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "done"
+              ],
+              "phase": {
+                "kind": "terminal",
+                "runner": "absent"
+              }
+            },
+            "session": {
+              "threadId": "other",
+              "pending": true,
+              "running": false
+            }
+          },
+          {
+            "name": "sessionHoldsPending",
+            "threadId": "th6",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "done"
+              ],
+              "phase": {
+                "kind": "terminal",
+                "runner": "absent"
+              }
+            },
+            "session": {
+              "threadId": "th6",
+              "pending": true,
+              "running": false
+            }
+          },
+          {
+            "name": "sessionHoldsRun",
+            "threadId": "th7",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "done"
+              ],
+              "phase": {
+                "kind": "terminal",
+                "runner": "absent"
+              }
+            },
+            "session": {
+              "threadId": "th7",
+              "pending": false,
+              "running": true
+            }
+          },
+          {
+            "name": "sessionIdle",
+            "threadId": "th8",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "done"
+              ],
+              "phase": {
+                "kind": "terminal",
+                "runner": "absent"
+              }
+            },
+            "session": {
+              "threadId": "th8",
+              "pending": false,
+              "running": false
+            }
+          },
+          {
+            "name": "getSessionThrows",
+            "threadId": "th9",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "done"
+              ],
+              "phase": {
+                "kind": "terminal",
+                "runner": "absent"
+              }
+            },
+            "session": "throws"
+          },
+          {
+            "name": "cardReadThrows",
+            "threadId": "th10",
+            "role": "dev",
+            "card": "throws",
+            "session": null
+          },
+          {
+            "name": "runnerMissingThrows",
+            "threadId": "th11",
+            "role": "dev",
+            "card": {
+              "stages": [
+                "odd"
+              ],
+              "phase": {
+                "kind": "working",
+                "runner": "absent"
+              }
+            },
+            "session": null
+          },
+          {
+            "name": "cardMissing",
+            "threadId": "th12",
+            "role": "dev",
+            "card": null,
+            "session": null
+          }
+        ]
+      },
+      "steps": [
+        {
+          "olderThanMs": 1796559000000,
+          "nowMs": 1796645400000,
+          "keeps": [
+            {
+              "name": "cardWorksKept",
+              "kept": true
+            },
+            {
+              "name": "twoStagesNotWorking",
+              "kept": false
+            },
+            {
+              "name": "cardDoneNoSession",
+              "kept": false
+            },
+            {
+              "name": "wrongRoleSessionMissing",
+              "kept": false
+            },
+            {
+              "name": "sessionThreadMismatch",
+              "kept": false
+            },
+            {
+              "name": "sessionHoldsPending",
+              "kept": true
+            },
+            {
+              "name": "sessionHoldsRun",
+              "kept": true
+            },
+            {
+              "name": "sessionIdle",
+              "kept": false
+            },
+            {
+              "name": "getSessionThrows",
+              "kept": false
+            },
+            {
+              "name": "cardReadThrows",
+              "kept": true
+            },
+            {
+              "name": "runnerMissingThrows",
+              "kept": true
+            },
+            {
+              "name": "cardMissing",
+              "kept": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tool-result reconcile throttle: runs once per interval, not while in flight",
+      "input": {
+        "intervalMs": 30000,
+        "startMs": 1796644800000
+      },
+      "steps": [
+        {
+          "at": 0,
+          "reconcileCalls": 1
+        },
+        {
+          "at": 1000,
+          "reconcileCalls": 1
+        },
+        {
+          "at": 29999,
+          "reconcileCalls": 1
+        },
+        {
+          "at": 30000,
+          "reconcileCalls": 2
+        },
+        {
+          "at": 30001,
+          "reconcileCalls": 2
+        }
+      ]
+    }
+  ]
+}

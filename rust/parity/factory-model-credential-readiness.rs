@@ -38,7 +38,7 @@ impl ReadinessGate {
     pub(super) async fn ensure_ready_soft(
         &self,
         pool: &PgPool,
-        key: Option<&SecretKey>,
+        key: &SecretKey,
     ) -> Result<bool, ReadinessError> {
         let now = tokio::time::Instant::now();
         if self
@@ -64,10 +64,7 @@ impl ReadinessGate {
 
 /// Ensure both shipped collections and migrate every legacy credential value.
 /// Failed calls are not cached; each later request retries initialization.
-pub(super) async fn ensure_ready(
-    pool: &PgPool,
-    key: Option<&SecretKey>,
-) -> Result<(), ReadinessError> {
+pub(super) async fn ensure_ready(pool: &PgPool, key: &SecretKey) -> Result<(), ReadinessError> {
     let mut transaction = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('factory:model-credentials:schema'))")
         .execute(&mut *transaction)
@@ -85,7 +82,7 @@ pub(super) async fn list_initialized(
     pool: &PgPool,
     org: &str,
     user: &str,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<CredentialCatalog, CredentialReadError> {
     factory_model_credential_reads::list_initialized_credentials(pool, org, user, key).await
 }
@@ -212,7 +209,8 @@ mod tests {
             .connect(DATABASE)
             .await
             .expect("connect to isolated PostgreSQL");
-        let key: Option<&SecretKey> = None;
+        let key = SecretKey::from_config("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+            .expect("synthetic key");
         sqlx::query(
             "DROP TABLE IF EXISTS oauth_login_sessions, model_provider_credentials CASCADE",
         )
@@ -221,12 +219,12 @@ mod tests {
         .expect("reset cold-schema case");
         let gate = ReadinessGate::default();
         assert!(
-            gate.ensure_ready_soft(&pool, key)
+            gate.ensure_ready_soft(&pool, &key)
                 .await
                 .expect("create cold schemas")
         );
         assert!(
-            gate.ensure_ready_soft(&pool, key)
+            gate.ensure_ready_soft(&pool, &key)
                 .await
                 .expect("successful readiness is not cached")
         );
@@ -271,7 +269,7 @@ mod tests {
             .expect("seed duplicate legacy owner rows");
         }
         assert!(
-            ensure_ready(&pool, key).await.is_err(),
+            ensure_ready(&pool, &key).await.is_err(),
             "duplicate owner keys fail unique-index creation"
         );
         sqlx::query(
@@ -281,7 +279,7 @@ mod tests {
         .execute(&pool)
         .await
         .expect("remove duplicate before retry");
-        ensure_ready(&pool, key).await.expect("retry after repair");
+        ensure_ready(&pool, &key).await.expect("retry after repair");
         assert!(
             sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS (
@@ -333,7 +331,7 @@ mod tests {
             .await
             .expect("seed synthetic scope and refresh cases");
         }
-        let catalog = list_initialized(&pool, "org", "user", key)
+        let catalog = list_initialized(&pool, "org", "user", &key)
             .await
             .expect("read tenant credentials");
         assert_eq!(

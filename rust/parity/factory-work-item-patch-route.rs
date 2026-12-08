@@ -64,7 +64,16 @@ pub(super) async fn handle(
     let Some(input) = parse(&input) else {
         return reply(StatusCode::BAD_REQUEST, "invalid_work_item_patch");
     };
-    match patch(&storage.pool, LOCAL, LOCAL, &id, &input).await {
+    match patch(
+        &storage.pool,
+        &storage.split_window,
+        LOCAL,
+        LOCAL,
+        &id,
+        &input,
+    )
+    .await
+    {
         Ok(Outcome::Updated {
             item,
             project,

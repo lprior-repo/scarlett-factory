@@ -90,7 +90,7 @@ record_profile() {
 project_404='{"error":"Project not found"}'
 card_404='{"error":"Work item not found"}'
 record_profile no-provider-tokens '' <<CASES
-github-card-without-provider-token	$project	${card}01	200	{"status":"resolved","projectRepositoryId":"e1300000-0000-4000-8000-000000000001","slug":"parity/alpha"}
+github-card-without-provider-token	$project	${card}01	503	{"error":"factory_session_repository_unavailable"}
 CASES
 record_profile github github <<CASES
 missing-project	00000000-0000-4000-8000-000000000001	${card}01	404	$project_404

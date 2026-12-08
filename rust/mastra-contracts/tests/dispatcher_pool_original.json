@@ -1,0 +1,195 @@
+{
+  "source": "rules/dispatcher.js #track pool settle, #claimAndStart bookkeeping limit (shipped dist, node 20)",
+  "capture": "/tmp/dispatch-pool-capture/capture.mjs",
+  "scenarios": [
+    {
+      "name": "bookkeeping pool fills to its cap; settle wakes a claim into the freed slot",
+      "trace": [
+        {
+          "op": {
+            "kind": "start"
+          },
+          "claims": [
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 4,
+              "claimed": [
+                "d1",
+                "d2",
+                "d3",
+                "d4"
+              ]
+            }
+          ],
+          "bookkeepingPending": [
+            "dismiss-d1",
+            "dismiss-d2",
+            "dismiss-d3",
+            "dismiss-d4"
+          ]
+        },
+        {
+          "op": {
+            "release": "dismiss-d1",
+            "pool": "bookkeeping"
+          },
+          "claims": [
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 1,
+              "claimed": [
+                "d5"
+              ]
+            }
+          ],
+          "bookkeepingPending": [
+            "dismiss-d2",
+            "dismiss-d3",
+            "dismiss-d4",
+            "dismiss-d5"
+          ]
+        },
+        {
+          "op": {
+            "release": "dismiss-d2",
+            "pool": "bookkeeping"
+          },
+          "claims": [
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 1,
+              "claimed": []
+            }
+          ],
+          "bookkeepingPending": [
+            "dismiss-d3",
+            "dismiss-d4",
+            "dismiss-d5"
+          ]
+        },
+        {
+          "op": {
+            "release": "dismiss-d3",
+            "pool": "bookkeeping"
+          },
+          "claims": [
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 2,
+              "claimed": []
+            }
+          ],
+          "bookkeepingPending": [
+            "dismiss-d4",
+            "dismiss-d5"
+          ]
+        },
+        {
+          "op": {
+            "release": "dismiss-d4",
+            "pool": "bookkeeping"
+          },
+          "claims": [
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 3,
+              "claimed": []
+            }
+          ],
+          "bookkeepingPending": [
+            "dismiss-d5"
+          ]
+        },
+        {
+          "op": {
+            "release": "dismiss-d5",
+            "pool": "bookkeeping"
+          },
+          "claims": [
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 4,
+              "claimed": []
+            }
+          ],
+          "bookkeepingPending": []
+        }
+      ]
+    },
+    {
+      "name": "background reconcile settle does not wake the loop",
+      "trace": [
+        {
+          "op": {
+            "kind": "start"
+          },
+          "claims": [
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 10,
+              "claimed": []
+            },
+            {
+              "limit": 4,
+              "claimed": []
+            }
+          ],
+          "bookkeepingPending": []
+        },
+        {
+          "op": {
+            "releaseReconcile": true,
+            "pool": "background"
+          },
+          "claims": [],
+          "bookkeepingPending": []
+        }
+      ]
+    }
+  ]
+}

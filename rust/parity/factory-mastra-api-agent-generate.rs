@@ -26,12 +26,11 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let Some((agent_id, action)) = parse_path(&path) else {
         return original::proxy(State(original), request).await;
     };
-    let Some(agent) = super::factory_mastra_api_agents::registry().and_then(|registry| {
-        registry
-            .get("agents")
-            .and_then(|agents| agents.get(agent_id))
-            .cloned()
-    }) else {
+    let Some(agent) = super::factory_mastra_api_agents::registry()
+        .get("agents")
+        .and_then(|agents| agents.get(agent_id))
+        .cloned()
+    else {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {agent_id} not found")}),

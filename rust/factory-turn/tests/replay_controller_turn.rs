@@ -120,14 +120,33 @@ impl ToolRunner for EchoTools {
     }
 }
 
-/// Answers every approval request with the case's captured decision: `None`
-/// approves, `Some(reason)` declines with that reason.
+/// Answers every approval request with the case's captured decision, validating
+/// the call id, tool name, and args match what the case captured.
 struct CaseDecision {
     decline: Option<String>,
+    expected_call_id: Option<String>,
+    expected_name: Option<String>,
+    expected_args: Option<Value>,
 }
 
+#[allow(clippy::panic)]
 impl ApprovalGate for CaseDecision {
-    fn decide(&mut self, _call_id: &str, _name: &str, _args: &Value) -> ApprovalDecision {
+    fn decide(&mut self, call_id: &str, name: &str, args: &Value) -> ApprovalDecision {
+        if let Some(expected) = &self.expected_call_id
+            && call_id != expected
+        {
+            panic!("approval call id mismatch: got {call_id}, expected {expected}");
+        }
+        if let Some(expected) = &self.expected_name
+            && name != expected
+        {
+            panic!("approval tool name mismatch: got {name}, expected {expected}");
+        }
+        if let Some(expected) = &self.expected_args
+            && args != expected
+        {
+            panic!("approval args mismatch: got {args}, expected {expected}");
+        }
         match &self.decline {
             Some(reason) => ApprovalDecision::Denied {
                 reason: reason.clone(),
@@ -300,8 +319,34 @@ fn string_list(value: &Value) -> Result<Vec<String>, Box<dyn Error>> {
 
 /// The ids the turn draws, in order. The capture records every draw, including
 /// the streamed message's id, which its partial row does not reuse.
+/// For masked cases (approval replay), extract the message IDs from the capture's
+/// events/rows so the Rust turn uses the same IDs as the capture.
 fn id_draws(case: &Value) -> Result<Vec<String>, Box<dyn Error>> {
-    string_list(&case["ids"])
+    if case["maskIds"].as_bool().unwrap_or(false) {
+        // Extract message IDs from the capture's events (message_start events)
+        // and rows. These are the IDs the Rust turn should use.
+        let mut ids = Vec::new();
+        if let Some(events) = case["events"].as_array() {
+            for event in events {
+                if event["type"] == json!("message_start")
+                    && let Some(id) = event["message"]["id"].as_str()
+                {
+                    ids.push(id.to_owned());
+                }
+            }
+        }
+        // Filter out duplicates (user message might appear multiple times).
+        let mut seen = std::collections::HashSet::new();
+        let mut unique = Vec::new();
+        for id in ids {
+            if seen.insert(id.clone()) {
+                unique.push(id);
+            }
+        }
+        Ok(unique)
+    } else {
+        string_list(&case["ids"])
+    }
 }
 
 /// The turn configuration the capture's fixture records.
@@ -379,19 +424,51 @@ fn without_yolo_setup(events: &Value) -> Value {
     Value::Array(kept)
 }
 
-/// Replaces every uuid-shaped string with `<uuid>`. Used by a case whose
-/// capture draws more ids than the port models, so its ids are not compared.
-fn mask_uuids(value: &Value) -> Value {
-    match value {
-        Value::String(text) if is_uuid(text) => json!("<uuid>"),
-        Value::Array(items) => Value::Array(items.iter().map(mask_uuids).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, inner)| (key.clone(), mask_uuids(inner)))
-                .collect(),
-        ),
-        other => other.clone(),
+/// Normalizes uuid-shaped strings to distinct stable tokens by first-seen index.
+/// Each unique UUID gets its own token (`<u0>`, `<u1>`, ...), so identity relationships
+/// are preserved and updates targeting the wrong message/thread are caught.
+struct UuidNormalizer {
+    seen: std::collections::HashMap<String, usize>,
+    next: usize,
+}
+
+impl UuidNormalizer {
+    fn new() -> Self {
+        Self {
+            seen: std::collections::HashMap::new(),
+            next: 0,
+        }
     }
+
+    fn token(&mut self, id: &str) -> String {
+        let index = self.seen.entry(id.to_owned()).or_insert_with(|| {
+            let index = self.next;
+            self.next += 1;
+            index
+        });
+        format!("<u{index}>")
+    }
+
+    fn normalize(&mut self, value: &Value) -> Value {
+        match value {
+            Value::String(text) if is_uuid(text) => Value::String(self.token(text)),
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|inner| self.normalize(inner)).collect())
+            }
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, inner)| (key.clone(), self.normalize(inner)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+}
+
+/// Normalizes every UUID in `value` using the shared normalizer, so the same
+/// original UUID always maps to the same token across actual and expected.
+fn normalize_uuids(value: &Value, normalizer: &mut UuidNormalizer) -> Value {
+    normalizer.normalize(value)
 }
 
 fn is_uuid(text: &str) -> bool {
@@ -411,29 +488,76 @@ fn check_outputs(
     ids: &QueueIds,
 ) -> TestResult {
     let masked = case["maskIds"].as_bool().unwrap_or(false);
-    let mask = |value: Value| if masked { mask_uuids(&value) } else { value };
+    let mut normalizer = UuidNormalizer::new();
+
+    // Pre-seed the normalizer with all queue IDs so the mapping is established
+    // before either expected or actual is normalized. This ensures the same
+    // original UUID always maps to the same token regardless of encounter order.
+    for id in &ids.queue {
+        let _ = normalizer.token(id);
+    }
+
     let expected_bodies: Vec<Value> = case["requests"]
         .as_array()
         .ok_or("requests is not an array")?
         .iter()
         .map(|request| request["body"].clone())
         .collect();
-    assert_eq_json(
-        &mask(Value::Array(bodies.to_vec())),
-        &mask(Value::Array(expected_bodies)),
-    )?;
-    assert_eq_json(
-        &mask(normalize(&Value::Array(events), EVENT_MASKS)),
-        &mask(normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS)),
-    )?;
-    assert_eq_json(
-        &mask(normalize(&Value::Array(rows), ROW_MASKS)),
-        &mask(normalize(&case["messages"], ROW_MASKS)),
-    )?;
-    assert_eq_json(
-        &mask(normalize(&Value::Array(saved.to_vec()), ROW_MASKS)),
-        &mask(normalize(&case["messages"], ROW_MASKS)),
-    )?;
+
+    if masked {
+        let expected_bodies_raw = Value::Array(expected_bodies);
+        let expected_events_raw = normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS);
+        let expected_rows_raw = normalize(&case["messages"], ROW_MASKS);
+
+        // Normalize expected with the pre-seeded mapping.
+        let expected_bodies_norm = normalize_uuids(&expected_bodies_raw, &mut normalizer);
+        let expected_events_norm = normalize_uuids(&expected_events_raw, &mut normalizer);
+        let expected_rows_norm = normalize_uuids(&expected_rows_raw, &mut normalizer);
+
+        // Normalize actual with the same mapping and compare.
+        let actual_bodies = Value::Array(bodies.to_vec());
+        assert_eq_json(
+            &normalize_uuids(&actual_bodies, &mut normalizer),
+            &expected_bodies_norm,
+        )?;
+
+        let actual_events = normalize(&Value::Array(events), EVENT_MASKS);
+        assert_eq_json(
+            &normalize_uuids(&actual_events, &mut normalizer),
+            &expected_events_norm,
+        )?;
+
+        let actual_rows = normalize(&Value::Array(rows), ROW_MASKS);
+        assert_eq_json(
+            &normalize_uuids(&actual_rows, &mut normalizer),
+            &expected_rows_norm,
+        )?;
+
+        let actual_saved = normalize(&Value::Array(saved.to_vec()), ROW_MASKS);
+        assert_eq_json(
+            &normalize_uuids(&actual_saved, &mut normalizer),
+            &expected_rows_norm,
+        )?;
+    } else {
+        // No masking: compare directly.
+        assert_eq_json(
+            &Value::Array(bodies.to_vec()),
+            &Value::Array(expected_bodies),
+        )?;
+        assert_eq_json(
+            &normalize(&Value::Array(events), EVENT_MASKS),
+            &normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS),
+        )?;
+        assert_eq_json(
+            &normalize(&Value::Array(rows), ROW_MASKS),
+            &normalize(&case["messages"], ROW_MASKS),
+        )?;
+        assert_eq_json(
+            &normalize(&Value::Array(saved.to_vec()), ROW_MASKS),
+            &normalize(&case["messages"], ROW_MASKS),
+        )?;
+    }
+
     if !masked && ids.next != ids.queue.len() {
         return Err(format!("drew {} ids, capture has {}", ids.next, ids.queue.len()).into());
     }
@@ -462,6 +586,9 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
     let mut tools = EchoTools::default();
     let mut approval = CaseDecision {
         decline: decline_reason(case),
+        expected_call_id: None,
+        expected_name: None,
+        expected_args: None,
     };
     let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
     for input in inputs {
@@ -554,7 +681,12 @@ fn replay_history_case(fixture: &Value, case: &Value) -> TestResult {
     let history = StoredRows(case["history"].as_array().cloned().unwrap_or_default());
     let mut ids = CountingIds::default();
     let mut tools = EchoTools::default();
-    let mut approval = CaseDecision { decline: None };
+    let mut approval = CaseDecision {
+        decline: None,
+        expected_call_id: None,
+        expected_name: None,
+        expected_args: None,
+    };
     let cancel = Arc::clone(&abort_flag);
     let mut sink = SavedRows::default();
     send(
@@ -613,7 +745,246 @@ fn replays_approval_turns() -> TestResult {
     }
     for case in cases {
         let name = case["name"].as_str().unwrap_or_default();
-        replay_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
+        replay_approval_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
     }
+    Ok(())
+}
+
+/// Extracts the expected approval gate inputs from the capture's events.
+fn approval_expectations(case: &Value) -> (Option<String>, Option<String>, Option<Value>) {
+    let empty = Vec::new();
+    let events = case["events"].as_array().unwrap_or(&empty);
+    let mut call_id = None;
+    let mut tool_name = None;
+    let mut args = None;
+    for event in events {
+        if event["type"] == json!("tool_approval_required") {
+            call_id = Some(event["toolCallId"].as_str().unwrap_or_default().to_owned());
+            tool_name = Some(event["toolName"].as_str().unwrap_or_default().to_owned());
+            args = Some(event["args"].clone());
+            break;
+        }
+    }
+    (call_id, tool_name, args)
+}
+
+fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
+    let config = case_config(fixture, case)?;
+    let input = case["input"].as_str().ok_or("input is not a string")?;
+    let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
+    let provider = ScriptedProvider {
+        steps: case["steps"].as_array().cloned().unwrap_or_default(),
+        next: Cell::new(0),
+        bodies: RefCell::new(Vec::new()),
+        abort: Arc::clone(&abort_flag),
+    };
+    let mut ids = QueueIds {
+        queue: id_draws(case)?,
+        next: 0,
+    };
+    let mut tools = EchoTools::default();
+    let (expected_call_id, expected_name, expected_args) = approval_expectations(case);
+    let mut approval = CaseDecision {
+        decline: decline_reason(case),
+        expected_call_id,
+        expected_name,
+        expected_args,
+    };
+    let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
+    let history = StoredRows(stored.clone());
+    let mut sink = SavedRows::default();
+    let record = send(
+        &config,
+        input,
+        TurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &FixedClock,
+            tools: &mut tools,
+            approval: &mut approval,
+            cancel: Arc::clone(&abort_flag),
+            history: &history,
+            sink: &mut sink,
+        },
+    )?;
+    events.extend(record.events);
+    rows.extend(record.rows);
+    stored.extend(sink.0);
+    check_tool_runs(case, tools.runs)?;
+    check_outputs(case, &provider.bodies.borrow(), events, rows, &stored, &ids)
+}
+
+/// Mutation proofs: deliberately corrupt the actual output and verify the
+/// comparison catches each corruption. Each mutation must fail; if any passes,
+/// the normalization or comparison is not asserting identity relationships.
+#[test]
+fn mutation_proofs_catch_identity_corruptions() -> TestResult {
+    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+    let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
+    let case = &cases[0]; // "approve"
+
+    // Run the case normally to get actual outputs.
+    let config = case_config(&fixture, case)?;
+    let input = case["input"].as_str().ok_or("input is not a string")?;
+    let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
+    let provider = ScriptedProvider {
+        steps: case["steps"].as_array().cloned().unwrap_or_default(),
+        next: Cell::new(0),
+        bodies: RefCell::new(Vec::new()),
+        abort: Arc::clone(&abort_flag),
+    };
+    let mut ids = QueueIds {
+        queue: id_draws(case)?,
+        next: 0,
+    };
+    let mut tools = EchoTools::default();
+    let (expected_call_id, expected_name, expected_args) = approval_expectations(case);
+    let mut approval = CaseDecision {
+        decline: decline_reason(case),
+        expected_call_id,
+        expected_name,
+        expected_args,
+    };
+    let (events, rows, stored) = {
+        let history = StoredRows(Vec::new());
+        let mut sink = SavedRows::default();
+        let record = send(
+            &config,
+            input,
+            TurnDeps {
+                provider: &provider,
+                ids: &mut ids,
+                clock: &FixedClock,
+                tools: &mut tools,
+                approval: &mut approval,
+                cancel: Arc::clone(&abort_flag),
+                history: &history,
+                sink: &mut sink,
+            },
+        )?;
+        (record.events, record.rows, sink.0)
+    };
+
+    // Mutation 1: Update targets user message (wrong message id).
+    {
+        let user_id = events[1]["message"]["id"].clone();
+        let mut mutated_events = events.clone();
+        for event in mutated_events.iter_mut() {
+            if event["type"] == json!("tool_input_start") {
+                event["messageId"] = user_id.clone();
+                break;
+            }
+        }
+        let result = check_outputs(
+            case,
+            &provider.bodies.borrow(),
+            mutated_events,
+            rows.clone(),
+            &stored,
+            &ids,
+        );
+        assert!(result.is_err(), "mutation 1 (wrong message id) should fail");
+    }
+
+    // Mutation 2: Wrong thread uuid.
+    {
+        let mut mutated_events = events.clone();
+        for event in mutated_events.iter_mut() {
+            if event["type"] == json!("tool_input_start") {
+                event["threadId"] = json!("wrong-thread-uuid");
+                break;
+            }
+        }
+        let result = check_outputs(
+            case,
+            &provider.bodies.borrow(),
+            mutated_events,
+            rows.clone(),
+            &stored,
+            &ids,
+        );
+        assert!(
+            result.is_err(),
+            "mutation 2 (wrong thread uuid) should fail"
+        );
+    }
+
+    // Mutation 3: Shared message ids (two messages have same id).
+    {
+        let mut mutated_events = events.clone();
+        // Make the second assistant message have the same id as the first.
+        let first_assistant_id = "00000000-0000-4000-8000-000000000028";
+        for event in mutated_events.iter_mut() {
+            if event["type"] == json!("message_start")
+                && event["message"]["id"] == json!("00000000-0000-4000-8000-000000000186")
+            {
+                event["message"]["id"] = json!(first_assistant_id);
+            }
+        }
+        let result = check_outputs(
+            case,
+            &provider.bodies.borrow(),
+            mutated_events,
+            rows.clone(),
+            &stored,
+            &ids,
+        );
+        assert!(
+            result.is_err(),
+            "mutation 3 (shared message ids) should fail"
+        );
+    }
+
+    // Mutation 4: Dropped save (missing stored row).
+    {
+        let mut mutated_stored = stored.clone();
+        mutated_stored.pop();
+        let result = check_outputs(
+            case,
+            &provider.bodies.borrow(),
+            events.clone(),
+            rows.clone(),
+            &mutated_stored,
+            &ids,
+        );
+        assert!(result.is_err(), "mutation 4 (dropped save) should fail");
+    }
+
+    // Mutation 5: Reordered save (stored rows out of order).
+    {
+        let len = stored.len();
+        let mut mutated_stored = stored.clone();
+        mutated_stored.swap(0, len - 1);
+        let result = check_outputs(
+            case,
+            &provider.bodies.borrow(),
+            events.clone(),
+            rows.clone(),
+            &mutated_stored,
+            &ids,
+        );
+        assert!(result.is_err(), "mutation 5 (reordered save) should fail");
+    }
+
+    // Mutation 6: Wrong tool name in approval event.
+    {
+        let mut mutated_events = events.clone();
+        for event in mutated_events.iter_mut() {
+            if event["type"] == json!("tool_approval_required") {
+                event["toolName"] = json!("wrong_tool");
+                break;
+            }
+        }
+        let result = check_outputs(
+            case,
+            &provider.bodies.borrow(),
+            mutated_events,
+            rows.clone(),
+            &stored,
+            &ids,
+        );
+        assert!(result.is_err(), "mutation 6 (wrong tool name) should fail");
+    }
+
     Ok(())
 }

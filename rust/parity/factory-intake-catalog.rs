@@ -31,18 +31,16 @@ pub(super) async fn handle(
             removed_label_routes(request.headers())
         }
         ("/web/intake/config", "GET") if plain_loopback_request(&request) => {
-            let ready = match super::factory_intake_bindings::schema_ready(&storage.pool).await {
-                Ok(ready) => ready,
-                Err(error) => {
-                    eprintln!("Native intake config readiness failed: {error}");
-                    return original::proxy(State(original_state), request).await;
-                }
-            };
+            if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await
+            {
+                eprintln!("Native intake init failed: {error}");
+                return original::proxy(State(original_state), request).await;
+            }
             match super::factory_intake_config::get_config(
                 &storage.pool,
                 "local",
                 storage.integrations,
-                ready,
+                true,
             )
             .await
             {
@@ -57,7 +55,12 @@ pub(super) async fn handle(
             }
         }
         ("/web/intake/bindings", "GET") if plain_loopback_request(&request) => {
-            match super::factory_intake_bindings::get(&storage.pool, "local").await {
+            if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await
+            {
+                eprintln!("Native intake init failed: {error}");
+                return original::proxy(State(original_state), request).await;
+            }
+            match super::factory_intake_bindings::get_initialized(&storage.pool, "local").await {
                 Ok(Some(body)) => super::native_raw_json(StatusCode::OK, body, request.headers()),
                 Ok(None) => original::proxy(State(original_state), request).await,
                 Err(error) => {

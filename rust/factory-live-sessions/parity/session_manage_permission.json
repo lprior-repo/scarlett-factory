@@ -1,0 +1,236 @@
+{
+  "source": "routes/source-control-sessions.js sessionManagePermission via POST /web/user-sessions/:sessionId/sandbox/start",
+  "scenarios": [
+    {
+      "name": "owner_org_visible",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u1"
+      },
+      "session": {
+        "orgId": "org-1",
+        "userId": "u1",
+        "visibility": "org"
+      },
+      "admin": "false",
+      "controller": true,
+      "calls": [
+        "controller.getSession:sess-1",
+        "sandbox.start"
+      ],
+      "outcome": "allowed",
+      "adminCalls": [],
+      "thrown": null,
+      "response": {
+        "status": 200,
+        "body": {
+          "started": true
+        }
+      }
+    },
+    {
+      "name": "owner_private",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u1"
+      },
+      "session": {
+        "orgId": "org-1",
+        "userId": "u1",
+        "visibility": "private"
+      },
+      "admin": "false",
+      "controller": true,
+      "calls": [
+        "controller.getSession:sess-1",
+        "sandbox.start"
+      ],
+      "outcome": "allowed",
+      "adminCalls": [],
+      "thrown": null,
+      "response": {
+        "status": 200,
+        "body": {
+          "started": true
+        }
+      }
+    },
+    {
+      "name": "owner_no_controller",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u1"
+      },
+      "session": {
+        "orgId": "org-1",
+        "userId": "u1",
+        "visibility": "org"
+      },
+      "admin": "false",
+      "controller": false,
+      "calls": [],
+      "outcome": "allowed",
+      "adminCalls": [],
+      "thrown": null,
+      "response": {
+        "status": 503,
+        "body": {
+          "error": "Sessions are not available on this server."
+        }
+      }
+    },
+    {
+      "name": "member_org_admin",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u2"
+      },
+      "session": {
+        "orgId": "org-1",
+        "userId": "u1",
+        "visibility": "org"
+      },
+      "admin": "true",
+      "controller": true,
+      "calls": [
+        "isOrganizationAdmin:org-1",
+        "controller.getSession:sess-1",
+        "sandbox.start"
+      ],
+      "outcome": "allowed",
+      "adminCalls": [
+        "isOrganizationAdmin:org-1"
+      ],
+      "thrown": null,
+      "response": {
+        "status": 200,
+        "body": {
+          "started": true
+        }
+      }
+    },
+    {
+      "name": "member_org_not_admin",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u2"
+      },
+      "session": {
+        "orgId": "org-1",
+        "userId": "u1",
+        "visibility": "org"
+      },
+      "admin": "false",
+      "controller": true,
+      "calls": [
+        "isOrganizationAdmin:org-1"
+      ],
+      "outcome": "forbidden",
+      "adminCalls": [
+        "isOrganizationAdmin:org-1"
+      ],
+      "thrown": null,
+      "response": {
+        "status": 403,
+        "body": {
+          "error": "Only the session's owner or an organization admin can start its sandbox."
+        }
+      }
+    },
+    {
+      "name": "member_org_admin_throws",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u2"
+      },
+      "session": {
+        "orgId": "org-1",
+        "userId": "u1",
+        "visibility": "org"
+      },
+      "admin": "throw",
+      "controller": true,
+      "calls": [
+        "isOrganizationAdmin:org-1"
+      ],
+      "outcome": "throws",
+      "adminCalls": [
+        "isOrganizationAdmin:org-1"
+      ],
+      "thrown": "idp down",
+      "response": null
+    },
+    {
+      "name": "member_private",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u2"
+      },
+      "session": {
+        "orgId": "org-1",
+        "userId": "u1",
+        "visibility": "private"
+      },
+      "admin": "true",
+      "controller": true,
+      "calls": [],
+      "outcome": "not-found",
+      "adminCalls": [],
+      "thrown": null,
+      "response": {
+        "status": 404,
+        "body": {
+          "error": "Session not found"
+        }
+      }
+    },
+    {
+      "name": "other_org_session",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u2"
+      },
+      "session": {
+        "orgId": "org-2",
+        "userId": "u1",
+        "visibility": "org"
+      },
+      "admin": "true",
+      "controller": true,
+      "calls": [],
+      "outcome": "not-found",
+      "adminCalls": [],
+      "thrown": null,
+      "response": {
+        "status": 404,
+        "body": {
+          "error": "Session not found"
+        }
+      }
+    },
+    {
+      "name": "owner_in_other_org",
+      "tenant": {
+        "orgId": "org-1",
+        "userId": "u1"
+      },
+      "session": {
+        "orgId": "org-2",
+        "userId": "u1",
+        "visibility": "org"
+      },
+      "admin": "true",
+      "controller": true,
+      "calls": [],
+      "outcome": "not-found",
+      "adminCalls": [],
+      "thrown": null,
+      "response": {
+        "status": 404,
+        "body": {
+          "error": "Session not found"
+        }
+      }
+    }
+  ]
+}
