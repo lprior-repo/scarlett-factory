@@ -8,3 +8,5 @@
 {"name":"metrics-zoneless-from-ignored","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/metrics?from=2026-01-01T00%3A00%3A00&to=2026-01-31"}
 {"name":"metrics-unknown-project-404","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ff/metrics?from=2026-01-01&to=2026-01-31"}
 {"name":"metrics-malformed-project-id","method":"GET","path":"/web/factory/projects/not-a-uuid/metrics?from=2026-01-01&to=2026-01-31"}
+{"name":"metrics-default-window-clock-pinned","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/metrics"}
+{"name":"metrics-post-method-not-allowed","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/metrics","body":"{}"}

@@ -76,7 +76,6 @@ pub(super) enum Read {
         status: StatusCode,
         body: Value,
     },
-    UseOriginal,
 }
 
 #[derive(sqlx::FromRow)]
@@ -123,9 +122,7 @@ pub(super) async fn get<'a>(
     if !is_uuid(project_id) || !project_exists(pool, org_id, project_id).await? {
         return Ok(not_found());
     }
-    let Some(params) = parse_params(query) else {
-        return Ok(Read::UseOriginal);
-    };
+    let params = parse_params(query);
     let actions = match action_filter(&params) {
         Ok(actions) => actions,
         Err(code) => return Ok(reply(StatusCode::BAD_REQUEST, json!({"error": code}))),
@@ -233,7 +230,7 @@ fn page_limit(raw: Option<&str>) -> u64 {
 }
 
 /// Query keys the route reads. A repeated key keeps its first value, as Hono's `c.req.query`; unknown keys are ignored.
-fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Params<'a>> {
+fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Params<'a> {
     let mut slots = [None; 5];
     let mut seen = [false; 5];
     for (key, value) in query {
@@ -250,13 +247,13 @@ fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<P
         }
         slots[slot] = Some(value).filter(|value| !value.is_empty());
     }
-    Some(Params {
+    Params {
         namespaces: slots[0],
         actions: slots[1],
         actor: slots[2],
         before: slots[3],
         limit: slots[4],
-    })
+    }
 }
 
 /// The route's `namespaces` and `actions` resolution, with its two 400 codes.

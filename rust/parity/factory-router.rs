@@ -335,17 +335,13 @@ async fn local_build_unavailable_or_original(
     }
 }
 
-async fn audit_or_original(
-    State(original): State<Original>,
+async fn audit_route(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     use factory_audit_read::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(id)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -359,10 +355,13 @@ async fn audit_or_original(
         .map(|(key, value)| (key.as_ref(), value.as_ref()));
     match factory_audit_read::get(&storage.pool, &id, "local", pairs).await {
         Ok(Read::Reply { status, body }) => native_json(status, body, request.headers()),
-        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native audit fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native audit read error: {error}");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                request.headers(),
+            )
         }
     }
 }
@@ -595,7 +594,7 @@ async fn thresholds_or_original(
     }
 }
 
-async fn decisions_or_original(
+async fn decisions_route(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
@@ -603,9 +602,6 @@ async fn decisions_or_original(
 ) -> Response {
     use factory_decision_list::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
@@ -625,7 +621,11 @@ async fn decisions_or_original(
         Ok(Read::NeedsMigration) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native decision list read error: {error}");
-            original::proxy(State(original), request).await
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                request.headers(),
+            )
         }
     }
 }
@@ -683,17 +683,13 @@ async fn run_queue_or_original(
     }
 }
 
-async fn metrics_or_original(
-    State(original): State<Original>,
+async fn metrics_route(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     use factory_metrics_route::Overview;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(id)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -709,8 +705,12 @@ async fn metrics_or_original(
             request.headers(),
         ),
         Err(error) => {
-            eprintln!("Native metrics fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native metrics read error: {error}");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                request.headers(),
+            )
         }
     }
 }
@@ -1271,7 +1271,7 @@ pub fn router(
             "/web/factory/projects/{id}/feed-events",
             any(factory_feed_events::handle),
         )
-        .route("/web/factory/projects/{id}/audit", any(audit_or_original))
+        .route("/web/factory/projects/{id}/audit", any(audit_route))
         .route(
             "/web/factory/projects/{id}/skills",
             any(factory_skill_write_routes::collection),
@@ -1339,7 +1339,7 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/decisions",
-            any(decisions_or_original),
+            any(decisions_route),
         )
         .route(
             "/web/factory/projects/{id}/decisions/{decision_id}/approve",
@@ -1506,7 +1506,7 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/metrics",
-            any(metrics_or_original),
+            any(metrics_route),
         )
         .route("/api/vectors", any(factory_mastra_api_vector::vectors))
         .route(

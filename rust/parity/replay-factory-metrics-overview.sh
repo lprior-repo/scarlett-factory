@@ -27,6 +27,9 @@ candidate=$(realpath -e -- "$3")
 recording=$(mktemp -d "$lab/factory-metrics-overview-replay.XXXXXX")
 printf 'Metrics overview replay: %s\n' "$recording"
 export TZ=UTC
+fake_now_ms=1768478400000
+clock_shim=$recording/fake-clock.so
+cc -Wall -shared -fPIC -O2 -o "$clock_shim" "$source_dir/fake-clock.c" -ldl
 inputs=$source_dir/factory-metrics-overview-inputs.jsonl
 cleanup() {
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 \
@@ -36,7 +39,7 @@ cleanup() {
 trap cleanup EXIT
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/factory-metrics-overview-fixtures.sql"
 "$recorder" app record "$recording" --name factory-metrics-overview --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env LD_PRELOAD="$clock_shim" SCARLETT_PARITY_FAKE_NOW_MS="$fake_now_ms" HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases/http
 # Each window is asserted by its day count and its first and last gap-filled throughput day.
 # Node's windowStart is max(requested start, first factory run) with the fixture row on 2024-06-15
@@ -60,11 +63,13 @@ expect_window metrics-percent-encoded-from-key 31 2026-01-01 2026-01-31
 # Zoned bounds are not date-only, so `to` is exact and the last day is excluded.
 expect_window metrics-zone-suffixed-bounds 30 2026-01-01 2026-01-30
 expect_window metrics-zoneless-from-ignored 30 2026-01-02 2026-01-31
+# No `from`/`to`: `to` defaults to the pinned wall clock (2026-01-15T12:00Z) and `from` to 29 days earlier.
+expect_window metrics-default-window-clock-pinned 30 2025-12-17 2026-01-15
 
 "$recorder" app replay "$recording"
 report=$recording/replay.json
 native=$recording/run-without-node
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes LD_PRELOAD=%q SCARLETT_PARITY_FAKE_NOW_MS=%q\nexec %q "$@"\n' "$clock_shim" "$fake_now_ms" "$candidate" > "$native"
 chmod +x "$native"
 "$recorder" app replay "$recording" --build "$native" --json > "$report" || {
     cat -- "$report"
