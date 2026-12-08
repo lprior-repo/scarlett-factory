@@ -1,0 +1,27 @@
+gl-m-maintainer-30|mr-note|Note Hook|valid|octocat|please look
+gl-m-owner-40|mr-note|Note Hook|valid|owner-user|please look
+gl-m-guest-10|mr-note|Note Hook|valid|guest-user|please look
+gl-m-blocked|mr-note|Note Hook|valid|blocked-user|please look
+gl-m-403|mr-note|Note Hook|valid|forbidden-user|please look
+gl-m-404|mr-note|Note Hook|valid|missing-user|please look
+gl-m-500|mr-note|Note Hook|valid|flaky-user|please look
+gl-m-timeout|mr-note|Note Hook|valid|slow-user|please look
+gl-m-no-sender|mr-note|Note Hook|valid||please look
+gl-m-diffnote|mr-diffnote|Note Hook|valid|octocat|nit
+gl-mr-approve|mr-approve|Merge Request Hook|valid|octocat
+gl-mr-unapprove|mr-unapprove|Merge Request Hook|valid|octocat
+gl-mr-merge|mr-merge|Merge Request Hook|valid|octocat
+gl-mr-close|mr-close|Merge Request Hook|valid|octocat
+gl-mr-reopen|mr-reopen|Merge Request Hook|valid|octocat
+gl-mr-update-oldrev|mr-update-oldrev|Merge Request Hook|valid|octocat
+gl-mr-update-edited|mr-update-edited|Merge Request Hook|valid|octocat
+gl-push|push|Push Hook|valid|octocat
+gl-scope-other-project|mr-approve|Merge Request Hook|valid|octocat||||127.0.0.1:43981|78|7
+gl-scope-other-iid|mr-approve|Merge Request Hook|valid|octocat||||127.0.0.1:43981|77|8
+gl-dup|mr-approve|Merge Request Hook|valid|octocat||delivery-gl-dup|2
+gl-instance-mismatch|mr-approve|Merge Request Hook|valid|octocat||||evil.example:443
+gl-no-token|mr-approve|Merge Request Hook|none|octocat
+gl-bad-token|mr-approve|Merge Request Hook|bad|octocat
+gl-no-event|mr-approve|-|valid|octocat
+gl-malformed|malformed|Note Hook|valid|octocat
+gl-array|array|Merge Request Hook|valid|octocat
