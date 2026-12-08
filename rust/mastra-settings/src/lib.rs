@@ -14,6 +14,9 @@ pub mod om_packs;
 pub mod pack_activation;
 pub mod packs;
 pub mod parse;
+/// Plugin registry parsing and global/project merge (`plugins/registry.js`).
+pub mod plugin_entry;
+pub mod plugin_registry;
 pub mod providers;
 pub mod save;
 pub mod sections;
