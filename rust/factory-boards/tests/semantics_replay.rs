@@ -33,6 +33,7 @@ fn make_phase(name: &str, kind: &str, next_phases: Vec<&str>) -> PhaseDecl {
     };
     PhaseDecl {
         name: Some(name.to_string()),
+        description: None,
         title: None,
         kind: kind.to_string(),
         next: None,
@@ -57,6 +58,7 @@ fn make_phase_with_runner(
 ) -> PhaseDecl {
     PhaseDecl {
         name: Some(name.to_string()),
+        description: None,
         title: None,
         kind: kind.to_string(),
         next: None,
@@ -82,6 +84,7 @@ fn make_phase_with_runner_and_tools(
 ) -> PhaseDecl {
     PhaseDecl {
         name: Some(name.to_string()),
+        description: None,
         title: None,
         kind: kind.to_string(),
         next: None,
@@ -145,6 +148,8 @@ fn make_work_board() -> Result<Board, String> {
         ),
     ];
     define_board(BoardDecl {
+        description: None,
+        events: None,
         id: "work".to_string(),
         name: Some("work".to_string()),
         title: None,
@@ -155,7 +160,7 @@ fn make_work_board() -> Result<Board, String> {
             canceled: "canceled".to_string(),
         }),
         phases,
-        tools: Vec::new(),
+        tools: None,
     })
 }
 
@@ -181,6 +186,8 @@ fn make_deploy_board() -> Result<Board, String> {
         ),
     ];
     define_board(BoardDecl {
+        description: None,
+        events: None,
         id: "deploy".to_string(),
         name: Some("deploy".to_string()),
         title: None,
@@ -191,7 +198,7 @@ fn make_deploy_board() -> Result<Board, String> {
             canceled: "canceled".to_string(),
         }),
         phases,
-        tools: Vec::new(),
+        tools: None,
     })
 }
 
@@ -210,15 +217,17 @@ fn make_tooled_board() -> Result<Board, String> {
     ];
     let tool_rule = |name: &str| ToolRuleDecl {
         name: name.to_string(),
-        extra_keys: false,
-        on_result: Callable::Function,
+        unknown_keys: false,
+        on_result: Some(Callable::Function),
     };
     define_board(BoardDecl {
+        description: None,
+        events: None,
         id: "tooled".to_string(),
         name: Some("tooled".to_string()),
         initial_phase: "intake".to_string(),
         phases,
-        tools: vec![tool_rule("factory_plan"), tool_rule("factory_review")],
+        tools: Some(vec![tool_rule("factory_plan"), tool_rule("factory_review")]),
         ..BoardDecl::default()
     })
 }

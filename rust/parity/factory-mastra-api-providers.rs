@@ -1,5 +1,4 @@
 //! Native catalogs and observed missing-editor errors for Mastra's provider APIs.
-//! Only adapter operations that may perform provider I/O retain the original handler.
 //! Factory authenticates before route dispatch (`@mastra/factory/dist/factory.js:1654-1660`;
 //! `auth.js:657-684`). Provider definitions are in server/handlers/processors.js:94-203,
 //! server/handlers/processor-providers.js:10-61, and server/handlers/tool-providers.js:69-456.
@@ -7,14 +6,14 @@
 //! missing-editor response is native (`server/handlers/tool-providers.js:30-32`).
 
 use axum::{
-    body::{Body, to_bytes},
-    extract::{Request, State},
+    body::to_bytes,
+    extract::Request,
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
 use serde_json::{Value, json};
 
-use super::{Original, native_json, original};
+use super::native_json;
 const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snapshot.json");
 
 fn registry_value() -> Result<Value, serde_json::Error> {
@@ -507,63 +506,11 @@ async fn execute_processor(request: Request, processor_id: &str) -> Response {
     invalid(&message)
 }
 
-fn tool_provider_editor_error(path: &str, headers: &HeaderMap) -> Option<Response> {
-    let key = editor_error_key(path)?;
-    match registry_value() {
-        Ok(snapshot) => snapshot
-            .get(key)
-            .filter(|body| body.get("error").is_some())
-            .cloned()
-            .map(|body| native_json(StatusCode::INTERNAL_SERVER_ERROR, body, headers)),
-        Err(_) => Some(native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "Unable to load Mastra API registry"}),
-            headers,
-        )),
-    }
-}
-fn external_provider_operation(method: &Method, path: &str) -> bool {
-    let Some(tail) = path.strip_prefix("/api/tool-providers/") else {
-        return false;
-    };
-    let Some((provider_id, route)) = tail.split_once('/') else {
-        return false;
-    };
-    if provider_id.is_empty() {
-        return false;
-    }
-    match (method.as_str(), route) {
-        ("GET", "toolkits" | "tools" | "connections" | "connection-fields" | "health") => true,
-        ("POST", "authorize" | "connection-status") => true,
-        ("GET", route) => {
-            let tool_schema = route
-                .strip_prefix("tools/")
-                .and_then(|tail| tail.strip_suffix("/schema"))
-                .is_some_and(|slug| !slug.is_empty() && !slug.contains('/'));
-            let auth_status = route
-                .strip_prefix("auth-status/")
-                .is_some_and(|auth_id| !auth_id.is_empty() && !auth_id.contains('/'));
-            tool_schema || auth_status
-        }
-        ("DELETE", route) => route
-            .strip_prefix("connections/")
-            .is_some_and(|connection_id| !connection_id.is_empty() && !connection_id.contains('/')),
-        _ => false,
-    }
-}
-
-// These validated adapter operations may reach provider I/O:
-// tool-providers.js:104-114,118-143,147-168,173-228,232-251,255-275,281-370,
-// 375-395,402-456,551-570.
-async fn proxy_external_provider(original: Original, request: Request) -> Response {
-    original::proxy(State(original), request).await
-}
-
 fn not_found(request: &Request) -> Response {
     super::factory_route_registry::not_found(request.headers())
 }
 
-async fn handle_tool_provider(original: Original, request: Request, path: String) -> Response {
+async fn handle_tool_provider(request: Request, path: String) -> Response {
     let is_authorize = request.method() == Method::POST && path.ends_with("/authorize");
     let is_connection_status =
         request.method() == Method::POST && path.ends_with("/connection-status");
@@ -588,30 +535,17 @@ async fn handle_tool_provider(original: Original, request: Request, path: String
         if !issues.is_empty() {
             return validation_errors("request body", issues, &parts.headers);
         }
-        let request = Request::from_parts(parts, Body::from(bytes));
-        if external_provider_operation(request.method(), &path) {
-            if let Some(response) = tool_provider_editor_error(&path, request.headers()) {
-                return response;
-            }
-            return proxy_external_provider(original, request).await;
-        }
-        return provider_error(&path, request.headers());
+        return provider_error(&path, &parts.headers);
     }
 
     let issues = tool_provider_query_issues(&request, &path);
     if !issues.is_empty() {
         return validation_errors("query parameters", issues, request.headers());
     }
-    if external_provider_operation(request.method(), &path) {
-        if let Some(response) = tool_provider_editor_error(&path, request.headers()) {
-            return response;
-        }
-        return proxy_external_provider(original, request).await;
-    }
     provider_error(&path, request.headers())
 }
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(request: Request) -> Response {
     let path = request.uri().path().to_owned();
     let processor_id = processor_id(&path).map(str::to_owned);
     let execute_id = processor_execute_id(&path).map(str::to_owned);
@@ -631,7 +565,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         if !tool_provider_route_matches(request.method(), &path) {
             return not_found(&request);
         }
-        return handle_tool_provider(original, request, path).await;
+        return handle_tool_provider(request, path).await;
     }
     if provider_route {
         if !processor_provider_route_matches(request.method(), &path) {

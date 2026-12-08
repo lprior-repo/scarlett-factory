@@ -15,10 +15,46 @@ pub enum Callable {
     Other,
 }
 
-/// Runner fields a working phase may declare. Only `context` is modelled (see rust/MAP.md).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A declared event handler. `Other` is any value that is neither a function nor `null`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handler {
+    Function,
+    Null,
+    Other,
+}
+
+/// A `runner.goal` as declared. `max_runs` is the JS number; `None` when omitted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GoalDecl {
+    pub objective: Option<String>,
+    pub max_runs: Option<f64>,
+}
+
+/// Runner fields a working phase may declare. `agentId` is not modelled (see rust/MAP.md).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunnerDecl {
     pub context: Option<String>,
+    pub skill: Option<String>,
+    pub instructions: Option<String>,
+    pub goal: Option<GoalDecl>,
+}
+
+/// One board-level tool rule: `{ onResult }` under its tool name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolRuleDecl {
+    pub name: String,
+    /// `None` when `onResult` is missing.
+    pub on_result: Option<Callable>,
+    /// The rule declares a key besides `onResult`.
+    pub unknown_keys: bool,
+}
+
+/// One integration's event handlers, in declaration order. `handlers` is `None` when the
+/// integration is declared as `undefined`; an event whose handler is `undefined` is `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EventRulesDecl {
+    pub integration: String,
+    pub handlers: Option<Vec<(String, Option<Handler>)>>,
 }
 
 /// One outcome a working phase lists. `label` is `None` when the declaration omits it.
@@ -43,9 +79,10 @@ pub struct ExitToolDecl {
 
 /// A phase declaration as written. `kind` is kept as text so invalid kinds are refused, not
 /// silently mapped.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PhaseDecl {
     pub name: Option<String>,
+    pub description: Option<String>,
     /// The deprecated `title`, read as `name` when `name` is absent.
     pub title: Option<String>,
     pub kind: String,
@@ -72,17 +109,8 @@ pub struct SourceClosedDecl {
     pub canceled: String,
 }
 
-/// A board-level tool rule as written: `{ onResult }` and nothing else.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolRuleDecl {
-    pub name: String,
-    /// The rule object has keys besides `onResult`.
-    pub extra_keys: bool,
-    pub on_result: Callable,
-}
-
 /// A board declaration. Phases keep their declaration order, which the flow semantics depend on.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct BoardDecl {
     pub id: String,
     pub name: Option<String>,
@@ -92,6 +120,7 @@ pub struct BoardDecl {
     pub initial_phase: String,
     pub source_closed: Option<SourceClosedDecl>,
     pub phases: Vec<(String, PhaseDecl)>,
-    /// Board-level tool rules, in declaration order. Empty when the board declares none.
-    pub tools: Vec<ToolRuleDecl>,
+    pub description: Option<String>,
+    pub tools: Option<Vec<ToolRuleDecl>>,
+    pub events: Option<Vec<EventRulesDecl>>,
 }

@@ -273,10 +273,8 @@ async fn read(
     if !is_uuid(project_id) {
         return Ok(WorkItemRead::ProjectNotFound);
     }
-    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // Project lookups are UUID-typed, but the card scope is the raw text.
-        return Ok(WorkItemRead::Delegate);
-    }
+    // Project lookups are UUID-typed, but the board scope compares the raw text, so an
+    // uppercase id matches no boards; the original answers that empty scope with 200.
     let scope = (org_id, project_id);
     let refresh_lock = cache.lock(scope).await;
     let mut tx = pool.begin().await?;

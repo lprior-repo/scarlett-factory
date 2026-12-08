@@ -2,17 +2,23 @@
 //!
 //! Scarlett registers no Mastra or agent workspaces. Filesystem and skill
 //! operations therefore resolve to the shipped missing-workspace responses;
-//! skills.sh discovery routes that require an external service remain proxied.
+//! skills.sh discovery routes fetch the external skills.sh API natively.
 //! Factory's auth gate runs before all `/api` routes (`@mastra/factory/dist/factory.js:1654-1660`;
 //! `auth.js:657-684`); Hono method/path misses are default 404s (`hono/dist/hono-base.js:13-15,261-270`).
 
 use axum::body::to_bytes;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
+use std::sync::LazyLock;
+use std::time::Duration;
 
-use super::{Original, native_json, original};
+use super::factory_js_text::{
+    self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
+};
+use super::{native_json, native_raw_json};
+use indexmap::IndexMap;
 
 const BODY_LIMIT: usize = 4_718_592;
 
@@ -39,46 +45,19 @@ fn missing_query_issue(name: &str) -> Value {
 }
 
 fn number_query_issue(name: &str, value: &str) -> Value {
-    let received = match query_number_value(value) {
-        Some(number) if number.is_infinite() && number.is_sign_negative() => "-Infinity",
-        Some(number) if number.is_infinite() => "Infinity",
-        _ => "NaN",
+    let number = factory_js_text::js_number(Some(value));
+    let received = if number.is_nan() {
+        "NaN"
+    } else if number.is_sign_negative() {
+        "-Infinity"
+    } else {
+        "Infinity"
     };
     json!({"field": name, "message": format!("Invalid input: expected number, received {received}")})
 }
 
-fn query_number_value(value: &str) -> Option<f64> {
-    let value = value.trim();
-    if value.is_empty() {
-        return Some(0.0);
-    }
-    for (prefix, radix) in [
-        ("0x", 16),
-        ("0X", 16),
-        ("0b", 2),
-        ("0B", 2),
-        ("0o", 8),
-        ("0O", 8),
-    ] {
-        if let Some(digits) = value.strip_prefix(prefix) {
-            if digits.is_empty() {
-                return None;
-            }
-            let mut number = 0.0_f64;
-            for digit in digits.chars() {
-                number = number * f64::from(radix) + f64::from(digit.to_digit(radix)?);
-                if !number.is_finite() {
-                    return Some(number);
-                }
-            }
-            return Some(number);
-        }
-    }
-    value.parse::<f64>().ok()
-}
-
 fn valid_query_number(value: &str) -> bool {
-    query_number_value(value).is_some_and(f64::is_finite)
+    factory_js_text::js_number(Some(value)).is_finite()
 }
 fn invalid_body(parts: &axum::http::request::Parts, issues: Vec<Value>) -> Response {
     native_json(
@@ -126,7 +105,7 @@ fn body_error(parts: &axum::http::request::Parts, status: StatusCode, message: &
     native_json(status, json!({"error": message}), &parts.headers)
 }
 
-pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(request: Request) -> Response {
     let Some(tail) = request.uri().path().strip_prefix("/api/workspaces") else {
         return error(StatusCode::NOT_FOUND, "Not found", &request);
     };
@@ -141,10 +120,10 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
         return error(StatusCode::NOT_FOUND, "Workspace not found", &request);
     }
     let rest = rest.to_owned();
-    route(original_state, request, &rest).await
+    route(request, &rest).await
 }
 
-async fn route(original_state: Original, request: Request, rest: &str) -> Response {
+async fn route(request: Request, rest: &str) -> Response {
     match (request.method().as_str(), rest) {
         ("GET", "fs/read") => filesystem_read(request),
         ("GET", "fs/list") => filesystem_list(request),
@@ -163,9 +142,9 @@ async fn route(original_state: Original, request: Request, rest: &str) -> Respon
             "No workspace with skills configured",
             &request,
         ),
-        ("GET", "skills-sh/search") => skills_sh_search(original_state, request).await,
-        ("GET", "skills-sh/popular") => skills_sh_popular(original_state, request).await,
-        ("GET", "skills-sh/preview") => skills_sh_preview(original_state, request).await,
+        ("GET", "skills-sh/search") => skills_sh_search(request).await,
+        ("GET", "skills-sh/popular") => skills_sh_popular(request).await,
+        ("GET", "skills-sh/preview") => skills_sh_preview(request).await,
         _ => error(StatusCode::NOT_FOUND, "Not found", &request),
     }
 }
@@ -346,8 +325,8 @@ async fn skills_sh_mutation(request: Request, rest: &str) -> Response {
     body_error(&parts, StatusCode::NOT_FOUND, "Workspace not found")
 }
 
-async fn skills_sh_search(original_state: Original, request: Request) -> Response {
-    let Some(_) = query(&request, "q") else {
+async fn skills_sh_search(request: Request) -> Response {
+    let Some(search) = query(&request, "q") else {
         return invalid_query(vec![missing_query_issue("q")], &request);
     };
     if let Some(limit) = query(&request, "limit")
@@ -355,10 +334,18 @@ async fn skills_sh_search(original_state: Original, request: Request) -> Respons
     {
         return invalid_query(vec![number_query_issue("limit", &limit)], &request);
     }
-    proxy_skills_sh_upstream(original_state, request).await
+    let url = format!(
+        "{SKILLS_SH_API_URL}/api/skills?query={}&pageSize={}",
+        encode_uri_component(&search),
+        js_number_string(number_param(&request, "limit", 10.0))
+    );
+    skills_sh_get(&url, request, |data| {
+        Ok(search_body(&search, skill_list(data)?, data))
+    })
+    .await
 }
 
-async fn skills_sh_popular(original_state: Original, request: Request) -> Response {
+async fn skills_sh_popular(request: Request) -> Response {
     let mut issues = Vec::new();
     for name in ["limit", "offset"] {
         if let Some(value) = query(&request, name)
@@ -370,23 +357,258 @@ async fn skills_sh_popular(original_state: Original, request: Request) -> Respon
     if !issues.is_empty() {
         return invalid_query(issues, &request);
     }
-    proxy_skills_sh_upstream(original_state, request).await
+    let limit = number_param(&request, "limit", 10.0);
+    let offset = number_param(&request, "offset", 0.0);
+    let page = if offset > 0.0 {
+        (offset / limit).floor() + 1.0
+    } else {
+        1.0
+    };
+    let url = format!(
+        "{SKILLS_SH_API_URL}/api/skills/top?pageSize={}&page={}",
+        js_number_string(limit),
+        js_number_string(page)
+    );
+    skills_sh_get(&url, request, |data| {
+        Ok(popular_body(skill_list(data)?, data, limit, offset))
+    })
+    .await
 }
 
-async fn skills_sh_preview(original_state: Original, request: Request) -> Response {
-    let issues = ["owner", "repo", "path"]
-        .into_iter()
-        .filter(|name| query(&request, name).is_none())
-        .map(missing_query_issue)
-        .collect::<Vec<_>>();
-    if !issues.is_empty() {
+async fn skills_sh_preview(request: Request) -> Response {
+    let (Some(owner), Some(repo), Some(skill_name)) = (
+        query(&request, "owner"),
+        query(&request, "repo"),
+        query(&request, "path"),
+    ) else {
+        let issues = ["owner", "repo", "path"]
+            .into_iter()
+            .filter(|name| query(&request, name).is_none())
+            .map(missing_query_issue)
+            .collect::<Vec<_>>();
         return invalid_query(issues, &request);
-    }
-    proxy_skills_sh_upstream(original_state, request).await
+    };
+    let url = format!(
+        "{SKILLS_SH_API_URL}/api/skills/{}/{}/{}/content",
+        encode_uri_component(&owner),
+        encode_uri_component(&repo),
+        encode_uri_component(&skill_name)
+    );
+    let data = match fetch_skills_sh(&url).await {
+        Ok(data) => data,
+        // The workspace preview route reports every non-2xx upstream status as not found.
+        Err(UpstreamError::Status(_)) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                format!("Could not find skill \"{skill_name}\" for {owner}/{repo}"),
+                &request,
+            );
+        }
+        Err(failure) => return upstream_error(failure, &request),
+    };
+    let content = match first_truthy(&data, &["instructions", "raw"]) {
+        Ok(Some(content)) => content,
+        Ok(None) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                format!("No content available for skill \"{skill_name}\""),
+                &request,
+            );
+        }
+        Err(message) => return error(StatusCode::INTERNAL_SERVER_ERROR, message, &request),
+    };
+    let mut body = IndexMap::new();
+    body.insert(js_units("content"), content);
+    native_raw_json(
+        StatusCode::OK,
+        json_stringify(&JsValue::Object(body)),
+        request.headers(),
+    )
 }
 
-// Only the validated fetches themselves remain proxied:
-// workspace-CgIZRc2P.js:844-868,880-905,952-968.
-async fn proxy_skills_sh_upstream(original_state: Original, request: Request) -> Response {
-    original::proxy(State(original_state), request).await
+const SKILLS_SH_API_URL: &str = "https://skills-api-production.up.railway.app";
+const SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(10);
+static SKILLS_SH_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+});
+
+enum UpstreamError {
+    /// The upstream answered with a non-2xx status.
+    Status(StatusCode),
+    /// The request or body read failed; the message is what Node's `fetch` rejects with, or what
+    /// `Response.json()` rejects with, as UTF-16 code units.
+    Failed(Vec<u16>),
+}
+
+/// Node's `fetch` followed by `response.json()`. The timeout covers the request until headers
+/// arrive: the shipped route clears its timer once `fetch` resolves, so the body read is unbounded.
+async fn fetch_skills_sh(url: &str) -> Result<JsValue, UpstreamError> {
+    let sent = tokio::time::timeout(SKILLS_SH_TIMEOUT, SKILLS_SH_CLIENT.get(url).send())
+        .await
+        .map_err(|_| UpstreamError::Failed(js_units("This operation was aborted")))?;
+    let response = sent.map_err(|_| UpstreamError::Failed(js_units("fetch failed")))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(UpstreamError::Status(status));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| UpstreamError::Failed(js_units("terminated")))?;
+    factory_js_text::json_value(&bytes).map_err(UpstreamError::Failed)
+}
+
+fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
+    match failure {
+        UpstreamError::Status(status) => error(
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "Skills API error: {} {}",
+                status.as_u16(),
+                status.canonical_reason().unwrap_or("")
+            ),
+            request,
+        ),
+        UpstreamError::Failed(message) => native_raw_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!(r#"{{"error":{}}}"#, json_string_literal(&message)),
+            request.headers(),
+        ),
+    }
+}
+
+/// Fetches `url` and answers with `body(&data)`. A failure in `body` is the TypeError the
+/// shipped route reports as a 500.
+async fn skills_sh_get(
+    url: &str,
+    request: Request,
+    body: impl FnOnce(&JsValue) -> Result<String, String>,
+) -> Response {
+    let data = match fetch_skills_sh(url).await {
+        Ok(data) => data,
+        Err(failure) => return upstream_error(failure, &request),
+    };
+    match body(&data) {
+        Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
+        Err(message) => error(StatusCode::INTERNAL_SERVER_ERROR, message, &request),
+    }
+}
+
+fn number_param(request: &Request, name: &str, default: f64) -> f64 {
+    query(request, name).map_or(default, |value| {
+        factory_js_text::js_number(Some(value.as_str()))
+    })
+}
+
+/// `encodeURIComponent`: escapes every byte outside its unreserved set.
+fn encode_uri_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Copies each `(key, field)` that `source` has; JavaScript omits `undefined` properties
+/// when the response is serialised.
+fn copy_present(into: &mut IndexMap<Vec<u16>, JsValue>, source: &JsValue, pairs: &[(&str, &str)]) {
+    for (key, field) in pairs {
+        if let Some(value) = source.get(field) {
+            into.insert(js_units(key), value.clone());
+        }
+    }
+}
+
+fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
+    if matches!(entry, JsValue::Null) {
+        return Err("Cannot read properties of null (reading 'skillId')".to_owned());
+    }
+    let mut skill = IndexMap::new();
+    copy_present(
+        &mut skill,
+        entry,
+        &[
+            ("id", "skillId"),
+            ("name", "name"),
+            ("installs", "installs"),
+            ("topSource", "source"),
+        ],
+    );
+    Ok(JsValue::Object(skill))
+}
+
+/// `data.skills.map(...)`; the errors are the TypeError messages V8 reports for each shape.
+fn skill_list(data: &JsValue) -> Result<Vec<JsValue>, String> {
+    if matches!(data, JsValue::Null) {
+        return Err("Cannot read properties of null (reading 'skills')".to_owned());
+    }
+    match data.get("skills") {
+        Some(JsValue::Array(entries)) => entries.iter().map(skill_entry).collect(),
+        Some(JsValue::Null) => Err("Cannot read properties of null (reading 'map')".to_owned()),
+        None => Err("Cannot read properties of undefined (reading 'map')".to_owned()),
+        Some(_) => Err("data.skills.map is not a function".to_owned()),
+    }
+}
+
+fn search_body(search: &str, skills: Vec<JsValue>, data: &JsValue) -> String {
+    let mut body = IndexMap::new();
+    body.insert(js_units("query"), JsValue::String(js_units(search)));
+    body.insert(js_units("searchType"), JsValue::String(js_units("query")));
+    body.insert(js_units("skills"), JsValue::Array(skills));
+    copy_present(&mut body, data, &[("count", "total")]);
+    json_stringify(&JsValue::Object(body))
+}
+
+/// `limit` and `offset` are JavaScript numbers, which `JSON.stringify` writes with
+/// `Number::toString`; serde_json would print large integers in exponent form instead.
+fn popular_body(skills: Vec<JsValue>, data: &JsValue, limit: f64, offset: f64) -> String {
+    let mut body = IndexMap::new();
+    body.insert(js_units("skills"), JsValue::Array(skills));
+    copy_present(&mut body, data, &[("count", "total")]);
+    body.insert(js_units("limit"), JsValue::Number(limit));
+    body.insert(js_units("offset"), JsValue::Number(offset));
+    json_stringify(&JsValue::Object(body))
+}
+
+/// `data.instructions || data.raw`: the first truthy candidate, `None` when none is truthy.
+fn first_truthy(data: &JsValue, keys: &[&str]) -> Result<Option<JsValue>, String> {
+    if matches!(data, JsValue::Null) {
+        return Err("Cannot read properties of null (reading 'instructions')".to_owned());
+    }
+    Ok(keys
+        .iter()
+        .filter_map(|key| data.get(key))
+        .find(|value| is_truthy(value))
+        .cloned())
+}
+
+fn is_truthy(value: &JsValue) -> bool {
+    match value {
+        JsValue::Null => false,
+        JsValue::Bool(flag) => *flag,
+        JsValue::Number(number) => *number != 0.0,
+        JsValue::String(units) => !units.is_empty(),
+        JsValue::Array(_) | JsValue::Object(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popular_body_writes_limit_and_offset_as_js_numbers() {
+        let text = popular_body(Vec::new(), &JsValue::Object(IndexMap::new()), 1e20, 0.0);
+        assert_eq!(
+            text,
+            r#"{"skills":[],"limit":100000000000000000000,"offset":0}"#
+        );
+    }
 }

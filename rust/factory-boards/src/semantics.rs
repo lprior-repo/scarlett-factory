@@ -8,7 +8,8 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::board::{Board, ToolRule};
+use crate::board::Board;
+use crate::decl::ToolRuleDecl;
 use crate::flow::board_flow;
 use factory_board_engine::factory_contract::{
     has_pull_request, is_pull_request_card, work_item_branch, work_item_branch_source,
@@ -391,7 +392,7 @@ pub fn resolve_phase_semantics(
 /// Resting and terminal phases declare none, as the installed board does.
 fn role_of(phase_info: &crate::phase::Phase) -> Option<&str> {
     match phase_info.kind {
-        crate::phase::PhaseKind::Working => phase_info.runner_context.as_deref(),
+        crate::phase::PhaseKind::Working => phase_info.role(),
         _ => None,
     }
 }
@@ -411,8 +412,12 @@ pub fn resolve_board_tool_rule<'a>(
     boards: &'a HashMap<String, Board>,
     board_id: &str,
     tool_name: &str,
-) -> Option<&'a ToolRule> {
-    boards.get(board_id)?.tools().get(tool_name)
+) -> Option<&'a ToolRuleDecl> {
+    boards
+        .get(board_id)?
+        .tools()
+        .iter()
+        .find(|rule| rule.name == tool_name)
 }
 
 /// Integration event handlers the installed board declares for cards on it.
@@ -465,7 +470,7 @@ pub fn rule_phase_context(boards: &HashMap<String, Board>, item: &Value) -> Opti
         "kind": phase_info.kind.as_str(),
         "nextPhases": phase_info.next_phases,
     });
-    if let Some(context) = phase_info.runner_context.as_deref() {
+    if let Some(context) = phase_info.role() {
         result["context"] = json!(context);
     }
     if let Some(role) = role_of(phase_info) {

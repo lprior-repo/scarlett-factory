@@ -7,10 +7,16 @@
 
 pub mod card;
 pub mod config;
+pub mod connect_events;
+pub mod github_event_worker;
+pub mod github_token_refresh;
 pub mod intake_discovery;
 pub mod issue_reconcile_worker;
 pub mod issue_reconciler;
 pub mod kept_cards;
 pub mod linked_repositories_changed;
+pub mod pull_request_source;
+pub mod settle_or_abort;
+pub mod slack_thread;
 pub mod summary;
 pub mod time;

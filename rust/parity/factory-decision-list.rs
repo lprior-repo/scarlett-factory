@@ -13,9 +13,7 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 
 use super::factory_board_reads::review_board_in_use;
 use super::factory_decision_query::{DecisionQuery, MILLIS_PER_DAY, date_millis, encode_cursor};
-use super::factory_metrics_storage::{
-    MetricsStorageError, require_seeded_work, split_migration_pending_on,
-};
+use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
 
 pub(super) const DECISION_COLUMNS: &str = "id::text, evaluation_id, work_item_id, decision, status, attempts, \
@@ -246,9 +244,6 @@ pub(super) async fn stored_projection_ready(
     org: &str,
     project: &str,
 ) -> Result<bool, ReadError> {
-    if split_migration_pending_on(connection, org, project).await? {
-        return Ok(false);
-    }
     match require_seeded_work(&mut *connection, org, project).await {
         Ok(()) => Ok(!review_board_in_use(connection, org, project).await?),
         Err(MetricsStorageError::UnsupportedBoard) => Ok(false),

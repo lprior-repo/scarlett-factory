@@ -81,3 +81,10 @@
 {"name":"agents-nonlocal-basic-auth-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Basic b3JhY2xlOm9yYWNsZQ=="}}
 {"name":"agents-local-foreign-origin-configured-bearer","method":"GET","path":"/api/agents","headers":{"Origin":"https://untrusted.invalid","Authorization":"Bearer oracle-local-only"}}
 {"name":"agents-local-bearer-configured-secret-list","method":"GET","path":"/api/agents","headers":{"Authorization":"Bearer oracle-local-only"}}
+{"name":"enhance-instructions-array-body","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"tool-execute-list-agents-array-body","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"enhance-instructions-malformed-json","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":"}
+{"name":"enhance-instructions-trailing-comma","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"a\",}"}
+{"name":"tool-execute-malformed-json","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":"}
+{"name":"enhance-instructions-nonlocal-post","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
+{"name":"tool-execute-nonlocal-post","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"data\":{}}"}

@@ -265,7 +265,7 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 103 and .total == 103 and .fallback.names == ["work-item-uppercase-project-delegated"]' "$report" || {
+jq -e '.passed == 103 and .total == 103 and .fallback.names == []' "$report" || {
     cat -- "$report"
     exit 1
 }

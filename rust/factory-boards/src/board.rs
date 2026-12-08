@@ -1,13 +1,16 @@
 //! A board definition, validated as `buildBoard()` in `dist/boards/define-board.js` does, in the
 //! same order, so the first refusal matches the original's message.
 
-use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
-use crate::decl::{BoardDecl, Callable, SourceClosedDecl};
+use crate::decl::{BoardDecl, Callable, EventRulesDecl, SourceClosedDecl, ToolRuleDecl};
 use crate::notices::deprecation_notice;
-use crate::phase::{Phase, PhaseKind, resolve_name, resolve_phase, validate_semantics};
+use crate::phase::{
+    MAX_DESCRIPTION_LENGTH, Phase, PhaseKind, resolve_name, resolve_phase, valid_text,
+    validate_semantics,
+};
+use crate::rules::{validate_event_rules, validate_tool_rules};
 
 /// A refusal of a board declaration, carrying the original's message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,26 +64,18 @@ pub struct SourceClosed {
     pub canceled: String,
 }
 
-/// The `onResult` a board declares for a tool. The original's value is a function, which cannot
-/// cross into Rust, so the port records only that the rule is declared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OnResult;
-
-/// A tool rule a validated board declares.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolRule {
-    pub on_result: OnResult,
-}
-
 /// A validated board: phases in declaration order plus the closure mapping, if declared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     id: String,
     name: String,
+    description: Option<String>,
     initial_phase: String,
     phases: Vec<Phase>,
     source_closed: Option<SourceClosed>,
-    tools: BTreeMap<String, ToolRule>,
+    tools: Vec<ToolRuleDecl>,
+    events: Vec<EventRulesDecl>,
+    transition_policy: bool,
     notices: Vec<String>,
 }
 
@@ -96,10 +91,11 @@ impl Board {
             decl.title.as_deref(),
             &format!("Board \"{}\"", decl.id),
         )?;
+        check_description(decl)?;
         if decl.transition_policy == Some(Callable::Other) {
             return refuse("Board transitionPolicy must be a function.");
         }
-        let tools = validate_tool_rules(decl)?;
+        validate_board_rules(decl)?;
         if decl.phases.is_empty() {
             return refuse("A board must define at least one phase.");
         }
@@ -126,21 +122,17 @@ impl Board {
             Some(closed) => Some(validate_source_closed(closed, decl, &kinds)?),
             None => None,
         };
-        let targets = transition_targets(decl)?;
-        let phases = decl
-            .phases
-            .iter()
-            .zip(kinds)
-            .zip(targets)
-            .map(|(((key, phase), kind), next)| resolve_phase(key, phase, kind, next))
-            .collect::<BoardResult<Vec<_>>>()?;
+        let phases = resolve_phases(decl, kinds)?;
         Ok(Self {
             id: decl.id.clone(),
             name,
+            description: decl.description.clone(),
             initial_phase: decl.initial_phase.clone(),
             phases,
             source_closed,
-            tools,
+            tools: decl.tools.clone().unwrap_or_default(),
+            events: decl.events.clone().unwrap_or_default(),
+            transition_policy: decl.transition_policy.is_some(),
             notices,
         })
     }
@@ -151,6 +143,25 @@ impl Board {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// The board's tool rules as declared (`tools`); empty when it declares none.
+    pub fn tools(&self) -> &[ToolRuleDecl] {
+        &self.tools
+    }
+
+    /// The board's event rules as declared (`events`), one entry per integration.
+    pub fn events(&self) -> &[EventRulesDecl] {
+        &self.events
+    }
+
+    /// Whether the board declares a `transitionPolicy` function.
+    pub fn has_transition_policy(&self) -> bool {
+        self.transition_policy
     }
 
     pub fn initial_phase(&self) -> &str {
@@ -168,11 +179,6 @@ impl Board {
     /// The deprecation warning the original prints for this board; empty when it uses none.
     pub fn notices(&self) -> &[String] {
         &self.notices
-    }
-
-    /// The tool rules the board declares, by tool name.
-    pub fn tools(&self) -> &BTreeMap<String, ToolRule> {
-        &self.tools
     }
 
     pub fn phase(&self, key: &str) -> Option<&Phase> {
@@ -241,38 +247,6 @@ fn in_object_order(decl: &BoardDecl) -> BoardDecl {
     }
 }
 
-/// Board-level tool rules, checked in the original's `validateToolRules` order.
-fn validate_tool_rules(decl: &BoardDecl) -> BoardResult<BTreeMap<String, ToolRule>> {
-    let mut tools = BTreeMap::new();
-    for rule in &decl.tools {
-        if rule.name.is_empty() || rule.name.len() > 128 || !is_identifier(&rule.name) {
-            return refuse(format!(
-                "Tool rule \"{}\" has an invalid tool name.",
-                rule.name
-            ));
-        }
-        if rule.extra_keys {
-            return refuse(format!(
-                "Tool rule \"{}\" must be an object with only onResult.",
-                rule.name
-            ));
-        }
-        if rule.on_result != Callable::Function {
-            return refuse(format!(
-                "Tool rule \"{}\" must declare an onResult function.",
-                rule.name
-            ));
-        }
-        tools.insert(
-            rule.name.clone(),
-            ToolRule {
-                on_result: OnResult,
-            },
-        );
-    }
-    Ok(tools)
-}
-
 /// Board-level phase checks in the original's order: id, then role and working-only fields.
 fn validate_phases(decl: &BoardDecl) -> BoardResult<Vec<PhaseKind>> {
     let mut kinds = Vec::with_capacity(decl.phases.len());
@@ -336,4 +310,32 @@ fn transition_targets(decl: &BoardDecl) -> BoardResult<Vec<Vec<String>>> {
         all.push(targets);
     }
     Ok(all)
+}
+
+/// `description`, when declared, is non-blank text of at most `MAX_DESCRIPTION_LENGTH`.
+fn check_description(decl: &BoardDecl) -> BoardResult<()> {
+    match &decl.description {
+        Some(text) if !valid_text(text, MAX_DESCRIPTION_LENGTH) => refuse(format!(
+            "Board \"{}\" description must be non-empty text of at most {MAX_DESCRIPTION_LENGTH} characters.",
+            decl.id
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Tool rules, then event rules, checked in the original's order.
+fn validate_board_rules(decl: &BoardDecl) -> BoardResult<()> {
+    validate_tool_rules(decl.tools.as_deref())?;
+    validate_event_rules(decl.events.as_deref())
+}
+
+/// Each phase resolved with its kind and its targets.
+fn resolve_phases(decl: &BoardDecl, kinds: Vec<PhaseKind>) -> BoardResult<Vec<Phase>> {
+    let targets = transition_targets(decl)?;
+    decl.phases
+        .iter()
+        .zip(kinds)
+        .zip(targets)
+        .map(|(((key, phase), kind), next)| resolve_phase(key, phase, kind, next))
+        .collect()
 }
