@@ -1,5 +1,6 @@
 //! Memory-backed `generate`: thread history feeds the provider input, and the
-//! turn plus the reply are stored after the provider call succeeds.
+//! turn plus the reply are stored after the provider call succeeds. Anthropic
+//! generate outside `code-agent` is not stored; it only echoes the ids.
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -11,9 +12,13 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::super::native_json;
-use super::provider::provider_url;
+use super::anthropic::{
+    anthropic_provider_metadata, anthropic_request, anthropic_text, anthropic_warnings,
+};
+use super::completion::provider_headers;
+use super::provider::Provider;
 use super::request::{Turn, provider_message};
-use super::usage::usage;
+use super::usage::{anthropic_usage, usage};
 use super::{STABLE_UUID, output_text, tokenx};
 
 const TASKLIST: &str = include_str!("memory-tasklist.txt");
@@ -22,30 +27,41 @@ const RECALL: &str = include_str!("memory-recall.txt");
 /// Number of prior messages Mastra replays into the provider input.
 const HISTORY_LIMIT: i64 = 10;
 
-/// A memory-backed turn ready for the provider call.
+/// The agent call a memory-bearing request resolves to.
+pub(super) struct Call<'a> {
+    pub(super) provider: Provider,
+    pub(super) agent_id: &'a str,
+    pub(super) model_id: &'a str,
+    pub(super) instructions: &'a str,
+}
+
+/// How a memory-bearing generate request is served.
+pub(super) enum Memory {
+    /// The turn and reply are stored; `body` is the provider request built from thread history.
+    Stored(Run),
+    /// The thread ids are echoed on the reply and nothing is stored.
+    Ephemeral { thread: String, resource: String },
+}
+
 pub(super) struct Run {
-    input: Vec<Value>,
+    pub(super) body: Value,
+    provider: Provider,
+    model_id: String,
     thread: String,
     resource: String,
     user_text: String,
     history: Vec<Value>,
 }
 
-impl Run {
-    pub(super) fn provider_input(&self) -> &[Value] {
-        &self.input
-    }
-}
-
-/// Reads thread state and builds the provider input. `Ok(None)` means the request
-/// falls back to the proxy; no row has been written at that point.
+/// Decides how a memory-bearing generate request is served. `Ok(None)` means the
+/// request falls back to the proxy; no row has been written at that point.
 pub(super) async fn prepare(
     pool: &PgPool,
     input: &Value,
-    instructions: &str,
+    call: &Call<'_>,
     turns: &[Turn<'_>],
     headers: &HeaderMap,
-) -> Result<Option<Run>, Response> {
+) -> Result<Option<Memory>, Response> {
     let Some(memory) = input.get("memory").and_then(Value::as_object) else {
         return Ok(None);
     };
@@ -64,8 +80,14 @@ pub(super) async fn prepare(
     let [turn] = turns else {
         return Ok(None);
     };
-    if turn.role != "user" || provider_url(&openai_base_url(), "/responses").is_none() {
+    if turn.role != "user" || !call.provider.reachable() {
         return Ok(None);
+    }
+    if matches!(call.provider, Provider::Anthropic) && call.agent_id != "code-agent" {
+        return Ok(Some(Memory::Ephemeral {
+            thread: thread.to_owned(),
+            resource: resource.to_owned(),
+        }));
     }
     let Ok(exists) = mastra_memory::thread_exists(pool, thread, resource).await else {
         return Ok(None);
@@ -78,7 +100,7 @@ pub(super) async fn prepare(
     } else {
         Vec::new()
     };
-    let Some(provider_input) = provider_input(instructions, &history, turn) else {
+    let Some(body) = provider_body(call, &history, turn) else {
         return Ok(None);
     };
     if !exists {
@@ -97,20 +119,48 @@ pub(super) async fn prepare(
             return Err(storage_failure(headers));
         }
     }
-    Ok(Some(Run {
-        input: provider_input,
+    Ok(Some(Memory::Stored(Run {
+        body,
+        provider: call.provider,
+        model_id: call.model_id.to_owned(),
         thread: thread.to_owned(),
         resource: resource.to_owned(),
         user_text: turn.text.to_owned(),
         history,
-    }))
+    })))
 }
 
-fn openai_base_url() -> String {
-    std::env::var("OPENAI_BASE_URL").unwrap_or_default()
+/// The provider request for a stored turn: thread history, then the turn.
+fn provider_body(call: &Call<'_>, history: &[Value], turn: &Turn<'_>) -> Option<Value> {
+    match call.provider {
+        Provider::OpenAi => Some(json!({
+            "input": openai_input(call.instructions, history, turn)?,
+            "model": call.model_id,
+        })),
+        Provider::Anthropic => {
+            let mut system = Vec::with_capacity(3);
+            if !call.instructions.is_empty() {
+                system.push(json!({"type":"text","text":call.instructions}));
+            }
+            system.push(json!({"type":"text","text":TASKLIST}));
+            system.push(json!({"type":"text","text":RECALL}));
+            let mut turns = Vec::with_capacity(history.len() + 1);
+            for message in history {
+                turns.push(Turn {
+                    role: message["role"].as_str()?,
+                    text: message["content"]["content"].as_str()?,
+                });
+            }
+            turns.push(Turn {
+                role: turn.role,
+                text: turn.text,
+            });
+            Some(anthropic_request(call.model_id, system, &turns))
+        }
+    }
 }
 
-fn provider_input(instructions: &str, history: &[Value], turn: &Turn<'_>) -> Option<Vec<Value>> {
+fn openai_input(instructions: &str, history: &[Value], turn: &Turn<'_>) -> Option<Vec<Value>> {
     let mut input = Vec::with_capacity(history.len() + 4);
     if !instructions.is_empty() {
         input.push(json!({"role":"system","content":instructions}));
@@ -136,20 +186,56 @@ fn provider_input(instructions: &str, history: &[Value], turn: &Turn<'_>) -> Opt
     Some(input)
 }
 
+/// The provider-specific pieces of a reply.
+struct Reply {
+    provider: &'static str,
+    text: String,
+    item_id: Option<String>,
+    usage: Value,
+    provider_meta: Value,
+    warnings: Value,
+}
+
+impl Reply {
+    fn new(provider: Provider, model_id: &str, response: &Value) -> Self {
+        match provider {
+            Provider::OpenAi => Self {
+                provider: "openai",
+                text: output_text(response).unwrap_or_default().to_owned(),
+                item_id: Some(
+                    response["output"][0]["id"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                ),
+                usage: usage(response),
+                provider_meta: json!({"openai":{"responseId":response["id"].as_str().unwrap_or_default()}}),
+                warnings: json!([]),
+            },
+            Provider::Anthropic => Self {
+                provider: "anthropic",
+                text: anthropic_text(response),
+                item_id: None,
+                usage: anthropic_usage(response),
+                provider_meta: anthropic_provider_metadata(response),
+                warnings: anthropic_warnings(model_id),
+            },
+        }
+    }
+}
+
 /// Stores the turn and reply, then builds the memory-shaped generate response.
 pub(super) async fn complete(
     pool: &PgPool,
     run: Run,
-    model_id: &str,
-    provider_body: &Value,
     provider_response: &Value,
     response_headers: &HeaderMap,
     headers: &HeaderMap,
 ) -> Response {
-    let text = output_text(provider_response).unwrap_or_default();
-    let item_id = provider_response["output"][0]["id"]
-        .as_str()
-        .unwrap_or_default();
+    let reply = Reply::new(run.provider, &run.model_id, provider_response);
+    let model_id = run.model_id.as_str();
+    let text = reply.text.as_str();
+    let item_id = reply.item_id.as_deref();
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let user_at = Utc::now();
     let asst_at = user_at + chrono::Duration::milliseconds(1);
@@ -158,7 +244,7 @@ pub(super) async fn complete(
     let user_id = Uuid::new_v4().to_string();
     let asst_id = Uuid::new_v4().to_string();
     let user_content = user_content(&run.user_text, user_ms).to_string();
-    let asst_content = assistant_content(text, model_id, item_id, asst_ms);
+    let asst_content = assistant_content(&reply, model_id, asst_ms);
     let asst_content_json = asst_content.to_string();
     let saved = mastra_memory::save_messages(
         pool,
@@ -190,28 +276,25 @@ pub(super) async fn complete(
         Err(_) => return storage_failure(headers),
     };
 
-    let usage_value = usage(provider_response);
-    let provider_meta = json!({"openai":{"responseId":response_id}});
-    let request_data = json!({"body":provider_body});
-    let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"openai"});
+    let request_data = json!({"body":run.body});
     let estimate = token_estimate(text);
-    let step_part = json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":asst_ms},"openai":{"itemId":item_id}}});
-    let step_ui = json!({"type":"text","text":text,"providerMetadata":{"mastra":{"createdAt":asst_ms},"openai":{"itemId":item_id}}});
-    let final_ai = json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":asst_ms,"tokenEstimate":estimate},"openai":{"itemId":item_id}}});
-    let final_ui = json!({"type":"text","text":text,"providerMetadata":{"mastra":{"createdAt":asst_ms,"tokenEstimate":estimate},"openai":{"itemId":item_id}}});
+    let step_part = json!({"type":"text","text":text,"providerOptions":part_keys(json!({"createdAt":asst_ms}), item_id)});
+    let step_ui = json!({"type":"text","text":text,"providerMetadata":part_keys(json!({"createdAt":asst_ms}), item_id)});
+    let final_ai = json!({"type":"text","text":text,"providerOptions":part_keys(json!({"createdAt":asst_ms,"tokenEstimate":estimate}), item_id)});
+    let final_ui = json!({"type":"text","text":text,"providerMetadata":part_keys(json!({"createdAt":asst_ms,"tokenEstimate":estimate}), item_id)});
     let response_data = |ai: Value, ui: Value| {
         json!({
             "id":response_id,
             "modelId":model_id,
-            "modelMetadata":model_meta,
+            "modelMetadata":{"modelId":model_id,"modelVersion":"v2","modelProvider":reply.provider},
             "timestamp":asst_iso,
-            "headers":super::completion::provider_headers(response_headers),
+            "headers":provider_headers(response_headers),
             "body":provider_response,
             "messages":[{"role":"assistant","content":[ai]}],
             "uiMessages":[{
                 "id":asst_id,
                 "role":"assistant",
-                "metadata":{"createdAt":asst_ms,"modelId":model_id,"provider":"openai","resourceId":run.resource,"threadId":run.thread},
+                "metadata":{"createdAt":asst_ms,"modelId":model_id,"provider":reply.provider,"resourceId":run.resource,"threadId":run.thread},
                 "parts":[ui]
             }],
             "dbMessages":[{
@@ -230,18 +313,34 @@ pub(super) async fn complete(
         "stepType":"initial",
         "content":[step_part],
         "dynamicToolCalls":[],"dynamicToolResults":[],"files":[],"finishReason":"stop",
-        "providerMetadata":provider_meta,"reasoning":[],"reasoningText":"","sources":[],
+        "providerMetadata":reply.provider_meta.clone(),"reasoning":[],"reasoningText":"","sources":[],
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
-        "usage":usage_value,"warnings":[],"request":request_data,"response":step_response
+        "usage":reply.usage.clone(),"warnings":[],"request":request_data,"response":step_response
     });
     let body = json!({
         "files":[],"finishReason":"stop","messages":stored,
-        "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":run.history,
+        "providerMetadata":reply.provider_meta,"reasoning":[],"rememberedMessages":run.history,
         "request":request_data,"response":final_response,"runId":STABLE_UUID,"sources":[],
-        "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage_value,
-        "usedFallbackValue":false,"usage":usage_value,"warnings":[]
+        "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":reply.usage.clone(),
+        "usedFallbackValue":false,"usage":reply.usage,"warnings":reply.warnings
     });
     native_json(StatusCode::OK, body, headers)
+}
+
+/// Echoes the request's thread and resource ids on a reply that is not stored.
+pub(super) fn attach_ids(mut body: Value, thread: &str, resource: &str) -> Value {
+    let ids = |value: &mut Value| {
+        value["resourceId"] = json!(resource);
+        value["threadId"] = json!(thread);
+    };
+    if let Some(messages) = body["messages"].as_array_mut() {
+        messages.iter_mut().for_each(ids);
+    }
+    ids(&mut body["response"]["dbMessages"][0]);
+    ids(&mut body["response"]["uiMessages"][0]["metadata"]);
+    ids(&mut body["steps"][0]["response"]["dbMessages"][0]);
+    ids(&mut body["steps"][0]["response"]["uiMessages"][0]["metadata"]);
+    body
 }
 
 /// The last ten messages of the thread, oldest first.
@@ -276,6 +375,15 @@ fn token_estimate(text: &str) -> Value {
     })
 }
 
+/// Provider keys on a stored part: OpenAI parts carry their item id, Anthropic none.
+fn part_keys(mastra: Value, item_id: Option<&str>) -> Value {
+    let mut keys = json!({"mastra": mastra});
+    if let Some(item_id) = item_id {
+        keys["openai"] = json!({"itemId": item_id});
+    }
+    keys
+}
+
 fn user_content(text: &str, created_at: i64) -> Value {
     json!({
         "format":2,
@@ -289,19 +397,19 @@ fn user_content(text: &str, created_at: i64) -> Value {
     })
 }
 
-fn assistant_content(text: &str, model_id: &str, item_id: &str, created_at: i64) -> Value {
+fn assistant_content(reply: &Reply, model_id: &str, created_at: i64) -> Value {
     json!({
         "format":2,
-        "content":text,
-        "metadata":{"modelId":model_id,"provider":"openai"},
+        "content":reply.text,
+        "metadata":{"modelId":model_id,"provider":reply.provider},
         "parts":[{
             "type":"text",
-            "text":text,
+            "text":reply.text,
             "createdAt":created_at,
-            "providerMetadata":{
-                "openai":{"itemId":item_id},
-                "mastra":{"tokenEstimate":token_estimate(text)}
-            }
+            "providerMetadata":part_keys(
+                json!({"tokenEstimate":token_estimate(&reply.text)}),
+                reply.item_id.as_deref(),
+            )
         }]
     })
 }

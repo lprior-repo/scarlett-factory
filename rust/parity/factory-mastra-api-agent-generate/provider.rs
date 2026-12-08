@@ -8,6 +8,22 @@ pub(super) enum Provider {
     Anthropic,
 }
 
+impl Provider {
+    /// Base-URL variable, API-key variable and request path for this provider.
+    fn endpoint(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Provider::OpenAi => ("OPENAI_BASE_URL", "OPENAI_API_KEY", "/responses"),
+            Provider::Anthropic => ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "/messages"),
+        }
+    }
+
+    /// Whether the configured base URL is loopback, so the native path may call it.
+    pub(super) fn reachable(self) -> bool {
+        let (base_var, _, path) = self.endpoint();
+        provider_url(&std::env::var(base_var).unwrap_or_default(), path).is_some()
+    }
+}
+
 pub(in super::super) async fn post_responses(
     provider_body: &Value,
 ) -> Option<reqwest::Result<reqwest::Response>> {
@@ -18,10 +34,7 @@ pub(super) async fn post_provider(
     provider: Provider,
     provider_body: &Value,
 ) -> Option<reqwest::Result<reqwest::Response>> {
-    let (base_var, key_var, path) = match provider {
-        Provider::OpenAi => ("OPENAI_BASE_URL", "OPENAI_API_KEY", "/responses"),
-        Provider::Anthropic => ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "/messages"),
-    };
+    let (base_var, key_var, path) = provider.endpoint();
     let url = provider_url(&std::env::var(base_var).unwrap_or_default(), path)?;
     let api_key = std::env::var(key_var).unwrap_or_default();
     let request = reqwest::Client::new()

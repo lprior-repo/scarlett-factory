@@ -2,7 +2,7 @@
 use super::completion::provider_headers;
 use super::request::{Turn, stored_message, turn_messages};
 use super::usage::anthropic_usage;
-use super::{ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS, STABLE_UUID, native_json, native_raw_json};
+use super::{ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS, STABLE_UUID, native_raw_json};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -63,34 +63,63 @@ pub(super) fn anthropic_stream_response(bytes: &[u8]) -> Value {
     response
 }
 
-pub(super) fn anthropic_generate_result(
+/// Anthropic Messages request body. `system` holds the system text parts; turns
+/// with the same role are merged into one message.
+pub(super) fn anthropic_request(
+    model_id: &str,
+    mut system: Vec<Value>,
+    turns: &[Turn<'_>],
+) -> Value {
+    let max_tokens =
+        super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
+            .unwrap_or(ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
+    let mut messages: Vec<(&str, Vec<Value>)> = Vec::new();
+    for turn in turns {
+        let part = json!({"type":"text","text":turn.text});
+        if turn.role == "system" {
+            system.push(part);
+            continue;
+        }
+        match messages.last_mut() {
+            Some((role, content)) if *role == turn.role => content.push(part),
+            _ => messages.push((turn.role, vec![part])),
+        }
+    }
+    let messages: Vec<Value> = messages
+        .into_iter()
+        .map(|(role, content)| json!({"role":role,"content":content}))
+        .collect();
+    json!({"model":model_id,"max_tokens":max_tokens,"system":system,"messages":messages})
+}
+
+/// Warnings Mastra attaches when the model's output cap is not in its table.
+pub(super) fn anthropic_warnings(model_id: &str) -> Value {
+    if super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id).is_some()
+    {
+        return json!([]);
+    }
+    json!([{
+        "type":"compatibility",
+        "feature":"maxOutputTokens",
+        "details":format!(
+            "The model \"{model_id}\" is unknown. The max output tokens have been limited to {ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS}. Set maxOutputTokens explicitly to override this limit."
+        )
+    }])
+}
+
+pub(super) fn anthropic_generate_body(
     model_id: &str,
     request: &Value,
     turns: &[Turn<'_>],
     provider_response: &Value,
     response_headers: &HeaderMap,
-    headers: &HeaderMap,
-) -> Response {
+) -> Value {
     let text = anthropic_text(provider_response);
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let usage = anthropic_usage(provider_response);
-    let warnings = if super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(
-        model_id,
-    )
-    .is_none()
-    {
-        vec![json!({
-            "type":"compatibility",
-            "feature":"maxOutputTokens",
-            "details":format!(
-                "The model \"{model_id}\" is unknown. The max output tokens have been limited to {ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS}. Set maxOutputTokens explicitly to override this limit."
-            )
-        })]
-    } else {
-        Vec::new()
-    };
+    let warnings = anthropic_warnings(model_id);
     let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
     let provider_meta = anthropic_provider_metadata(provider_response);
     let request_data = json!({"body":request});
@@ -153,14 +182,13 @@ pub(super) fn anthropic_generate_result(
         "createdAt":timestamp,
         "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"anthropic"}}
     }));
-    let body = json!({
+    json!({
         "files":[],"finishReason":"stop","messages":messages,
         "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
         "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":warnings
-    });
-    native_json(StatusCode::OK, body, headers)
+    })
 }
 
 pub(super) fn anthropic_stream_result(

@@ -37,9 +37,12 @@ mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
 mod usage;
 
-use anthropic::{anthropic_generate_result, anthropic_stream_response, anthropic_stream_result};
+use anthropic::{
+    anthropic_generate_body, anthropic_request, anthropic_stream_response, anthropic_stream_result,
+};
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
+use memory::Memory;
 pub(super) use openai::output_text;
 use openai::{generate_result, stream_response, stream_result};
 pub(super) use provider::post_responses;
@@ -209,12 +212,18 @@ pub(super) async fn handle(
     let Some(instructions) = instructions else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
-    let memory_run = if input.get("memory").is_some() {
-        if action != "generate" || matches!(provider, Provider::Anthropic) {
+    let mut memory_run = if input.get("memory").is_some() {
+        if action != "generate" {
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
-        match memory::prepare(&storage.pool, &input, instructions, &turns, &headers).await {
-            Ok(Some(run)) => Some(run),
+        let call = memory::Call {
+            provider,
+            agent_id,
+            model_id,
+            instructions,
+        };
+        match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
+            Ok(Some(memory)) => Some(memory),
             Ok(None) => {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
@@ -236,9 +245,9 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let mut provider_body = match (&memory_run, provider) {
-        (Some(run), _) => json!({"input":run.provider_input(),"model":model_id}),
-        (None, Provider::OpenAi) => {
+    let mut provider_body = match (&mut memory_run, provider) {
+        (Some(Memory::Stored(run)), _) => run.body.take(),
+        (Some(Memory::Ephemeral { .. }) | None, Provider::OpenAi) => {
             let mut provider_input = Vec::with_capacity(turns.len() + 1);
             if !instructions.is_empty() {
                 provider_input.push(json!({"role":"system","content":instructions}));
@@ -246,36 +255,15 @@ pub(super) async fn handle(
             provider_input.extend(turns.iter().map(provider_message));
             json!({"input":provider_input,"model":model_id})
         }
-        (None, Provider::Anthropic) => {
+        (Some(Memory::Ephemeral { .. }) | None, Provider::Anthropic) => {
             if instructions.is_empty() {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
-            let max_tokens =
-                super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
-                    .unwrap_or(ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
-            let mut system = vec![json!({"type":"text","text":instructions})];
-            let mut messages: Vec<(&str, Vec<Value>)> = Vec::new();
-            for turn in &turns {
-                let part = json!({"type":"text","text":turn.text});
-                if turn.role == "system" {
-                    system.push(part);
-                    continue;
-                }
-                match messages.last_mut() {
-                    Some((role, content)) if *role == turn.role => content.push(part),
-                    _ => messages.push((turn.role, vec![part])),
-                }
-            }
-            let messages: Vec<Value> = messages
-                .into_iter()
-                .map(|(role, content)| json!({"role":role,"content":content}))
-                .collect();
-            json!({
-                "model":model_id,
-                "max_tokens":max_tokens,
-                "system":system,
-                "messages":messages
-            })
+            anthropic_request(
+                model_id,
+                vec![json!({"type":"text","text":instructions})],
+                &turns,
+            )
         }
     };
     let is_stream = action == "stream";
@@ -339,17 +327,33 @@ pub(super) async fn handle(
         },
     };
     js_numbers(&mut provider_response);
-    if let Some(run) = memory_run {
-        return memory::complete(
-            &storage.pool,
-            run,
-            model_id,
-            &provider_body,
-            &provider_response,
-            &provider_headers,
-            &headers,
-        )
-        .await;
+    match memory_run {
+        Some(Memory::Stored(mut run)) => {
+            run.body = provider_body;
+            return memory::complete(
+                &storage.pool,
+                run,
+                &provider_response,
+                &provider_headers,
+                &headers,
+            )
+            .await;
+        }
+        Some(Memory::Ephemeral { thread, resource }) => {
+            let body = anthropic_generate_body(
+                model_id,
+                &provider_body,
+                &turns,
+                &provider_response,
+                &provider_headers,
+            );
+            return native_json(
+                StatusCode::OK,
+                memory::attach_ids(body, &thread, &resource),
+                &headers,
+            );
+        }
+        None => {}
     }
     match (provider, is_stream) {
         (Provider::OpenAi, true) => stream_result(
@@ -376,12 +380,15 @@ pub(super) async fn handle(
             &provider_headers,
             &headers,
         ),
-        (Provider::Anthropic, false) => anthropic_generate_result(
-            model_id,
-            &provider_body,
-            &turns,
-            &provider_response,
-            &provider_headers,
+        (Provider::Anthropic, false) => native_json(
+            StatusCode::OK,
+            anthropic_generate_body(
+                model_id,
+                &provider_body,
+                &turns,
+                &provider_response,
+                &provider_headers,
+            ),
             &headers,
         ),
     }
