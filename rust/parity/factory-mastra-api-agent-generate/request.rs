@@ -16,12 +16,17 @@ const IMAGE_MIME: &str = "image/jpeg";
 
 /// Mastra filters the agent's tools by `activeTools`; a request with no
 /// overlapping names sends no tools upstream and runs the tool-less path.
-/// An absent list, or a list with a non-string entry, keeps the proxied path.
+/// An absent list leaves every agent tool active, so it is inert only for an agent with no tools;
+/// a list with a non-string entry keeps the proxied path.
 pub(super) fn active_tools_are_inert(input: &Value, agent: &Value) -> bool {
-    let Some(active) = input.get("activeTools").and_then(Value::as_array) else {
+    let agent_tools = agent.get("tools").and_then(Value::as_object);
+    // Without `activeTools` every agent tool is active.
+    let Some(active) = input.get("activeTools") else {
+        return agent_tools.is_none_or(|tools| tools.is_empty());
+    };
+    let Some(active) = active.as_array() else {
         return false;
     };
-    let agent_tools = agent.get("tools").and_then(Value::as_object);
     active.iter().all(|name| {
         name.as_str()
             .is_some_and(|name| !agent_tools.is_some_and(|tools| tools.contains_key(name)))
