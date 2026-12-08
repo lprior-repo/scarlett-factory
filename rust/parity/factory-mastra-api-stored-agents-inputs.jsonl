@@ -6,6 +6,8 @@
 {"name":"foreign-origin","method":"GET","path":"/api/stored/agents","headers":{"Origin":"https://foreign.example"}}
 {"name":"create-agent","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-agent\",\"name\":\"Oracle Agent\",\"instructions\":\"Be helpful\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"autoPublish\":false}"}
 {"name":"read-created","method":"GET","path":"/api/stored/agents/oracle-agent?status=draft"}
+{"name":"create-agent-body-author-ignored","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"author-ignored-agent\",\"name\":\"Author Ignored\",\"instructions\":\"Be helpful\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"authorId\":\"someone-else\"}"}
+{"name":"read-author-ignored","method":"GET","path":"/api/stored/agents/author-ignored-agent?status=draft"}
 {"name":"versions-initial","method":"GET","path":"/api/stored/agents/oracle-agent/versions"}
 {"name":"patch-agent","method":"PATCH","path":"/api/stored/agents/oracle-agent","headers":{"Content-Type":"application/json"},"body":"{\"description\":\"changed\",\"changeMessage\":\"oracle update\"}"}
 {"name":"create-version","method":"POST","path":"/api/stored/agents/oracle-agent/versions","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":\"manual version\"}"}

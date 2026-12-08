@@ -61,6 +61,9 @@ const VERSION_CONFIG: [&str; 22] = [
     "durable",
     "skillsFormat",
 ];
+/// The LocalFactoryAuth caller (`@mastra/factory/dist/local-auth.js`). Original create takes
+/// `authorId` from the request caller via `getCallerAuthorId`; the body value is never read.
+const CALLER_AUTHOR_ID: &str = "local";
 const CREATE_AGENTS: &str = "CREATE TABLE IF NOT EXISTS mastra_agents (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
 const CREATE_AGENT_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS mastra_agent_versions (id TEXT PRIMARY KEY NOT NULL,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
 #[derive(Default)]
@@ -312,7 +315,7 @@ async fn create(pool: &PgPool, request: Request, headers: &axum::http::HeaderMap
         .and_then(Value::as_str)
         .unwrap_or("private");
     match sqlx::query("INSERT INTO mastra_agents (id,status,\"authorId\",visibility,metadata,\"favoriteCount\",\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,$4,0,now(),now()) ON CONFLICT (id) DO NOTHING")
-        .bind(&id).bind(body.get("authorId").and_then(Value::as_str).or(Some("local"))).bind(visibility).bind(metadata).execute(pool).await {
+        .bind(&id).bind(CALLER_AUTHOR_ID).bind(visibility).bind(metadata).execute(pool).await {
         Ok(result) if result.rows_affected() == 1 => (),
         Ok(_) => return response(StatusCode::CONFLICT,format!("Agent with id {id} already exists"),headers),
         Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers),
