@@ -3,6 +3,8 @@
 pub mod build;
 pub mod defaults;
 pub mod headers;
+/// `initialState` assembly for the agent controller (`createMastraCodeAgentController`).
+pub mod initial_state;
 pub mod js;
 pub mod load;
 pub mod migrate;
