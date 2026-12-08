@@ -19,6 +19,8 @@ use super::zone_footer;
 const TABULATED_LAST_YEAR: i64 = 2037;
 /// 2037-12-31T23:59:59.999Z, the last instant of the tabulated span.
 const TABULATED_LAST_MS: i64 = 2_145_916_799_999;
+/// ICU clamps a two-digit `TZ` POSIX offset to 24 hours, so `EST25` is the same as `EST24`.
+const MAX_TZ_ENV_HOURS: i32 = 24;
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -63,16 +65,97 @@ pub fn observer_zone(requested: Option<&str>) -> ObserverZone {
     observer_zone_in(requested, process_zone())
 }
 
-/// The process zone: `TZ` when set (UTC when it names no zone), otherwise the system zone.
+/// The process zone: `TZ` as Node/ICU reads it (see [`process_zone_from`]), or the system zone when `TZ` is unset.
 pub fn process_zone() -> ObserverZone {
-    static PROCESS: LazyLock<ObserverZone> = LazyLock::new(|| match std::env::var("TZ") {
-        Ok(name) => parse_zone(&name).unwrap_or(ObserverZone::Fixed(0)),
-        Err(_) => iana_time_zone::get_timezone()
-            .ok()
-            .and_then(|name| parse_zone(&name))
-            .unwrap_or(ObserverZone::Fixed(0)),
-    });
+    static PROCESS: LazyLock<ObserverZone> =
+        LazyLock::new(|| process_zone_from(std::env::var("TZ").ok().as_deref(), host_zone));
     *PROCESS
+}
+
+/// The system zone from the OS, UTC when it names no zone.
+fn host_zone() -> ObserverZone {
+    iana_time_zone::get_timezone()
+        .ok()
+        .and_then(|name| parse_zone(&name))
+        .unwrap_or(ObserverZone::Fixed(0))
+}
+
+/// The process zone for a `TZ` value as ICU resolves it. Unset `TZ` takes `host`. Otherwise one leading colon is
+/// dropped, then: an IANA name matches exactly (case-sensitive); a POSIX `NAME[+-]h` with no rules is a fixed offset
+/// whose sign is inverted (`EST5` is UTC-5); a POSIX string with DST rules, minutes or a quoted name takes `host`;
+/// anything else is UTC.
+pub fn process_zone_from(tz: Option<&str>, host: impl FnOnce() -> ObserverZone) -> ObserverZone {
+    let Some(raw) = tz else {
+        return host();
+    };
+    let name = raw.strip_prefix(':').unwrap_or(raw);
+    if let Ok(zone) = Tz::from_str(name) {
+        return ObserverZone::Named(zone);
+    }
+    match posix_shape(name) {
+        PosixShape::Offset(seconds) => ObserverZone::Fixed(seconds),
+        PosixShape::Rules => host(),
+        PosixShape::Unknown => ObserverZone::Fixed(0),
+    }
+}
+
+enum PosixShape {
+    /// `NAME[+-]h` with no rules: the offset in seconds east of UTC.
+    Offset(i32),
+    /// A POSIX string ICU cannot map to a zone, which Node resolves to the system zone.
+    Rules,
+    /// Not POSIX-shaped.
+    Unknown,
+}
+
+/// Classifies a non-IANA `TZ` string by its POSIX shape: an alphabetic name of at least three letters or a quoted
+/// `<...>` name, then a signed hour of one or two digits.
+fn posix_shape(name: &str) -> PosixShape {
+    let (quoted, tail) = if name.starts_with('<') {
+        match name.split_once('>') {
+            Some((_, tail)) => (true, tail),
+            None => return PosixShape::Unknown,
+        }
+    } else {
+        let letters = name.bytes().take_while(u8::is_ascii_alphabetic).count();
+        if letters < 3 {
+            // Offset-led `+05:30` takes the system zone; a bare `+03` is UTC.
+            return match name.as_bytes() {
+                [b'+' | b'-', a, b, b':', ..] if a.is_ascii_digit() && b.is_ascii_digit() => {
+                    PosixShape::Rules
+                }
+                _ => PosixShape::Unknown,
+            };
+        }
+        (false, &name[letters..])
+    };
+    let sign = tail
+        .as_bytes()
+        .first()
+        .copied()
+        .filter(|b| matches!(b, b'+' | b'-'));
+    let digits_at = usize::from(sign.is_some());
+    let hours = tail[digits_at..]
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if hours == 0 {
+        return PosixShape::Unknown;
+    }
+    if hours > 2 {
+        // Node takes the system zone for three or more digits, leading zeros included.
+        return PosixShape::Rules;
+    }
+    let value: i32 = tail[digits_at..digits_at + hours].parse().unwrap_or(0);
+    let rest = &tail[digits_at + hours..];
+    if quoted || !rest.is_empty() {
+        return PosixShape::Rules;
+    }
+    // ICU clamps the hour count to 24: `EST25` is `EST24`.
+    let hours = value.min(MAX_TZ_ENV_HOURS);
+    // POSIX counts hours west of Greenwich, so a `+` sign or no sign is a negative offset.
+    let east = if sign == Some(b'-') { hours } else { -hours };
+    PosixShape::Offset(east * 3600)
 }
 
 /// The `en-US` date `Mon d yyyy` for `ms` in `zone`, e.g. `Mar 8 2026`.
