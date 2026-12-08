@@ -52,6 +52,17 @@ impl<S: LiveSession> Default for LiveStore<S> {
     }
 }
 
+impl<S> LiveStore<S> {
+    /// The deletions in progress for `session_id`, each signalled once its deletion has finished.
+    pub fn deletions(&self, session_id: &str) -> Vec<watch::Receiver<bool>> {
+        self.deleting
+            .iter()
+            .filter(|((id, _), _)| id == session_id)
+            .map(|(_, deletion)| deletion.done.subscribe())
+            .collect()
+    }
+}
+
 /// What `set_resource_id` does once the registry lock is released.
 enum ResourceStep {
     /// No session is tracked under the id, but deletions of it are in progress: wait for all.
@@ -241,7 +252,7 @@ where
 }
 
 /// Awaits each deletion's done signal. A deletion's sender is never dropped before it fires.
-async fn wait_all(deletions: Vec<watch::Receiver<bool>>) {
+pub async fn wait_all(deletions: Vec<watch::Receiver<bool>>) {
     for mut deletion in deletions {
         let _ = deletion.wait_for(|done| *done).await;
     }
