@@ -121,6 +121,7 @@ impl Listing {
 
 /// The configured-project body (`routes.js:81-92`).
 fn status_body(connections: Vec<Value>) -> Value {
+    let connections: Vec<Value> = connections.into_iter().map(project_connection).collect();
     let is_active = |connection: &Value| connection.get("status") == Some(&json!("active"));
     let active_count = connections.iter().filter(|c| is_active(c)).count();
     let sites: Vec<&str> = connections
@@ -148,6 +149,29 @@ fn status_body(connections: Vec<Value>) -> Value {
         "reason": reason,
         "diagnostics": diagnostics(),
     })
+}
+
+/// The original answers each connection with these six fields only; a field the Platform
+/// connection lacks is omitted, as `JSON.stringify` omits undefined.
+fn project_connection(connection: Value) -> Value {
+    const FIELDS: [&str; 6] = [
+        "id",
+        "integrationId",
+        "status",
+        "accountLabel",
+        "resourceId",
+        "connectedAt",
+    ];
+    let Value::Object(mut fields) = connection else {
+        return connection;
+    };
+    let mut projected = serde_json::Map::with_capacity(FIELDS.len());
+    for field in FIELDS {
+        if let Some(value) = fields.remove(field) {
+            projected.insert(field.to_owned(), value);
+        }
+    }
+    Value::Object(projected)
 }
 
 /// `diagnostics()` (`routes.js:45-49`) with the parity app's wiring: Jira and factory auth configured.
