@@ -39,6 +39,19 @@ pub struct Step {
     pub calls: Vec<ToolCall>,
 }
 
+/// Whether a provider answer makes any `function_call`. An answer without one
+/// is the same single step whether or not the loop runs.
+pub fn has_tool_calls(response: &Value) -> bool {
+    response
+        .get("output")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.get("type").and_then(Value::as_str) == Some("function_call"))
+        })
+}
+
 /// Runs the tool loop from the provider's answer to the first step.
 ///
 /// `registered` tells whether a tool name has a native handler. Native tool
@@ -48,7 +61,7 @@ pub async fn run<P: AsyncProvider>(
     provider: &P,
     wire: &WireRequest,
     first: Value,
-    registered: &dyn Fn(&str) -> bool,
+    registered: &(dyn Fn(&str) -> bool + Sync),
     available: &[&str],
 ) -> Result<Vec<Step>, FactoryError> {
     let mut steps = Vec::new();
@@ -95,7 +108,7 @@ fn successful_body(reply: ProviderReply) -> Result<Value, FactoryError> {
 
 fn answer_calls(
     response: &Value,
-    registered: &dyn Fn(&str) -> bool,
+    registered: &(dyn Fn(&str) -> bool + Sync),
     available: &[&str],
 ) -> Result<Vec<ToolCall>, FactoryError> {
     let Some(items) = response.get("output").and_then(Value::as_array) else {

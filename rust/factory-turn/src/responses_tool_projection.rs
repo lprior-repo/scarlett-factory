@@ -275,6 +275,7 @@ pub fn project(steps: &[Step], ctx: &Context<'_>) -> Result<Value, FactoryError>
     });
     let user = json!({
         "content": {
+            "content": ctx.user_text,
             "format": 2,
             "parts": [{"createdAt": ctx.created_at, "text": ctx.user_text, "type": "text"}],
         },

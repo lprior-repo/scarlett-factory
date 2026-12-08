@@ -6,7 +6,7 @@ use axum::body::{HttpBody, to_bytes};
 
 use axum::extract::{Request, State};
 
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 
 use axum::response::Response;
 
@@ -36,6 +36,10 @@ mod usage;
 use anthropic::anthropic_generate_result;
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
+use factory_turn::provider::WireRequest;
+use factory_turn::responses_tool_loop;
+use factory_turn::responses_tool_projection::{Context, project};
+use factory_turn::rig_http::RigHttp;
 use openai::generate_result;
 pub(super) use openai::output_text;
 pub(super) use provider::post_responses;
@@ -268,6 +272,22 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         );
     };
     js_numbers(&mut provider_response);
+    if matches!(provider, Provider::OpenAi)
+        && responses_tool_loop::has_tool_calls(&provider_response)
+    {
+        let active = active_tool_names(&input);
+        return tool_run_result(
+            &http,
+            &wire,
+            provider_response,
+            &provider_headers,
+            model_id,
+            &turns,
+            &active,
+            &headers,
+        )
+        .await;
+    }
     match provider {
         Provider::OpenAi => generate_result(
             model_id,
@@ -306,6 +326,63 @@ fn provider_transport_error(
         json!({"error":"Model provider request failed"}),
         headers,
     )
+}
+
+/// The names of an inert `activeTools` array. Inert requires every name to be a
+/// string with no native handler, so each call the model makes is answered as
+/// unknown, with the active names as the available tools.
+fn active_tool_names(input: &Value) -> Vec<&str> {
+    input
+        .get("activeTools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// The native Responses tool loop of an inert `activeTools` request, projected
+/// into the generate body of the original's multi-step run.
+#[allow(clippy::too_many_arguments)]
+async fn tool_run_result(
+    http: &RigHttp,
+    wire: &WireRequest,
+    first: Value,
+    response_headers: &HeaderMap,
+    model_id: &str,
+    turns: &[request::Turn<'_>],
+    active: &[&str],
+    headers: &HeaderMap,
+) -> Response {
+    let mut steps =
+        match responses_tool_loop::run(http, wire, first, &|_: &str| false, active).await {
+            Ok(steps) => steps,
+            Err(error) => return provider_transport_error(&error, headers),
+        };
+    for step in steps.iter_mut().skip(1) {
+        js_numbers(&mut step.response);
+    }
+    let now = chrono::Utc::now();
+    let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let response_headers = completion::provider_headers(response_headers);
+    let user_text = turns
+        .iter()
+        .rev()
+        .find(|turn| turn.role == "user")
+        .map_or("", |turn| turn.text);
+    let ctx = Context {
+        model_id,
+        user_text,
+        created_at: &created_at,
+        timestamp: now.timestamp_millis(),
+        run_id: STABLE_UUID,
+        message_id: STABLE_UUID,
+        response_headers: &response_headers,
+    };
+    match project(&steps, &ctx) {
+        Ok(body) => native_json(StatusCode::OK, body, headers),
+        Err(error) => provider_transport_error(&error, headers),
+    }
 }
 
 fn parse_path(path: &str) -> Option<(&str, &str)> {
