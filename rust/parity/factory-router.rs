@@ -923,6 +923,22 @@ pub fn router(
             any(factory_mastra_api_agents::get_agent_speakers),
         )
         .route(
+            "/api/agents/{agent_id}/voice/speak",
+            any(factory_mastra_api_agent_voice::speak),
+        )
+        .route(
+            "/api/agents/{agent_id}/voice/listen",
+            any(factory_mastra_api_agent_voice::listen),
+        )
+        .route(
+            "/api/agents/{agent_id}/speak",
+            any(factory_mastra_api_agent_voice::speak),
+        )
+        .route(
+            "/api/agents/{agent_id}/listen",
+            any(factory_mastra_api_agent_voice::listen),
+        )
+        .route(
             "/api/agents/{agent_id}/generate",
             any(factory_mastra_api_agent_generate::handle),
         )

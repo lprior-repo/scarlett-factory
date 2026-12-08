@@ -1226,7 +1226,7 @@ pub(super) async fn get_agent_plan(
 
 /// `getVoice()` on an agent with tools resolves its model through `getDynamicModel`, which throws
 /// without a controller session context; the original route answers 500 with that message.
-fn default_voice_model_error(
+pub(super) fn default_voice_model_error(
     registry: &Value,
     agent_id: &str,
     headers: &HeaderMap,
