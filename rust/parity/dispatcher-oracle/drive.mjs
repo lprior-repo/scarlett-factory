@@ -218,12 +218,58 @@ const SCENARIOS = {
   ],
 };
 
+// Board rows the project cache reads, keyed by board id. Seeded from the shipped code boards via the
+// dist's own stored-board definition, so the cache compiles the same rows a stored project holds.
+function buildBoardStorage(calls) {
+  const rows = new Map();
+  let version = 0;
+  const record = (op, args) => calls.push({ op: `boardStorage.${op}`, args: plain(args) });
+  return {
+    async readVersion(scope) {
+      record("readVersion", [scope]);
+      return version;
+    },
+    async snapshot(scope) {
+      record("snapshot", [scope]);
+      return { version, boards: [...rows.values()] };
+    },
+    async seededBoardKeys(scope) {
+      record("seededBoardKeys", [scope]);
+      return [...rows.keys()];
+    },
+    async seedBoards(scope, definitions) {
+      record("seedBoards", [scope, definitions.map((d) => d.key)]);
+      for (const definition of definitions) {
+        if (rows.has(definition.key)) continue;
+        rows.set(definition.key, { ...definition, revision: 1 });
+        version += 1;
+      }
+    },
+    async adoptSeed(scope) {
+      record("adoptSeed", [scope]);
+    },
+    async applyBoardMigrations(scope) {
+      record("applyBoardMigrations", [scope]);
+      return [];
+    },
+  };
+}
+
 async function runScenario(name, makeQueue) {
   nowMs = START_MS;
   const calls = [];
   const queue = makeQueue();
   const { createBoardRegistry } = await import(pathToFileURL(path.join(labDir, "node_modules/@mastra/factory/dist/boards/registry.js")).href);
-  const boards = createBoardRegistry();
+  const { ProjectBoardCache } = await import(pathToFileURL(path.join(labDir, "node_modules/@mastra/factory/dist/boards/project-boards.js")).href);
+  const boards = new ProjectBoardCache({
+    codeRegistry: createBoardRegistry(),
+    storage: buildBoardStorage(calls),
+    projects: null,
+    occupiedPhases: null,
+    now: () => nowMs,
+    recheckMs: 0,
+    warn: (message) => calls.push({ op: "boards.warn", args: [message] }),
+  });
   const { FactoryDecisionDispatcher } = await import(
     pathToFileURL(path.join(labDir, "node_modules/@mastra/factory/dist/rules/dispatcher.js")).href
   );
