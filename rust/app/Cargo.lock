@@ -542,6 +542,7 @@ dependencies = [
  "mastra-contracts",
  "mastra-harness",
  "mastra-sandbox",
+ "mastra-sessions",
  "reqwest",
  "ring",
  "rustix",
