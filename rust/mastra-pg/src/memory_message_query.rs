@@ -1,0 +1,92 @@
+//! SQL for message listing: the shared row filter, ordered fetches and counts.
+//! Metadata filters are applied in Rust after fetching, as the list contract requires.
+
+use serde_json::{Map, Value};
+use sqlx::{PgPool, Postgres, QueryBuilder};
+
+use crate::memory_messages::{MESSAGE_COLUMNS, MemoryMessage, ORDER_KEY, message_from_row};
+use crate::memory_threads::{MESSAGES, MemoryThreadError};
+
+/// Inclusive or exclusive bounds on `createdAt`; each bound is optional.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DateRange<'a> {
+    pub start: Option<&'a str>,
+    pub start_exclusive: bool,
+    pub end: Option<&'a str>,
+    pub end_exclusive: bool,
+}
+
+/// The rows a list request selects, before paging.
+#[derive(Clone, Copy, Debug)]
+pub struct MessageFilter<'a> {
+    pub thread_ids: &'a [String],
+    pub resource_id: Option<&'a str>,
+    pub date_range: Option<DateRange<'a>>,
+    pub desc: bool,
+}
+
+/// Ordered rows matching `filter`; `limit`/`offset` page them in SQL when given.
+pub(crate) async fn fetch_rows(
+    pool: &PgPool,
+    filter: &MessageFilter<'_>,
+    limit: Option<i64>,
+    offset: i64,
+) -> Result<Vec<MemoryMessage>, MemoryThreadError> {
+    let dir = if filter.desc { "DESC" } else { "ASC" };
+    let mut qb = QueryBuilder::new(format!("SELECT {MESSAGE_COLUMNS} FROM {MESSAGES} WHERE "));
+    push_filter(&mut qb, filter);
+    qb.push(format!(" ORDER BY {ORDER_KEY} {dir}, id {dir}"));
+    if let Some(limit) = limit {
+        qb.push(" LIMIT ").push_bind(limit);
+    }
+    if offset > 0 {
+        qb.push(" OFFSET ").push_bind(offset);
+    }
+    let rows = qb.build().fetch_all(pool).await?;
+    rows.iter().map(message_from_row).collect()
+}
+
+/// Number of rows matching `filter`, ignoring paging.
+pub(crate) async fn count_rows(
+    pool: &PgPool,
+    filter: &MessageFilter<'_>,
+) -> Result<i64, MemoryThreadError> {
+    let mut qb = QueryBuilder::new(format!("SELECT COUNT(*) FROM {MESSAGES} WHERE "));
+    push_filter(&mut qb, filter);
+    Ok(qb.build_query_scalar::<i64>().fetch_one(pool).await?)
+}
+
+fn push_filter<'a>(qb: &mut QueryBuilder<'a, Postgres>, filter: &MessageFilter<'a>) {
+    qb.push("thread_id = ANY(")
+        .push_bind(filter.thread_ids)
+        .push(")");
+    if let Some(resource) = filter.resource_id {
+        qb.push(r#" AND "resourceId" = "#).push_bind(resource);
+    }
+    if let Some(range) = filter.date_range {
+        push_bound(
+            qb,
+            range.start,
+            if range.start_exclusive { ">" } else { ">=" },
+        );
+        push_bound(qb, range.end, if range.end_exclusive { "<" } else { "<=" });
+    }
+}
+
+fn push_bound<'a>(qb: &mut QueryBuilder<'a, Postgres>, bound: Option<&'a str>, op: &str) {
+    if let Some(value) = bound {
+        qb.push(format!(" AND {ORDER_KEY} {op} ("))
+            .push_bind(value)
+            .push("::timestamptz AT TIME ZONE 'UTC')");
+    }
+}
+
+/// True when every key of `filter` equals the matching `content.metadata` entry.
+pub(crate) fn matches_metadata(message: &MemoryMessage, filter: &Map<String, Value>) -> bool {
+    let Some(metadata) = message.content.get("metadata").and_then(Value::as_object) else {
+        return false;
+    };
+    filter
+        .iter()
+        .all(|(key, value)| metadata.get(key) == Some(value))
+}
