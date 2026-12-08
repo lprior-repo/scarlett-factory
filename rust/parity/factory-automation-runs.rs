@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use super::factory_audit_write::{self, Event};
 use super::factory_automation_ingress::{self, Enqueue};
 use super::factory_decision_list::{ReadError, stored_projection_ready, work_roles};
+use super::factory_intake_registry::{RegistryError, registry_snapshot};
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
@@ -80,12 +81,22 @@ fn bounded_trimmed(value: &Value, max: usize) -> Option<&str> {
     (!value.is_empty() && value.encode_utf16().take(max + 1).count() <= max).then_some(value)
 }
 
+#[derive(Debug, thiserror::Error)]
+enum PrepareError {
+    #[error("storage: {0}")]
+    Storage(#[from] sqlx::Error),
+    #[error(transparent)]
+    Read(#[from] ReadError),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
+}
+
 async fn prepare(
     pool: &PgPool,
     project: &str,
     card: &str,
     role: &str,
-) -> Result<Prepared, ReadError> {
+) -> Result<Prepared, PrepareError> {
     let mut connection = pool.acquire().await?;
     let card_row = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
@@ -103,8 +114,14 @@ async fn prepare(
     let Some(title) = card_row.title else {
         return Ok(Prepared::Delegate);
     };
-    if card_row.board != "work" || !stored_projection_ready(&mut connection, LOCAL, project).await?
-    {
+    if card_row.board != "work" {
+        return Ok(Prepared::Delegate);
+    }
+    // automation-runs.js loads the boards, seeding the Work board, once the item is found.
+    drop(connection);
+    registry_snapshot(pool, LOCAL, project).await?;
+    let mut connection = pool.acquire().await?;
+    if !stored_projection_ready(&mut connection, LOCAL, project).await? {
         return Ok(Prepared::Delegate);
     }
     // The built-in Work code board recognizes its historical lanes even when the
