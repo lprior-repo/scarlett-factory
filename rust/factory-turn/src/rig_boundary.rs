@@ -70,7 +70,7 @@ pub fn anthropic_body(
     let messages = if conversation.is_empty() {
         exchange.turns.iter().map(to_rig).collect()
     } else {
-        merged_messages(&conversation, &blanks, true)
+        merged_messages(&conversation, &blanks, UserTurns::Join)
     };
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
@@ -98,7 +98,7 @@ pub fn responses_body(
         exchange.model,
     );
     let blanks = BlankUsers::new(exchange.turns);
-    let messages = merged_messages(exchange.turns, &blanks, false);
+    let messages = merged_messages(exchange.turns, &blanks, UserTurns::Keep);
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
         restore_responses_items(body);
@@ -139,16 +139,27 @@ fn completion_request(
         .max_tokens(max_tokens))
 }
 
+/// How consecutive user turns are sent. Messages joins them, since its converter
+/// merges them into one user message; Responses keeps each user turn apart.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UserTurns {
+    Join,
+    Keep,
+}
+
 /// The conversation with consecutive turns of one speaker combined, as the
-/// shipped original sends. Messages joins user turns, since its converter merges
-/// them into one user message; Responses keeps each user turn apart. Rig sends
-/// each turn as its own message, so the merge is ours.
-fn merged_messages(turns: &[Turn<'_>], blanks: &BlankUsers, join_users: bool) -> Vec<RigMessage> {
+/// shipped original sends. Rig sends each turn as its own message, so the merge
+/// is ours.
+fn merged_messages(
+    turns: &[Turn<'_>],
+    blanks: &BlankUsers,
+    user_turns: UserTurns,
+) -> Vec<RigMessage> {
     let mut messages: Vec<RigMessage> = Vec::with_capacity(turns.len());
     for turn in turns {
         match (messages.last_mut(), blanks.message(turn)) {
             (Some(RigMessage::User { content }), RigMessage::User { content: more })
-                if join_users =>
+                if user_turns == UserTurns::Join =>
             {
                 content.extend(more);
             }
