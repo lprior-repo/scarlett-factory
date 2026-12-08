@@ -1,9 +1,7 @@
 //! Read-only pages of persisted Factory session messages. The caller must
 //! authenticate the local principal and ensure no in-memory sessions are active.
 
-use std::cmp::Reverse;
-
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -54,6 +52,7 @@ struct MessageRow {
     role: String,
     kind: Option<String>,
     created_at_z: Option<DateTime<Utc>>,
+    created_at: NaiveDateTime,
     thread_id: String,
     resource_id: String,
     total: i64,
@@ -95,15 +94,15 @@ const PROJECT_SQL: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
 
 // `LIMIT NULL` is no limit, which is `perPage=false`. The scalar subquery is the same total
-// Mastra's `#fetchMessagePage` reads, in the same statement and snapshot as the page.
 const PAGE_SQL_DESC: &str = "SELECT id, content::text AS content, role, type AS kind, \
-    \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
+    \"createdAt\" AS created_at, \"createdAtZ\" AS created_at_z, thread_id, \
+    \"resourceId\" AS resource_id, \
     (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
     FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
     ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT $3 OFFSET $4";
-
 const PAGE_SQL_ASC: &str = "SELECT id, content::text AS content, role, type AS kind, \
-    \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
+    \"createdAt\" AS created_at, \"createdAtZ\" AS created_at_z, thread_id, \
+    \"resourceId\" AS resource_id, \
     (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
     FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
     ORDER BY \"createdAt\" ASC, \"id\" ASC LIMIT $3 OFFSET $4";
@@ -137,7 +136,7 @@ pub(super) async fn get<'a>(
         _ => session_id.to_owned(),
     };
     if resource.is_empty() {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::Denied);
     }
     if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
         return Ok(Read::Denied);
@@ -171,7 +170,7 @@ pub(super) async fn get<'a>(
         Order::Desc => PAGE_SQL_DESC,
         Order::Asc => PAGE_SQL_ASC,
     };
-    let mut rows = sqlx::query_as::<_, MessageRow>(page_sql)
+    let rows = sqlx::query_as::<_, MessageRow>(page_sql)
         .bind(thread_id)
         .bind(&resource)
         .bind(limit)
@@ -190,25 +189,21 @@ pub(super) async fn get<'a>(
         }
     };
 
-    // SQL selects the page by createdAt; Mastra sorts the selected page by the
-    // effective wire timestamp, which can differ from the SQL sort column.
-    let created_millis = |row: &MessageRow| row.created_at_z.map(|at| at.timestamp_millis());
-    match query.order {
-        Order::Desc => rows.sort_unstable_by_key(|row| Reverse(created_millis(row))),
-        Order::Asc => rows.sort_unstable_by_key(created_millis),
-    }
-    let mut messages = Vec::with_capacity(rows.len());
-    let mut previous = None;
+    // SQL selects the page by createdAt; Mastra sorts that page by the effective wire
+    // timestamp, then by id, in the query's direction.
+    let mut dated = Vec::with_capacity(rows.len());
     for row in &rows {
-        let Some(created) = row.created_at_z else {
+        let (Some(created), Some(rank)) = (effective_created(row), id_rank(&row.id)) else {
             return Ok(Read::UseOriginal);
         };
-        let millis = created.timestamp_millis();
-        // A millisecond tie uses the original's locale-sensitive ID comparison.
-        if previous == Some(millis) || !matches!(row.role.as_str(), "user" | "assistant") {
-            return Ok(Read::UseOriginal);
-        }
-        previous = Some(millis);
+        dated.push((created.timestamp_millis(), rank, created, row));
+    }
+    match query.order {
+        Order::Desc => dated.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1))),
+        Order::Asc => dated.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))),
+    }
+    let mut messages = Vec::with_capacity(dated.len());
+    for (_, _, created, row) in dated {
         let Some(content) = canonical_content(&row.content) else {
             return Ok(Read::UseOriginal);
         };
@@ -523,6 +518,30 @@ fn canonical_content(raw: &str) -> Option<Value> {
     }
     part.get("text")?.as_str()?;
     Some(Value::Object(map))
+}
+
+/// The wire timestamp: `createdAtZ`, else the naive `createdAt` read as local time, which is
+/// how the `pg` driver parses a `timestamp without time zone`.
+fn effective_created(row: &MessageRow) -> Option<DateTime<Utc>> {
+    row.created_at_z.or_else(|| {
+        Local
+            .from_local_datetime(&row.created_at)
+            .earliest()
+            .map(|at| at.with_timezone(&Utc))
+    })
+}
+
+/// The original's `localeCompare` order for ids of `-`, digits and lowercase letters (ICU
+/// primary order). `None` for any other id, which is left to the original.
+fn id_rank(id: &str) -> Option<Vec<u8>> {
+    id.chars()
+        .map(|c| match c {
+            '-' => Some(0),
+            '0'..='9' => Some(1 + (c as u8 - b'0')),
+            'a'..='z' => Some(11 + (c as u8 - b'a')),
+            _ => None,
+        })
+        .collect()
 }
 
 fn message_json(row: &MessageRow, created: DateTime<Utc>, content: Value) -> Value {
