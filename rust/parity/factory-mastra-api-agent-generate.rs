@@ -39,11 +39,12 @@ mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
 mod usage;
 
+use super::factory_mastra_api_agents::validate_memory;
 use anthropic::anthropic_generate_body;
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
 use memory::Memory;
-use openai::generate_result;
+use openai::openai_generate_body;
 pub(super) use openai::output_text;
 pub(super) use provider::post_responses;
 use provider::{Provider, provider_http};
@@ -141,6 +142,14 @@ pub(super) async fn handle(
         }
         Turns::Unsupported => return unavailable(&headers),
     };
+    let memory_issues = validate_memory(input.get("memory"));
+    if !memory_issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":memory_issues}),
+            &headers,
+        );
+    }
     if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
         return invalid_request(
             &headers,
@@ -335,29 +344,27 @@ pub(super) async fn handle(
         )
         .await;
     }
-    match provider {
-        Provider::OpenAi => generate_result(
+    let body = match provider {
+        Provider::OpenAi => openai_generate_body(
             model_id,
             &wire.body,
             &turns,
             &provider_response,
             &provider_headers,
-            &headers,
         ),
-        Provider::Anthropic => {
-            let mut body = anthropic_generate_body(
-                model_id,
-                &wire.body,
-                &turns,
-                &provider_response,
-                &provider_headers,
-            );
-            if let Some((thread, resource)) = ephemeral {
-                body = memory::attach_ids(body, &thread, &resource);
-            }
-            native_json(StatusCode::OK, body, &headers)
-        }
-    }
+        Provider::Anthropic => anthropic_generate_body(
+            model_id,
+            &wire.body,
+            &turns,
+            &provider_response,
+            &provider_headers,
+        ),
+    };
+    let body = match ephemeral {
+        Some((thread, resource)) => memory::attach_ids(body, &thread, &resource),
+        None => body,
+    };
+    native_json(StatusCode::OK, body, &headers)
 }
 
 fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {
