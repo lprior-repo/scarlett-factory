@@ -85,7 +85,12 @@ function buildStore(calls, queue, bindings) {
     const rows = [];
     for (const row of queue) {
       if (rows.length >= args.limit) break;
-      if (row.status !== "queued" || row.availableAt.getTime() > args.now.getTime()) continue;
+      // Mirrors the dist's #claimLeases: a queued row is due at availableAt; a leased row is reclaimed
+      // once its lease has expired.
+      const due = row.status === "queued"
+        ? row.availableAt.getTime() <= args.now.getTime()
+        : row.status === "leased" && row.leaseExpiresAt.getTime() <= args.now.getTime();
+      if (!due) continue;
       if (filter && !filter(row.decision, row)) continue;
       row.status = "leased";
       row.leaseOwner = args.ownerId;
@@ -247,6 +252,19 @@ const SCENARIOS = {
         actor: { type: "github", human: true, trusted: true, factoryAuthored: false },
       }),
       makeRecord("d-book", { type: "transition", idempotencyKey: "k-book", board: "work", stage: "planning" }),
+    ],
+    bindings: [],
+    clock: [0],
+  }),
+  // A decision whose lease expired under another owner is reclaimed and runs the automated path.
+  "expired-lease": () => ({
+    queue: [
+      makeRecord("d-expired", { type: "invokeSkill", idempotencyKey: "k-exp", role: "r", skillName: "s", arguments: "x" }, {
+        status: "leased",
+        leaseOwner: "owner-0",
+        leaseExpiresAt: new RealDate(START_MS - 1000),
+        attempts: 1,
+      }),
     ],
     bindings: [],
     clock: [0],
