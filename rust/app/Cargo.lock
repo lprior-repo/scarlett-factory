@@ -558,7 +558,10 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "tower",
  "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]

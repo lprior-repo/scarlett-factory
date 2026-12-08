@@ -365,8 +365,7 @@ fn unmatched(request: &Request) -> Option<Response> {
         .and_then(|accept| accept.to_str().ok())
         .is_some_and(|accept| accept.contains("text/html"));
     if navigation {
-        let target = request
-            .uri()
+        let target = super::raw_uri(request)
             .path_and_query()
             .map_or("/", |target| target.as_str());
         let return_to = sanitize_return_to(target);
@@ -414,6 +413,8 @@ enum AuthMode {
 fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
     match path {
         "/web/factory/skills" => Some(AuthMode::SkillCatalog),
+        // Source: routes/source-control-sessions.js:266-292 (resolveOrgTenant before GET and POST).
+        "/web/source-control/projects/{id}/sessions" => Some(AuthMode::AuthRequired),
         // Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:359-364,443-450.
         "/web/factory/projects/{id}/sessions" | "/web/user-sessions/{session_id}/title" => {
             Some(AuthMode::AuthRequired)
