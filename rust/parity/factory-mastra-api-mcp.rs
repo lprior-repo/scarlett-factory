@@ -22,7 +22,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::factory_mastra_api_builder::{json_parse_message, plain_not_found};
+use super::factory_mastra_api_builder::plain_not_found;
 use super::{factory_health, local_auth_host, native_json};
 
 fn a2a_agent_id(path: &str) -> Option<&str> {
@@ -431,7 +431,8 @@ async fn post_server_not_found(request: Request) -> Response {
                     StatusCode::BAD_REQUEST,
                     json!({
                         "error": "Invalid request body",
-                        "issues": [{"field": "body", "message": json_parse_message(&bytes, &error)}],
+                        "issues": [{"field": "body", "message": super::factory_js_text::json_parse_error(&bytes)
+                            .map_or_else(|| error.to_string(), |units| String::from_utf16_lossy(&units))}],
                     }),
                     &parts.headers,
                 );
