@@ -8,7 +8,7 @@ use mastra_pg::{om_lifecycle::OmClock, om_lineage::lineage_head, om_record::OmRe
 use serde_json::Value;
 use sqlx::PgPool;
 
-use super::commit::{CommitError, HeadCommit, commit_to_head};
+use super::commit::{CommitError, CommitHooks, HeadCommit, commit_to_head};
 use super::compose::ProcessedObservations;
 use super::index::{
     GroupToIndex, IndexSummary, ObservationIndexer, RetryPolicy, index_new_observation_groups,
@@ -68,20 +68,21 @@ pub enum CycleError<E> {
     Thread(#[from] PersistError),
 }
 
-/// Commits one cycle's observations, indexes its new group and patches its thread. `recompose`
+/// Commits one cycle's observations, indexes its new group and patches its thread. `hooks.recompose`
 /// is called when the head has moved, as `commit_to_head` documents.
-pub async fn persist_observation_cycle<'a, I, E, R>(
+pub async fn persist_observation_cycle<'a, I, E, R, B>(
     pool: &PgPool,
     clock: &dyn OmClock,
     indexer: &I,
     policy: RetryPolicy,
     input: CycleInput<'a>,
     processed: ProcessedObservations<'a>,
-    recompose: R,
+    hooks: CommitHooks<R, B>,
 ) -> Result<CycleOutcome<'a>, CycleError<E>>
 where
     I: ObservationIndexer,
     R: AsyncFnMut(&ObservationalMemoryRecord) -> Result<ProcessedObservations<'a>, E>,
+    B: AsyncFnMut(),
 {
     let Some(target) = lineage_head(pool, input.origin).await? else {
         return Ok(CycleOutcome::NotCommitted(NotCommitted::RecordCleared));
@@ -94,7 +95,7 @@ where
         input.composed_from.to_owned(),
         processed,
         &cycle_message_ids,
-        recompose,
+        hooks,
     )
     .await?
     {

@@ -18,7 +18,7 @@ use std::{
 
 use mastra_memory::om::observation_groups::ObservationGroup;
 use mastra_memory::om::record::ObservationalMemoryRecord;
-use mastra_om::observe::commit::{Composed, HeadCommit, commit_to_head};
+use mastra_om::observe::commit::{CommitHooks, Composed, HeadCommit, commit_to_head};
 use mastra_om::observe::compose::ProcessedObservations;
 use mastra_om::observe::cycle::{
     CycleError, CycleInput, CycleOutcome, NotCommitted, persist_observation_cycle,
@@ -167,7 +167,10 @@ async fn applies_on_the_live_origin_without_recomposing() -> Result<(), Box<dyn 
             String::new(),
             processed("obs-1", &["m1"]),
             &ids(&["m1"]),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         let HeadCommit::Applied { record, .. } = outcome else {
@@ -214,7 +217,10 @@ async fn recomposes_against_the_newer_generation_when_the_origin_is_superseded()
             String::new(),
             processed("stale", &["m2"]),
             &ids(&["m2"]),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         let HeadCommit::Applied { record, .. } = outcome else {
@@ -273,7 +279,10 @@ async fn reports_already_covered_when_the_head_observed_every_message() -> Resul
             String::new(),
             processed("duplicate", &["m1"]),
             &ids(&["m1"]),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         let HeadCommit::AlreadyCovered { record, .. } = outcome else {
@@ -319,7 +328,10 @@ async fn recomposes_when_the_same_generation_changed_under_the_cycle() -> Result
             String::new(),
             processed("stale", &["m3"]),
             &ids(&["m3"]),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         let HeadCommit::Applied { record, .. } = outcome else {
@@ -349,7 +361,10 @@ async fn reports_no_live_head_when_the_lineage_was_cleared() -> Result<(), Box<d
             String::new(),
             processed("orphan", &["m1"]),
             &ids(&["m1"]),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         assert!(matches!(outcome, HeadCommit::NoLiveHead));
@@ -428,7 +443,10 @@ async fn head_moved_retry_carries_the_recomposed_group_title_and_extracted()
             String::new(),
             stale,
             &ids(&["m1", "m2"]),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         let HeadCommit::Applied { processed, .. } = outcome else {
@@ -504,7 +522,10 @@ async fn already_covered_retry_drops_the_group_and_keeps_head_observations()
             String::new(),
             stale,
             &ids(&["m1", "m2"]),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         let HeadCommit::AlreadyCovered { processed, record } = outcome else {
@@ -671,7 +692,10 @@ async fn applied_cycle_commits_indexes_and_patches_the_thread_like_dist()
                 abort: None,
             },
             cycle_processed(committed),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         let CycleOutcome::Committed {
@@ -750,7 +774,10 @@ async fn already_covered_cycle_skips_the_index_and_the_thread_patch() -> Result<
             RetryPolicy::default(),
             input(),
             cycle_processed(committed),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         assert!(matches!(
@@ -775,7 +802,10 @@ async fn already_covered_cycle_skips_the_index_and_the_thread_patch() -> Result<
             RetryPolicy::default(),
             input(),
             again,
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         let CycleOutcome::Committed {
@@ -829,7 +859,10 @@ async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(),
                 abort: None,
             },
             cycle_processed("orphan"),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await?;
         assert!(matches!(
@@ -878,7 +911,10 @@ async fn abort_before_the_thread_patch_keeps_the_commit_and_leaves_the_thread_li
                 abort: Some(&aborted),
             },
             cycle_processed(committed),
-            recompose,
+            CommitHooks {
+                recompose,
+                before_cas: async || {},
+            },
         )
         .await;
         assert!(matches!(
@@ -888,6 +924,183 @@ async fn abort_before_the_thread_patch_keeps_the_commit_and_leaves_the_thread_li
         assert!(aborted.load(Ordering::SeqCst));
         assert_eq!(head(&pool).await?.active_observations, committed);
         assert_eq!(thread_row(&pool).await?, before);
+        Ok(())
+    })
+    .await
+}
+
+/// Commits `observations` to the head from a second connection, as a concurrent writer would.
+async fn race_head(pool: &PgPool, id: &str, observations: &str) -> Result<(), String> {
+    commit_active_observations(
+        pool,
+        CommitInput {
+            id,
+            observations,
+            token_count: 1.0,
+            last_observed_at_ms: 1_000,
+            expected_active_observations: None,
+            observed_message_ids: None,
+        },
+        &FixedClock(1_000),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+#[tokio::test]
+async fn head_kept_changing_through_the_full_cycle_matches_the_dist_vector()
+-> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        // Every attempt loses its CAS, so the dist's `retries-exhausted-not-committed` applies:
+        // `commitCount` commits, nothing indexed, no thread patch.
+        let expected = vector("retries-exhausted-not-committed")?;
+        let commit_count = expected["commitCount"]
+            .as_u64()
+            .ok_or_else(|| io::Error::other("commitCount"))? as usize;
+        let r1 = init_r1(&pool).await?;
+        seed_thread(&pool).await?;
+        let before = thread_row(&pool).await?;
+        let indexer = RecordingIndexer::default();
+        let messages = cycle_messages();
+        let races = Cell::new(0_usize);
+        let race_error = RefCell::new(None::<String>);
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Ok::<ProcessedObservations<'static>, io::Error>(processed("raced", &[]))
+        };
+        let race = async || {
+            let n = races.get();
+            races.set(n + 1);
+            if let Err(error) = race_head(&pool, &r1.id, &format!("race-{n}")).await {
+                *race_error.borrow_mut() = Some(error);
+            }
+        };
+        let outcome = persist_observation_cycle(
+            &pool,
+            &FixedClock(4_000),
+            &indexer,
+            RetryPolicy::default(),
+            CycleInput {
+                origin: &r1,
+                composed_from: "",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                messages: &messages,
+                config_extractors: &[],
+                abort: None,
+            },
+            cycle_processed("stale"),
+            CommitHooks {
+                recompose,
+                before_cas: race,
+            },
+        )
+        .await?;
+        assert!(matches!(
+            outcome,
+            CycleOutcome::NotCommitted(NotCommitted::HeadKeptChanging)
+        ));
+        assert_eq!(races.get(), commit_count);
+        assert_eq!(race_error.into_inner(), None);
+        assert_eq!(
+            head(&pool).await?.active_observations,
+            format!("race-{}", commit_count - 1)
+        );
+        assert!(indexer.indexed().is_empty());
+        assert_eq!(thread_row(&pool).await?, before);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn head_moved_once_mid_cycle_recomposes_and_applies_like_dist() -> Result<(), Box<dyn Error>>
+{
+    with_database(|pool| async move {
+        let expected = vector("head-moved-recomposes")?;
+        let expected_text = expected["processedObservations"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("processedObservations"))?
+            .to_owned();
+        let group_id = expected["newObservationGroupId"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("newObservationGroupId"))?
+            .to_owned();
+        let r1 = init_r1(&pool).await?;
+        seed_thread(&pool).await?;
+        let indexer = RecordingIndexer::default();
+        let messages = cycle_messages();
+        let races = Cell::new(0_usize);
+        let race_error = RefCell::new(None::<String>);
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Ok::<ProcessedObservations<'static>, io::Error>(ProcessedObservations {
+                new_observation_group: Some(group(&group_id, "m1:m2", "* 🙂 observed\n* b")),
+                thread_title: Some("Queue triage".to_owned()),
+                extracted_values: Vec::new(),
+                ..processed(&expected_text, &["m1", "m2"])
+            })
+        };
+        // One concurrent write, on the first attempt only: the cycle must recompose and apply.
+        let race = async || {
+            if races.get() == 0 {
+                races.set(1);
+                if let Err(error) = race_head(&pool, &r1.id, "race-0").await {
+                    *race_error.borrow_mut() = Some(error);
+                }
+            }
+        };
+        let outcome = persist_observation_cycle(
+            &pool,
+            &FixedClock(4_000),
+            &indexer,
+            RetryPolicy::default(),
+            CycleInput {
+                origin: &r1,
+                composed_from: "",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                messages: &messages,
+                config_extractors: &[],
+                abort: None,
+            },
+            cycle_processed("stale"),
+            CommitHooks {
+                recompose,
+                before_cas: race,
+            },
+        )
+        .await?;
+        let CycleOutcome::Committed {
+            already_covered,
+            index,
+            thread,
+            ..
+        } = outcome
+        else {
+            return Err(io::Error::other("expected Committed").into());
+        };
+        assert!(!already_covered);
+        assert_eq!(race_error.into_inner(), None);
+        assert_eq!(races.get(), 1);
+        assert_eq!(
+            index.map(|summary| (summary.total, summary.failed)),
+            Some((1, 0))
+        );
+        let stored = head(&pool).await?;
+        assert_eq!(stored.active_observations, expected_text);
+        assert_eq!(
+            stored.observed_message_ids,
+            Some(expected["observedMessageIds"].clone())
+        );
+        let indexed = indexer.indexed();
+        assert_eq!(indexed.len(), 1);
+        assert_eq!(indexed[0].0, group_id);
+        assert_eq!(indexed[0].4, stored.id);
+        assert!(thread.is_some());
+        assert_eq!(
+            thread_row(&pool).await?.0.as_deref(),
+            expected["threadTitle"].as_str()
+        );
         Ok(())
     })
     .await
