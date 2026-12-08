@@ -12,7 +12,9 @@ use mastra_om::observe::observer_output::{
     ParsedObserverOutput, parse_multi_thread_observer_output, parse_observer_output,
 };
 use mastra_om::observe::prompt::{PromptExtractor, build_observer_system_prompt};
-use mastra_om::observe::temporal::{TemporalMessage, format_temporal_gap, plan_temporal_gap};
+use mastra_om::observe::temporal::{
+    TemporalMessage, format_temporal_gap, format_timestamp_text, plan_temporal_gap,
+};
 use mastra_om::observe::thread_metadata::{
     ExtractorSlot, InvalidTimestamp, ObservedCursor, ThreadOmUpdate,
     build_thread_metadata_from_extracted_values, get_thread_om_metadata,
@@ -680,5 +682,32 @@ fn thread_update_marker_matches_dist() -> TestResult {
         }
         assert_eq!(actual_data, *data);
     }
+    Ok(())
+}
+
+#[test]
+fn timestamp_text_invalid_dates_match_dist() -> TestResult {
+    let vectors = vectors()?;
+    let render = |ms: i64| format!("rendered:{ms}");
+    let mut invalid_vectors = 0;
+    for entry in array(&vectors, "timestamps")? {
+        if entry.get("ms").and_then(Value::as_str) == Some("NaN") {
+            let text = entry.get("text").and_then(Value::as_str).ok_or("text")?;
+            assert_eq!(format_timestamp_text(f64::NAN, &render), text);
+            invalid_vectors += 1;
+        }
+    }
+    assert_eq!(invalid_vectors, 1);
+    // `TimeClip`: a value beyond ±8.64e15 ms is an invalid Date, whatever the sign.
+    assert_eq!(
+        format_timestamp_text(8.64e15 + 1.0, &render),
+        "Invalid Date"
+    );
+    assert_eq!(
+        format_timestamp_text(-8.64e15 - 1.0, &render),
+        "Invalid Date"
+    );
+    // In range, the render receives the truncated whole-millisecond value.
+    assert_eq!(format_timestamp_text(1.9, &render), "rendered:1");
     Ok(())
 }
