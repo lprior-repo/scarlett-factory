@@ -117,7 +117,7 @@ function buildStore(calls, queue) {
     get: async (args) => {
       record("storage.get", args);
       if (args.id !== "item-1") return null;
-      return { id: "item-1", orgId: "org-1", factoryProjectId: "project-1", title: "Seed item", status: "open", stages: ["s"], board: "b", boardKey: "b" };
+      return { id: "item-1", orgId: "org-1", factoryProjectId: "project-1", title: "Seed item", status: "open", stages: ["planning"], board: "work", boardKey: "work" };
     },
     getTransitionResultByIngress: async (args) => {
       record("storage.getTransitionResultByIngress", args);
@@ -214,7 +214,7 @@ const SCENARIOS = {
     makeRecord("d-inter", { type: "sendMessage", idempotencyKey: "k-inter", role: "r", message: "m", idleBehavior: "wake" }, {
       actor: { type: "github", human: true, trusted: true, factoryAuthored: false },
     }),
-    makeRecord("d-book", { type: "transition", idempotencyKey: "k-book", board: "b", stage: "s" }),
+    makeRecord("d-book", { type: "transition", idempotencyKey: "k-book", board: "work", stage: "planning" }),
   ],
 };
 
@@ -222,6 +222,8 @@ async function runScenario(name, makeQueue) {
   nowMs = START_MS;
   const calls = [];
   const queue = makeQueue();
+  const { createBoardRegistry } = await import(pathToFileURL(path.join(labDir, "node_modules/@mastra/factory/dist/boards/registry.js")).href);
+  const boards = createBoardRegistry();
   const { FactoryDecisionDispatcher } = await import(
     pathToFileURL(path.join(labDir, "node_modules/@mastra/factory/dist/rules/dispatcher.js")).href
   );
@@ -230,7 +232,7 @@ async function runScenario(name, makeQueue) {
     openRuns: nullProxy("openRuns", calls),
     controller: buildController(calls),
     boardEngine: nullProxy("boardEngine", calls),
-    boards: nullProxy("boards", calls),
+    boards,
     intakeRoutes: nullProxy("intakeRoutes", calls),
     storage: buildStore(calls, queue),
     ownerId: "owner-1",
