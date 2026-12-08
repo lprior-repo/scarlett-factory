@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::provider::{Provider, ProviderReply};
+use crate::retry::is_retryable;
 use crate::turn_messages::{Message, Part, Role, ToolOutput, to_outcome, upsert};
 use crate::turn_tools::{ToolSet, unknown_tool_message};
 use crate::turn_wire::{ModelConfig, ModelStep, build_request, parse_step};
@@ -27,7 +28,12 @@ pub struct TurnOutput {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TurnFailure {
     MissingApiKey,
-    ApiCall { status: u16, message: String },
+    ApiCall {
+        status: u16,
+        message: String,
+        response_body: String,
+        is_retryable: bool,
+    },
     Other(FactoryError),
 }
 
@@ -110,10 +116,12 @@ fn step_text(step: &ModelStep) -> String {
 fn api_error(reply: ProviderReply) -> TurnFailure {
     let message = reply.body["error"]["message"]
         .as_str()
-        .map_or_else(|| reply.body.to_string(), str::to_owned);
+        .map_or_else(|| reply.raw.clone(), str::to_owned);
     TurnFailure::ApiCall {
         status: reply.status,
         message,
+        is_retryable: is_retryable(reply.status),
+        response_body: reply.raw,
     }
 }
 
@@ -161,11 +169,18 @@ pub fn outcome_json(result: &Result<TurnOutput, TurnFailure>) -> Result<Value, F
             "message": MISSING_KEY_MESSAGE,
             "statusCode": null,
         })),
-        Err(TurnFailure::ApiCall { status, message }) => Ok(json!({
+        Err(TurnFailure::ApiCall {
+            status,
+            message,
+            response_body,
+            is_retryable,
+        }) => Ok(json!({
             "ok": false,
             "name": "AI_APICallError",
             "message": message,
             "statusCode": status,
+            "isRetryable": is_retryable,
+            "responseBody": response_body,
         })),
         Err(TurnFailure::Other(error)) => Err(error.clone()),
     }

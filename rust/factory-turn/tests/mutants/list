@@ -1,0 +1,12 @@
+cancel-resolves-approve @@@ src/approval_park.rs @@@ ApprovalDecision::Denied \{\s*reason: decline_reason\(None\),\s*\} @@@ ApprovalDecision::Approved
+detach-resolves-declined @@@ src/approval_park.rs @@@ self\.release\(scope, \|\| ApprovalDecision::Detached\) @@@ self.release(scope, || ApprovalDecision::Denied { reason: DEFAULT_DECLINE_REASON.to_owned() })
+detach-ignores-thread @@@ src/approval_park.rs @@@ self\.release\(scope, \|\| ApprovalDecision::Detached\) @@@ self.release(&GateScope { thread: Field::Any, ..*scope }, || ApprovalDecision::Detached)
+close-leaves-gates-open @@@ src/approval_park.rs @@@ self\.lock\(\)\?\.closed = true; @@@ let _ = self.lock()?.closed;
+cancel-scope-ignores-thread @@@ src/approval_park.rs @@@ scope\.thread\.admits\(self\.thread\.as_deref\(\)\) @@@ true
+cancel-scope-ignores-run @@@ src/approval_park.rs @@@ scope\.run\.admits\(self\.run\.as_deref\(\)\) @@@ true
+cancel-ignores-untagged-gates @@@ src/approval_park.rs @@@ \(Field::Untagged, Some\(_\)\) => false, @@@ (Field::Untagged, Some(_)) => true,
+duplicate-arm-adds-gate @@@ src/approval_park.rs @@@ if self\.gates\.iter\(\)\.any\(\|g\| g\.owner == owner\) \{ @@@ if false {
+always-allow-drops-thread @@@ src/approval_park.rs @@@ \.push\(\(gate\.tool\.clone\(\), gate\.owner\.thread\.clone\(\)\)\) @@@ .push((gate.tool.clone(), None))
+suspension-ignores-binding @@@ src/suspension_mirror.rs @@@ \.is_some_and\(\|b\| b\.resource == s\.resource && b\.thread == s\.thread\) @@@ .is_some()
+delete-for-run-drops-others @@@ src/suspension_mirror.rs @@@ \.partition\(\|s\| s\.run == run\); @@@ .partition(|_| true);
+reregister-keeps-old-tool @@@ src/suspension_mirror.rs @@@ Some\(existing\) => \*existing = record, @@@ Some(existing) => { let tool = existing.tool.clone(); *existing = Suspension { tool, ..record }; }
