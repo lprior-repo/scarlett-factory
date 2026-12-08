@@ -344,7 +344,7 @@ for ((i=0; i<100; i++)); do
 done
 [[ $(sql -c "SELECT status||':'||attempts FROM factory_deferred_decisions WHERE work_item_id='${ids}1'") == succeeded:2 ]]
 [[ $(sql -c "SELECT status||':'||attempts FROM factory_deferred_decisions WHERE work_item_id='${ids}4'") == pending:0 ]]
-post active-binding 4 501 "$(body queued 6 7 'cannot dismiss a real recipient')"
+post active-binding 4 501 "$(body queued 6 9 'cannot dismiss a real recipient')"
 stop
 
 # Given that PostgreSQL has paused a real settlement, SIGTERM stops HTTP intake but
