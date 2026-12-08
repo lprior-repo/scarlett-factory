@@ -101,10 +101,13 @@ for scratch in .mastra .cache tmp logs pgdata pgsock; do
   mkdir -p -- "$lab/$scratch"
 done
 rm -f -- "$lab/pg.log"
-if [[ -d $lab/node_modules/.cache || -L $lab/node_modules/.cache ]]; then
-  rm -rf -- "$lab/node_modules/.cache"
+# A symlinked node_modules points at the shipped checkout's real tree: never reset or create its cache from the host.
+if [[ ! -L $lab/node_modules ]]; then
+  if [[ -d $lab/node_modules/.cache || -L $lab/node_modules/.cache ]]; then
+    rm -rf -- "$lab/node_modules/.cache"
+  fi
+  mkdir -p "$lab/node_modules/.cache"
 fi
-mkdir -p "$lab/node_modules/.cache"
 # The board-paths replay runs the candidate's original fallback from the private lab, so that candidate is built with the lab as its compiled-in root.
 board_candidate="$run_root/cargo-target-board/debug/dev"
 RUST_ANYTHING_REPO="$lab" CARGO_TARGET_DIR="$run_root/cargo-target-board" "$cargo_path" build -q --manifest-path "$repo/rust/app/Cargo.toml" --bin dev
