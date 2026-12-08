@@ -170,7 +170,14 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let provider = match provider {
         "openai" => Provider::OpenAi,
         "anthropic" => Provider::Anthropic,
-        _ => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
+        _ => {
+            if let Some((status, error)) =
+                super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)
+            {
+                return native_json(status, json!({"error":error}), &headers);
+            }
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
     };
     let instructions = match input.get("instructions") {
         None => agent.get("instructions").and_then(Value::as_str),
