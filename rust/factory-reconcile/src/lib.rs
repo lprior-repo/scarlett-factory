@@ -8,6 +8,7 @@
 pub mod card;
 pub mod config;
 pub mod connect_events;
+pub mod event_emitter_leases;
 pub mod github_event_worker;
 pub mod github_token_refresh;
 pub mod intake_discovery;
