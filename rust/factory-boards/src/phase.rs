@@ -10,7 +10,13 @@ const MAX_OUTCOMES: usize = 20;
 /// The session context a working phase runs in when it names none.
 const DEFAULT_PHASE_CONTEXT: &str = "work";
 /// The Factory tools a working phase may list.
-const FACTORY_PHASE_TOOLS: [&str; 2] = ["factory_record_review_verdict", "factory_review_source"];
+const FACTORY_PHASE_TOOLS: [&str; 5] = [
+    "factory_record_review_verdict",
+    "factory_review_source",
+    "factory_plan",
+    "factory_build",
+    "factory_review",
+];
 
 /// The three phase kinds a board may declare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

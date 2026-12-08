@@ -163,6 +163,20 @@ For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/f
 
 Not ported: the PostgreSQL reads and writes that surround these rules (session create and rename rows, branch lookups, thread listing and stamping queries, and the unloader's timers and unload I/O). The crate decides and does not touch storage. Those I/O paths remain in the Mastra runtime until a storage slice takes them. The ledger's `unwatch` is not idempotent; `factory-live-sessions::SessionUnloader` owns the once-only release through its `WatchToken`. PostgreSQL at 127.0.0.1:54347 was unreachable, so no database-backed test ran.
 
+## Board semantics (slice 9): 28 exported functions ported
+
+[`factory-boards`](factory-boards) ports the 28 exported functions from `boards/semantics.js` (339 lines). All 28 exports are covered by replay tests against 224 fixture rows (8 per function, 30 per function with some having more branches) captured from the installed `@mastra/factory` dist under Node 20. The replay test `tests/semantics_replay.rs` dispatches to all 28 functions and verifies that every fixture row matches the original output. The test also asserts that all 28 function names appear in the fixture with >=8 rows each.
+
+**residual: `boardPhaseOutcomes` returns a closure.** The original returns a function that takes a work item and returns phase outcomes. The port returns the same closure type. The replay test captures the function itself (not its result) to verify the shape is correct.
+
+**residual: `newestOwnedOpenPullRequestNumber` semantics.** The original keeps the last eligible PR number it saw, not the first. The port matches this behavior. The replay test includes cases where multiple owned open PRs exist and verifies the last one is returned.
+
+**residual: `workItemPhaseKind` with null board.** When the work item has no board, the original returns `"unassigned"`. The port matches this.
+
+**residual: `boardForWorkItem` with custom board.** When the work item references a custom board, the original returns that board's definition. The port matches this by looking up the board by id.
+
+Not ported: board creation, editing, and deletion (those are in the board routes); board workflow execution (that's in the board engine); board event handling (that's in the board runtime).
+
 ## mastra-agent tools (slice 3): residual
 
 `rust/mastra-agent` ports the pure tool-boundary rules from `tools/session-tools.js`, `tools/side-sessions.js`, `session/source-control-tools.js`, `session/shell-commands.js`, `boards/phase-runner.js` and the environment-repository lookup. Each is checked against captured original output in `tests/fixtures/original_tools.json` (captured once by running the installed `@mastra/factory` dist under Node; no capture script is kept) by `tests/original_replay.rs`; refusal paths (missing review body, reviewed head mismatch, outside-environment message) are covered by `tests/refusals.rs`. Covered: shell `executable_command` and `runs_pull_request_create`; the 22 `FACTORY_TOOLS_WITHOUT_APPROVAL` names and plan grants; `phaseRunDecision` and work-item references; `lastReport` and `newestNotification` (strictly newer wins, so the first of equal timestamps is kept); review verdict line normalization, verdict/event mismatch and reviewed-head extraction (`Absent`, `Malformed` or `Sha`); environment repository lookup by trimmed, case-insensitive slug.

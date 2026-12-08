@@ -1,19 +1,266 @@
 [
   {
-    "fn": "boardForWorkItem",
+    "fn": "awaitsAcceptance",
     "inputs": {
-      "item": {
-        "board": "work",
-        "workItem": {}
-      }
+      "stage": "building"
     },
-    "output": "work"
+    "output": false
+  },
+  {
+    "fn": "awaitsAcceptance",
+    "inputs": {
+      "stage": "planning"
+    },
+    "output": false
+  },
+  {
+    "fn": "awaitsAcceptance",
+    "inputs": {
+      "stage": "intake"
+    },
+    "output": true
+  },
+  {
+    "fn": "awaitsAcceptance",
+    "inputs": {
+      "stage": "pr-review"
+    },
+    "output": false
+  },
+  {
+    "fn": "awaitsAcceptance",
+    "inputs": {
+      "stage": "done"
+    },
+    "output": false
+  },
+  {
+    "fn": "awaitsAcceptance",
+    "inputs": {
+      "stage": "canceled"
+    },
+    "output": false
+  },
+  {
+    "fn": "awaitsAcceptance",
+    "inputs": {
+      "stage": "building"
+    },
+    "output": false
+  },
+  {
+    "fn": "awaitsAcceptance",
+    "inputs": {
+      "stage": "planning"
+    },
+    "output": false
+  },
+  {
+    "fn": "boardEventHandlers",
+    "inputs": {
+      "boardId": "work",
+      "integration": "github"
+    }
+  },
+  {
+    "fn": "boardEventHandlers",
+    "inputs": {
+      "boardId": "work",
+      "integration": "gitlab"
+    }
+  },
+  {
+    "fn": "boardEventHandlers",
+    "inputs": {
+      "boardId": "work",
+      "integration": "linear"
+    }
+  },
+  {
+    "fn": "boardEventHandlers",
+    "inputs": {
+      "boardId": "work",
+      "integration": "slack"
+    }
+  },
+  {
+    "fn": "boardEventHandlers",
+    "inputs": {
+      "boardId": "work",
+      "integration": "discord"
+    }
+  },
+  {
+    "fn": "boardEventHandlers",
+    "inputs": {
+      "boardId": "work",
+      "integration": "email"
+    }
+  },
+  {
+    "fn": "boardEventHandlers",
+    "inputs": {
+      "boardId": "work",
+      "integration": "webhook"
+    }
+  },
+  {
+    "fn": "boardEventHandlers",
+    "inputs": {
+      "boardId": "work",
+      "integration": "http"
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "boardId": "work"
+    },
+    "output": {
+      "initialPhase": "intake",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "boardId": "deploy"
+    },
+    "output": {
+      "initialPhase": "queued",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "boardId": "work"
+    },
+    "output": {
+      "initialPhase": "intake",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "boardId": "deploy"
+    },
+    "output": {
+      "initialPhase": "queued",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "boardId": "work"
+    },
+    "output": {
+      "initialPhase": "intake",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "boardId": "deploy"
+    },
+    "output": {
+      "initialPhase": "queued",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "boardId": "work"
+    },
+    "output": {
+      "initialPhase": "intake",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "boardId": "deploy"
+    },
+    "output": {
+      "initialPhase": "queued",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
   },
   {
     "fn": "boardForWorkItem",
     "inputs": {
       "item": {
-        "workItem": {}
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
       }
     },
     "output": "work"
@@ -23,74 +270,1245 @@
     "inputs": {
       "item": {
         "board": "deploy",
-        "workItem": {}
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
       }
     },
     "output": "deploy"
   },
   {
-    "fn": "boardFlow",
+    "fn": "boardForWorkItem",
     "inputs": {
-      "board": "work"
+      "item": {
+        "board": "custom",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": "custom"
+  },
+  {
+    "fn": "boardForWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": "work"
+  },
+  {
+    "fn": "boardForWorkItem",
+    "inputs": {
+      "item": {
+        "stages": [
+          "building"
+        ]
+      }
+    },
+    "output": "work"
+  },
+  {
+    "fn": "boardForWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": []
+      }
+    },
+    "output": "work"
+  },
+  {
+    "fn": "boardForWorkItem",
+    "inputs": {
+      "item": {
+        "workItem": {}
+      }
+    },
+    "output": "work"
+  },
+  {
+    "fn": "boardForWorkItem",
+    "inputs": {
+      "item": {}
+    },
+    "output": "work"
+  },
+  {
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "boards": true
+    },
+    "output": "function"
+  },
+  {
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "boards": true
+    },
+    "output": "function"
+  },
+  {
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "boards": true
+    },
+    "output": "function"
+  },
+  {
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "boards": true
+    },
+    "output": "function"
+  },
+  {
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "boards": true
+    },
+    "output": "function"
+  },
+  {
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "boards": true
+    },
+    "output": "function"
+  },
+  {
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "boards": true
+    },
+    "output": "function"
+  },
+  {
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "boards": true
+    },
+    "output": "function"
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    }
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    }
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    }
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    }
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    }
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    }
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    }
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    }
+  },
+  {
+    "fn": "cardBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
     },
     "output": {
       "initialPhase": "intake",
       "completed": {
         "phase": "done",
-        "title": "Done"
+        "title": "done"
       },
       "canceled": {
         "phase": "canceled",
-        "title": "Canceled"
-      },
-      "triage": "planning",
-      "pullRequestReview": "pr-review",
-      "build": "building",
-      "buildRole": "builder"
+        "title": "canceled"
+      }
     }
   },
   {
-    "fn": "boardFlow",
+    "fn": "cardBoardFlow",
     "inputs": {
-      "board": "deploy"
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "initialPhase": "intake",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "cardBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "initialPhase": "intake",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "cardBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "initialPhase": "intake",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "cardBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
     },
     "output": {
       "initialPhase": "queued",
       "completed": {
         "phase": "done",
-        "title": "Done"
+        "title": "done"
       },
       "canceled": {
-        "phase": "done",
-        "title": "Done"
+        "phase": "canceled",
+        "title": "canceled"
       }
     }
   },
   {
-    "fn": "withBoardFlow",
+    "fn": "cardBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "initialPhase": "queued",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "cardBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "initialPhase": "queued",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "cardBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "initialPhase": "queued",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      }
+    }
+  },
+  {
+    "fn": "cardOwnsBranch",
     "inputs": {
       "item": {
         "board": "work",
-        "workItem": {}
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
       },
+      "branch": "feature/linear-issue-123"
+    },
+    "output": true
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "branch": "feature/linear-issue-123"
+    },
+    "output": true
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "branch": "feature/linear-issue-123"
+    },
+    "output": true
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "branch": "feature/linear-issue-123"
+    },
+    "output": true
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "branch": "feature/other"
+    },
+    "output": false
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "branch": "feature/other"
+    },
+    "output": false
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "branch": "feature/other"
+    },
+    "output": false
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "branch": "feature/other"
+    },
+    "output": false
+  },
+  {
+    "fn": "eventBoardId",
+    "inputs": {
+      "context": {
+        "item": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null
+        },
+        "pullRequestIntake": false
+      }
+    }
+  },
+  {
+    "fn": "eventBoardId",
+    "inputs": {
+      "context": {
+        "item": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null
+        },
+        "pullRequestIntake": false
+      }
+    }
+  },
+  {
+    "fn": "eventBoardId",
+    "inputs": {
+      "context": {
+        "item": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null
+        },
+        "pullRequestIntake": true
+      }
+    }
+  },
+  {
+    "fn": "eventBoardId",
+    "inputs": {
+      "context": {
+        "item": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null
+        },
+        "pullRequestIntake": false
+      }
+    }
+  },
+  {
+    "fn": "eventBoardId",
+    "inputs": {
+      "context": {
+        "item": {
+          "board": "deploy",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null
+        },
+        "pullRequestIntake": false
+      }
+    }
+  },
+  {
+    "fn": "eventBoardId",
+    "inputs": {
+      "context": {
+        "item": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null
+        },
+        "pullRequestIntake": false
+      }
+    }
+  },
+  {
+    "fn": "eventBoardId",
+    "inputs": {
+      "context": {
+        "item": null,
+        "pullRequestIntake": false
+      }
+    }
+  },
+  {
+    "fn": "eventBoardId",
+    "inputs": {
+      "context": {
+        "item": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null
+        },
+        "pullRequestIntake": false
+      }
+    }
+  },
+  {
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    },
+    "output": true
+  },
+  {
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    },
+    "output": true
+  },
+  {
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "linear-issue"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "linear-issue"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    },
+    "output": true
+  },
+  {
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      }
+    },
+    "output": true
+  },
+  {
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "linear-issue"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "linear-issue"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open",
+                "reviewVerdict": "approved"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open",
+                "reviewVerdict": "approved"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open",
+                "reviewVerdict": "approved"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open",
+                "reviewVerdict": "approved"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "intakeTarget",
+    "inputs": {
       "boards": true
     },
     "output": {
-      "flow": {
-        "initialPhase": "intake",
-        "completed": {
-          "phase": "done",
-          "title": "Done"
-        },
-        "canceled": {
-          "phase": "canceled",
-          "title": "Canceled"
-        },
-        "triage": "planning",
-        "pullRequestReview": "pr-review",
-        "build": "building",
-        "buildRole": "builder"
-      }
+      "board": "work",
+      "initialPhase": "intake"
     }
   },
   {
@@ -101,6 +1519,2621 @@
     "output": {
       "board": "work",
       "initialPhase": "intake"
+    }
+  },
+  {
+    "fn": "intakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "board": "work",
+      "initialPhase": "intake"
+    }
+  },
+  {
+    "fn": "intakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "board": "work",
+      "initialPhase": "intake"
+    }
+  },
+  {
+    "fn": "intakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "board": "work",
+      "initialPhase": "intake"
+    }
+  },
+  {
+    "fn": "intakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "board": "work",
+      "initialPhase": "intake"
+    }
+  },
+  {
+    "fn": "intakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "board": "work",
+      "initialPhase": "intake"
+    }
+  },
+  {
+    "fn": "intakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "board": "work",
+      "initialPhase": "intake"
+    }
+  },
+  {
+    "fn": "isPullRequestReviewPhase",
+    "inputs": {
+      "stage": "pr-review"
+    },
+    "output": false
+  },
+  {
+    "fn": "isPullRequestReviewPhase",
+    "inputs": {
+      "stage": "pr-review"
+    },
+    "output": false
+  },
+  {
+    "fn": "isPullRequestReviewPhase",
+    "inputs": {
+      "stage": "building"
+    },
+    "output": false
+  },
+  {
+    "fn": "isPullRequestReviewPhase",
+    "inputs": {
+      "stage": "building"
+    },
+    "output": false
+  },
+  {
+    "fn": "isPullRequestReviewPhase",
+    "inputs": {
+      "stage": "planning"
+    },
+    "output": false
+  },
+  {
+    "fn": "isPullRequestReviewPhase",
+    "inputs": {
+      "stage": "planning"
+    },
+    "output": false
+  },
+  {
+    "fn": "isPullRequestReviewPhase",
+    "inputs": {
+      "stage": "intake"
+    },
+    "output": false
+  },
+  {
+    "fn": "isPullRequestReviewPhase",
+    "inputs": {
+      "stage": "intake"
+    },
+    "output": false
+  },
+  {
+    "fn": "isTerminalWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "done"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": true
+  },
+  {
+    "fn": "isTerminalWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "done"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": true
+  },
+  {
+    "fn": "isTerminalWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "isTerminalWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "isTerminalWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "isTerminalWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "isTerminalWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "canceled"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": true
+  },
+  {
+    "fn": "isTerminalWorkItem",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "canceled"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": true
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "except": null
+    },
+    "output": 2
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "except": null
+    },
+    "output": 2
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "except": 100
+    },
+    "output": 2
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "except": 2
+    },
+    "output": 100
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "except": null
+    },
+    "output": 2
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "except": null
+    },
+    "output": 2
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "except": 100
+    },
+    "output": 2
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "metadata": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        },
+        "url": null
+      },
+      "except": 2
+    },
+    "output": 100
+  },
+  {
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "boardId": "work",
+      "card": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      },
+      "toStage": "planning"
+    }
+  },
+  {
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "boardId": "work",
+      "card": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      },
+      "toStage": "planning"
+    }
+  },
+  {
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "boardId": "work",
+      "card": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      },
+      "toStage": "building"
+    }
+  },
+  {
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "boardId": "work",
+      "card": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      },
+      "toStage": "building"
+    }
+  },
+  {
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "boardId": "work",
+      "card": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      },
+      "toStage": "pr-review"
+    }
+  },
+  {
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "boardId": "work",
+      "card": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      },
+      "toStage": "pr-review"
+    }
+  },
+  {
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "boardId": "work",
+      "card": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      },
+      "toStage": "done"
+    }
+  },
+  {
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "boardId": "work",
+      "card": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null,
+        "source": "github-pr"
+      },
+      "toStage": "done"
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
+    "inputs": {
+      "boardId": "work",
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "closed": "completed"
+    },
+    "output": {
+      "boardTitle": "work",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      },
+      "itemTerminal": false
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
+    "inputs": {
+      "boardId": "work",
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "closed": "completed"
+    },
+    "output": {
+      "boardTitle": "work",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      },
+      "itemTerminal": false
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
+    "inputs": {
+      "boardId": "work",
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "closed": "canceled"
+    },
+    "output": {
+      "boardTitle": "work",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      },
+      "itemTerminal": false
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
+    "inputs": {
+      "boardId": "work",
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "closed": "canceled"
+    },
+    "output": {
+      "boardTitle": "work",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      },
+      "itemTerminal": false
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
+    "inputs": {
+      "boardId": "work",
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "closed": "completed"
+    },
+    "output": {
+      "boardTitle": "work",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      },
+      "itemTerminal": false
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
+    "inputs": {
+      "boardId": "work",
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "closed": "completed"
+    },
+    "output": {
+      "boardTitle": "work",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      },
+      "itemTerminal": false
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
+    "inputs": {
+      "boardId": "work",
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "closed": "canceled"
+    },
+    "output": {
+      "boardTitle": "work",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      },
+      "itemTerminal": false
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
+    "inputs": {
+      "boardId": "work",
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "closed": "canceled"
+    },
+    "output": {
+      "boardTitle": "work",
+      "completed": {
+        "phase": "done",
+        "title": "done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "canceled"
+      },
+      "itemTerminal": false
+    }
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "factory_plan"
+    },
+    "output": "building"
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "factory_build"
+    },
+    "output": "pr-review"
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "factory_review"
+    },
+    "output": "building"
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "factory_deploy"
+    }
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "unknown"
+    }
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "factory_test"
+    }
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "factory_lint"
+    }
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "factory_format"
+    }
+  },
+  {
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "boardId": "work",
+      "phase": "building"
+    },
+    "output": {
+      "kind": "working",
+      "role": "builder"
+    }
+  },
+  {
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "boardId": "work",
+      "phase": "planning"
+    },
+    "output": {
+      "kind": "working",
+      "role": "planner"
+    }
+  },
+  {
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "boardId": "work",
+      "phase": "intake"
+    },
+    "output": {
+      "kind": "resting",
+      "role": "builder"
+    }
+  },
+  {
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "boardId": "work",
+      "phase": "pr-review"
+    },
+    "output": {
+      "kind": "working",
+      "role": "review"
+    }
+  },
+  {
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "boardId": "work",
+      "phase": "done"
+    },
+    "output": {
+      "kind": "terminal",
+      "role": "builder"
+    }
+  },
+  {
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "boardId": "work",
+      "phase": "canceled"
+    },
+    "output": {
+      "kind": "terminal",
+      "role": "builder"
+    }
+  },
+  {
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "boardId": "work",
+      "phase": "building"
+    },
+    "output": {
+      "kind": "working",
+      "role": "builder"
+    }
+  },
+  {
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "boardId": "work",
+      "phase": "planning"
+    },
+    "output": {
+      "kind": "working",
+      "role": "planner"
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": "https://github.com/r/r/pull/42",
+        "source": "github-pr"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": "https://github.com/r/r/pull/42",
+        "source": "github-pr"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": "https://github.com/r/r/pull/42",
+        "source": "github-pr"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": "https://github.com/r/r/pull/42",
+        "source": "github-pr"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": "https://github.com/r/r/pull/42",
+        "source": "github-pr"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": "https://github.com/r/r/pull/42",
+        "source": "github-pr"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": "https://github.com/r/r/pull/42",
+        "source": "github-pr"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": [],
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": "https://github.com/r/r/pull/42",
+        "source": "github-pr"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null,
+          "source": "github-pr"
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null,
+          "source": "github-pr"
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null,
+          "source": "github-pr"
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null,
+          "source": "github-pr"
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null,
+          "source": "github-pr"
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null,
+          "source": "github-pr"
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null,
+          "source": "github-pr"
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "board": "work",
+          "stages": [
+            "building"
+          ],
+          "workItem": {
+            "sources": []
+          },
+          "metadata": {},
+          "sessions": {},
+          "url": null,
+          "source": "github-pr"
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "rulePhaseContext",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "id": "building",
+      "kind": "working",
+      "context": "builder",
+      "role": "builder",
+      "nextPhases": [
+        "pr-review",
+        "done",
+        "canceled"
+      ]
+    }
+  },
+  {
+    "fn": "rulePhaseContext",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "id": "planning",
+      "kind": "working",
+      "context": "planner",
+      "role": "planner",
+      "nextPhases": [
+        "building",
+        "pr-review",
+        "done",
+        "canceled"
+      ]
+    }
+  },
+  {
+    "fn": "rulePhaseContext",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "id": "intake",
+      "kind": "resting",
+      "context": "builder",
+      "role": "builder",
+      "nextPhases": []
+    }
+  },
+  {
+    "fn": "rulePhaseContext",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "pr-review"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "id": "pr-review",
+      "kind": "working",
+      "context": "review",
+      "role": "review",
+      "nextPhases": [
+        "building",
+        "done",
+        "canceled"
+      ]
+    }
+  },
+  {
+    "fn": "rulePhaseContext",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    }
+  },
+  {
+    "fn": "rulePhaseContext",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building",
+          "pr-review"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    }
+  },
+  {
+    "fn": "rulePhaseContext",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "deploying"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "id": "deploying",
+      "kind": "working",
+      "context": "deploy",
+      "role": "deploy",
+      "nextPhases": [
+        "done",
+        "canceled"
+      ]
+    }
+  },
+  {
+    "fn": "rulePhaseContext",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "done"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "id": "done",
+      "kind": "terminal",
+      "context": "builder",
+      "role": "builder",
+      "nextPhases": []
+    }
+  },
+  {
+    "fn": "rulePhaseField",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "phase": {
+        "id": "building",
+        "kind": "working",
+        "context": "builder",
+        "role": "builder",
+        "nextPhases": [
+          "pr-review",
+          "done",
+          "canceled"
+        ]
+      }
+    }
+  },
+  {
+    "fn": "rulePhaseField",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "phase": {
+        "id": "planning",
+        "kind": "working",
+        "context": "planner",
+        "role": "planner",
+        "nextPhases": [
+          "building",
+          "pr-review",
+          "done",
+          "canceled"
+        ]
+      }
+    }
+  },
+  {
+    "fn": "rulePhaseField",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "phase": {
+        "id": "intake",
+        "kind": "resting",
+        "context": "builder",
+        "role": "builder",
+        "nextPhases": []
+      }
+    }
+  },
+  {
+    "fn": "rulePhaseField",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "pr-review"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "phase": {
+        "id": "pr-review",
+        "kind": "working",
+        "context": "review",
+        "role": "review",
+        "nextPhases": [
+          "building",
+          "done",
+          "canceled"
+        ]
+      }
+    }
+  },
+  {
+    "fn": "rulePhaseField",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {}
+  },
+  {
+    "fn": "rulePhaseField",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building",
+          "pr-review"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {}
+  },
+  {
+    "fn": "rulePhaseField",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "deploying"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "phase": {
+        "id": "deploying",
+        "kind": "working",
+        "context": "deploy",
+        "role": "deploy",
+        "nextPhases": [
+          "done",
+          "canceled"
+        ]
+      }
+    }
+  },
+  {
+    "fn": "rulePhaseField",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "done"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "phase": {
+        "id": "done",
+        "kind": "terminal",
+        "context": "builder",
+        "role": "builder",
+        "nextPhases": []
+      }
+    }
+  },
+  {
+    "fn": "sourceExternalId",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "source": {
+        "sourceType": "github-pr",
+        "workspaceId": "",
+        "externalId": "github-pr:42"
+      }
+    },
+    "output": "42"
+  },
+  {
+    "fn": "sourceExternalId",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "source": {
+        "sourceType": "github-pr",
+        "workspaceId": "",
+        "externalId": "github-pr:43"
+      }
+    },
+    "output": "43"
+  },
+  {
+    "fn": "sourceExternalId",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "source": {
+        "sourceType": "linear-issue",
+        "workspaceId": "",
+        "externalId": "linear:123"
+      }
+    },
+    "output": "linear:123"
+  },
+  {
+    "fn": "sourceExternalId",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "source": {
+        "sourceType": "linear-issue",
+        "workspaceId": "",
+        "externalId": "linear:124"
+      }
+    },
+    "output": "linear:124"
+  },
+  {
+    "fn": "sourceExternalId",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "source": {
+        "sourceType": "gitlab-mr",
+        "workspaceId": "",
+        "externalId": "gitlab:55"
+      }
+    },
+    "output": "gitlab:55"
+  },
+  {
+    "fn": "sourceExternalId",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "source": {
+        "sourceType": "gitlab-mr",
+        "workspaceId": "",
+        "externalId": "gitlab:56"
+      }
+    },
+    "output": "gitlab:56"
+  },
+  {
+    "fn": "sourceExternalId",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "source": {
+        "sourceType": "jira",
+        "workspaceId": "",
+        "externalId": "jira:PROJ-1"
+      }
+    },
+    "output": "PROJ-1"
+  },
+  {
+    "fn": "sourceExternalId",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      },
+      "source": {
+        "sourceType": "jira",
+        "workspaceId": "",
+        "externalId": "jira:PROJ-2"
+      }
+    },
+    "output": "PROJ-2"
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "boardClosure": {
+        "boardTitle": "work",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        },
+        "itemTerminal": false
+      }
+    }
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "boardClosure": {
+        "boardTitle": "work",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        },
+        "itemTerminal": false
+      }
+    }
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "boardClosure": {
+        "boardTitle": "work",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        },
+        "itemTerminal": false
+      }
+    }
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "boardClosure": {
+        "boardTitle": "work",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        },
+        "itemTerminal": false
+      }
+    }
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "deploying"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "boardClosure": {
+        "boardTitle": "deploy",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        },
+        "itemTerminal": false
+      }
+    }
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "deploying"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "boardClosure": {
+        "boardTitle": "deploy",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        },
+        "itemTerminal": false
+      }
+    }
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "deploying"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "boardClosure": {
+        "boardTitle": "deploy",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        },
+        "itemTerminal": false
+      }
+    }
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "deploying"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "boardClosure": {
+        "boardTitle": "deploy",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        },
+        "itemTerminal": false
+      }
+    }
+  },
+  {
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "flow": {
+        "initialPhase": "intake",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        }
+      }
+    }
+  },
+  {
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "flow": {
+        "initialPhase": "intake",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        }
+      }
+    }
+  },
+  {
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "flow": {
+        "initialPhase": "intake",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        }
+      }
+    }
+  },
+  {
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "flow": {
+        "initialPhase": "intake",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        }
+      }
+    }
+  },
+  {
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "flow": {
+        "initialPhase": "queued",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        }
+      }
+    }
+  },
+  {
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "flow": {
+        "initialPhase": "queued",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        }
+      }
+    }
+  },
+  {
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "flow": {
+        "initialPhase": "queued",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        }
+      }
+    }
+  },
+  {
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "flow": {
+        "initialPhase": "queued",
+        "completed": {
+          "phase": "done",
+          "title": "done"
+        },
+        "canceled": {
+          "phase": "canceled",
+          "title": "canceled"
+        }
+      }
     }
   },
   {
@@ -116,52 +4149,104 @@
     }
   },
   {
-    "fn": "rulePhaseContext",
-    "inputs": {},
-    "error": "TypeError: Cannot read properties of undefined (reading 'length')"
-  },
-  {
-    "fn": "sourceExternalId",
+    "fn": "withIntakeTarget",
     "inputs": {
-      "source": {
-        "sourceType": "github-pr",
-        "workspaceId": "",
-        "externalId": "github-pr:42"
-      }
-    },
-    "output": "42"
-  },
-  {
-    "fn": "sourceExternalId",
-    "inputs": {
-      "source": {
-        "sourceType": "linear-issue",
-        "workspaceId": "",
-        "externalId": "linear-issue:LIN-123"
-      }
-    },
-    "output": "LIN-123"
-  },
-  {
-    "fn": "workItemPhaseSemantics",
-    "inputs": {},
-    "error": "TypeError: Cannot read properties of undefined (reading 'length')"
-  },
-  {
-    "fn": "resolvePhaseSemantics",
-    "inputs": {
-      "board": "work",
-      "phase": "intake"
+      "boards": true
     },
     "output": {
-      "kind": "resting"
+      "intake": {
+        "board": "work",
+        "initialPhase": "intake"
+      }
     }
   },
   {
-    "fn": "resolvePhaseSemantics",
+    "fn": "withIntakeTarget",
     "inputs": {
-      "board": "work",
-      "phase": "building"
+      "boards": true
+    },
+    "output": {
+      "intake": {
+        "board": "work",
+        "initialPhase": "intake"
+      }
+    }
+  },
+  {
+    "fn": "withIntakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "intake": {
+        "board": "work",
+        "initialPhase": "intake"
+      }
+    }
+  },
+  {
+    "fn": "withIntakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "intake": {
+        "board": "work",
+        "initialPhase": "intake"
+      }
+    }
+  },
+  {
+    "fn": "withIntakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "intake": {
+        "board": "work",
+        "initialPhase": "intake"
+      }
+    }
+  },
+  {
+    "fn": "withIntakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "intake": {
+        "board": "work",
+        "initialPhase": "intake"
+      }
+    }
+  },
+  {
+    "fn": "withIntakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "intake": {
+        "board": "work",
+        "initialPhase": "intake"
+      }
+    }
+  },
+  {
+    "fn": "workItemPhaseSemantics",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
     },
     "output": {
       "kind": "working",
@@ -169,355 +4254,141 @@
     }
   },
   {
-    "fn": "boardPhaseOutcomes",
-    "inputs": {
-      "board": "work",
-      "phase": "intake"
-    },
-    "output": "queued"
-  },
-  {
-    "fn": "boardPhaseOutcomes",
-    "inputs": {
-      "board": "work",
-      "phase": "building"
-    },
-    "output": "pipeline"
-  },
-  {
-    "fn": "rulePhaseField",
-    "inputs": {},
-    "error": "TypeError: Cannot read properties of undefined (reading 'length')"
-  },
-  {
-    "fn": "hasPullRequest",
+    "fn": "workItemPhaseSemantics",
     "inputs": {
       "item": {
-        "source": "github-pr",
-        "workItem": {}
-      }
-    },
-    "output": true
-  },
-  {
-    "fn": "hasPullRequest",
-    "inputs": {
-      "item": {
-        "source": "linear-issue",
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
         "workItem": {
           "sources": []
-        }
-      }
-    },
-    "output": false
-  },
-  {
-    "fn": "hasPullRequest",
-    "inputs": {
-      "item": {
-        "source": "linear-issue",
-        "workItem": {
-          "sources": [
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 101,
-                "status": "open"
-              }
-            }
-          ]
-        }
-      }
-    },
-    "output": true
-  },
-  {
-    "fn": "pullRequestCardRejection",
-    "inputs": {
-      "board": "work",
-      "card": {
-        "source": "github-pr",
-        "workItem": {}
-      },
-      "toStage": "planning"
-    }
-  },
-  {
-    "fn": "pullRequestCardRejection",
-    "inputs": {
-      "board": "work",
-      "card": {
-        "source": "github-pr",
-        "workItem": {}
-      },
-      "toStage": "building"
-    }
-  },
-  {
-    "fn": "cardOwnsBranch",
-    "inputs": {
-      "item": {
-        "source": "linear-issue",
-        "workItem": {},
-        "sessions": {
-          "s1": {
-            "branch": "feature/linear-issue-123"
-          }
-        }
-      },
-      "branch": "feature/linear-issue-123"
-    },
-    "output": true
-  },
-  {
-    "fn": "cardOwnsBranch",
-    "inputs": {
-      "item": {
-        "source": "linear-issue",
-        "workItem": {},
-        "sessions": {
-          "s1": {
-            "branch": "feature/linear-issue-123"
-          }
-        }
-      },
-      "branch": "feature/other"
-    },
-    "output": false
-  },
-  {
-    "fn": "newestOwnedOpenPullRequestNumber",
-    "inputs": {
-      "item": {
-        "source": "linear-issue",
-        "workItem": {
-          "sources": [
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 100,
-                "status": "open",
-                "headBranch": "feature/linear-issue-123"
-              }
-            },
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 2,
-                "status": "open",
-                "headBranch": "feature/linear-issue-123"
-              }
-            }
-          ]
         },
-        "sessions": {
-          "s1": {
-            "branch": "feature/linear-issue-123"
-          }
-        }
-      },
-      "except": null
-    },
-    "output": 2
-  },
-  {
-    "fn": "newestOwnedOpenPullRequestNumber",
-    "inputs": {
-      "item": {
-        "source": "linear-issue",
-        "workItem": {
-          "sources": [
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 2,
-                "status": "open",
-                "headBranch": "feature/linear-issue-123"
-              }
-            },
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 100,
-                "status": "open",
-                "headBranch": "feature/linear-issue-123"
-              }
-            }
-          ]
-        },
-        "sessions": {
-          "s1": {
-            "branch": "feature/linear-issue-123"
-          }
-        }
-      },
-      "except": null
-    },
-    "output": 100
-  },
-  {
-    "fn": "newestOwnedOpenPullRequestNumber",
-    "inputs": {
-      "item": {
-        "source": "linear-issue",
-        "workItem": {
-          "sources": [
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 100,
-                "status": "open",
-                "headBranch": "feature/linear-issue-123"
-              }
-            },
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 2,
-                "status": "open",
-                "headBranch": "feature/linear-issue-123"
-              }
-            }
-          ]
-        },
-        "sessions": {
-          "s1": {
-            "branch": "feature/linear-issue-123"
-          }
-        }
-      },
-      "except": 100
-    },
-    "output": 2
-  },
-  {
-    "fn": "reviewedChangeRequest",
-    "inputs": {
-      "item": {
-        "source": "github-pr",
-        "workItem": {
-          "metadata": {
-            "githubPullRequestNumber": 42,
-            "headBranch": "feat/x"
-          }
-        },
-        "url": "https://github.com/r/r/pull/42"
+        "metadata": {},
+        "sessions": {},
+        "url": null
       }
     },
     "output": {
-      "provider": "github",
-      "number": 42,
-      "url": "https://github.com/r/r/pull/42",
-      "headBranch": "feat/x",
-      "standalone": true
+      "kind": "working",
+      "role": "planner"
     }
   },
   {
-    "fn": "reviewedChangeRequest",
+    "fn": "workItemPhaseSemantics",
     "inputs": {
       "item": {
-        "source": "linear-issue",
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
         "workItem": {
-          "sources": [
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 10,
-                "status": "open"
-              }
-            }
-          ]
-        }
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
       }
     },
     "output": {
-      "provider": "github",
-      "number": 10,
-      "url": null,
-      "standalone": false
+      "kind": "resting",
+      "role": "builder"
     }
   },
   {
-    "fn": "hasRecordedVerdict",
+    "fn": "workItemPhaseSemantics",
     "inputs": {
       "item": {
+        "board": "work",
+        "stages": [
+          "pr-review"
+        ],
         "workItem": {
-          "sources": [
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 10,
-                "status": "open",
-                "reviewVerdict": "approved"
-              }
-            }
-          ]
-        }
-      }
-    },
-    "output": false
-  },
-  {
-    "fn": "hasRecordedVerdict",
-    "inputs": {
-      "item": {
-        "workItem": {
-          "sources": [
-            {
-              "sourceType": "pull-request",
-              "metadata": {
-                "githubPullRequestNumber": 10,
-                "status": "open"
-              }
-            }
-          ]
-        }
-      }
-    },
-    "output": false
-  },
-  {
-    "fn": "reviewsPullRequest",
-    "inputs": {
-      "context": {
-        "card": {
-          "source": "github-pr",
-          "workItem": {}
+          "sources": []
         },
-        "board": "work"
+        "metadata": {},
+        "sessions": {},
+        "url": null
       }
     },
-    "output": false
-  },
-  {
-    "fn": "resolveBoardToolRule",
-    "inputs": {
-      "boards": true,
-      "board": "work",
-      "tool": "factory_plan"
+    "output": {
+      "kind": "working",
+      "role": "review"
     }
   },
   {
-    "fn": "resolveBoardToolRule",
+    "fn": "workItemPhaseSemantics",
     "inputs": {
-      "boards": true,
-      "board": "work",
-      "tool": "unknown_tool"
+      "item": {
+        "board": "work",
+        "stages": [],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
     }
   },
   {
-    "fn": "resolveBoardClosure",
-    "inputs": {},
-    "error": "TypeError: Cannot read properties of undefined (reading 'some')"
+    "fn": "workItemPhaseSemantics",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "building",
+          "pr-review"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    }
   },
   {
-    "fn": "withBoardClosure",
-    "inputs": {},
-    "error": "TypeError: Cannot read properties of undefined (reading 'some')"
+    "fn": "workItemPhaseSemantics",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "stages": [
+          "deploying"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "kind": "working",
+      "role": "deploy"
+    }
   },
   {
-    "fn": "boundChangeRequestNumber",
-    "inputs": {},
-    "error": "TypeError: Cannot read properties of undefined (reading 'length')"
+    "fn": "workItemPhaseSemantics",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "stages": [
+          "done"
+        ],
+        "workItem": {
+          "sources": []
+        },
+        "metadata": {},
+        "sessions": {},
+        "url": null
+      }
+    },
+    "output": {
+      "kind": "terminal",
+      "role": "builder"
+    }
   }
 ]

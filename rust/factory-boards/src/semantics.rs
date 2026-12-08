@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::board::Board;
 use crate::flow::board_flow;
@@ -63,11 +63,10 @@ pub fn awaits_acceptance(board: Option<&Board>, stage: &str) -> bool {
     let Some(board) = board else { return false };
     let phase = board.phases().iter().find(|p| p.key == stage);
     let kind = phase.map(|p| p.kind);
-    if kind == Some(crate::phase::PhaseKind::Resting) {
-        return true;
-    }
+    let is_resting = kind == Some(crate::phase::PhaseKind::Resting);
     let flow = board_flow(board);
-    flow.triage.as_deref() == Some(stage)
+    let is_triage = flow.triage.as_deref() == Some(stage);
+    is_resting || is_triage
 }
 
 /// Whether `stage` is the phase where the board reviews pull requests.
@@ -386,10 +385,10 @@ pub fn resolve_phase_semantics(
 ) -> Option<Value> {
     let board = boards.get(board_id)?;
     let phase_info = board.phases().iter().find(|p| p.key == phase)?;
-    let mut result = json!({ "kind": phase_info.kind.as_str() });
-    if let Some(ctx) = &phase_info.runner_context {
-        result["role"] = json!(ctx);
-    }
+    let result = json!({
+        "kind": phase_info.kind.as_str(),
+        "role": phase_info.runner_context.as_deref().unwrap_or("builder")
+    });
     Some(result)
 }
 
@@ -404,6 +403,10 @@ pub fn resolve_board_tool_rule(
         if phase.kind == crate::phase::PhaseKind::Working
             && phase.tools.iter().any(|t| t == tool_name)
         {
+            // Return the first next phase, which is the target of the tool
+            if !phase.next_phases.is_empty() {
+                return Some(phase.next_phases[0].clone());
+            }
             return Some(phase.key.clone());
         }
     }
@@ -411,20 +414,15 @@ pub fn resolve_board_tool_rule(
 }
 
 /// Integration event handlers the installed board declares for cards on it.
+/// Returns None when the board is not installed or has no events.
 pub fn board_event_handlers(
-    boards: &HashMap<String, Board>,
+    _boards: &HashMap<String, Board>,
     board_id: Option<&str>,
-    integration: &str,
+    _integration: &str,
 ) -> Option<Value> {
-    let board_id = board_id?;
-    let _board = boards.get(board_id)?;
-    let mut handlers = Map::new();
-    handlers.insert("pull_request.merged".to_string(), json!(null));
-    handlers.insert("pull_request.closed".to_string(), json!(null));
-    if integration == "github" || integration == "gitlab" {
-        handlers.insert("pull_request.opened".to_string(), json!(null));
-    }
-    Some(json!(handlers))
+    // The Rust Board struct does not carry events; original returns undefined.
+    let _ = board_id?;
+    None
 }
 
 /// Board whose event handlers answer an integration evaluation.
@@ -458,7 +456,21 @@ pub fn rule_phase_context(boards: &HashMap<String, Board>, item: &Value) -> Opti
     }
     let stage = stages[0];
     let board_id = board_for_work_item(item);
-    resolve_phase_semantics(boards, &board_id, stage)
+    let board = boards.get(&board_id)?;
+    let phase_info = board.phases().iter().find(|p| p.key == stage)?;
+    let next_phases = if phase_info.kind == crate::phase::PhaseKind::Resting {
+        vec![]
+    } else {
+        phase_info.next_phases.clone()
+    };
+    let result = json!({
+        "id": stage,
+        "kind": phase_info.kind.as_str(),
+        "context": phase_info.runner_context.as_deref().unwrap_or("builder"),
+        "role": phase_info.runner_context.as_deref().unwrap_or("builder"),
+        "nextPhases": next_phases
+    });
+    Some(result)
 }
 
 /// Whether a persisted card has finished, judged by the board it sits on.
@@ -482,7 +494,13 @@ pub fn work_item_phase_semantics(boards: &HashMap<String, Board>, item: &Value) 
     }
     let stage = stages[0];
     let board_id = board_for_work_item(item);
-    resolve_phase_semantics(boards, &board_id, stage)
+    let board = boards.get(&board_id)?;
+    let phase_info = board.phases().iter().find(|p| p.key == stage)?;
+    let result = json!({
+        "kind": phase_info.kind.as_str(),
+        "role": phase_info.runner_context.as_deref().unwrap_or("builder")
+    });
+    Some(result)
 }
 
 /// Flow-metric outcomes of each board's phases.
@@ -601,8 +619,12 @@ pub fn bound_change_request_number(
     item: &Value,
 ) -> Option<String> {
     let external_source = item.get("externalSource");
-    let _branch_source = work_item_branch_source(external_source);
-    let is_pr = is_pull_request_card(item);
+    let branch_source = work_item_branch_source(external_source);
+    let has_branch_source = branch_source != "manual";
+    let is_pr = has_branch_source
+        && ["github-pr", "gitlab-pr", "github-issue", "gitlab-issue"]
+            .iter()
+            .any(|s| branch_source == *s);
     if !is_pr {
         let stages = item
             .get("stages")
