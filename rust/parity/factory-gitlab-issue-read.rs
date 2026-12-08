@@ -152,12 +152,17 @@ async fn routed(
     else {
         return Ok(false);
     };
+    let source_units = factory_js_text::js_units(source_id);
     let selected = config.get(GITLAB).is_some_and(|selection| {
-        selection.get("enabled").and_then(Value::as_bool) == Some(true)
-            && selection
-                .get("sourceIds")
-                .and_then(Value::as_array)
-                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(source_id)))
+        selection.get("enabled") == Some(&factory_js_text::JsValue::Bool(true))
+            && matches!(
+                selection.get("sourceIds"),
+                Some(factory_js_text::JsValue::Array(ids))
+                    if ids.iter().any(|id| matches!(
+                        id,
+                        factory_js_text::JsValue::String(units) if *units == source_units
+                    ))
+            )
     });
     if !selected {
         return Ok(false);

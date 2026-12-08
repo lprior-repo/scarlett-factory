@@ -132,16 +132,16 @@ async fn update_config(
         headers,
     )
     .await?;
-    let config = match factory_intake_config::get_config(pool, "local", integrations, true)
+    let config = factory_intake_config::get_config(pool, "local", integrations, true)
         .await
-        .map_err(|error| error.to_string())?
-    {
-        Some(config) => config,
-        None => Value::Null,
+        .map_err(|error| error.to_string())?;
+    let config = match config {
+        Some(config) => super::factory_js_text::json_stringify(&config),
+        None => "null".to_owned(),
     };
-    Ok(super::native_json(
+    Ok(super::native_raw_json(
         StatusCode::OK,
-        json!({"config":config}),
+        format!("{{\"config\":{config}}}"),
         headers,
     ))
 }
