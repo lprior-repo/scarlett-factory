@@ -92,13 +92,9 @@ pub(super) async fn get(
     else {
         return Ok(Read::NotFound);
     };
-    match &environment.sandbox_settings {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(settings)) if settings.is_empty() => {}
-        // The original GET removes settings rejected by the provider schema and saves the
-        // cleanup. Don't hide that side effect by returning a projected empty document.
-        Some(_) => return Ok(Read::UseOriginal),
-    }
+    // The original GET prunes only keys the sandbox schema rejects by property path. The local
+    // schema declares no properties, so its root-level additional-property issues prune nothing
+    // and the stored settings are returned unchanged (project-environment.js:67-99).
     Ok(
         match project_payload(pool, org_id, environment, integrations).await? {
             Some(body) => Read::Native(body),

@@ -299,8 +299,8 @@ async fn environment_or_original(
         ),
         Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native environment fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native environment storage error: {error}");
+            internal_error(request.headers())
         }
     }
 }
@@ -329,8 +329,8 @@ async fn local_build_unavailable_or_original(
     match factory_build_history::read(&storage.pool, "local", &id).await {
         Ok(read) => native_json(StatusCode::NOT_FOUND, read.body(), request.headers()),
         Err(error) => {
-            eprintln!("Native local build lookup fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native local build lookup storage error: {error}");
+            internal_error(request.headers())
         }
     }
 }
