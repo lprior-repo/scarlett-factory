@@ -184,7 +184,7 @@ fn date_range_arg(range: &Value) -> Option<DateRange<'_>> {
 async fn update_op(pool: &PgPool, args: &Value) -> Result<Value, MemoryThreadError> {
     let items = args["messages"].as_array().map_or(&[][..], Vec::as_slice);
     let updates: Vec<MessageUpdate<'_>> = items.iter().map(update_arg).collect();
-    let rows = update_messages(pool, &updates).await?;
+    let rows = update_messages(pool, &updates, fence_arg(args, "fence")).await?;
     Ok(Value::Array(rows.iter().map(row_json).collect()))
 }
 
