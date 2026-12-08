@@ -216,6 +216,36 @@ const cases = [
       user,
     ],
   },
+  {
+    name: "user files: image url, image reference, inline image with breakpoint, file id",
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
+    prompt: [
+      {
+        role: "user",
+        content: [
+          { type: "file", mediaType: "image/png", data: { type: "url", url: "https://example.test/a.png" }, providerOptions: { openai: { imageDetail: "high" } } },
+          { type: "file", mediaType: "image/jpeg", data: { type: "reference", reference: { openai: "file-img1" } } },
+          { type: "file", mediaType: "image/png", data: { type: "data", data: "iVBORw0KGgo=" }, providerOptions: { openai: { promptCacheBreakpoint: bp } } },
+          { type: "file", mediaType: "application/pdf", data: { type: "data", data: "file-pdf1" } },
+        ],
+      },
+    ],
+  },
+  {
+    name: "user files: inline pdf defaults filename by index, pdf url, pdf reference ignores filename",
+    options: { store: true, isReasoningModel: false, hasPreviousResponseId: false, systemMessageMode: "system" },
+    prompt: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "read" },
+          { type: "file", mediaType: "application/pdf", data: { type: "data", data: "JVBERi0=" } },
+          { type: "file", mediaType: "application/pdf", data: { type: "url", url: "https://example.test/b.pdf" } },
+          { type: "file", mediaType: "application/pdf", data: { type: "reference", reference: { openai: "file-pdf2" } }, filename: "named.pdf" },
+        ],
+      },
+    ],
+  },
 ];
 
 const out = [];
@@ -226,6 +256,7 @@ for (const c of cases) {
     systemMessageMode: c.options.systemMessageMode,
     providerOptionsName: "openai",
     explicitMessageItemType: false,
+    fileIdPrefixes: ["file-"],
     store: c.options.store,
     isReasoningModel: c.options.isReasoningModel,
     hasConversation: false,

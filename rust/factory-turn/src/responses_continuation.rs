@@ -437,18 +437,115 @@ fn group_output(results: &[&Value], call_id: &str) -> Result<Value, FactoryError
 fn user_message(message: &Value) -> Result<Value, FactoryError> {
     let parts = parts_of(message)?
         .iter()
-        .map(|part| {
-            if part["type"].as_str() != Some("text") {
-                return Err(unsupported_part("user", part));
-            }
-            let mut item = Map::new();
-            item.insert("type".to_owned(), json!("input_text"));
-            item.insert("text".to_owned(), part["text"].clone());
-            insert_breakpoint(&mut item, breakpoint(&part["providerOptions"]));
-            Ok(Value::Object(item))
+        .enumerate()
+        .map(|(index, part)| match part["type"].as_str() {
+            Some("text") => Ok(user_text(part)),
+            Some("file") => user_file(part, index),
+            _ => Err(unsupported_part("user", part)),
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({ "role": "user", "content": parts }))
+}
+
+fn user_text(part: &Value) -> Value {
+    let mut item = Map::new();
+    item.insert("type".to_owned(), json!("input_text"));
+    item.insert("text".to_owned(), part["text"].clone());
+    insert_breakpoint(&mut item, breakpoint(&part["providerOptions"]));
+    Value::Object(item)
+}
+
+/// A user `file` part as the shipped converter maps it for the openai provider:
+/// images become `input_image` (with `imageDetail`), other files `input_file`.
+/// Text file parts are rejected, and so are non-PDF files sent as inline bytes
+/// because pass-through of unsupported files is off for Scarlett's model.
+fn user_file(part: &Value, index: usize) -> Result<Value, FactoryError> {
+    let media_type = part["mediaType"]
+        .as_str()
+        .ok_or_else(|| FactoryError::new("file part has no mediaType"))?;
+    let data = &part["data"];
+    let is_image = top_level_media_type(media_type) == "image";
+    let mut item = Map::new();
+    match data["type"].as_str() {
+        Some("reference") => {
+            let file_id = data["reference"]["openai"]
+                .as_str()
+                .ok_or_else(|| FactoryError::new("file reference has no openai id"))?;
+            item.insert("file_id".to_owned(), json!(file_id));
+        }
+        Some("url") => {
+            let url = data["url"]
+                .as_str()
+                .ok_or_else(|| FactoryError::new("file url part has no url"))?;
+            let key = if is_image { "image_url" } else { "file_url" };
+            item.insert(key.to_owned(), json!(url));
+        }
+        Some("data") => {
+            let bytes = data["data"]
+                .as_str()
+                .ok_or_else(|| FactoryError::new("file data part is not a string"))?;
+            if bytes.starts_with("file-") {
+                item.insert("file_id".to_owned(), json!(bytes));
+            } else {
+                let full = full_media_type(media_type)?;
+                let data_url = format!("data:{full};base64,{bytes}");
+                if is_image {
+                    item.insert("image_url".to_owned(), json!(data_url));
+                } else {
+                    if full != "application/pdf" {
+                        return Err(FactoryError::new(format!(
+                            "file part media type {full} is not supported for responses continuation"
+                        )));
+                    }
+                    let filename = part["filename"]
+                        .as_str()
+                        .map_or_else(|| format!("part-{index}.pdf"), str::to_owned);
+                    item.insert("filename".to_owned(), json!(filename));
+                    item.insert("file_data".to_owned(), json!(data_url));
+                }
+            }
+        }
+        Some("text") => {
+            return Err(FactoryError::new(
+                "text file parts are not supported for responses continuation",
+            ));
+        }
+        _ => return Err(unsupported_part("user file", data)),
+    }
+    let kind = if is_image {
+        "input_image"
+    } else {
+        "input_file"
+    };
+    item.insert("type".to_owned(), json!(kind));
+    if is_image {
+        let detail = part["providerOptions"]["openai"]["imageDetail"].clone();
+        if !detail.is_null() {
+            item.insert("detail".to_owned(), detail);
+        }
+    }
+    insert_breakpoint(&mut item, breakpoint(&part["providerOptions"]));
+    Ok(Value::Object(item))
+}
+
+fn top_level_media_type(media_type: &str) -> &str {
+    media_type.split('/').next().unwrap_or(media_type)
+}
+
+/// A media type with a concrete subtype. Detecting the subtype from inline bytes
+/// (the shipped converter's `detectMediaType`) is not ported, so a partial type on
+/// inline bytes is an explicit error rather than a guess.
+fn full_media_type(media_type: &str) -> Result<&str, FactoryError> {
+    let full = media_type
+        .split_once('/')
+        .is_some_and(|(_, subtype)| !subtype.is_empty() && subtype != "*");
+    if full {
+        Ok(media_type)
+    } else {
+        Err(FactoryError::new(format!(
+            "file media type {media_type} needs a subtype; detecting it from inline bytes is not ported"
+        )))
+    }
 }
 
 fn parts_of(message: &Value) -> Result<&[Value], FactoryError> {
