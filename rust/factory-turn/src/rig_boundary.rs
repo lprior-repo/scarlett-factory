@@ -276,18 +276,17 @@ fn restore_responses_items(body: &mut Value) {
 fn merge_user_items(items: Vec<Value>) -> Vec<Value> {
     let mut merged: Vec<Value> = Vec::with_capacity(items.len());
     for mut item in items {
-        if is_user_message(&item) {
-            if let Some(previous) = merged.last_mut() {
-                if is_user_message(previous) {
-                    if let (Some(into), Value::Array(more)) = (
-                        previous.get_mut("content").and_then(Value::as_array_mut),
-                        item["content"].take(),
-                    ) {
-                        into.extend(more);
-                    }
-                    continue;
-                }
+        if is_user_message(&item)
+            && let Some(previous) = merged.last_mut()
+            && is_user_message(previous)
+        {
+            if let (Some(into), Value::Array(more)) = (
+                previous.get_mut("content").and_then(Value::as_array_mut),
+                item["content"].take(),
+            ) {
+                into.extend(more);
             }
+            continue;
         }
         merged.push(item);
     }
