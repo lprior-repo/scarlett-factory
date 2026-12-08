@@ -182,10 +182,11 @@ async fn preflight(
         .bind(DEFAULT_INTAKE_ROUTE_KEYS)
         .fetch_one(&mut *tx)
         .await?;
+    // Unseeded defaults: delete() runs ensure() first, then refuses the stale revision.
     Ok(if intake_ready {
         Preflight::Refuse(stale(board_key, current, expected))
     } else {
-        Preflight::Delegate
+        Preflight::Ready(expected)
     })
 }
 
