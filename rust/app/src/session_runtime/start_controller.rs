@@ -4,11 +4,15 @@
 use std::sync::Arc;
 
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore};
-use factory_live_sessions::session_conversation::{ConversationController, ConversationLive};
+use factory_live_sessions::session_conversation::{
+    ConversationController, ConversationLive, ThreadMetadataStore,
+};
 use factory_live_sessions::session_sandbox_start::{
     HostError, StartController, StartLive, StartOutcome, StartSession, start_sandbox,
 };
 use serde_json::{Map, Value};
+use sqlx::PgPool;
+use tokio::runtime::Handle;
 
 use super::{LiveSession, SessionError, SessionRegistry, SessionSpec};
 
@@ -45,15 +49,71 @@ impl StartLive for SessionHandle {
     }
 }
 
+/// The thread metadata of the Mastra thread rows, read and written with the statements
+/// `@mastra/pg` runs. The start runs on a blocking thread, so each statement blocks on the
+/// captured runtime handle.
+pub struct PgThreadMetadata {
+    pool: PgPool,
+    handle: Handle,
+}
+
+impl ThreadMetadataStore for PgThreadMetadata {
+    fn metadata(&self, thread_id: &str) -> Result<Map<String, Value>, HostError> {
+        let row = self
+            .handle
+            .block_on(
+                sqlx::query_scalar::<_, Option<Value>>(
+                    "SELECT metadata FROM mastra_threads WHERE id = $1",
+                )
+                .bind(thread_id)
+                .fetch_optional(&self.pool),
+            )
+            .map_err(sql_error)?
+            .ok_or_else(|| HostError(format!("Thread {thread_id} not found")))?;
+        Ok(match row {
+            Some(Value::Object(metadata)) => metadata,
+            _ => Map::new(),
+        })
+    }
+
+    fn set_metadata(&self, thread_id: &str, key: &str, value: Value) -> Result<(), HostError> {
+        let written = self
+            .handle
+            .block_on(
+                sqlx::query(
+                    r#"UPDATE mastra_threads
+                       SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb),
+                           "updatedAt" = NOW(), "updatedAtZ" = NOW()
+                       WHERE id = $1"#,
+                )
+                .bind(thread_id)
+                .bind(key)
+                .bind(value)
+                .execute(&self.pool),
+            )
+            .map_err(sql_error)?;
+        if written.rows_affected() == 0 {
+            return Err(HostError(format!("Thread {thread_id} not found")));
+        }
+        Ok(())
+    }
+}
+
+fn sql_error(error: sqlx::Error) -> HostError {
+    HostError(error.to_string())
+}
+
 /// The registry-backed controller one start runs against. `memory` is resolved by the caller
 /// only when the session is not yet live, since that is the only path that asks for it.
 struct RegistryStartController<'a> {
     registry: &'a SessionRegistry,
     memory: Option<Result<String, HostError>>,
+    threads: PgThreadMetadata,
 }
 
 impl ConversationController for RegistryStartController<'_> {
     type Live = SessionHandle;
+    type Threads = PgThreadMetadata;
 
     fn create_session(
         &self,
@@ -83,6 +143,10 @@ impl ConversationController for RegistryStartController<'_> {
     fn warn(&self, message: &str, error: &str) {
         eprintln!("{message} {error}");
     }
+
+    fn threads(&self) -> &PgThreadMetadata {
+        &self.threads
+    }
 }
 
 impl StartController for RegistryStartController<'_> {
@@ -108,13 +172,19 @@ impl StartController for RegistryStartController<'_> {
 /// `memory` must be `Some` exactly when the session is not yet live.
 pub async fn start_session_sandbox(
     registry: Arc<SessionRegistry>,
+    pool: PgPool,
     memory: Option<Result<String, HostError>>,
     session: StartSession,
 ) -> StartOutcome {
+    let threads = PgThreadMetadata {
+        pool,
+        handle: Handle::current(),
+    };
     let joined = tokio::task::spawn_blocking(move || {
         let controller = RegistryStartController {
             registry: &registry,
             memory,
+            threads,
         };
         start_sandbox(&controller, &session)
     })

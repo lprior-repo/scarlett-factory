@@ -928,7 +928,7 @@ pub(super) async fn sandbox_start(
             .map(str::to_owned),
         sandbox_available: storage.version_control_configured,
     };
-    let (status, body) = start_session_sandbox(storage.sessions.clone(), memory, start)
+    let (status, body) = start_session_sandbox(storage.sessions.clone(), storage.pool.clone(), memory, start)
         .await
         .response();
     native_json(
