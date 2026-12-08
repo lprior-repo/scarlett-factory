@@ -1,0 +1,11 @@
+{"name":"gitlab-status-absent-json","method":"GET","path":"/web/gitlab/status","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-status-absent-html","method":"GET","path":"/web/gitlab/status","headers":{"Host":"127.0.0.1:4111","Accept":"text/html,application/xhtml+xml"}}
+{"name":"gitlab-projects-absent-json","method":"GET","path":"/web/gitlab/projects","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-projects-absent-html","method":"GET","path":"/web/gitlab/projects","headers":{"Host":"127.0.0.1:4111","Accept":"text/html"}}
+{"name":"gitlab-registration-absent-json","method":"POST","path":"/web/gitlab/projects/registration","headers":{"Host":"127.0.0.1:4111","Content-Type":"application/json","Accept":"application/json"},"body":"{\"sourceId\":\"1\"}"}
+{"name":"gitlab-registration-absent-get","method":"GET","path":"/web/gitlab/projects/registration","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-subscriptions-absent-json","method":"GET","path":"/web/gitlab/subscriptions?sessionId=s1&threadId=t1","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"gitlab-subscriptions-absent-head","method":"HEAD","path":"/web/gitlab/subscriptions?sessionId=s1&threadId=t1","headers":{"Host":"127.0.0.1:4111"}}
+{"name":"gitlab-subscriptions-absent-post","method":"POST","path":"/web/gitlab/subscriptions","headers":{"Host":"127.0.0.1:4111","Content-Type":"application/json"},"body":"{}"}
+{"name":"gitlab-status-absent-post","method":"POST","path":"/web/gitlab/status","headers":{"Host":"127.0.0.1:4111","Content-Type":"application/json"},"body":"{}"}
+{"name":"gitlab-projects-absent-put","method":"PUT","path":"/web/gitlab/projects","headers":{"Host":"127.0.0.1:4111","Content-Type":"application/json"},"body":"{}"}

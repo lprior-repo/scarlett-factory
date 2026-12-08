@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 
 use super::super::{
     Original, ProjectReads, factory_audit_write, factory_gitlab_identity_store, native_json,
-    original,
 };
 use super::result::{
     StatusResponse, TransportOutcome, fetch_failure, fetch_json_text, map_status, redact,
@@ -32,7 +31,7 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::GET)
     else {
-        return original::proxy(State(original), request).await;
+        return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
         return respond(refusal, request.headers());

@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::super::{Original, ProjectReads, factory_js_text, original};
+use super::super::{Original, ProjectReads, factory_js_text};
 use super::installation_store::{RegisterDirectError, register_direct};
 use super::projects::list_projects;
 use super::result::{StatusResponse, fetch_failure};
@@ -25,7 +25,7 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::POST)
     else {
-        return original::proxy(State(original), request).await;
+        return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
         return respond(refusal, request.headers());
