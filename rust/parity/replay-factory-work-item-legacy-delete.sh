@@ -121,8 +121,11 @@ VALUES ('f5000000-0000-4000-8000-000000000001', 'local', 'a1000000-0000-4000-800
         'f5000000-0000-4000-8000-000000000002', '[]', '[]', '{}', 'local', now(), now());
 SQL
 refusal_log="$LAB/dry-run-migrated.log"
+# The shipped entry requires the key before storage starts (src/mastra/index.ts:137),
+# so the dry-run guard is only reachable with a key set.
 setsid env -i PATH=/nonexistent DATABASE_URL="$DATABASE_URL" \
   SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
+  FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run PORT=4128 \
   "$BINARY" >"$refusal_log" 2>&1 &
 refusal_pid=$!

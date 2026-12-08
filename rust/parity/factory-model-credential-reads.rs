@@ -108,7 +108,7 @@ async fn read_initialized_credentials(
     pool: &PgPool,
     org: &str,
     user: &str,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<Vec<Record>, CredentialReadError> {
     let mine = sqlx::query_as::<_, Row>(
         "SELECT provider, data, refresh_failed_at IS NOT NULL AS refresh_failed
@@ -156,7 +156,7 @@ pub(super) async fn list_initialized_credentials(
     pool: &PgPool,
     org: &str,
     user: &str,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<CredentialCatalog, CredentialReadError> {
     let records = read_initialized_credentials(pool, org, user, key).await?;
     Ok(catalog_from_records(&records))
@@ -195,7 +195,7 @@ fn catalog_from_records(records: &[Record]) -> CredentialCatalog {
 
 pub(super) async fn migrate_credentials(
     pool: &PgPool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<(), CredentialReadError> {
     let ids = sqlx::query_scalar::<_, String>(
         "SELECT id::text FROM model_provider_credentials ORDER BY id",
@@ -213,7 +213,7 @@ pub(super) async fn migrate_credentials(
 async fn migrate_credential(
     pool: &PgPool,
     id: &str,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<(), CredentialReadError> {
     let mut transaction = pool.begin().await?;
     let row = sqlx::query_scalar::<_, Json<Value>>(
@@ -225,10 +225,7 @@ async fn migrate_credential(
     if let Some(Json(data)) = row {
         let decoded = read_secret(key, data).map_err(CredentialReadError::Decryption)?;
         if decoded.needs_reencryption {
-            let encrypted = match key {
-                Some(key) => key.encrypt(&decoded.value)?,
-                None => serde_json::to_string(&decoded.value)?,
-            };
+            let encrypted = key.encrypt(&decoded.value)?;
             sqlx::query("UPDATE model_provider_credentials SET data = $2 WHERE id = $1::uuid")
                 .bind(id)
                 .bind(Json(encrypted))
@@ -273,25 +270,23 @@ async fn matches_installed_factory_credential_reads() {
     let key = SecretKey::from_config(FIXTURE_KEY).expect("fixture key is exactly 32 bytes");
     let count = cases.len();
     for case in cases {
-        let actual =
-            match read_initialized_credentials(&pool, &case.org, &case.user, Some(&key)).await {
-                Ok(records) => serde_json::to_value(records).expect("redacted records are JSON"),
-                Err(CredentialReadError::Decryption(error)) => {
-                    json!({"error": match error {
-                        ReadError::InvalidEnvelope => "invalid_envelope",
-                        ReadError::MissingKey => "missing_key",
-                        ReadError::WrongKey => "wrong_key",
-                        ReadError::UnknownKeyId(_) => "unknown_key_id",
-                    }})
-                }
-                Err(CredentialReadError::Storage(error)) => {
-                    panic!("could not read disposable credential rows: {error}")
-                }
-                Err(CredentialReadError::Encryption(_))
-                | Err(CredentialReadError::Serialization(_)) => {
-                    panic!("unexpected credential migration error during read")
-                }
-            };
+        let actual = match read_initialized_credentials(&pool, &case.org, &case.user, &key).await {
+            Ok(records) => serde_json::to_value(records).expect("redacted records are JSON"),
+            Err(CredentialReadError::Decryption(error)) => {
+                json!({"error": match error {
+                    ReadError::InvalidEnvelope => "invalid_envelope",
+                    ReadError::WrongKey => "wrong_key",
+                    ReadError::UnknownKeyId(_) => "unknown_key_id",
+                }})
+            }
+            Err(CredentialReadError::Storage(error)) => {
+                panic!("could not read disposable credential rows: {error}")
+            }
+            Err(CredentialReadError::Encryption(_))
+            | Err(CredentialReadError::Serialization(_)) => {
+                panic!("unexpected credential migration error during read")
+            }
+        };
         assert_eq!(actual, case.expected, "{}", case.name);
     }
     println!("Matched {count} installed Factory PostgreSQL credential-read cases");

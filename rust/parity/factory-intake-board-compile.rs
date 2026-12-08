@@ -283,7 +283,7 @@ fn parse_phase(value: &Value, keys: &[String]) -> Option<Phase> {
     })
 }
 
-fn js_truthy(value: &Value) -> bool {
+pub(super) fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(value) => *value,
@@ -293,7 +293,7 @@ fn js_truthy(value: &Value) -> bool {
     }
 }
 
-fn js_length_truthy(value: &Value) -> bool {
+pub(super) fn js_length_truthy(value: &Value) -> bool {
     match value {
         Value::Array(values) => !values.is_empty(),
         Value::String(value) => value.encode_utf16().count() > 0,
@@ -418,7 +418,7 @@ fn valid_outcomes(values: &[Value], next: &[String]) -> bool {
     })
 }
 
-fn valid_group(value: &Value, depth: usize) -> bool {
+pub(super) fn valid_group(value: &Value, depth: usize) -> bool {
     let Some(object) = value.as_object() else {
         return false;
     };
@@ -547,11 +547,11 @@ fn array_index(key: &str) -> Option<u32> {
     (index < u32::MAX && index.to_string() == key).then_some(index)
 }
 
-fn only_keys(object: &serde_json::Map<String, Value>, allowed: &[&str]) -> bool {
+pub(super) fn only_keys(object: &serde_json::Map<String, Value>, allowed: &[&str]) -> bool {
     object.keys().all(|key| allowed.contains(&key.as_str()))
 }
 
-fn valid_text(value: &str, maximum: usize) -> bool {
+pub(super) fn valid_text(value: &str, maximum: usize) -> bool {
     !value.trim_matches(js_whitespace).is_empty() && value.encode_utf16().count() <= maximum
 }
 
@@ -563,7 +563,7 @@ pub(super) fn identifier(value: &str) -> bool {
     identifier_of_max(value, 128)
 }
 
-fn identifier_of_max(value: &str, maximum: usize) -> bool {
+pub(super) fn identifier_of_max(value: &str, maximum: usize) -> bool {
     let mut bytes = value.bytes();
     let Some(first) = bytes.next() else {
         return false;

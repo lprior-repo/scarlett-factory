@@ -1,0 +1,1723 @@
+{
+  "stageSemantics": {
+    "planning": {
+      "phaseRole": "work",
+      "carriesBuild": false,
+      "carriesPlan": true,
+      "carriesPlanRoleAlias": true,
+      "carriesReviewRole": false
+    },
+    "execute": {
+      "phaseRole": "work",
+      "carriesBuild": true,
+      "carriesPlan": false,
+      "carriesPlanRoleAlias": false,
+      "carriesReviewRole": false
+    },
+    "pr-review": {
+      "phaseRole": "review",
+      "carriesBuild": false,
+      "carriesPlan": false,
+      "carriesPlanRoleAlias": false,
+      "carriesReviewRole": true
+    },
+    "done": {
+      "phaseRole": null,
+      "carriesBuild": false,
+      "carriesPlan": false,
+      "carriesPlanRoleAlias": false,
+      "carriesReviewRole": false
+    },
+    "intake": {
+      "phaseRole": null,
+      "carriesBuild": false,
+      "carriesPlan": false,
+      "carriesPlanRoleAlias": false,
+      "carriesReviewRole": false
+    },
+    "canceled": {
+      "phaseRole": null,
+      "carriesBuild": false,
+      "carriesPlan": false,
+      "carriesPlanRoleAlias": false,
+      "carriesReviewRole": false
+    }
+  },
+  "decisionRetryable": [
+    {
+      "status": "failed",
+      "failureCode": "session_unavailable",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "session_unavailable",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "session_unavailable",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "session_unavailable",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "source_control_missing",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "source_control_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "source_control_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "source_control_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "source_repository_missing",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "source_repository_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "source_repository_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "source_repository_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "source_repository_ambiguous",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "source_repository_ambiguous",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "source_repository_ambiguous",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "source_repository_ambiguous",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "unsupported_provider_item",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "unsupported_provider_item",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "unsupported_provider_item",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "unsupported_provider_item",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "notification_delivery_failed",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "notification_delivery_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "notification_delivery_failed",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "notification_delivery_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_terminal_event_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_terminal_event_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_terminal_event_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_terminal_event_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_incomplete",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_incomplete",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_incomplete",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_incomplete",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "skill_delivery_ambiguous",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "skill_delivery_ambiguous",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "skill_delivery_ambiguous",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "skill_delivery_ambiguous",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_overdue",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_overdue",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_overdue",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_overdue",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "plan_approval_limit",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "plan_approval_limit",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "plan_approval_limit",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "plan_approval_limit",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_git_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_git_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_git_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_git_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_sandbox_unresponsive",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_sandbox_unresponsive",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_sandbox_unresponsive",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_sandbox_unresponsive",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_egress_blocked",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_egress_blocked",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_egress_blocked",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_egress_blocked",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_clone_failed",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_clone_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_clone_failed",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_clone_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_pull_failed",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_pull_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_pull_failed",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_pull_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_push_failed",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_push_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_push_failed",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_push_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_commit_failed",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_commit_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_commit_failed",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_commit_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_cli_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_cli_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_cli_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_cli_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_pr_failed",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "repository_pr_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_pr_failed",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "repository_pr_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_configuration_invalid",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_configuration_invalid",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_configuration_invalid",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_configuration_invalid",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_credentials_unavailable",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_credentials_unavailable",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_credentials_unavailable",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_credentials_unavailable",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_user_unauthenticated",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_user_unauthenticated",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_user_unauthenticated",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_user_unauthenticated",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "factory_org_key_missing",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "factory_org_key_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "factory_org_key_missing",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "factory_org_key_missing",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_failed",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_failed",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_failed",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "unknown",
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "unknown",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "unknown",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "unknown",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "plan_awaiting_approval",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "plan_awaiting_approval",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "plan_awaiting_approval",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "plan_awaiting_approval",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_awaiting_input",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": "run_awaiting_input",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_awaiting_input",
+      "overtaken": false,
+      "result": false
+    },
+    {
+      "status": "accepted",
+      "failureCode": "run_awaiting_input",
+      "overtaken": true,
+      "result": false
+    },
+    {
+      "status": "failed",
+      "failureCode": null,
+      "overtaken": false,
+      "result": true
+    },
+    {
+      "status": "failed",
+      "failureCode": "not_a_code",
+      "error": "TypeError"
+    }
+  ],
+  "decisionOvertaken": [
+    {
+      "name": "item missing",
+      "item": null,
+      "record": {
+        "id": "d1",
+        "evaluationId": "e1",
+        "workItemId": "w1",
+        "status": "failed",
+        "failureCode": "run_failed",
+        "attempts": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "completedAt": null,
+        "lastError": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "work",
+          "skillName": "factory-build",
+          "idempotencyKey": "k"
+        }
+      },
+      "role": "work",
+      "siblings": [],
+      "semantics": {
+        "planning": {
+          "carriesBuild": false,
+          "carriesPlan": true,
+          "phaseRole": "work"
+        },
+        "execute": {
+          "carriesBuild": true,
+          "carriesPlan": false,
+          "phaseRole": "work"
+        },
+        "pr-review": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": "review"
+        },
+        "done": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "intake": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "canceled": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "still in decided phase",
+      "item": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z"
+          }
+        ]
+      },
+      "record": {
+        "id": "d1",
+        "evaluationId": "e1",
+        "workItemId": "w1",
+        "status": "failed",
+        "failureCode": "run_failed",
+        "attempts": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "completedAt": null,
+        "lastError": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "work",
+          "skillName": "factory-build",
+          "idempotencyKey": "k"
+        }
+      },
+      "role": "work",
+      "siblings": [],
+      "semantics": {
+        "planning": {
+          "carriesBuild": false,
+          "carriesPlan": true,
+          "phaseRole": "work"
+        },
+        "execute": {
+          "carriesBuild": true,
+          "carriesPlan": false,
+          "phaseRole": "work"
+        },
+        "pr-review": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": "review"
+        },
+        "done": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "intake": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "canceled": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "entered later same role",
+      "item": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z",
+            "exitedAt": "2026-01-02T00:00:00.000Z"
+          },
+          {
+            "stage": "planning",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "record": {
+        "id": "d1",
+        "evaluationId": "e1",
+        "workItemId": "w1",
+        "status": "failed",
+        "failureCode": "run_failed",
+        "attempts": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "completedAt": null,
+        "lastError": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "work",
+          "skillName": "factory-build",
+          "idempotencyKey": "k"
+        }
+      },
+      "role": "work",
+      "siblings": [],
+      "semantics": {
+        "planning": {
+          "carriesBuild": false,
+          "carriesPlan": true,
+          "phaseRole": "work"
+        },
+        "execute": {
+          "carriesBuild": true,
+          "carriesPlan": false,
+          "phaseRole": "work"
+        },
+        "pr-review": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": "review"
+        },
+        "done": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "intake": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "canceled": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "moved to review",
+      "item": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z",
+            "exitedAt": "2026-01-02T00:00:00.000Z"
+          },
+          {
+            "stage": "pr-review",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "record": {
+        "id": "d1",
+        "evaluationId": "e1",
+        "workItemId": "w1",
+        "status": "failed",
+        "failureCode": "run_failed",
+        "attempts": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "completedAt": null,
+        "lastError": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "work",
+          "skillName": "factory-build",
+          "idempotencyKey": "k"
+        }
+      },
+      "role": "work",
+      "siblings": [],
+      "semantics": {
+        "planning": {
+          "carriesBuild": false,
+          "carriesPlan": true,
+          "phaseRole": "work"
+        },
+        "execute": {
+          "carriesBuild": true,
+          "carriesPlan": false,
+          "phaseRole": "work"
+        },
+        "pr-review": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": "review"
+        },
+        "done": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "intake": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "canceled": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "moved to review but sibling transition covers it",
+      "item": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z",
+            "exitedAt": "2026-01-02T00:00:00.000Z"
+          },
+          {
+            "stage": "pr-review",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "record": {
+        "id": "d1",
+        "evaluationId": "e1",
+        "workItemId": "w1",
+        "status": "failed",
+        "failureCode": "run_failed",
+        "attempts": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "completedAt": null,
+        "lastError": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "work",
+          "skillName": "factory-build",
+          "idempotencyKey": "k"
+        }
+      },
+      "role": "work",
+      "siblings": [
+        {
+          "evaluationId": "e1",
+          "decision": {
+            "type": "transition",
+            "stage": "pr-review"
+          }
+        }
+      ],
+      "semantics": {
+        "planning": {
+          "carriesBuild": false,
+          "carriesPlan": true,
+          "phaseRole": "work"
+        },
+        "execute": {
+          "carriesBuild": true,
+          "carriesPlan": false,
+          "phaseRole": "work"
+        },
+        "pr-review": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": "review"
+        },
+        "done": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "intake": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "canceled": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "entered before decision",
+      "item": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "pr-review",
+            "enteredAt": "2025-12-30T00:00:00.000Z"
+          }
+        ]
+      },
+      "record": {
+        "id": "d1",
+        "evaluationId": "e1",
+        "workItemId": "w1",
+        "status": "failed",
+        "failureCode": "run_failed",
+        "attempts": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "completedAt": null,
+        "lastError": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "work",
+          "skillName": "factory-build",
+          "idempotencyKey": "k"
+        }
+      },
+      "role": "work",
+      "siblings": [],
+      "semantics": {
+        "planning": {
+          "carriesBuild": false,
+          "carriesPlan": true,
+          "phaseRole": "work"
+        },
+        "execute": {
+          "carriesBuild": true,
+          "carriesPlan": false,
+          "phaseRole": "work"
+        },
+        "pr-review": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": "review"
+        },
+        "done": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "intake": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "canceled": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "left and re-entered same role after decision",
+      "item": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z",
+            "exitedAt": "2026-01-02T00:00:00.000Z"
+          },
+          {
+            "stage": "execute",
+            "enteredAt": "2026-01-03T00:00:00.000Z"
+          }
+        ]
+      },
+      "record": {
+        "id": "d1",
+        "evaluationId": "e1",
+        "workItemId": "w1",
+        "status": "failed",
+        "failureCode": "run_failed",
+        "attempts": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "completedAt": null,
+        "lastError": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "work",
+          "skillName": "factory-build",
+          "idempotencyKey": "k"
+        }
+      },
+      "role": "work",
+      "siblings": [],
+      "semantics": {
+        "planning": {
+          "carriesBuild": false,
+          "carriesPlan": true,
+          "phaseRole": "work"
+        },
+        "execute": {
+          "carriesBuild": true,
+          "carriesPlan": false,
+          "phaseRole": "work"
+        },
+        "pr-review": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": "review"
+        },
+        "done": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "intake": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        },
+        "canceled": {
+          "carriesBuild": false,
+          "carriesPlan": false,
+          "phaseRole": null
+        }
+      },
+      "result": true
+    }
+  ],
+  "skillDecisionRole": [
+    {
+      "decision": {
+        "type": "invokeSkill",
+        "role": "work",
+        "skillName": "x"
+      },
+      "result": "work"
+    },
+    {
+      "decision": {
+        "type": "invokeSkill",
+        "role": 3
+      },
+      "result": null
+    },
+    {
+      "decision": {
+        "type": "transition",
+        "stage": "review"
+      },
+      "result": null
+    }
+  ],
+  "retryFactoryDecision": [
+    {
+      "name": "retry failed run",
+      "decisionId": "d1",
+      "decisions": {
+        "d1": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "failed",
+          "failureCode": "run_failed",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build",
+            "idempotencyKey": "k"
+          }
+        }
+      },
+      "overtakenItem": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z"
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "decision": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "pending",
+          "failureCode": "run_failed",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-12-07T12:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build",
+            "idempotencyKey": "k"
+          }
+        }
+      },
+      "calls": [
+        {
+          "op": "retryDeferredDecision",
+          "id": "d1",
+          "now": "2026-12-07T12:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "name": "retry refused: non-retryable code",
+      "decisionId": "d1",
+      "decisions": {
+        "d1": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "failed",
+          "failureCode": "run_overdue",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build",
+            "idempotencyKey": "k"
+          }
+        }
+      },
+      "overtakenItem": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z"
+          }
+        ]
+      },
+      "result": {
+        "ok": false,
+        "code": "decision_not_retryable",
+        "message": "The decision is not a retryable failure, no longer exists, or belongs to another Factory."
+      },
+      "calls": []
+    },
+    {
+      "name": "retry refused: not failed",
+      "decisionId": "d1",
+      "decisions": {
+        "d1": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "accepted",
+          "failureCode": null,
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build",
+            "idempotencyKey": "k"
+          }
+        }
+      },
+      "overtakenItem": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z"
+          }
+        ]
+      },
+      "result": {
+        "ok": false,
+        "code": "decision_not_retryable",
+        "message": "The decision is not a retryable failure, no longer exists, or belongs to another Factory."
+      },
+      "calls": []
+    },
+    {
+      "name": "retry refused: missing",
+      "decisionId": "dX",
+      "decisions": {},
+      "overtakenItem": null,
+      "result": {
+        "ok": false,
+        "code": "decision_not_retryable",
+        "message": "The decision is not a retryable failure, no longer exists, or belongs to another Factory."
+      },
+      "calls": []
+    },
+    {
+      "name": "retry refused: overtaken",
+      "decisionId": "d1",
+      "decisions": {
+        "d1": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "failed",
+          "failureCode": "run_failed",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build"
+          }
+        }
+      },
+      "overtakenItem": {
+        "id": "w1",
+        "board": "work",
+        "stageHistory": [
+          {
+            "stage": "execute",
+            "enteredAt": "2025-12-31T00:00:00.000Z",
+            "exitedAt": "2026-01-02T00:00:00.000Z"
+          },
+          {
+            "stage": "pr-review",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "result": {
+        "ok": false,
+        "code": "decision_not_retryable",
+        "message": "The work item has moved on from the phase this run was decided for; it cannot be retried."
+      },
+      "calls": []
+    }
+  ],
+  "resolveFactoryProposal": [
+    {
+      "name": "approve proposed",
+      "action": "approve",
+      "decisionId": "d1",
+      "decisions": {
+        "d1": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "proposed",
+          "failureCode": null,
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build"
+          }
+        }
+      },
+      "result": {
+        "ok": true,
+        "decision": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "pending",
+          "failureCode": null,
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-12-07T12:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build"
+          }
+        }
+      },
+      "audit": [
+        {
+          "action": "factory.run.approved",
+          "factoryProjectId": "p1",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "w1"
+            }
+          ],
+          "metadata": {
+            "decisionId": "d1",
+            "effect": "invokeSkill"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "op": "approveDeferredDecision",
+          "id": "d1",
+          "userId": "u1"
+        }
+      ]
+    },
+    {
+      "name": "dismiss proposed",
+      "action": "dismiss",
+      "decisionId": "d1",
+      "decisions": {
+        "d1": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": null,
+          "status": "proposed",
+          "failureCode": null,
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "transition",
+            "board": "work",
+            "stage": "review"
+          }
+        }
+      },
+      "result": {
+        "ok": true,
+        "decision": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": null,
+          "status": "dismissed",
+          "failureCode": null,
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-12-07T12:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "transition",
+            "board": "work",
+            "stage": "review"
+          }
+        }
+      },
+      "audit": [
+        {
+          "action": "factory.run.dismissed",
+          "factoryProjectId": "p1",
+          "targets": [
+            {
+              "type": "rule_decision",
+              "id": "d1"
+            }
+          ],
+          "metadata": {
+            "decisionId": "d1",
+            "effect": "transition"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "op": "dismissDeferredDecision",
+          "id": "d1"
+        }
+      ]
+    },
+    {
+      "name": "approve not proposed",
+      "action": "approve",
+      "decisionId": "d1",
+      "decisions": {
+        "d1": {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "failed",
+          "failureCode": "run_failed",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build",
+            "idempotencyKey": "k"
+          }
+        }
+      },
+      "result": {
+        "ok": false,
+        "code": "decision_not_proposed",
+        "message": "The decision is not an open proposal, no longer exists, or belongs to another Factory."
+      },
+      "audit": [],
+      "calls": []
+    },
+    {
+      "name": "approve missing",
+      "action": "approve",
+      "decisionId": "dX",
+      "decisions": {},
+      "result": {
+        "ok": false,
+        "code": "decision_not_proposed",
+        "message": "The decision is not an open proposal, no longer exists, or belongs to another Factory."
+      },
+      "audit": [],
+      "calls": []
+    }
+  ],
+  "overtakenDecisionIds": [
+    {
+      "name": "mixed records",
+      "records": [
+        {
+          "id": "d1",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "failed",
+          "failureCode": "run_failed",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build"
+          }
+        },
+        {
+          "id": "d2",
+          "evaluationId": "e1",
+          "workItemId": "w2",
+          "status": "failed",
+          "failureCode": "run_failed",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build"
+          }
+        },
+        {
+          "id": "d3",
+          "evaluationId": "e1",
+          "workItemId": null,
+          "status": "failed",
+          "failureCode": "run_failed",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "invokeSkill",
+            "role": "work",
+            "skillName": "factory-build"
+          }
+        },
+        {
+          "id": "d4",
+          "evaluationId": "e1",
+          "workItemId": "w1",
+          "status": "failed",
+          "failureCode": "run_failed",
+          "attempts": 1,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "completedAt": null,
+          "lastError": null,
+          "decision": {
+            "type": "transition",
+            "board": "work",
+            "stage": "review"
+          }
+        }
+      ],
+      "items": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stageHistory": [
+            {
+              "stage": "execute",
+              "enteredAt": "2025-12-31T00:00:00.000Z",
+              "exitedAt": "2026-01-02T00:00:00.000Z"
+            },
+            {
+              "stage": "pr-review",
+              "enteredAt": "2026-01-02T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "id": "w2",
+          "board": "work",
+          "stageHistory": [
+            {
+              "stage": "execute",
+              "enteredAt": "2025-12-31T00:00:00.000Z"
+            }
+          ]
+        }
+      ],
+      "result": [
+        "d1"
+      ]
+    }
+  ]
+}

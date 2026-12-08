@@ -8,18 +8,19 @@ use std::sync::Arc;
 
 use axum::{
     Extension,
-    extract::{Request, State},
+    extract::Request,
     http::{Method, StatusCode},
     response::Response,
 };
 use serde_json::{Value, json};
 
 use super::{
-    CustomProviders, Original, ProjectReads, factory_catalog_routes::local_origin,
+    CustomProviders, ProjectReads, factory_catalog_routes::local_origin,
     factory_controller_catalog_runtime as runtime, factory_health,
     factory_model_projection as projection, factory_model_reasoning, factory_projects,
-    local_auth_host, native_json, original,
+    local_auth_host, native_json,
 };
+use crate::catalog_environment::CatalogState;
 
 const LOCAL: &str = "local";
 const GATEWAY_FALLBACK_MODEL: &str = "mastra/anthropic/claude-opus-5.5";
@@ -54,7 +55,6 @@ impl ModelScope {
 
 #[tracing::instrument(skip_all)]
 pub(super) async fn models(
-    State(original): State<Original>,
     Extension(domain): Extension<Arc<CustomProviders>>,
     Extension(projects): Extension<ProjectReads>,
     request: Request,
@@ -63,18 +63,37 @@ pub(super) async fn models(
         form_urlencoded::parse(query.as_bytes())
             .any(|(key, _)| matches!(key.as_ref(), "resourceId" | "threadId" | "sessionId"))
     }) {
-        return super::factory_model_catalog::handle(State(original), Extension(projects), request)
-            .await;
+        return super::factory_model_catalog::handle(Extension(projects), request).await;
     }
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
     }
-    if request.method() != Method::GET || !local_auth_host(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return super::factory_route_registry::not_found(request.headers());
     }
-
     let headers = request.headers();
-    if !local_origin(headers) {
+    let params = match request.uri().query() {
+        Some(query) => form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    // Present but empty `scope=` is invalid too (`routes/config.js` z.enum over `c.req.query("scope")`).
+    let scope_param = params
+        .iter()
+        .find(|(key, _)| key.as_ref() == "scope")
+        .map(|(_, value)| value.clone().into_owned());
+    if scope_param
+        .as_deref()
+        .is_some_and(|scope| scope != "user" && scope != "org")
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid_model_scope"}),
+            headers,
+        );
+    }
+    // A foreign Host or untrusted Origin is unauthenticated: the original skips every tenant step
+    // and serves the bundled catalog (`local-auth.js` isLocalRequest).
+    if !local_auth_host(&request) || !local_origin(headers) {
         let models = match cold_models() {
             Some(models) => models,
             None => {
@@ -86,25 +105,6 @@ pub(super) async fn models(
             }
         };
         return native_json(StatusCode::OK, json!({"models": models}), headers);
-    }
-    let params = match request.uri().query() {
-        Some(query) => form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>(),
-        None => Vec::new(),
-    };
-    let scope_param = params
-        .iter()
-        .find(|(key, _)| key.as_ref() == "scope")
-        .map(|(_, value)| value.clone().into_owned())
-        .filter(|scope| !scope.is_empty());
-    if scope_param
-        .as_deref()
-        .is_some_and(|scope| scope != "user" && scope != "org")
-    {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "invalid_model_scope"}),
-            headers,
-        );
     }
     let factory_id = params
         .iter()
@@ -144,6 +144,19 @@ pub(super) async fn models(
         (vec![ModelScope::User, ModelScope::Org], false)
     };
 
+    if projects.catalog_state == CatalogState::GatewayV2NoKey {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "Missing MASTRA_GATEWAY_API_KEY environment variable"}),
+            headers,
+        );
+    }
+    if projects.native_features
+        && !projects.cold_model_catalog
+        && !projects.catalog_state.serves_models()
+    {
+        return super::factory_model_catalog::unavailable(headers);
+    }
     let (credentials, custom_providers) = match domain.model_catalog_data().await {
         Ok(data) => data,
         Err(_) => {
@@ -176,7 +189,9 @@ pub(super) async fn models(
         .collect();
 
     let mut provider_access = runtime::unavailable_default_provider_access();
-    let gateway_access = if scoped {
+    let gateway_access = if projects.catalog_state == CatalogState::GatewayKey {
+        projection::AccessLevel::Level(projection::AccessName::Apikey)
+    } else if scoped {
         match credentials.status.iter().find(|status| {
             status.provider == "mastra-gateway"
                 && scopes
@@ -199,7 +214,8 @@ pub(super) async fn models(
     } else {
         credentials.access_for("mastra-gateway")
     };
-    let gateway_has_access = matches!(gateway_access, projection::AccessLevel::Level(_));
+    let gateway_has_access = matches!(gateway_access, projection::AccessLevel::Level(_))
+        && projects.catalog_state != CatalogState::GatewayKey;
     provider_access.push(runtime::ProviderAccessFact {
         provider: "mastra".to_owned(),
         access: provider_access_value(gateway_access),

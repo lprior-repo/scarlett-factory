@@ -185,6 +185,56 @@ fn output_of(result: Result<bool, OutcomeError>) -> Result<Value, Box<dyn Error>
     })
 }
 
+/// Replays one row's input through `apply_phase_outcome`, returning the output and the calls.
+fn replay_row(
+    boards: &FixedBoards,
+    binding: &Binding<'_>,
+    input: &Value,
+) -> Result<(Value, Vec<Value>), Box<dyn Error>> {
+    let script = Script {
+        items: input
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or("row lacks items")?
+            .clone(),
+        moves: input
+            .get("moves")
+            .and_then(Value::as_array)
+            .ok_or("row lacks moves")?
+            .clone(),
+        linked: RefCell::new(
+            input
+                .get("linkedSeq")
+                .and_then(Value::as_array)
+                .map(|seq| seq.iter().filter_map(|l| l.as_array().cloned()).collect())
+                .unwrap_or_else(|| VecDeque::from([Vec::new()])),
+        ),
+        clears: RefCell::new(
+            input
+                .get("clears")
+                .and_then(Value::as_array)
+                .map(|c| c.iter().map(|v| v.as_str() == Some("conflict")).collect())
+                .unwrap_or_default(),
+        ),
+        gets: Cell::new(0),
+        move_calls: Cell::new(0),
+        calls: RefCell::new(Vec::new()),
+    };
+    let discover = input
+        .get("discover")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let deps = OutcomeDeps {
+        store: &script,
+        boards,
+        engine: &script,
+        links: &PrLinks,
+        discover: discover.then_some(&script as &dyn PullRequestDiscovery),
+    };
+    let output = output_of(apply_phase_outcome(&deps, binding))?;
+    Ok((output, script.calls.into_inner()))
+}
+
 #[test]
 fn phase_outcome_move_matches_original_outcomes_and_calls() -> TestResult {
     replay(FIXTURE)
@@ -212,52 +262,14 @@ fn replay(fixture_text: &str) -> TestResult {
         .get("rows")
         .and_then(Value::as_array)
         .ok_or("fixture lacks rows")?;
+    if rows.is_empty() {
+        return Err("fixture has no rows".into());
+    }
     let mut failures = Vec::new();
     for row in rows {
         let name = text(row, "name")?;
         let input = row.get("input").ok_or("row lacks input")?;
-        let script = Script {
-            items: input
-                .get("items")
-                .and_then(Value::as_array)
-                .ok_or("row lacks items")?
-                .clone(),
-            moves: input
-                .get("moves")
-                .and_then(Value::as_array)
-                .ok_or("row lacks moves")?
-                .clone(),
-            linked: RefCell::new(
-                input
-                    .get("linkedSeq")
-                    .and_then(Value::as_array)
-                    .map(|seq| seq.iter().filter_map(|l| l.as_array().cloned()).collect())
-                    .unwrap_or_else(|| VecDeque::from([Vec::new()])),
-            ),
-            clears: RefCell::new(
-                input
-                    .get("clears")
-                    .and_then(Value::as_array)
-                    .map(|c| c.iter().map(|v| v.as_str() == Some("conflict")).collect())
-                    .unwrap_or_default(),
-            ),
-            gets: Cell::new(0),
-            move_calls: Cell::new(0),
-            calls: RefCell::new(Vec::new()),
-        };
-        let discover = input
-            .get("discover")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let deps = OutcomeDeps {
-            store: &script,
-            boards: &boards,
-            engine: &script,
-            links: &PrLinks,
-            discover: discover.then_some(&script as &dyn PullRequestDiscovery),
-        };
-        let output = output_of(apply_phase_outcome(&deps, &binding))?;
-        let calls = script.calls.into_inner();
+        let (output, calls) = replay_row(&boards, &binding, input)?;
         let expect_output = row.get("output").ok_or("row lacks output")?;
         let expect_calls = row.get("calls").ok_or("row lacks calls")?;
         if &output != expect_output || &Value::Array(calls.clone()) != expect_calls {
@@ -265,9 +277,6 @@ fn replay(fixture_text: &str) -> TestResult {
                 "{name}: got {output} {calls:?}, expected {expect_output} {expect_calls}"
             ));
         }
-    }
-    if rows.is_empty() {
-        return Err("fixture has no rows".into());
     }
     if !failures.is_empty() {
         return Err(format!("failures: {failures:#?}").into());

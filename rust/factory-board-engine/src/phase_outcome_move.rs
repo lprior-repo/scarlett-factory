@@ -2,7 +2,7 @@
 //! `applyPhaseOutcome`): the pending outcome of the card's phase, the review shortcut when a
 //! linked pull request card already reviewed it, and the board engine's verdict on the move.
 
-use mastra_contracts::factory_phase_outcomes::pending_phase_outcome;
+use mastra_contracts::factory_phase_outcomes::{PendingPhaseOutcome, pending_phase_outcome};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -151,69 +151,119 @@ pub fn apply_phase_outcome(
         else {
             return Ok(false);
         };
-        let stage = card
-            .get("stages")
-            .and_then(Value::as_array)
-            .and_then(|stages| stages.first())
-            .and_then(Value::as_str)
-            .ok_or(OutcomeError::Malformed("card holds no stage"))?;
-        if !deps.links.has_pull_request(&card) && is_review_phase(&boards, board_id, pending.to) {
-            let mut linked = deps.store.list_linked(&card, LINKED_LIMIT)?;
-            if !deps.links.reviewed_on_linked_card(&card, &linked)
-                && let Some(discover) = deps.discover
-            {
-                discover.discover(binding.org_id, binding.factory_project_id)?;
-                linked = deps.store.list_linked(&card, LINKED_LIMIT)?;
-            }
-            if deps.links.reviewed_on_linked_card(&card, &linked) {
-                let cleared = deps.store.clear_phase_outcome(&ClearPhaseOutcome {
-                    org_id: binding.org_id,
-                    id: binding.work_item_id,
-                    user_id: &format!("agent:{}", binding.id),
-                    expected_revision: revision_of(&card)?,
-                });
-                match cleared {
-                    Ok(()) => return Ok(true),
-                    Err(DependencyError::Conflict) if attempt < MAX_ATTEMPTS => continue,
-                    Err(error) => return Err(error.into()),
-                }
-            }
+        let held = held_stage(&card)?;
+        match review_step(deps, binding, &card, &boards, board_id, pending.to, attempt)? {
+            ReviewStep::Settled => return Ok(true),
+            ReviewStep::Retry => continue,
+            ReviewStep::Pass => {}
         }
-        let request = MoveRequest {
-            org_id: binding.org_id,
-            factory_project_id: binding.factory_project_id,
-            work_item_id: binding.work_item_id,
-            board: board_id,
-            stage: pending.to,
-            expected_revision: revision_of(&card)?,
-            actor: Actor {
-                kind: "agent",
-                binding_id: binding.id,
-                role: binding.role,
-            },
-            ingress: Ingress {
-                kind: "agent",
-                identity: format!("{}:outcome:{}:{}", binding.id, stage, pending.at),
-            },
-            cause: format!("{}: {}", pending.label, pending.reason),
-        };
+        let request = move_request(binding, board_id, held, &pending, revision_of(&card)?);
         match deps.engine.request_move(&request)? {
             MoveResult::Accepted => return Ok(true),
             MoveResult::Rejected { code, reason } => {
-                let stale = code == "stale";
-                if stale && attempt < MAX_ATTEMPTS {
+                if code == "stale" && attempt < MAX_ATTEMPTS {
                     continue;
                 }
-                return Err(OutcomeError::Rejected {
-                    message: format!(
-                        "{code}: The board engine refused outcome {} ({}): {}",
-                        pending.outcome, pending.label, reason
-                    ),
-                    code,
-                    settled: !stale,
-                });
+                return Err(refusal(&pending, code, &reason));
             }
         }
+    }
+}
+
+/// What the review shortcut decided for this attempt.
+enum ReviewStep {
+    /// A linked pull request card already reviewed the phase, and the card's outcome was cleared.
+    Settled,
+    /// The clear raced another write; read the card again.
+    Retry,
+    /// No shortcut applies; the card moves through the board engine.
+    Pass,
+}
+
+/// The review shortcut of `applyPhaseOutcome`: on a review phase with no pull request of its own,
+/// a linked card that reviewed it settles the outcome without a move.
+fn review_step(
+    deps: &OutcomeDeps<'_>,
+    binding: &Binding<'_>,
+    card: &Value,
+    boards: &Boards,
+    board_id: &str,
+    to: &str,
+    attempt: u32,
+) -> Result<ReviewStep, OutcomeError> {
+    if deps.links.has_pull_request(card) || !is_review_phase(boards, board_id, to) {
+        return Ok(ReviewStep::Pass);
+    }
+    let mut linked = deps.store.list_linked(card, LINKED_LIMIT)?;
+    if !deps.links.reviewed_on_linked_card(card, &linked)
+        && let Some(discover) = deps.discover
+    {
+        discover.discover(binding.org_id, binding.factory_project_id)?;
+        linked = deps.store.list_linked(card, LINKED_LIMIT)?;
+    }
+    if !deps.links.reviewed_on_linked_card(card, &linked) {
+        return Ok(ReviewStep::Pass);
+    }
+    let cleared = deps.store.clear_phase_outcome(&ClearPhaseOutcome {
+        org_id: binding.org_id,
+        id: binding.work_item_id,
+        user_id: &format!("agent:{}", binding.id),
+        expected_revision: revision_of(card)?,
+    });
+    match cleared {
+        Ok(()) => Ok(ReviewStep::Settled),
+        Err(DependencyError::Conflict) if attempt < MAX_ATTEMPTS => Ok(ReviewStep::Retry),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The stage the card holds, which names the outcome's identity.
+fn held_stage(card: &Value) -> Result<&str, OutcomeError> {
+    card.get("stages")
+        .and_then(Value::as_array)
+        .and_then(|stages| stages.first())
+        .and_then(Value::as_str)
+        .ok_or(OutcomeError::Malformed("card holds no stage"))
+}
+
+/// The board engine request that moves the card to the outcome's target phase.
+fn move_request<'a>(
+    binding: &Binding<'a>,
+    board: &'a str,
+    held: &str,
+    pending: &PendingPhaseOutcome<'a>,
+    expected_revision: u64,
+) -> MoveRequest<'a> {
+    MoveRequest {
+        org_id: binding.org_id,
+        factory_project_id: binding.factory_project_id,
+        work_item_id: binding.work_item_id,
+        board,
+        stage: pending.to,
+        expected_revision,
+        actor: Actor {
+            kind: "agent",
+            binding_id: binding.id,
+            role: binding.role,
+        },
+        ingress: Ingress {
+            kind: "agent",
+            identity: format!("{}:outcome:{}:{}", binding.id, held, pending.at),
+        },
+        cause: format!("{}: {}", pending.label, pending.reason),
+    }
+}
+
+/// The refusal the board engine gave: a stale refusal may clear on a retry, any other settles.
+fn refusal(pending: &PendingPhaseOutcome<'_>, code: String, reason: &str) -> OutcomeError {
+    let stale = code == "stale";
+    OutcomeError::Rejected {
+        message: format!(
+            "{code}: The board engine refused outcome {} ({}): {reason}",
+            pending.outcome, pending.label
+        ),
+        code,
+        settled: !stale,
     }
 }
 

@@ -27,62 +27,64 @@ fn announce_fixtures_replay_against_original_js() {
     let mut checked = 0;
     for line in FIXTURES.lines().filter(|line| !line.trim().is_empty()) {
         let case: Value = serde_json::from_str(line).unwrap();
-        let input = &case["input"];
-        let expected = &case["expected"];
-        let fn_name = str_of(&case, "fn").unwrap();
-        let got: Value = match fn_name {
-            "merged_message" => {
-                let index = input["index"].as_u64().unwrap() as usize;
-                json!(merged_message(index, str_of(input, "url").unwrap()).unwrap())
-            }
-            "merged_count" => json!(MERGED_MESSAGE_COUNT),
-            "opened_message" => json!(format!(
-                "Pull request opened: {}",
-                str_of(input, "url").unwrap()
-            )),
-            "tool_settings_default" => default_slack_tool_settings().to_json(),
-            "tool_settings_parse" => match parse_slack_tool_settings(input) {
-                Some(settings) => json!({ "ok": true, "value": settings.to_json() }),
-                None => json!({ "ok": false }),
-            },
-            "session_link" => {
-                let origin = factory_ui_origin(str_of(input, "origin"));
-                let link = session_link(
-                    origin.as_deref(),
-                    &SessionLinkInput {
-                        thread_id: str_of(input, "threadId").unwrap(),
-                        session_id: str_of(input, "sessionId").unwrap(),
-                        resource_id: str_of(input, "resourceId").unwrap(),
-                        factory_project_id: str_of(input, "factoryProjectId"),
-                    },
-                );
-                json!(link)
-            }
-            "settings_links" => {
-                let origin = factory_ui_origin(str_of(input, "origin"));
-                let project = str_of(input, "factoryProjectId");
-                let (models, memory, voice) = match project {
-                    Some(project) => (
-                        model_settings_link(origin.as_deref(), project),
-                        memory_settings_link(origin.as_deref(), project),
-                        voice_settings_link(origin.as_deref(), project),
-                    ),
-                    None => (None, None, None),
-                };
-                json!({ "models": models, "memory": memory, "voice": voice })
-            }
-            "reply_instructions" => {
-                json!(factory_reply_instructions(
-                    input["canReply"].as_bool().unwrap()
-                ))
-            }
-            "session_link_label" => json!(SESSION_LINK_LABEL),
-            other => panic!("unknown fixture fn {other}"),
-        };
-        assert_eq!(&got, expected, "fixture: {line}");
+        let got = fixture_value(str_of(&case, "fn").unwrap(), &case["input"]);
+        assert_eq!(&got, &case["expected"], "fixture: {line}");
         checked += 1;
     }
     assert_eq!(checked, 46);
+}
+
+/// Evaluates one captured announce helper against its recorded input.
+fn fixture_value(fn_name: &str, input: &Value) -> Value {
+    match fn_name {
+        "merged_message" => {
+            let index = input["index"].as_u64().unwrap() as usize;
+            json!(merged_message(index, str_of(input, "url").unwrap()).unwrap())
+        }
+        "merged_count" => json!(MERGED_MESSAGE_COUNT),
+        "opened_message" => json!(format!(
+            "Pull request opened: {}",
+            str_of(input, "url").unwrap()
+        )),
+        "tool_settings_default" => default_slack_tool_settings().to_json(),
+        "tool_settings_parse" => match parse_slack_tool_settings(input) {
+            Some(settings) => json!({ "ok": true, "value": settings.to_json() }),
+            None => json!({ "ok": false }),
+        },
+        "session_link" => {
+            let origin = factory_ui_origin(str_of(input, "origin"));
+            let link = session_link(
+                origin.as_deref(),
+                &SessionLinkInput {
+                    thread_id: str_of(input, "threadId").unwrap(),
+                    session_id: str_of(input, "sessionId").unwrap(),
+                    resource_id: str_of(input, "resourceId").unwrap(),
+                    factory_project_id: str_of(input, "factoryProjectId"),
+                },
+            );
+            json!(link)
+        }
+        "settings_links" => {
+            let origin = factory_ui_origin(str_of(input, "origin"));
+            let project = str_of(input, "factoryProjectId");
+            let (models, memory, voice) = match project {
+                Some(project) => (
+                    model_settings_link(origin.as_deref(), project),
+                    memory_settings_link(origin.as_deref(), project),
+                    voice_settings_link(origin.as_deref(), project),
+                ),
+                None => (None, None, None),
+            };
+            json!({ "models": models, "memory": memory, "voice": voice })
+        }
+        "reply_instructions" => {
+            json!(factory_reply_instructions(
+                input["canReply"].as_bool().unwrap()
+            ))
+        }
+        "session_link_label" => json!(SESSION_LINK_LABEL),
+        other => panic!("unknown fixture fn {other}"),
+    }
 }
 
 #[test]

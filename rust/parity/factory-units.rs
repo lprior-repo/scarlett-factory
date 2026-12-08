@@ -25,6 +25,8 @@ mod factory_audit_write;
 mod factory_automation_ingress;
 #[path = "factory-automation-runs.rs"]
 mod factory_automation_runs;
+#[path = "factory-board-compile-errors.rs"]
+mod factory_board_compile_errors;
 #[path = "factory-board-create.rs"]
 mod factory_board_create;
 #[path = "factory-board-cursors.rs"]
@@ -115,6 +117,8 @@ mod factory_intake_dry_sample;
 mod factory_intake_history;
 #[path = "factory-intake-history-routes.rs"]
 mod factory_intake_history_routes;
+#[path = "factory-intake-init.rs"]
+mod factory_intake_init;
 #[path = "factory-intake-mutation-route.rs"]
 mod factory_intake_mutation_route;
 #[path = "factory-intake-order-compare.rs"]
@@ -149,6 +153,8 @@ mod factory_intake_route_reorder;
 mod factory_intake_rules;
 #[path = "factory-intake-sample.rs"]
 mod factory_intake_sample;
+#[path = "factory-intake-sources.rs"]
+mod factory_intake_sources;
 #[path = "factory-intake-test.rs"]
 mod factory_intake_test;
 #[path = "factory-intake-test-history.rs"]
@@ -191,6 +197,8 @@ mod factory_mastra_api_providers;
 mod factory_mastra_api_schedules;
 #[path = "factory-mastra-api-scores.rs"]
 mod factory_mastra_api_scores;
+#[path = "factory-mastra-api-stored-agent-schema.rs"]
+mod factory_mastra_api_stored_agent_schema;
 #[path = "factory-mastra-api-stored-agents.rs"]
 mod factory_mastra_api_stored_agents;
 #[path = "factory-mastra-api-stored-extra.rs"]
@@ -347,8 +355,17 @@ mod factory_work_item_patch_store;
 mod factory_work_item_reads;
 #[path = "factory-work-item-split-migration.rs"]
 mod factory_work_item_split_migration;
+#[path = "factory-work-item-split-pass.rs"]
+mod factory_work_item_split_pass;
+pub(crate) use factory_intake_sources::run_boot_source_migrations;
+pub(crate) use factory_metrics_storage::SplitWindow;
+pub(crate) use factory_work_item_split_pass::{
+    begin_split_window, migrate_open_legacy_cards, run_split_backfill,
+};
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
+#[path = "factory-work-item-terminal.rs"]
+mod factory_work_item_terminal;
 #[path = "factory-work-item-transition.rs"]
 mod factory_work_item_transition;
 #[path = "factory-work-item-transition-store.rs"]
@@ -386,6 +403,17 @@ pub(crate) fn should_serve_vite_html_fallback(
 ) -> bool {
     factory_route_registry::should_serve_vite_html_fallback(method, path, request_headers)
 }
+pub(crate) fn should_serve_vite_html_fallback_mcp_disabled(
+    method: &axum::http::Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    factory_route_registry::should_serve_vite_html_fallback_mcp_disabled(
+        method,
+        path,
+        request_headers,
+    )
+}
 
 pub(crate) use factory_catalog_routes::CustomProviders;
 pub(crate) use factory_feed_events::Feed;
@@ -396,7 +424,11 @@ pub(crate) use factory_router::router;
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)
 }
+pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
+    factory_request_gate::login_redirect(request)
+}
 
+pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
 
@@ -406,17 +438,20 @@ pub(crate) mod mcp_metadata;
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
+    /// Whether `sessionRepository` is registered (`surface.js` needs a source-control registration).
+    pub session_repository_registered: bool,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
     pub absent_integration_status: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_run_queue: bool,
-    pub sandbox_env_key: Option<SandboxEnvKey>,
+    pub sandbox_env_key: SandboxEnvKey,
     pub local_factory_settings: bool,
     pub cold_model_catalog: bool,
-    pub(crate) default_model_catalog: Option<Arc<crate::catalog_environment::DefaultCatalog>>,
-    pub provider_check_client: Option<reqwest::Client>,
+    pub(crate) catalog_state: crate::catalog_environment::CatalogState,
+    pub provider_check_client: reqwest::Client,
     pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
 }
 

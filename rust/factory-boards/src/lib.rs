@@ -1,0 +1,19 @@
+//! Board semantics of `@mastra/factory`: compiled board definitions (`dist/boards/define-board.js`,
+//! `buildBoard`) and the flow roles derived from them (`dist/boards/semantics.js`, `boardFlow`).
+//!
+//! See `rust/MAP.md` § factory-boards for the validations that are not ported.
+
+pub mod board;
+pub mod decl;
+mod exit_tool;
+pub mod flow;
+mod notices;
+pub mod phase;
+pub mod stored_board;
+
+pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
+pub use flow::{BoardFlow, PhaseRef, board_flow};
+pub use phase::{Outcome, Phase, PhaseKind};
+pub use stored_board::{
+    StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board, stored_board_config,
+};

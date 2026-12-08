@@ -136,6 +136,31 @@ INSERT INTO "mastra_schedules" (
   "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
   "owner_type", "owner_id", "run_at", "end_at"
 ) VALUES
+  ('cron-next-last-day', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 12 L * * 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-yearly-nickname', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '@yearly', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-nth-chain', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 0 * * 1#2#3 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-empty-nth', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 0 * * 1# 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-bad-timezone', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 * * *', 'Not/AZone', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-nearest-weekday', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 30 9 15W * * 2030', 'America/New_York', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-last-weekday', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 0 LW * * 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-nth-weekday', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 9 * * 5#2 2030', 'Europe/Paris', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-last-weekday-of-month', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 9 * * 5L 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-last-minus-three', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 */5 * L-3 * * 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-sydney-dst', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 12 1 3 * 2030', 'Australia/Sydney', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-spring-gap', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 30 2 10 3 * 2030', 'America/New_York', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-fall-overlap', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 30 1 3 11 * 2030', 'America/New_York', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-legacy-and-range', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 9 1-5 * 1-5 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-legacy-or-list', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 9 1,15 * 1 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-sunday-zero', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 0 * * 0 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-london-year', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 0 1 1 * 2031', 'Europe/London', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-step-dom', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 0 */10 * * 2030', 'Asia/Kolkata', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-leap-february', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 12 L 2 * 2032', 'Pacific/Auckland', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL);
+
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES
   ('schedule-workflow-builder-thread-run-fixture', '{"type":"agent","agentId":"workflow-builder","threadId":"oracle-thread","resourceId":"oracle-resource","prompt":"Reply with exactly: scheduled","providerOptions":{}}'::jsonb, '0 0 1 JAN *', 'UTC', 'active', 1798761600000, NULL, NULL, 1700000000000, 1700000000000, NULL, 'agent', 'workflow-builder', NULL, NULL),
   ('schedule-workflow-builder-missing-thread-run-fixture', '{"type":"agent","agentId":"workflow-builder","threadId":"missing-thread","resourceId":"oracle-resource","prompt":"Reply with exactly: scheduled","providerOptions":{}}'::jsonb, '0 0 1 JAN *', 'UTC', 'active', 1798761600000, NULL, NULL, 1700000000000, 1700000000000, NULL, 'agent', 'workflow-builder', NULL, NULL);
 

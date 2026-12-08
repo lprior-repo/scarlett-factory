@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use futures_util::StreamExt;
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
 use serde::Serialize;
@@ -168,7 +169,7 @@ impl Split {
         scope: Scope<'_>,
     ) -> Result<bool, sqlx::Error> {
         const OPEN_PLACEMENT: &str = "WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review' \
-                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages) stage \
+                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages::jsonb) stage \
                              WHERE stage NOT IN ('done', 'canceled') OR stage IS NULL)";
         let tables: &[&str] = match self {
             Self::Legacy => &["work_items"],
@@ -349,6 +350,21 @@ pub(super) async fn load_work_board(
         .pop())
 }
 
+/// The stored Review row the registry hides while it is the untouched seed. Detail still returns it.
+pub(super) async fn hidden_review_board(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<Option<StoredBoard>, RegistryError> {
+    let mut connection = pool.acquire().await?;
+    Ok(
+        load_boards(&mut connection, Scope { org, project }, Some(REVIEW))
+            .await?
+            .pop()
+            .filter(StoredBoard::untouched_review),
+    )
+}
+
 /// Insert an ordinary custom definition after registry preparation. Only the scoped board-key
 /// conflict is a duplicate; a later phase or version failure rolls the entire write back.
 pub(super) async fn create_custom_board(
@@ -476,6 +492,34 @@ pub(super) async fn registry(
     project: &str,
 ) -> Result<Vec<RegisteredBoard>, RegistryError> {
     Ok(registry_snapshot(pool, org, project).await?.compile())
+}
+
+/// Startup preload: stores and migrates every project's boards before the first request, as
+/// Mastra Factory's `projectBoards.preload()` does. Failures are logged and the boards load on
+/// first use, so startup never aborts here.
+pub(crate) async fn preload(pool: &PgPool) {
+    const PRELOAD_CONCURRENCY: usize = 8;
+    let projects: Vec<(String, String)> = match sqlx::query_as(
+        "SELECT org_id, id::text FROM factory_projects ORDER BY updated_at DESC",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(projects) => projects,
+        Err(error) => {
+            eprintln!(
+                "loading project boards at startup failed; each project loads on first use: {error}"
+            );
+            return;
+        }
+    };
+    futures_util::stream::iter(projects)
+        .for_each_concurrent(PRELOAD_CONCURRENCY, |(org, project)| async move {
+            if let Err(error) = registry_snapshot(pool, &org, &project).await {
+                eprintln!("Boards for project {project} did not load at startup; they load on first use: {error}");
+            }
+        })
+        .await;
 }
 
 fn phase_kind(kind: &str) -> Option<PhaseKind> {

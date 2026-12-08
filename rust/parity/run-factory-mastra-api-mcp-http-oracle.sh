@@ -12,6 +12,11 @@ run_inner() {
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
+    # A server left on the port would answer /health and let the replay hit the wrong app.
+    if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then
+      printf 'Port 4127 is already served before starting %s\n' "$kind" >&2
+      return 1
+    fi
     if [[ $kind == original ]]; then
       setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \

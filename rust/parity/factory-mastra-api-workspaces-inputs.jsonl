@@ -63,3 +63,6 @@
 {"name":"workspace-filesystem-write-empty-content","method":"POST","path":"/api/workspaces/unknown-workspace/fs/write","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"test.txt\",\"content\":\"\"}"}
 {"name":"workspace-filesystem-mkdir-multi-slash","method":"POST","path":"/api/workspaces/unknown-workspace/fs/mkdir","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"//tmp//test\"}"}
 {"name":"workspace-filesystem-read-null-byte","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=file%00.txt"}
+{"name":"workspace-skills-sh-search-unreachable-upstream","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/search?q=agent&limit=5"}
+{"name":"workspace-skills-sh-popular-unreachable-upstream","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/popular?limit=5&offset=10"}
+{"name":"workspace-skills-sh-preview-unreachable-upstream","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/preview?owner=example&repo=skills&path=demo"}

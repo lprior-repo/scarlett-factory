@@ -26,8 +26,9 @@ async fn native_route_registry_guard(
     request: Request,
     next: Next,
 ) -> Response {
+    let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(&original, Original::Disabled)
-        && !factory_route_registry::is_registered(request.method(), request.uri().path())
+        && !factory_route_registry::is_registered(request.method(), &routed)
     {
         return factory_route_registry::fallback(State(original), request).await;
     }
@@ -787,7 +788,6 @@ async fn features_or_original(
     if request.method() == Method::GET
         && plain_loopback_request(&request)
         && let Some(configuration) = &storage.mcp_configuration
-        && configuration.dotenv.still_absent().await
     {
         factory_features::get(request.headers(), configuration.mcp_enabled)
     } else {
@@ -900,6 +900,62 @@ pub fn router(
         )
         .route(
             "/api/mcp/{server_id}/mcp",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/resources",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/sse",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tools/{tool_id}",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tools/{tool_id}/execute",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/messages",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/resources/read",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/poll",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/emit",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/stream",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/find",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/{task_key}/cancel",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/{task_key}/input",
             any(factory_mastra_api_mcp::handle),
         )
         .route(
@@ -1381,6 +1437,10 @@ pub fn router(
         .route(
             "/web/user-sessions/{session_id}/owner",
             any(factory_session_mutations::owner),
+        )
+        .route(
+            "/web/user-sessions/{session_id}/sandbox/recreate",
+            any(factory_session_mutations::sandbox_recreate),
         )
         .route(
             "/web/user-sessions/{session_id}/visibility",

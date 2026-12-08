@@ -99,7 +99,7 @@ fn ends_in_catch_all_matches_original() -> TestResult {
     {
         let name = row.get("name").unwrap().as_str().unwrap();
         let routes_value = row.get("routes").unwrap();
-        let board_key = row.get("board").unwrap().as_str().unwrap();
+        let board_key = row.get("boardKey").unwrap().as_str().unwrap();
         let routes: Vec<IntakeRoute> = routes_value
             .as_array()
             .map(|arr| {

@@ -13,7 +13,6 @@ use super::factory_intake_order_store::{forget_derived_order, lock_order};
 use super::factory_intake_registry::bump_definition_version;
 use super::factory_intake_rules::{DEFAULT_INTAKE_ROUTE_KEYS, project_not_found_body};
 use super::factory_js_text::parse_expected_revision;
-use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_projects::is_uuid;
 use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs};
 
@@ -152,9 +151,6 @@ async fn preflight(
             json!({"error":"board_not_found","message":format!("Board \"{board_key}\" does not exist.")}),
         ));
     };
-    if split_migration_pending_on(&mut tx, org_id, project_id).await? {
-        return Ok(Preflight::Delegate);
-    }
     let (cards, unsupported): (i64, bool) = sqlx::query_as(CENSUS)
         .bind(org_id)
         .bind(project_id)

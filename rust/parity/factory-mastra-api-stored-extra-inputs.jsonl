@@ -48,3 +48,5 @@
 {"name":"workspace-patch","method":"PATCH","path":"/api/stored/workspaces/oracle-workspace","headers":{"Content-Type":"application/json"},"body":"{\"description\":\"Changed workspace\",\"autoSync\":true}"}
 {"name":"workspace-delete","method":"DELETE","path":"/api/stored/workspaces/oracle-workspace"}
 {"name":"workspace-delete-missing","method":"DELETE","path":"/api/stored/workspaces/missing-workspace"}
+{"name":"skill-favorite-put-no-builder","method":"PUT","path":"/api/stored/skills/oracle-skill/favorite"}
+{"name":"skill-favorite-delete-no-builder","method":"DELETE","path":"/api/stored/skills/oracle-skill/favorite"}

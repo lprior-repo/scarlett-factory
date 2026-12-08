@@ -8,27 +8,12 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
-use super::super::{Original, ProjectReads, original, plain_loopback_request};
+use super::super::{Original, ProjectReads, original};
 use super::result::StatusResponse;
 use super::subscriptions_result::project_subscriptions;
-use super::{error, respond};
+use super::{error, respond, store_failure};
 
 const LOCAL: &str = "local";
-const READY_SQL: &str = "SELECT COUNT(*) = 10 FROM information_schema.columns \
-    WHERE table_schema = current_schema() AND table_name = 'integration_subscriptions' \
-    AND column_name = ANY($1::text[])";
-const SUBSCRIPTION_COLUMNS: &[&str] = &[
-    "id",
-    "integration_id",
-    "org_id",
-    "session_id",
-    "resource_id",
-    "thread_id",
-    "status",
-    "data",
-    "created_at",
-    "updated_at",
-];
 const BY_SESSION_SQL: &str = "SELECT id::text, status, data, updated_at, thread_id \
     FROM integration_subscriptions \
     WHERE integration_id = 'gitlab' AND org_id = $1 AND session_id = $2 \
@@ -61,7 +46,7 @@ pub(in crate::units) async fn handle(
     let Some(_gitlab) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
+        .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
     else {
         return original::proxy(State(original), request).await;
     };
@@ -75,8 +60,13 @@ pub(in crate::units) async fn handle(
         );
     };
     let rows = match list_subscriptions(&storage.pool, &target, &thread_id).await {
-        Ok(Some(rows)) => rows,
-        Ok(None) | Err(_) => return original::proxy(State(original), request).await,
+        Ok(rows) => rows,
+        Err(store_error) => {
+            return respond(
+                store_failure("GitLab subscription list", &store_error),
+                request.headers(),
+            );
+        }
     };
     match project_subscriptions(&rows) {
         Ok(body) => respond(
@@ -86,7 +76,16 @@ pub(in crate::units) async fn handle(
             },
             request.headers(),
         ),
-        Err(_) => original::proxy(State(original), request).await,
+        Err(projection_error) => {
+            eprintln!("GitLab subscription projection failed: {projection_error}");
+            respond(
+                StatusResponse {
+                    status: StatusCode::INTERNAL_SERVER_ERROR,
+                    body: json!({"error": "internal_error", "message": projection_error}),
+                },
+                request.headers(),
+            )
+        }
     }
 }
 
@@ -118,29 +117,17 @@ async fn list_subscriptions(
     pool: &PgPool,
     target: &SubscriptionTarget,
     thread_id: &str,
-) -> Result<Option<Vec<Value>>, sqlx::Error> {
-    if !schema_ready(pool).await? {
-        return Ok(None);
-    }
+) -> Result<Vec<Value>, sqlx::Error> {
     match target {
-        SubscriptionTarget::Session(session_id) => {
-            fetch_session(pool, session_id, thread_id).await.map(Some)
-        }
+        SubscriptionTarget::Session(session_id) => fetch_session(pool, session_id, thread_id).await,
         SubscriptionTarget::Resource(resource_id) => {
             let resource_rows = fetch_resource(pool, resource_id, thread_id).await?;
             if !resource_rows.is_empty() {
-                return Ok(Some(resource_rows));
+                return Ok(resource_rows);
             }
-            fetch_session(pool, resource_id, thread_id).await.map(Some)
+            fetch_session(pool, resource_id, thread_id).await
         }
     }
-}
-
-async fn schema_ready(pool: &PgPool) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar::<_, bool>(READY_SQL)
-        .bind(SUBSCRIPTION_COLUMNS)
-        .fetch_one(pool)
-        .await
 }
 
 async fn fetch_session(

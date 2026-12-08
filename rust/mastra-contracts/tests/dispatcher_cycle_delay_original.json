@@ -1,0 +1,30 @@
+{
+  "source": "rules/dispatcher.js #cycle delay via #runLoop (shipped dist, node 20)",
+  "capture": "/tmp/owed-reconcile-capture/capture.mjs (not committed); real FactoryDecisionDispatcher loop, fake storage; setTimeout and Date spied; reconcile last started at startMs",
+  "scenarios": [
+    {
+      "name": "owed reconcile: next cycle waits for the reconcile interval, not the idle recheck",
+      "input": {
+        "reconcileIntervalMs": 30000,
+        "startMs": 1796644800000,
+        "nowMs": 1796644805000,
+        "nextClaimableAtMs": null,
+        "reconcileOwed": true
+      },
+      "delayMs": 25000,
+      "reconcileCalls": 1
+    },
+    {
+      "name": "no owed reconcile and no queued work: idle recheck",
+      "input": {
+        "reconcileIntervalMs": 30000,
+        "startMs": 1796644800000,
+        "nowMs": 1796644805000,
+        "nextClaimableAtMs": null,
+        "reconcileOwed": false
+      },
+      "delayMs": 3600000,
+      "reconcileCalls": 1
+    }
+  ]
+}

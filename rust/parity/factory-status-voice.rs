@@ -314,7 +314,7 @@ struct ApiKey {
 /// A stored secret that cannot be decrypted fails the request.
 async fn api_keys(
     pool: &PgPool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
     scope: &Scope,
     headers: &axum::http::HeaderMap,
 ) -> Result<Vec<ApiKey>, Response> {
@@ -514,7 +514,7 @@ async fn voice_settings(
         Ok(saved) => saved,
         Err(_) => return unavailable(&headers),
     };
-    let keys = match api_keys(pool, storage.sandbox_env_key.as_ref(), &scope, &headers).await {
+    let keys = match api_keys(pool, &storage.sandbox_env_key, &scope, &headers).await {
         Ok(keys) => keys,
         Err(response) => return response,
     };

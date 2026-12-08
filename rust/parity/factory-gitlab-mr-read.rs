@@ -1,14 +1,15 @@
 //! Native direct read of a linked GitLab merge request.
 
 use axum::Extension;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 
-use super::super::{Original, ProjectReads, original, plain_loopback_request};
+use super::super::{Original, ProjectReads, factory_request_gate, original};
 use super::result::{StatusResponse, fetch_failure};
 use super::{
-    LoopbackGitLab, check_linked_host, error, local_project_id, mr_result, owns_project, respond,
+    LoopbackGitLab, check_linked_host, error, local_project_id, mr_result, owns_project,
+    path_segment, respond, store_failure,
 };
 
 const LOCAL: &str = "local";
@@ -47,13 +48,12 @@ struct LinkedTarget {
 pub(in crate::units) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
     let Some(gitlab) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
+        .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
     else {
         return original::proxy(State(original), request).await;
     };
@@ -63,8 +63,12 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     };
-    let Ok(Path((project_repository_id, raw_number))) = path else {
-        return original::proxy(State(original), request).await;
+    let segments: Vec<&str> = request.uri().path().split('/').collect();
+    let (project_repository_id, raw_number) = match segments.as_slice() {
+        ["", "web", "gitlab", "projects", id, "prs", number] => {
+            (path_segment(id), path_segment(number))
+        }
+        _ => return factory_request_gate::not_found(&request),
     };
     let Some(number) = safe_positive_integer(&raw_number) else {
         return respond(
@@ -74,9 +78,15 @@ pub(in crate::units) async fn handle(
     };
     match owns_project(&storage.pool, factory_project_id.as_ref()).await {
         Ok(true) => {}
-        Ok(false) | Err(_) => {
+        Ok(false) => {
             return respond(
                 error(StatusCode::NOT_FOUND, "factory_project_not_found"),
+                request.headers(),
+            );
+        }
+        Err(store_error) => {
+            return respond(
+                store_failure("GitLab merge request project lookup", &store_error),
                 request.headers(),
             );
         }
@@ -95,7 +105,12 @@ pub(in crate::units) async fn handle(
                 request.headers(),
             );
         }
-        Err(_) => return original::proxy(State(original), request).await,
+        Err(store_error) => {
+            return respond(
+                store_failure("GitLab merge request route store lookup", &store_error),
+                request.headers(),
+            );
+        }
     };
     let Some(connection_host) = target.connection_host.as_deref() else {
         return respond(

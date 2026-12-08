@@ -1,0 +1,6 @@
+{"scenario":"fanout_and_unsubscribe","deliveries":["s1:e1","s2:e1","s1:e2"]}
+{"scenario":"throwing_subscribers_do_not_stop_fanout","deliveries":["a","b"],"logged":4}
+{"scenario":"failing_subscriber_retained_until_unsubscribe","calls":3,"logged":3}
+{"scenario":"after_unsubscribe_no_calls","calls":3}
+{"scenario":"topics_isolated","deliveries":["a:x","b:y"]}
+{"scenario":"same_callback_twice_is_two_subscriptions","deliveries":["cb:dup","cb:dup"]}

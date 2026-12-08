@@ -164,6 +164,147 @@ fn same_settled(a: Option<&Slot>, b: Option<&Slot>) -> bool {
     }
 }
 
+fn apply_state_step(mock: &Mock, kept: &KeptCards<Storage>, step: &Value) -> Result<bool, String> {
+    match str_field(step, "op")? {
+        "set_projects" => {
+            let projects = step["projects"]
+                .as_array()
+                .ok_or("projects")?
+                .iter()
+                .map(|p| {
+                    Ok(Project {
+                        org_id: str_field(p, "orgId")?.to_string(),
+                        id: str_field(p, "id")?.to_string(),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let mut st = lock(&mock.state);
+            st.projects = projects;
+            st.projects_error = None;
+        }
+        "set_projects_error" => {
+            lock(&mock.state).projects_error = Some(str_field(step, "message")?.to_string());
+        }
+        "set_cards" => {
+            let scope = scope_field(step)?;
+            let items = step["items"]
+                .as_array()
+                .ok_or("items")?
+                .iter()
+                .map(|c| {
+                    Ok(Card {
+                        id: str_field(c, "id")?.to_string(),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let mut st = lock(&mock.state);
+            st.card_errors.remove(&scope);
+            st.cards.insert(scope, items);
+        }
+        "set_cards_error" => {
+            let scope = scope_field(step)?;
+            lock(&mock.state)
+                .card_errors
+                .insert(scope, str_field(step, "message")?.to_string());
+        }
+        "gate" => lock(&mock.state).gated = step["on"].as_bool().ok_or("on")?,
+        "trust" => kept.trust_announcements(),
+        "changed" => kept.changed(&scope_field(step)?),
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn start_call(
+    kept: &KeptCards<Storage>,
+    slots: &mut HashMap<String, Slot>,
+    step: &Value,
+) -> Result<bool, String> {
+    let handle_kept = kept.clone();
+    let handle = match str_field(step, "op")? {
+        "call_projects" => {
+            tokio::spawn(async move { Outcome::Projects(handle_kept.projects().await) })
+        }
+        "call_cards" => {
+            let scope = scope_field(step)?;
+            tokio::spawn(async move { Outcome::Cards(handle_kept.cards(&scope).await) })
+        }
+        _ => return Ok(false),
+    };
+    slots.insert(str_field(step, "as")?.to_string(), Slot::Running(handle));
+    Ok(true)
+}
+
+fn release_next(mock: &Mock, step: &Value) -> Result<(), String> {
+    let entry = lock(&mock.state)
+        .pending
+        .pop_front()
+        .ok_or("nothing pending")?;
+    let error = step
+        .get("error")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    match entry {
+        Pending::Projects(tx) => {
+            let result = match error {
+                Some(message) => Err(message),
+                None => Ok(lock(&mock.state).projects.clone()),
+            };
+            let _ = tx.send(result);
+        }
+        Pending::Cards(tx, scope) => {
+            let result = match error {
+                Some(message) => Err(message),
+                None => Ok(lock(&mock.state)
+                    .cards
+                    .get(&scope)
+                    .cloned()
+                    .unwrap_or_default()),
+            };
+            let _ = tx.send(result);
+        }
+    }
+    Ok(())
+}
+
+async fn observe_step(
+    mock: &Mock,
+    slots: &mut HashMap<String, Slot>,
+    step: &Value,
+) -> Result<Option<Value>, String> {
+    let out = match str_field(step, "op")? {
+        "await" => {
+            let name = str_field(step, "as")?;
+            let mut out = outcome_json(settle(slots, name).await?);
+            out["op"] = json!("await");
+            out["as"] = json!(name);
+            out
+        }
+        "identical" => {
+            let a = str_field(step, "a")?.to_string();
+            let b = str_field(step, "b")?.to_string();
+            settle(slots, &a).await?;
+            settle(slots, &b).await?;
+            let same = same_settled(slots.get(&a), slots.get(&b));
+            json!({ "op": "identical", "a": a, "b": b, "same": same })
+        }
+        "pending" => {
+            let count = lock(&mock.state).pending.len();
+            json!({ "op": "pending", "count": count })
+        }
+        "reads" => {
+            let st = lock(&mock.state);
+            json!({
+                "op": "reads",
+                "projects": st.project_reads,
+                "cards": st.card_reads,
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(out))
+}
+
 async fn run_scenario(scenario: &Value) -> Result<Vec<Value>, String> {
     let mock = Arc::new(Mock::default());
     let kept = KeptCards::new(Storage(Arc::clone(&mock)));
@@ -171,124 +312,21 @@ async fn run_scenario(scenario: &Value) -> Result<Vec<Value>, String> {
     let mut outputs = Vec::new();
     let steps = scenario["steps"].as_array().ok_or("steps")?;
     for step in steps {
-        match str_field(step, "op")? {
-            "set_projects" => {
-                let mut st = lock(&mock.state);
-                st.projects = step["projects"]
-                    .as_array()
-                    .ok_or("projects")?
-                    .iter()
-                    .map(|p| {
-                        Ok(Project {
-                            org_id: str_field(p, "orgId")?.to_string(),
-                            id: str_field(p, "id")?.to_string(),
-                        })
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                st.projects_error = None;
-            }
-            "set_projects_error" => {
-                lock(&mock.state).projects_error = Some(str_field(step, "message")?.to_string());
-            }
-            "set_cards" => {
-                let scope = scope_field(step)?;
-                let items = step["items"]
-                    .as_array()
-                    .ok_or("items")?
-                    .iter()
-                    .map(|c| {
-                        Ok(Card {
-                            id: str_field(c, "id")?.to_string(),
-                        })
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                let mut st = lock(&mock.state);
-                st.card_errors.remove(&scope);
-                st.cards.insert(scope, items);
-            }
-            "set_cards_error" => {
-                let scope = scope_field(step)?;
-                lock(&mock.state)
-                    .card_errors
-                    .insert(scope, str_field(step, "message")?.to_string());
-            }
-            "gate" => lock(&mock.state).gated = step["on"].as_bool().ok_or("on")?,
-            "trust" => kept.trust_announcements(),
-            "changed" => kept.changed(&scope_field(step)?),
-            "call_projects" => {
-                let handle_kept = kept.clone();
-                let handle =
-                    tokio::spawn(async move { Outcome::Projects(handle_kept.projects().await) });
-                slots.insert(str_field(step, "as")?.to_string(), Slot::Running(handle));
-                flush().await;
-            }
-            "call_cards" => {
-                let scope = scope_field(step)?;
-                let handle_kept = kept.clone();
-                let handle =
-                    tokio::spawn(async move { Outcome::Cards(handle_kept.cards(&scope).await) });
-                slots.insert(str_field(step, "as")?.to_string(), Slot::Running(handle));
-                flush().await;
-            }
-            "release_next" => {
-                let entry = lock(&mock.state)
-                    .pending
-                    .pop_front()
-                    .ok_or("nothing pending")?;
-                let error = step
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                match entry {
-                    Pending::Projects(tx) => {
-                        let result = match error {
-                            Some(message) => Err(message),
-                            None => Ok(lock(&mock.state).projects.clone()),
-                        };
-                        let _ = tx.send(result);
-                    }
-                    Pending::Cards(tx, scope) => {
-                        let result = match error {
-                            Some(message) => Err(message),
-                            None => Ok(lock(&mock.state)
-                                .cards
-                                .get(&scope)
-                                .cloned()
-                                .unwrap_or_default()),
-                        };
-                        let _ = tx.send(result);
-                    }
-                }
-                flush().await;
-            }
-            "await" => {
-                let name = str_field(step, "as")?;
-                let mut out = outcome_json(settle(&mut slots, name).await?);
-                out["op"] = json!("await");
-                out["as"] = json!(name);
-                outputs.push(out);
-            }
-            "identical" => {
-                let a = str_field(step, "a")?.to_string();
-                let b = str_field(step, "b")?.to_string();
-                settle(&mut slots, &a).await?;
-                settle(&mut slots, &b).await?;
-                let same = same_settled(slots.get(&a), slots.get(&b));
-                outputs.push(json!({ "op": "identical", "a": a, "b": b, "same": same }));
-            }
-            "pending" => {
-                let count = lock(&mock.state).pending.len();
-                outputs.push(json!({ "op": "pending", "count": count }));
-            }
-            "reads" => {
-                let st = lock(&mock.state);
-                outputs.push(json!({
-                    "op": "reads",
-                    "projects": st.project_reads,
-                    "cards": st.card_reads,
-                }));
-            }
-            other => return Err(format!("unknown op {other}")),
+        if apply_state_step(&mock, &kept, step)? {
+            continue;
+        }
+        if start_call(&kept, &mut slots, step)? {
+            flush().await;
+            continue;
+        }
+        if str_field(step, "op")? == "release_next" {
+            release_next(&mock, step)?;
+            flush().await;
+            continue;
+        }
+        match observe_step(&mock, &mut slots, step).await? {
+            Some(out) => outputs.push(out),
+            None => return Err(format!("unknown op {}", str_field(step, "op")?)),
         }
     }
     Ok(outputs)
