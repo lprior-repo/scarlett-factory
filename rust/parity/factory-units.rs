@@ -260,6 +260,8 @@ mod factory_projects;
 mod factory_provider_config;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
+#[path = "factory-request-auth.rs"]
+mod factory_request_auth;
 #[path = "factory-request-gate.rs"]
 mod factory_request_gate;
 #[path = "factory-route-dispatch-supervisor.rs"]
