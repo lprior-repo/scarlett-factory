@@ -37,10 +37,10 @@ fn review_seed() -> &'static StoredBoard {
 /// revised, and shaped like the seed. The actor alone is not proof, as any caller can pass it.
 pub fn is_untouched_review_seed(row: &StoredBoard) -> bool {
     let seed = review_seed();
-    if row.revision != 1 || row.created_by != "factory" {
+    if row.revision != seed.revision || row.created_by != seed.created_by {
         return false;
     }
-    if row.updated_by != "factory" || row.name != seed.name {
+    if row.updated_by != seed.updated_by || row.name != seed.name {
         return false;
     }
     let mut phases: Vec<&StoredPhase> = row.phases.iter().collect();

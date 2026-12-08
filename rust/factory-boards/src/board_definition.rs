@@ -5,7 +5,7 @@
 
 use crate::board::Board;
 use crate::decl::{ExitToolDecl, Flag, GoalDecl, OutcomeDecl, RunnerDecl};
-use crate::phase::{Phase, PhaseKind, PhaseRunner};
+use crate::phase::{Phase, PhaseRunner};
 use crate::stored_board::{StoredBoard, StoredPhase};
 
 /// The actor Factory records on the rows it stores itself.
@@ -36,8 +36,10 @@ pub fn board_definition_of(board: &Board) -> StoredBoard {
     }
 }
 
+/// A phase as stored. A board's phases already carry only what their kind allows (a resting or
+/// terminal phase has no runner, auto-start, exit tool, tools or outcomes), so nothing is dropped
+/// here by kind.
 fn stored_phase(position: usize, phase: &Phase) -> StoredPhase {
-    let working = phase.kind == PhaseKind::Working;
     StoredPhase {
         key: phase.key.clone(),
         position: i32::try_from(position).unwrap_or(i32::MAX),
@@ -45,28 +47,16 @@ fn stored_phase(position: usize, phase: &Phase) -> StoredPhase {
         description: phase.description.clone(),
         kind: phase.kind.as_str().to_owned(),
         next_phases: Some(phase.next_phases.clone()),
-        runner: phase.runner.as_ref().filter(|_| working).map(runner_decl),
-        auto_start: working && phase.auto_start,
+        runner: phase.runner.as_ref().map(runner_decl),
+        auto_start: phase.auto_start,
         auto_start_when: false,
-        exit_tool: phase
-            .exit_tool
-            .as_ref()
-            .filter(|_| working)
-            .map(|tool| ExitToolDecl {
-                id: tool.id.clone(),
-                auto_approve: Some(Flag::Bool(tool.auto_approve)),
-                ..ExitToolDecl::default()
-            }),
-        tools: if working {
-            phase.tools.clone()
-        } else {
-            Vec::new()
-        },
-        outcomes: if working {
-            phase.outcomes.iter().map(outcome_decl).collect()
-        } else {
-            Vec::new()
-        },
+        exit_tool: phase.exit_tool.as_ref().map(|tool| ExitToolDecl {
+            id: tool.id.clone(),
+            auto_approve: Some(Flag::Bool(tool.auto_approve)),
+            ..ExitToolDecl::default()
+        }),
+        tools: phase.tools.clone(),
+        outcomes: phase.outcomes.iter().map(outcome_decl).collect(),
     }
 }
 

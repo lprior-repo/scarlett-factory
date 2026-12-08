@@ -11,6 +11,7 @@ use std::error::Error;
 use std::rc::Rc;
 
 use factory_boards::board_definition::board_definition_of;
+use factory_boards::compile_stored_board;
 use factory_boards::review_board::review_seed;
 use factory_boards::work_seed_with_triage;
 use serde_json::Value;
@@ -70,7 +71,7 @@ fn the_fixture_holds_every_captured_scenario() -> TestResult {
         .get("scenarioCount")
         .and_then(Value::as_u64)
         .ok_or("fixture needs scenarioCount")?;
-    assert_eq!(declared, 82);
+    assert_eq!(declared, 86);
     assert_eq!(scenarios(&fixture)?.len() as u64, declared);
     let mut names: Vec<&str> = scenarios(&fixture)?
         .iter()
@@ -162,6 +163,10 @@ fn code_boards_built_from_the_capture_round_trip_to_their_definitions() -> TestR
         let rebuilt = definition_json(&board_definition_of(&code.board));
         let want = entry.get("definition").ok_or("definition")?;
         assert_eq!(diff(name, &rebuilt, want), None);
+        // The stored definition compiles back to a board with the same definition.
+        let again = compile_stored_board(&board_definition_of(&code.board), None)
+            .map_err(|error| error.message().to_owned())?;
+        assert_eq!(definition_json(&board_definition_of(&again)), rebuilt);
     }
     Ok(())
 }

@@ -74,3 +74,61 @@ occupied-phases-read-without-settings @@@ src/project_board_cache/seeding.rs @@@
 migration-warning-dedup-key @@@ src/project_board_cache/seeding.rs @@@ format!\("migration:\{\}:\{message\}", scope\.key\(\)\) @@@ format!("migration:{message}")
 migration-warning-lacks-project @@@ src/project_board_cache/seeding.rs @@@ &format!\("\{message\} \(project \{\}\)", scope\.factory_project_id\), @@@ message,
 migration-code-phases-skip-first @@@ src/project_board_cache/seeding.rs @@@ \.map\(\|phase\| phase\.key\.clone\(\)\) @@@ .skip(1).map(|phase| phase.key.clone())
+load-without-its-own-turn @@@ src/project_board_cache/cache.rs @@@ YieldNow::default\(\)\.await;\s*Ok\(Rc::clone\(&description\.registry\)\) @@@ Ok(Rc::clone(&description.registry))
+preload-of-a-fresh-project-fails @@@ src/project_board_cache/cache.rs @@@ Lookup::Fresh\(_\) => Ok\(\(\)\), @@@ Lookup::Fresh(_) => Err(String::new()),
+invalidate-does-not-advance-generation @@@ src/project_board_cache/cache.rs @@@ \.unwrap_or\(0\) \+ 1; @@@ .unwrap_or(0);
+review-seed-revision @@@ src/review_board.rs @@@ revision: 1, @@@ revision: 0,
+review-seed-created-by @@@ src/review_board.rs @@@ created_by: "factory"\.to_owned\(\), @@@ created_by: "someone".to_owned(),
+review-seed-updated-by @@@ src/review_board.rs @@@ updated_by: "factory"\.to_owned\(\), @@@ updated_by: "someone".to_owned(),
+review-seed-name @@@ src/review_board.rs @@@ name: "Review"\.to_owned\(\), @@@ name: "Reviews".to_owned(),
+definition-claims-auto-start-rules @@@ src/board_definition.rs @@@ auto_start_when: false, @@@ auto_start_when: true,
+definition-drops-auto-start @@@ src/board_definition.rs @@@ auto_start: phase\.auto_start, @@@ auto_start: false,
+definition-drops-runner @@@ src/board_definition.rs @@@ runner: phase\.runner\.as_ref\(\)\.map\(runner_decl\), @@@ runner: None,
+definition-drops-tools @@@ src/board_definition.rs @@@ tools: phase\.tools\.clone\(\), @@@ tools: Vec::new(),
+definition-drops-outcomes @@@ src/board_definition.rs @@@ outcomes: phase\.outcomes\.iter\(\)\.map\(outcome_decl\)\.collect\(\), @@@ outcomes: Vec::new(),
+definition-drops-exit-tool @@@ src/board_definition.rs @@@ exit_tool: phase\.exit_tool\.as_ref\(\)\.map\(\|tool\| ExitToolDecl \{ @@@ exit_tool: None.map(|tool: &crate::phase::ExitTool| ExitToolDecl {
+skill-triage-is-a-bundled-skill @@@ src/skill_problems.rs @@@ "factory-triage", @@@ "factory-triaged",
+skill-configure-rules-is-a-bundled-skill @@@ src/skill_problems.rs @@@ "configure-factory-rules", @@@ "configure-factory-rule",
+skill-bundled-names-are-not-searched @@@ src/skill_problems.rs @@@ \|\| FACTORY_SKILL_NAMES\.contains\(&skill\) @@@ || false
+skill-project-names-are-not-searched @@@ src/skill_problems.rs @@@ \|\| project_skills\.contains\(skill\) @@@ || false
+skill-code-names-are-not-searched @@@ src/skill_problems.rs @@@ code_skills\.iter\(\)\.any\(\|name\| name == skill\) @@@ false
+review-skill-in-any-context @@@ src/skill_problems.rs @@@ && runner\.context != "review" @@@ && false
+review-skill-in-review-context-is-a-problem @@@ src/skill_problems.rs @@@ && runner\.context != "review" @@@ && runner.context == "review"
+review-only-list-lacks-self-review @@@ src/skill_problems.rs @@@ "factory-review",\s*"factory-self-review",\s*\]; @@@ "factory-review",\n];
+review-only-list-lacks-review @@@ src/skill_problems.rs @@@ "factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ "factory-rereview",\n "factory-self-review",
+review-only-list-lacks-rereview @@@ src/skill_problems.rs @@@ "factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ "factory-gitlab-review",\n "factory-review",\n "factory-self-review",
+review-only-list-lacks-gitlab-review @@@ src/skill_problems.rs @@@ "factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ "factory-gitlab-rereview",\n "factory-rereview",\n "factory-review",\n "factory-self-review",
+review-only-list-lacks-gitlab-rereview @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review", @@@ [&str; 4] = [\n "factory-gitlab-review",
+skill-without-a-name-is-a-problem @@@ src/skill_problems.rs @@@ \.filter\(\|skill\| !skill\.is_empty\(\)\) @@@ .filter(|_| true)
+registry-is-empty-is-inverted @@@ src/registry.rs @@@ self\.boards\.is_empty\(\) @@@ !self.boards.is_empty()
+registry-len-off-by-one @@@ src/registry.rs @@@ self\.boards\.len\(\) @@@ self.boards.len() + 1
+registry-accepts-repeated-ids @@@ src/registry.rs @@@ if boards\[\.\.index\]\.iter\(\)\.any\(\|seen\| seen\.id\(\) == board\.id\(\)\) \{ @@@ if false {
+registry-values-reversed @@@ src/registry.rs @@@ self\.boards\.iter\(\)\s*\} @@@ self.boards.iter().rev()\n }
+report-dedup-key-ignores-message @@@ src/project_board_cache/compile.rs @@@ "row:\{\}:\{\}:\{\}:\{message\}", @@@ "row:{}:{}:{}",
+merged-code-board-reports-nothing @@@ src/project_board_cache/compile.rs @@@ self\.report\(row, problems\.clone\(\)\); @@@ let _ = &problems;
+untouched-review-row-keeps-code-details @@@ src/project_board_cache/compile.rs @@@ self\.details\.delete\(id\);\s*continue;\s*\}\s*let row = row\.clone\(\); @@@ continue;\n }\n let row = row.clone();
+details-set-never-overwrites @@@ src/project_board_cache/compile.rs @@@ Some\(slot\) => slot\.1 = details, @@@ Some(_) => {}
+# equivalent (see below): flight-completion-wakes-nobody @@@ src/project_board_cache/flight.rs @@@ self\.shared\.waiters\.wake_all\(\);\s*Some\(done\) @@@ Some(done)
+flight-registers-a-waiter-twice @@@ src/project_board_cache/flight.rs @@@ && !wakers\.iter\(\)\.any\(\|known\| known\.will_wake\(waker\)\) @@@ && true
+flight-never-remembers-its-result @@@ src/project_board_cache/flight.rs @@@ \*self\.shared\.result\.borrow_mut\(\) = Some\(done\.clone\(\)\); @@@ let _ = &done;
+occupied-phases-keep-repeats @@@ src/project_boards.rs @@@ if !occupied\[at\]\.1\.contains\(stage\) \{ @@@ if true {
+occupied-phases-board-repeats-restart @@@ src/project_boards.rs @@@ \.position\(\|\(board, _\)\| \*board == item\.board\) @@@ .position(|(board, _)| *board == item.board && false)
+untouched-seed-ignores-revision @@@ src/project_boards.rs @@@ row\.revision != seed\.revision \|\| @@@ false ||
+untouched-seed-ignores-updated-by @@@ src/project_boards.rs @@@ row\.updated_by != seed\.updated_by \|\| @@@ false ||
+# Equivalent mutants (no input the port is given can tell them apart from the original):
+# - invalidate: `+ 1` vs `+ 2` (cache.rs): a generation is only ever compared for equality with the value a load
+#   read when it started, so any value different from the old one behaves the same.
+# - start_flight: `state.next_flight += 1` vs `+= 2` (cache.rs): a flight id is only compared for equality
+#   (`finish_flight`), so any strictly increasing sequence is the same.
+# - review_board.rs: the seed's phase `position` is only an ordering key; `position + 1`, or any increasing numbering,
+#   gives the same phase order, and nothing reads the absolute value (the JS definition carries no position).
+# - board_definition.rs: the `revision`, `created_by` and `updated_by` of a code board's seed row are not part of the JS
+#   `boardDefinitionOf` result, which the storage adapter turns into a row with the actor it is given
+#   (`seedBoards` option `actor`, default Factory); no port call or output of the cache carries them.
+# - registry.rs `get` returning the last rather than the first board of an id: `BoardRegistry::of` refuses repeated ids,
+#   so an id is never present twice.
+# - skill_problems.rs: dropping `phase.kind == PhaseKind::Working` from the runner filter: a resting or terminal phase
+#   has no runner (`resolve_phase`), so the filter never removes anything.
+# - flight.rs `wake_all` after a completed poll (the mutant above): the load completes inside a poll that its own waker
+#   (the waiter list) caused, which has already woken every waiter. It is kept so a waiter is never left parked if a load
+#   ever finishes without a wake; the executor of the replay cannot produce that case.

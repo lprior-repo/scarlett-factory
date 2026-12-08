@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Mutation check for the ProjectBoardCache port: the captured-journal replay must catch every one.
+# Mutation check for the ProjectBoardCache port: the test suite (the captured-journal replay above all) must catch every one.
+# Lines of the list starting with `#` are comments; the equivalent mutants are written there with their proof.
 #
 # Each line of tests/mutants/list is `name @@@ file @@@ perl-regex @@@ replacement`. For every
 # mutant, the crate is copied to a scratch dir, the regex is replaced exactly once in that copy,
-# and the replay test runs. A mutant is CAUGHT when a test fails or hangs, SURVIVED
+# and the whole test suite runs. A mutant is CAUGHT when a test fails or hangs, SURVIVED
 # when every test passes, and BROKEN when the mutated crate does not compile (not a catch).
 #
 # Usage: tests/mutants/run.sh [name-filter]
@@ -14,12 +15,11 @@ work="${BOARDS_MUTANTS_DIR:-$HOME/.cache/boards-mutants}/crate"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/scarlett-boards-mutant-target}"
 export CARGO_NET_OFFLINE=true
 filter="${1:-}"
-tests=(--test project_board_cache_replay)
 
 mkdir -p "$work"
 caught=0 survived=0 broken=0 total=0
 while IFS= read -r line; do
-  [[ -z "$line" ]] && continue
+  [[ -z "$line" || "$line" == "#"* ]] && continue
   name=$(awk -F' @@@ ' '{print $1}' <<<"$line")
   file=$(awk -F' @@@ ' '{print $2}' <<<"$line")
   from=$(awk -F' @@@ ' '{print $3}' <<<"$line")
@@ -48,7 +48,7 @@ while IFS= read -r line; do
   fi
 
   log="$work/.test.log"
-  (cd "$work" && timeout 300 cargo test --locked -q "${tests[@]}" >"$log" 2>&1)
+  (cd "$work" && timeout 300 cargo test --locked -q >"$log" 2>&1)
   code=$?
   if grep -q "^error\[\|could not compile" "$log"; then
     echo "BROKEN   $name: mutated crate does not compile"

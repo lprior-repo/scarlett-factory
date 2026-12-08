@@ -70,13 +70,35 @@ const skillBoard = compileBoardDefinition({
     done: { name: "Done", kind: "terminal" },
   },
 });
+const skillfulBoard = compileBoardDefinition({
+  id: "skillful",
+  name: "Skillful",
+  initialPhase: "a",
+  phases: {
+    a: { name: "A", kind: "resting" },
+    triage: { name: "Triage", kind: "working", runner: { skill: "factory-triage", context: "work" } },
+    plan: { name: "Plan", kind: "working", runner: { skill: "factory-plan", context: "work" } },
+    build: { name: "Build", kind: "working", runner: { skill: "factory-build", context: "work" } },
+    rules: { name: "Rules", kind: "working", runner: { skill: "configure-factory-rules", context: "work" } },
+    gitlabReview: { name: "GitLab review", kind: "working", runner: { skill: "factory-gitlab-review", context: "work" } },
+    gitlabRereview: { name: "GitLab rereview", kind: "working", runner: { skill: "factory-gitlab-rereview", context: "work" } },
+    rereview: { name: "Rereview", kind: "working", runner: { skill: "factory-rereview", context: "work" } },
+    review: { name: "Review", kind: "working", runner: { skill: "factory-review", context: "work" } },
+    selfReview: { name: "Self review", kind: "working", runner: { skill: "factory-self-review", context: "work" } },
+    reviewSeat: { name: "Review seat", kind: "working", runner: { skill: "factory-review", context: "review" } },
+    selfSeat: { name: "Self seat", kind: "working", runner: { skill: "factory-self-review", context: "review" } },
+    nope: { name: "Nope", kind: "working", runner: { skill: "factory-nope", context: "work" } },
+    noSkill: { name: "No skill", kind: "working", runner: { context: "work" } },
+    done: { name: "Done", kind: "terminal" },
+  },
+});
 const ownWork = compileBoardDefinition({
   id: "work",
   name: "Own work",
   initialPhase: "todo",
   phases: { todo: { name: "Todo", kind: "resting" }, done: { name: "Done", kind: "terminal" } },
 });
-const LIBRARY = { work: workBoard, review: reviewBoard, app: appBoard, skilly: skillBoard, ownWork };
+const LIBRARY = { work: workBoard, review: reviewBoard, app: appBoard, skilly: skillBoard, skillful: skillfulBoard, ownWork };
 
 const codeBehaviourOf = (board) => ({
   tools: Object.keys(board.tools ?? {}),
@@ -349,6 +371,27 @@ scenario("compile-stored-only-boards-with-skill-problems", {
     names: [ok(["proj-skill"])],
     snapshot: [snapshot([row("skilly"), row("work")])],
     seededBoardKeys: [ok(["work"])],
+  },
+  steps: [...describeOnce()],
+});
+scenario("compile-stored-board-names-every-bundled-skill-and-seat", {
+  ports: { seededBoardKeys: [ok(["work"])], snapshot: [snapshot([row("work"), row("skillful")])] },
+  steps: [...describeOnce()],
+});
+scenario("compile-code-board-row-missing-phases-reports-every-problem", {
+  setup: { boards: ["work", "app"] },
+  ports: {
+    seededBoardKeys: [ok(["work", "app"])],
+    snapshot: [snapshot([row("work"), rowWithout("app", "dropped")])],
+  },
+  steps: [...describeOnce()],
+});
+scenario("compile-untouched-review-row-of-a-code-review-board-when-in-use", {
+  setup: { boards: ["work", "review"], reviewBoardInUse: true },
+  ports: {
+    seededBoardKeys: [ok(["work", "review"])],
+    snapshot: [snapshot([row("work"), row("review")])],
+    reviewBoardInUse: [ok(true)],
   },
   steps: [...describeOnce()],
 });
@@ -735,6 +778,11 @@ scenario("preload-loads-every-project-eight-at-a-time", {
   setup: { projects: true },
   ports: { listAll: [ok(PROJECTS(11))], seededBoardKeys: [ok(["work"])] },
   steps: [...run("preload", null)],
+});
+scenario("preload-of-a-project-that-is-already-fresh", {
+  setup: { projects: true },
+  ports: { listAll: [ok(PROJECTS(2))], seededBoardKeys: [ok(["work"])] },
+  steps: [...describeOnce(), ...run("preload", null)],
 });
 scenario("preload-warns-for-failed-projects-and-continues", {
   setup: { projects: true },
