@@ -1,13 +1,14 @@
 //! OpenAI and Anthropic API roots, authentication headers, and dispatch through Rig.
 use std::{collections::BTreeMap, sync::LazyLock};
 
-use factory_turn::FactoryError;
-use factory_turn::provider::WireRequest;
-use factory_turn::rig_http::{RawReply, RigHttp};
-use factory_turn::turn_wire::WireKind;
+use rig_reqwest::reqwest;
 use serde_json::Value;
 
-use super::super::factory_mastra_api_agents::models_dev_provider;
+use crate::FactoryError;
+use crate::models_dev;
+use crate::provider::WireRequest;
+use crate::rig_http::{RawReply, RigHttp};
+use crate::turn_wire::WireKind;
 
 const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
 
@@ -19,7 +20,7 @@ static NODE_MAJOR: LazyLock<u16> = LazyLock::new(|| {
         .unwrap_or(24)
 });
 
-pub(super) trait WireEndpoint {
+pub trait WireEndpoint {
     fn base_var(self) -> &'static str;
     fn default_base(self) -> &'static str;
     fn user_agent(self) -> String;
@@ -100,13 +101,13 @@ fn is_safe_root(base: &str) -> bool {
 
 /// Check overrides used by the full models.dev registry, including secondary
 /// models a tool can invoke. Report the configuration name, never its value.
-pub(super) fn unsafe_gateway_override() -> Option<&'static FactoryError> {
+pub fn unsafe_gateway_override() -> Option<&'static FactoryError> {
     static ERROR: LazyLock<Option<FactoryError>> = LazyLock::new(|| {
         std::env::vars_os().find_map(|(name, value)| {
             let name = name.to_str()?;
             let id = name.strip_suffix("_BASE_URL")?;
             let provider = id.to_ascii_lowercase().replace('_', "-");
-            models_dev_provider(&provider)?;
+            models_dev::provider(&provider)?;
             (!value.is_empty() && !value.to_str().is_some_and(is_safe_root))
                 .then(|| FactoryError::new(format!("Invalid or unsafe {name}")))
         })
@@ -115,9 +116,7 @@ pub(super) fn unsafe_gateway_override() -> Option<&'static FactoryError> {
 }
 
 /// POSTs a Responses body built by the structured-output path, with OpenAI's auth headers.
-pub(in super::super) async fn post_responses(
-    provider_body: Value,
-) -> Option<Result<RawReply, FactoryError>> {
+pub async fn post_responses(provider_body: Value) -> Option<Result<RawReply, FactoryError>> {
     let mut wire = openai_responses_wire(provider_body);
     Some(match provider_http(WireKind::OpenAi, &mut wire)? {
         Ok(http) => http.send_raw(&wire).await,
@@ -126,7 +125,7 @@ pub(in super::super) async fn post_responses(
 }
 
 /// Wraps a Responses body whose inputs have already been prepared by the caller.
-pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
+pub fn openai_responses_wire(provider_body: Value) -> WireRequest {
     WireRequest {
         path: "/v1/responses".to_owned(),
         headers: BTreeMap::from([
@@ -142,7 +141,7 @@ pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
 
 /// Makes the wire path relative to the SDK's API root and prepares the Rig HTTP client.
 /// Missing credentials are distinct from unsafe deployment settings.
-pub(super) fn provider_http(
+pub fn provider_http(
     provider: WireKind,
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {

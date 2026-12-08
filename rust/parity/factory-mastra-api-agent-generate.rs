@@ -31,8 +31,6 @@ pub(super) use deprecated::{gone_stream_vnext, refused_stream_ui};
 mod openai;
 #[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
 mod openai_diagnostic;
-#[path = "factory-mastra-api-agent-generate/provider.rs"]
-mod provider;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
 #[path = "factory-mastra-api-agent-generate/stream.rs"]
@@ -54,9 +52,8 @@ use factory_turn::rig_http::RigHttp;
 use factory_turn::turn_wire::WireKind;
 use memory::Memory;
 use openai::generate_result;
-pub(super) use openai::output_text;
-pub(super) use provider::post_responses;
-use provider::provider_http;
+pub(super) use factory_turn::responses_wire::output_text;
+use factory_turn::provider_endpoint::{provider_http, unsafe_gateway_override};
 use request::{Turn, Turns, active_tool_definitions, parse_turns, provider_request};
 use usage::js_numbers;
 
@@ -226,7 +223,7 @@ pub(super) async fn handle(
         "openai" => WireKind::OpenAi,
         "anthropic" => WireKind::Anthropic,
         _ => {
-            if let Some(error) = provider::unsafe_gateway_override() {
+            if let Some(error) = unsafe_gateway_override() {
                 return provider_transport_error(error, &headers);
             }
             if let Some(response) = missing_key_response(
@@ -608,7 +605,7 @@ fn missing_key_response(
 }
 
 fn unavailable(headers: &HeaderMap) -> Response {
-    if let Some(error) = provider::unsafe_gateway_override() {
+    if let Some(error) = unsafe_gateway_override() {
         return provider_transport_error(error, headers);
     }
     native_unavailable(headers)

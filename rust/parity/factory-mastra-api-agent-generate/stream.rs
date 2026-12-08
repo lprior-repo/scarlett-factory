@@ -23,11 +23,12 @@ use serde_json::{Value, json};
 use super::anthropic::{anthropic_stream_payload, anthropic_text};
 use super::completion::provider_headers;
 use super::memory::{StreamFinish, StreamOutcome, StreamTurn};
-use super::openai::{FailedEvent, failed_stream_payload, output_text, stream_payload};
+use super::openai::{FailedEvent, failed_stream_payload, stream_payload};
 use super::request::{Turn, turn_messages};
 use super::usage::js_numbers;
 use super::{STABLE_UUID, native_json, native_raw_json};
 use factory_turn::turn_wire::WireKind;
+use factory_turn::responses_wire::output_text;
 
 const DONE: &str = "data: [DONE]\n\n";
 

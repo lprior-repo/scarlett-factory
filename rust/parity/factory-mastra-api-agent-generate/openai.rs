@@ -8,16 +8,7 @@ use super::{STABLE_UUID, native_json};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
-
-pub(in super::super) fn output_text(response: &Value) -> Option<&str> {
-    response["output"].as_array()?.iter().find_map(|item| {
-        item["content"].as_array()?.iter().find_map(|part| {
-            (part["type"] == "output_text")
-                .then(|| part["text"].as_str())
-                .flatten()
-        })
-    })
-}
+use factory_turn::responses_wire::output_text;
 
 pub(super) fn generate_result(
     model_id: &str,
