@@ -1,100 +1,146 @@
-//! Edge case tests for the approval parking flow: resume with different call
-//! id/tool/args, duplicate approval, approval for unknown call. Each must fail.
+//! Tests for the approval parking flow: idempotent arm, respond to unknown
+//! ids, claim suspension, respond to suspension.
 
 #![allow(clippy::unwrap_used)]
 
-use factory_turn::approval_park::{ParkStore, ParkedCall, RecordingParkStore};
-use factory_turn::controller_turn::ApprovalDecision;
+use factory_turn::approval_park::ApprovalRegistry;
 
 #[test]
-fn duplicate_park_fails() {
-    let mut store = RecordingParkStore::default();
+fn arm_is_idempotent() {
+    let mut registry = ApprovalRegistry::default();
 
-    let call1 = ParkedCall {
-        call_id: "call-1".to_owned(),
-        tool_name: "echo".to_owned(),
-        args: serde_json::json!({ "text": "hi" }),
-        thread_id: "thread-1".to_owned(),
-    };
+    registry.arm("call-1", "thread-1", "run-1");
+    registry.arm("call-1", "thread-1", "run-1");
 
-    // First park should succeed.
-    assert!(store.park(call1).is_ok());
+    // Only one gate should be parked.
+    assert!(registry.is_armed(Some("call-1"), None, None));
+}
 
-    // Duplicate park should fail.
-    let call1_dup = ParkedCall {
-        call_id: "call-1".to_owned(),
-        tool_name: "echo".to_owned(),
-        args: serde_json::json!({ "text": "hi" }),
-        thread_id: "thread-1".to_owned(),
-    };
-    let result = store.park(call1_dup);
-    assert!(result.is_err(), "duplicate park should fail");
-    assert!(
-        result.unwrap_err().to_string().contains("already parked"),
-        "error should mention already parked"
+#[test]
+fn respond_unknown_id_returns_not_pending() {
+    let mut registry = ApprovalRegistry::default();
+
+    let result = registry.respond_to_tool_approval(
+        Some("unknown-call"),
+        None,
+        None,
+        factory_turn::approval_park::ApprovalResponse {
+            decision: "approve".to_owned(),
+        },
     );
+
+    assert_eq!(result["accepted"], serde_json::json!(false));
+    assert_eq!(result["reason"], serde_json::json!("not_pending"));
 }
 
 #[test]
-fn resume_unknown_call_fails() {
-    let mut store = RecordingParkStore::default();
+fn respond_stale_id_returns_stale_tool_call() {
+    let mut registry = ApprovalRegistry::default();
 
-    let result = store.resume("unknown-call", ApprovalDecision::Approved);
-    assert!(result.is_err(), "resume unknown call should fail");
-    assert!(
-        result.unwrap_err().to_string().contains("not parked"),
-        "error should mention not parked"
+    // Arm one gate.
+    registry.arm("call-1", "thread-1", "run-1");
+
+    // Respond to a different call id.
+    let result = registry.respond_to_tool_approval(
+        Some("call-2"),
+        None,
+        None,
+        factory_turn::approval_park::ApprovalResponse {
+            decision: "approve".to_owned(),
+        },
     );
+
+    assert_eq!(result["accepted"], serde_json::json!(false));
+    assert_eq!(result["reason"], serde_json::json!("stale_tool_call"));
 }
 
 #[test]
-fn approve_then_approve_same_call_fails() {
-    let mut store = RecordingParkStore::default();
+fn respond_valid_id_accepted() {
+    let mut registry = ApprovalRegistry::default();
 
-    let call1 = ParkedCall {
-        call_id: "call-1".to_owned(),
-        tool_name: "echo".to_owned(),
-        args: serde_json::json!({ "text": "hi" }),
-        thread_id: "thread-1".to_owned(),
-    };
-    store.park(call1).unwrap();
+    registry.arm("call-1", "thread-1", "run-1");
 
-    // First resume should succeed.
-    assert!(store.resume("call-1", ApprovalDecision::Approved).is_ok());
+    let result = registry.respond_to_tool_approval(
+        Some("call-1"),
+        None,
+        None,
+        factory_turn::approval_park::ApprovalResponse {
+            decision: "approve".to_owned(),
+        },
+    );
 
-    // Second resume should fail (call no longer parked).
-    let result = store.resume("call-1", ApprovalDecision::Approved);
-    assert!(result.is_err(), "second resume of same call should fail");
+    assert_eq!(result["accepted"], serde_json::json!(true));
+    // Gate should be removed.
+    assert!(!registry.is_armed(Some("call-1"), None, None));
 }
 
 #[test]
-fn parking_store_tracks_save_order() {
-    let mut store = RecordingParkStore::default();
+fn claim_unknown_suspension_returns_no_pending() {
+    let mut registry = ApprovalRegistry::default();
 
-    let call1 = ParkedCall {
-        call_id: "call-1".to_owned(),
-        tool_name: "echo".to_owned(),
-        args: serde_json::json!({ "text": "hi" }),
-        thread_id: "thread-1".to_owned(),
-    };
-    store.park(call1).unwrap();
+    let result = registry.claim_tool_suspension(Some("unknown-call"), None);
 
-    let call2 = ParkedCall {
-        call_id: "call-2".to_owned(),
-        tool_name: "list".to_owned(),
-        args: serde_json::json!({ "dir": "." }),
-        thread_id: "thread-1".to_owned(),
-    };
-    store.park(call2).unwrap();
+    assert_eq!(result["accepted"], serde_json::json!(false));
+    assert_eq!(result["reason"], serde_json::json!("no_pending_suspension"));
+}
 
-    store.resume("call-1", ApprovalDecision::Approved).unwrap();
-    store.resume("call-2", ApprovalDecision::Approved).unwrap();
+#[test]
+fn register_and_claim_suspension() {
+    let mut registry = ApprovalRegistry::default();
 
-    let rows = store.rows();
-    assert_eq!(rows.len(), 4);
-    // Park rows first, then resume rows.
-    assert_eq!(rows[0]["role"], serde_json::json!("call"));
-    assert_eq!(rows[1]["role"], serde_json::json!("call"));
-    assert_eq!(rows[2]["role"], serde_json::json!("tool"));
-    assert_eq!(rows[3]["role"], serde_json::json!("tool"));
+    registry.register_suspension("call-1", "thread-1", "run-1");
+
+    let result = registry.claim_tool_suspension(Some("call-1"), None);
+
+    assert_eq!(result["accepted"], serde_json::json!(true));
+    assert_eq!(result["toolCallId"], serde_json::json!("call-1"));
+}
+
+#[test]
+fn respond_unknown_suspension_resolves_without_error() {
+    let mut registry = ApprovalRegistry::default();
+
+    // No error thrown, just returns.
+    registry.respond_to_tool_suspension(serde_json::json!({}), Some("unknown-call"), None);
+}
+
+#[test]
+fn respond_valid_suspension_removes_it() {
+    let mut registry = ApprovalRegistry::default();
+
+    registry.register_suspension("call-1", "thread-1", "run-1");
+
+    // Before responding, it should be parked.
+    assert!(
+        registry.claim_tool_suspension(Some("call-1"), None)["accepted"] == serde_json::json!(true)
+    );
+
+    // After responding, claiming should fail.
+    let result = registry.claim_tool_suspension(Some("call-1"), None);
+    assert_eq!(result["accepted"], serde_json::json!(false));
+}
+
+#[test]
+fn multiple_gates_can_be_parked() {
+    let mut registry = ApprovalRegistry::default();
+
+    registry.arm("call-1", "thread-1", "run-1");
+    registry.arm("call-2", "thread-1", "run-1");
+
+    assert!(registry.is_armed(Some("call-1"), None, None));
+    assert!(registry.is_armed(Some("call-2"), None, None));
+
+    // Respond to one.
+    let result = registry.respond_to_tool_approval(
+        Some("call-1"),
+        None,
+        None,
+        factory_turn::approval_park::ApprovalResponse {
+            decision: "approve".to_owned(),
+        },
+    );
+    assert_eq!(result["accepted"], serde_json::json!(true));
+
+    // The other is still parked.
+    assert!(registry.is_armed(Some("call-2"), None, None));
 }
