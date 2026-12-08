@@ -22,6 +22,8 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "
   /bin/bash -c '
 set -euo pipefail
 cd "$APP"
+# Fixture guards are single-quoted literals (quoted heredocs); substitute the real database name.
+dbsql() { sed "s|\\\${SCARLETT_PARITY_DB:-scarlett_rust_parity}|${SCARLETT_PARITY_DB:-scarlett_rust_parity}|g"; }
 pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
 pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
 encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -74,11 +76,11 @@ inputs="$ROOT/factory-session-reads-project-inputs.jsonl"
 start_original; replay "$inputs" "$LAB/original-cold"; stop_server
 start_native; replay "$inputs" "$LAB/native-cold"; stop_server
 compare_pair "$LAB/original-cold" "$LAB/native-cold"
-psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/transcript-fixtures.sh"; transcript_fixtures_sql)
+psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/transcript-fixtures.sh"; transcript_fixtures_sql | dbsql)
 start_original; stop_server
 psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f "$ROOT/project-storage-fixtures.sql"
-psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/session-storage-fixtures.sh"; session_storage_fixtures_sql)
-psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-session-reads-project-fixtures.sh"; factory_session_reads_project_fixtures_sql)
+psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/session-storage-fixtures.sh"; session_storage_fixtures_sql | dbsql)
+psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-session-reads-project-fixtures.sh"; factory_session_reads_project_fixtures_sql | dbsql)
 start_original; replay "$inputs" "$LAB/original-seeded"; stop_server
 start_native; replay "$inputs" "$LAB/native-seeded"; stop_server
 compare_pair "$LAB/original-seeded" "$LAB/native-seeded"

@@ -71,4 +71,4 @@ export PATH="$lab/node_modules/.bin:$PATH"
 count=$(wc -l < "$inputs")
 delegated=$(jq -sc '[.[].name | select(endswith("-delegated"))] | sort' "$inputs")
 replay "$recording" "$candidate" "$count" "$delegated"
-replay "$native" "$wrapper" "$((count - $(jq 'length' <<<"$delegated")))" '[]'
+replay "$native" "$wrapper" "$count" '[]'

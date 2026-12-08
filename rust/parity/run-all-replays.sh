@@ -103,6 +103,9 @@ if [[ -d $lab/node_modules/.cache || -L $lab/node_modules/.cache ]]; then
   rm -rf -- "$lab/node_modules/.cache"
 fi
 mkdir -p "$lab/node_modules/.cache"
+# The board-paths replay runs the candidate's original fallback from the private lab, so that candidate is built with the lab as its compiled-in root.
+board_candidate="$run_root/cargo-target-board/debug/dev"
+RUST_ANYTHING_REPO="$lab" CARGO_TARGET_DIR="$run_root/cargo-target-board" "$cargo_path" build -q --manifest-path "$repo/rust/app/Cargo.toml" --bin dev
 
 # One trap owns the per-run workspace and servers; the database and Postgres are dropped inside the sandbox.
 cleanup() {
@@ -123,11 +126,11 @@ fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --bind "$run_root" "$run_root" --bind "$replay_logs_dir" "$replay_logs_dir" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
   "${cargo_env[@]}" \
-  --setenv PATH "$cargo_bin:$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+  --setenv PATH "$cargo_bin:$node_bin:$lab/node_modules/.bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/tmp" \
   --setenv FACTORY_FEED_CHECKS "$feed_checks_bin" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
-  --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
+  --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" --setenv BOARD_CANDIDATE "$board_candidate" \
   --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
@@ -165,7 +168,7 @@ start_server() {
   local port=$1 log=$2
   shift 2
   stop_server
-  setsid env PORT="$port" "$@" >"$log" 2>&1 &
+  setsid env PORT="$port" "$@" </dev/null >"$log" 2>&1 &
   server_pid=$!
   for ((attempt=0; attempt<150; attempt++)); do
     if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
@@ -234,6 +237,9 @@ run_case() {
         return "$result"
       fi
       return 1
+      ;;
+    replay-board-paths.sh)
+      bash "$script" "$LAB" "$RECORDER" "$BOARD_CANDIDATE" "$@"
       ;;
     replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"

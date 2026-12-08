@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Record source-control connection and settings routes against the original server, then replay
 # the same requests against native Rust with Node off PATH. Covers GET/POST connections and
-# GET/POST settings, including refusals, malformed input and effects visible after each write.
+# GET/POST settings, including refusals, malformed input and effects visible after each write. A
+# connection POST with the projects table renamed away checks the project-lookup database error.
 set -euo pipefail
 if (($# != 4)); then
     printf 'usage: %s ORIGINAL_LAB OUTPUT_DIRECTORY NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The source-control replay requires the disposable Scarlett database.\n' >&2
     exit 2
@@ -33,7 +34,7 @@ project=a1000000-0000-4000-8000-000000000001
 repository=e1000000-0000-4000-8000-000000000001
 installation=b1000000-0000-4000-8000-000000000001
 env_common=("PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC
-    HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+    HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT="$SCARLETT_PARITY_PG_PORT" PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
     SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-source-control)
 wrapper=$root/run-native-only
@@ -97,4 +98,56 @@ env -i "${env_common[@]}" "$recorder" app replay "$record_dir" --build "$wrapper
 reset_fixture
 jq -e --argjson total "$total" '.total == $total and .passed == $total and .fallback.cases == 0' \
     "$root/replay.json" >/dev/null
+# A project-lookup database fault is request-time, not fixture state: boot each server normally, rename
+# the projects table once it answers, POST a connection, then restore the table. The original's status
+# and body are the oracle; the native replay must match them byte for byte.
+db_fault=$root/db-fault
+mkdir -p "$db_fault"
+fault_path=/web/factory/projects/$project/source-control-connections
+fault_body=$(jq -cn --arg installation "$installation" '{integrationId:"github",installationId:$installation}')
+fault_pid=
+stop_fault_server() {
+    if [[ -n $fault_pid ]]; then
+        kill -TERM -- "-$fault_pid" 2>/dev/null || true
+        wait "$fault_pid" 2>/dev/null || true
+        fault_pid=
+    fi
+}
+restore_projects() {
+    sql -c "ALTER TABLE IF EXISTS factory_projects_parity_hidden RENAME TO factory_projects;" >/dev/null 2>&1 || true
+}
+trap 'stop_fault_server; restore_projects' EXIT
+run_db_fault() {
+    local label=$1
+    shift
+    setsid env -i "${env_common[@]}" "$@" >"$db_fault/$label.server.log" 2>&1 &
+    fault_pid=$!
+    local ready=no
+    for _ in $(seq 1 600); do
+        if curl --noproxy '*' -fsS -o /dev/null "$origin/health" 2>/dev/null; then
+            ready=yes
+            break
+        fi
+        kill -0 "$fault_pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    [[ $ready == yes ]] || { cat -- "$db_fault/$label.server.log" >&2; return 1; }
+    sql -c "ALTER TABLE factory_projects RENAME TO factory_projects_parity_hidden;" >/dev/null
+    local status
+    status=$(curl --noproxy '*' -sS -o "$db_fault/$label.body" -w '%{http_code}' -X POST \
+        -H "origin: $origin" -H 'content-type: application/json' --data "$fault_body" "$origin$fault_path") || status=000
+    restore_projects
+    stop_fault_server
+    printf '%s\n' "$status" >"$db_fault/$label.status"
+}
+reset_fixture
+run_db_fault original npm --prefix "$lab" run dev
+run_db_fault native "$wrapper"
+[[ $(cat -- "$db_fault/original.status") == 500 ]] &&
+    jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$db_fault/original.body" >/dev/null ||
+    { printf 'Original project-lookup fault response differed: %s\n' "$(cat -- "$db_fault/original.status")" >&2; exit 1; }
+cmp -s -- "$db_fault/original.status" "$db_fault/native.status" &&
+    cmp -s -- "$db_fault/original.body" "$db_fault/native.body" ||
+    { printf 'Native project-lookup fault response differed from the original.\n' >&2; exit 1; }
+reset_fixture
 printf 'Source-control replay passed: %s/%s cases\n' "$total" "$total"
