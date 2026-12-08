@@ -10,6 +10,7 @@ mastra-memory = { path = "../mastra-memory" }
 mastra-pg = { path = "../mastra-pg" }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
 serde_json = "1"
+tokio = { version = "1", features = ["sync", "time"] }
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -20,3 +21,4 @@ panic = "deny"
 unwrap_used = "deny"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
