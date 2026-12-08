@@ -521,7 +521,7 @@ async fn handle_mutation(
         return invalid_agent_id(headers);
     };
     if local_path == "/api/memory/threads" && *method == axum::http::Method::POST {
-        return create_thread(pool, agent_id, query, &body, headers).await;
+        return create_thread(pool, agent_id, &body, headers).await;
     }
     if local_path == "/api/memory/save-messages" && *method == axum::http::Method::POST {
         return save_messages(pool, agent_id, &body, headers).await;
@@ -605,12 +605,10 @@ fn update_thread_body_issues(body: &Value) -> Vec<Value> {
 async fn create_thread(
     pool: &PgPool,
     agent_id: &str,
-    query: &[(Cow<'_, str>, Cow<'_, str>)],
     body: &Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let Some(resource_id) = json_string(body, "resourceId").or_else(|| value(query, "resourceId"))
-    else {
+    let Some(resource_id) = json_string(body, "resourceId") else {
         let message = format!(
             "Invalid input: expected string, received {}",
             received_or_undefined(body.get("resourceId"))
