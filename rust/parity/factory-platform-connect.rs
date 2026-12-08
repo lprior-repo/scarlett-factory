@@ -3,10 +3,11 @@
 //!
 //! The original always mounts both routes. Authentication runs first; then, when the Factory has
 //! no Platform credentials or no `MASTRA_PROJECT_ID`, the 404 `connect_tools_off` body is native.
-//! For a configured Factory, `connect-tools` is native only when the Platform lists no connections
-//! for the project: the original's answer is then `{projectId, toolsSource, connections: []}`
-//! with no catalog lookup needed. Every other outcome (Platform errors, listed connections,
-//! and the `/tools` route, which needs tool resolution) still goes to the original.
+//! For a configured Factory both routes ask the Platform for the project's connections and the
+//! integration catalog concurrently, as the original does, and map Platform failures to the
+//! original's error bodies. Native answers cover the zero-connection case, where the original's
+//! output does not depend on tool resolution. Listed connections, redirects, and answers whose
+//! shape the original rejects with a JavaScript TypeError still go to the original.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use reqwest::Client;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::factory_js_text;
 use super::factory_request_auth::resolve_request_auth;
@@ -31,7 +32,11 @@ const NO_PROJECT_ID_MESSAGE: &str =
 
 /// `ConnectClient` timeout (`@mastra/connect` `platformFetch`, 15s).
 const PLATFORM_TIMEOUT: Duration = Duration::from_secs(15);
+/// `ProblemDetail` truncation length in UTF-16 units (`@mastra/connect` `MAX_DETAIL_LENGTH`).
+const MAX_DETAIL_UTF16: usize = 2000;
 const CONNECT_TOOLS_PATH: &str = "/web/integrations/platform/connect-tools";
+const CONNECT_TOOLS_TOOLS_PATH: &str = "/web/integrations/platform/connect-tools/tools";
+const INTEGRATIONS_PATH: &str = "/v2/integrations";
 
 /// One client for the Platform calls: no proxy, no redirects, no retries, 15s timeout.
 static PLATFORM_CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
@@ -63,12 +68,18 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             request.headers(),
         );
     }
-    if request.uri().path() == CONNECT_TOOLS_PATH
-        && let Some(response) = native_empty_connect_tools(request.headers()).await
-    {
-        return response;
+    let path = request.uri().path();
+    let native = if path == CONNECT_TOOLS_PATH {
+        native_connect_tools(request.headers()).await
+    } else if path == CONNECT_TOOLS_TOOLS_PATH {
+        native_tools(request.headers()).await
+    } else {
+        None
+    };
+    match native {
+        Some(response) => response,
+        None => original::proxy(State(original), request).await,
     }
-    original::proxy(State(original), request).await
 }
 
 /// `platformConnectSetup()` (`factory.js:200-206`): the missing piece, or `None` when configured.
@@ -103,12 +114,15 @@ fn trimmed_env(name: &str) -> Option<String> {
 /// (`@mastra/connect` `resolveClient`, `resolveIntegrationsUrl`).
 struct PlatformConfig {
     base_url: String,
+    access_token: String,
     authorization: HeaderValue,
     organization_id: Option<String>,
     project_id: String,
 }
 
 impl PlatformConfig {
+    /// `None` when the configuration needs the original's exact handling (an unencodable project id,
+    /// or a token that cannot be a header value).
     fn from_env() -> Option<Self> {
         let access_token = trimmed_env("MASTRA_PLATFORM_ACCESS_TOKEN")
             .or_else(|| trimmed_env("MASTRA_PLATFORM_SECRET_KEY"))?;
@@ -117,7 +131,7 @@ impl PlatformConfig {
         let base_url = trimmed_env("MASTRA_INTEGRATIONS_API_URL")
             .unwrap_or_else(|| region_integrations_url().to_owned());
         let project_id = trimmed_env("MASTRA_PROJECT_ID")?;
-        // `encodeURIComponent` leaves exactly these characters alone; anything else is left to the original.
+        // `encodeURIComponent` leaves exactly these characters alone; anything else goes to the original.
         if !project_id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte))
@@ -126,10 +140,15 @@ impl PlatformConfig {
         }
         Some(Self {
             base_url: base_url.trim_end_matches('/').to_owned(),
+            access_token,
             authorization,
             organization_id: trimmed_env("MASTRA_ORG_ID"),
             project_id,
         })
+    }
+
+    fn connections_path(&self) -> String {
+        format!("/v2/projects/{}/connections", self.project_id)
     }
 }
 
@@ -145,34 +164,289 @@ fn region_integrations_url() -> &'static str {
     }
 }
 
-/// `GET /web/integrations/platform/connect-tools` answered natively when the Platform lists zero
-/// connections for the project. `toolsSource` is `"default"`: `src/mastra/index.ts` sets no `tools`
-/// option, so `factory.js:1121` resolves it to the default source. Returns `None` for every other
-/// outcome so the original produces its exact response.
-async fn native_empty_connect_tools(request_headers: &HeaderMap) -> Option<Response> {
-    let config = PlatformConfig::from_env()?;
-    let client = PLATFORM_CLIENT.as_ref()?;
+/// A failed Platform call, as the original's `MastraConnectError` (or raw transport error) reads.
+struct PlatformError {
+    /// `error.status`: set only once the Platform answered with a non-2xx status.
+    status: Option<u16>,
+    /// `error.message`.
+    message: String,
+    /// `error.detail`: the redacted, truncated problem detail, when the Platform gave one.
+    detail: Option<String>,
+    /// The client's own timeout fired (a transport error, not a Platform answer).
+    timed_out: bool,
+}
+
+/// The outcome of one Platform GET, classified the way the original's `request()` sees it.
+enum Fetched {
+    /// A 2xx with a JSON body.
+    Json(Value),
+    /// The original resolves differently here (redirect, empty body): answered by the original.
+    Delegate,
+    /// The original rejects with this error.
+    Failed(PlatformError),
+}
+
+/// `GET path` through the Platform client (`@mastra/connect` `request()` and `platformFetch`). `context`
+/// is the original's description of the call, used in its error messages.
+async fn platform_get(
+    client: &Client,
+    config: &PlatformConfig,
+    path: &str,
+    context: &str,
+) -> Fetched {
     let mut builder = client
-        .get(format!(
-            "{}/v2/projects/{}/connections",
-            config.base_url, config.project_id
-        ))
+        .get(format!("{}{path}", config.base_url))
         .header(ACCEPT, "application/json")
         .header(AUTHORIZATION, config.authorization.clone())
         .header("x-mastra-project-id", config.project_id.as_str());
     if let Some(organization_id) = config.organization_id.as_deref() {
         builder = builder.header("x-organization-id", organization_id);
     }
-    let response = builder.send().await.ok()?;
-    if !response.status().is_success() {
+    let response = match builder.send().await {
+        Ok(response) => response,
+        Err(error) => return Fetched::Failed(transport_error(&error, path)),
+    };
+    let status = response.status();
+    if status.is_redirection() {
+        return Fetched::Delegate;
+    }
+    let body = match response.bytes().await {
+        Ok(body) => body,
+        Err(error) => return Fetched::Failed(transport_error(&error, path)),
+    };
+    if status.is_success() {
+        // An empty body resolves to `undefined` in `request()`; the original then throws a TypeError.
+        if body.is_empty() {
+            return Fetched::Delegate;
+        }
+        return match serde_json::from_slice(&body) {
+            Ok(value) => Fetched::Json(value),
+            Err(_) => Fetched::Failed(PlatformError {
+                status: None,
+                message: format!("Platform returned an unparseable response body while {context}."),
+                detail: None,
+                timed_out: false,
+            }),
+        };
+    }
+    Fetched::Failed(http_error(
+        status.as_u16(),
+        &body,
+        &context,
+        &config.access_token,
+    ))
+}
+
+/// A transport failure: the client's timeout, or the undici `fetch failed` for everything else.
+fn transport_error(error: &reqwest::Error, path: &str) -> PlatformError {
+    let message = if error.is_timeout() {
+        format!(
+            "Platform request GET {path} timed out after {}ms.",
+            PLATFORM_TIMEOUT.as_millis()
+        )
+    } else {
+        "fetch failed".to_owned()
+    };
+    PlatformError {
+        status: None,
+        message,
+        detail: None,
+        timed_out: error.is_timeout(),
+    }
+}
+
+/// `throwPlatformError()`: the status-mapped message, with the problem detail when there is one.
+fn http_error(status: u16, body: &[u8], context: &str, access_token: &str) -> PlatformError {
+    let (detail, code) = problem_detail(body);
+    let detail = detail.map(|detail| truncate_utf16(&detail.replace(access_token, "[REDACTED]")));
+    let suffix = detail
+        .as_deref()
+        .map_or_else(|| ".".to_owned(), |detail| format!(": {detail}"));
+    let message = match status {
+        401 | 403 => format!("Unauthorized while {context}{suffix}"),
+        404 => format!("Not found while {context}{suffix}"),
+        _ if code.as_deref() == Some("unsupported_credential_type") => {
+            format!("Unsupported credential type while {context}{suffix}")
+        }
+        _ => format!("Platform request failed ({status}) while {context}{suffix}"),
+    };
+    PlatformError {
+        status: Some(status),
+        message,
+        detail,
+        timed_out: false,
+    }
+}
+
+/// `readProblemDetail()` (`@mastra/connect`): the first human-readable message of a problem body,
+/// and its top-level `code`. Non-object bodies carry neither.
+fn problem_detail(body: &[u8]) -> (Option<String>, Option<String>) {
+    let Ok(Value::Object(data)) = serde_json::from_slice::<Value>(body) else {
+        return (None, None);
+    };
+    let code = data.get("code").and_then(Value::as_str).map(str::to_owned);
+    (first_problem_message(&data), code)
+}
+
+fn first_problem_message(data: &Map<String, Value>) -> Option<String> {
+    for field in ["detail", "title", "error", "message"] {
+        match data.get(field) {
+            Some(Value::String(text)) if !text.is_empty() => return Some(text.clone()),
+            Some(Value::Object(error)) if field == "error" => {
+                if let Some(Value::String(message)) = error.get("message")
+                    && !message.is_empty()
+                {
+                    return Some(message.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(Value::Array(messages)) = data.get("errorMessages")
+        && let Some(message) = messages
+            .iter()
+            .find_map(|entry| entry.as_str().filter(|text| !text.is_empty()))
+    {
+        return Some(message.to_owned());
+    }
+    match data.get("errors") {
+        Some(Value::Array(entries)) => {
+            if let Some(message) = entries.first().and_then(array_entry_message) {
+                return Some(message);
+            }
+        }
+        Some(Value::Object(errors)) => {
+            if let Some((key, text)) = errors.iter().find_map(|(key, value)| {
+                value
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                    .map(|text| (key, text))
+            }) {
+                return Some(format!("{key}: {text}"));
+            }
+        }
+        _ => {}
+    }
+    if let Some(Value::Object(error)) = data.get("error")
+        && let Some(Value::String(code)) = error.get("code")
+        && !code.is_empty()
+    {
+        return Some(code.clone());
+    }
+    None
+}
+
+/// `extractFirstArrayMessage()` entry rule: `long_message` when it is a string, else `message`.
+fn array_entry_message(entry: &Value) -> Option<String> {
+    let Value::Object(record) = entry else {
+        return None;
+    };
+    let message = match record.get("long_message") {
+        Some(Value::String(long)) => long,
+        _ => match record.get("message") {
+            Some(Value::String(message)) => message,
+            _ => return None,
+        },
+    };
+    (!message.is_empty()).then(|| message.clone())
+}
+
+/// `text.length > 2000 ? text.slice(0, 2000) + "…" : text`, counting UTF-16 units as JavaScript does.
+fn truncate_utf16(text: &str) -> String {
+    if text.encode_utf16().count() <= MAX_DETAIL_UTF16 {
+        return text.to_owned();
+    }
+    let mut units = 0;
+    let mut kept = String::new();
+    for character in text.chars() {
+        units += character.len_utf16();
+        if units > MAX_DETAIL_UTF16 {
+            break;
+        }
+        kept.push(character);
+    }
+    kept.push('…');
+    kept
+}
+
+/// `platformError()` (`routes.js:35-52`): the Platform message, status-mapped.
+fn platform_error_response(error: &PlatformError, headers: &HeaderMap) -> Response {
+    let message = error.detail.as_deref().unwrap_or(&error.message);
+    match error.status {
+        Some(409) => native_json(
+            StatusCode::CONFLICT,
+            json!({ "error": "session_pending", "message": message }),
+            headers,
+        ),
+        Some(403) => native_json(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "platform_forbidden", "message": message }),
+            headers,
+        ),
+        _ => native_json(
+            StatusCode::BAD_GATEWAY,
+            json!({ "error": "platform_request_failed", "message": message }),
+            headers,
+        ),
+    }
+}
+
+/// The connections of a listing, when the original reads them without a TypeError.
+fn listed_connection_count(listed: &Value) -> Option<usize> {
+    listed
+        .as_object()?
+        .get("connections")?
+        .as_array()
+        .map(Vec::len)
+}
+
+/// Whether the catalog is a 2xx object whose `integrations` array has no `null` entries. Only
+/// then does the original build its provider map; a failed catalog is handled by the caller.
+fn catalog_is_usable(catalog: &Fetched) -> bool {
+    match catalog {
+        Fetched::Failed(_) => true,
+        Fetched::Delegate => false,
+        Fetched::Json(value) => value
+            .as_object()
+            .and_then(|object| object.get("integrations"))
+            .and_then(Value::as_array)
+            .is_some_and(|entries| entries.iter().all(|entry| !entry.is_null())),
+    }
+}
+
+/// Runs the project connection listing and the catalog concurrently, as `Promise.all` does.
+/// `listing_context` is the error context of the listing call, which differs between the two routes.
+async fn fetch_listing_and_catalog(
+    config: &PlatformConfig,
+    listing_context: &str,
+) -> Option<(Fetched, Fetched)> {
+    let client = PLATFORM_CLIENT.as_ref()?;
+    let connections_path = config.connections_path();
+    Some(tokio::join!(
+        platform_get(client, config, &connections_path, listing_context),
+        platform_get(client, config, INTEGRATIONS_PATH, "listing integrations"),
+    ))
+}
+
+/// `GET /web/integrations/platform/connect-tools` (`routes.js:60-96`). Native for Platform failures
+/// and for a project with zero connections; `toolsSource` is `"default"` because `src/mastra/index.ts`
+/// sets no `tools` option (`factory.js:1121`). A listed connection goes to the original.
+async fn native_connect_tools(request_headers: &HeaderMap) -> Option<Response> {
+    let config = PlatformConfig::from_env()?;
+    let context = format!("calling GET {}", config.connections_path());
+    let (listed, catalog) = fetch_listing_and_catalog(&config, &context).await?;
+    let listed = match listed {
+        Fetched::Failed(error) => {
+            warn_catalog_failure_for_connect_tools(&catalog);
+            return Some(platform_error_response(&error, request_headers));
+        }
+        Fetched::Delegate => return None,
+        Fetched::Json(value) => value,
+    };
+    if !catalog_is_usable(&catalog) || listed_connection_count(&listed) != Some(0) {
         return None;
     }
-    let body = response.bytes().await.ok()?;
-    let listed: Value = serde_json::from_slice(&body).ok()?;
-    let connections = listed.get("connections")?.as_array()?;
-    if !connections.is_empty() {
-        return None;
-    }
+    warn_catalog_failure_for_connect_tools(&catalog);
     Some(native_json(
         StatusCode::OK,
         json!({
@@ -180,6 +454,57 @@ async fn native_empty_connect_tools(request_headers: &HeaderMap) -> Option<Respo
             "toolsSource": "default",
             "connections": [],
         }),
+        request_headers,
+    ))
+}
+
+/// The original's `console.warn` when the catalog fails while the connections are listed.
+fn warn_catalog_failure_for_connect_tools(catalog: &Fetched) {
+    if let Fetched::Failed(error) = catalog {
+        eprintln!(
+            "MastraFactory: listing connections without provider names; the Platform catalog failed: {}",
+            error.message
+        );
+    }
+}
+
+/// `GET /web/integrations/platform/connect-tools/tools` (`routes.js:115-147`). Native when the Platform
+/// fails to list connections, or lists none; tool resolution for listed connections goes to the original.
+async fn native_tools(request_headers: &HeaderMap) -> Option<Response> {
+    let config = PlatformConfig::from_env()?;
+    let context = format!("listing connections for project {}", config.project_id);
+    let (listed, catalog) = fetch_listing_and_catalog(&config, &context).await?;
+    let listed = match listed {
+        Fetched::Failed(error) => {
+            return Some(native_json(
+                StatusCode::BAD_GATEWAY,
+                json!({
+                    "error": "tools_unavailable",
+                    // The original races the listing against a 15s timer started first, so it wins a timeout.
+                    "message": if error.timed_out {
+                        "Couldn't resolve the tools: the tools didn't resolve within 15s".to_owned()
+                    } else {
+                        format!("Couldn't resolve the tools: {}", error.message)
+                    },
+                }),
+                request_headers,
+            ));
+        }
+        Fetched::Delegate => return None,
+        Fetched::Json(value) => value,
+    };
+    if !catalog_is_usable(&catalog) || listed_connection_count(&listed) != Some(0) {
+        return None;
+    }
+    if let Fetched::Failed(error) = &catalog {
+        eprintln!(
+            "[@mastra/connect] Platform catalog unavailable ({}); resolving checked-in providers only.",
+            error.message
+        );
+    }
+    Some(native_json(
+        StatusCode::OK,
+        json!({ "toolsSource": "default", "tools": [] }),
         request_headers,
     ))
 }
