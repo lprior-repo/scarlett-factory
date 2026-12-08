@@ -4,6 +4,9 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
+use super::factory_board_reads::split_requires_original;
+use super::factory_work_item_parent;
+
 const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
 const RECEIPT: &str = "SELECT result FROM factory_rule_ingress
     WHERE org_id = $1 AND factory_project_id = $2 AND identity = $3";
@@ -48,6 +51,19 @@ struct Card {
     stage_history: Vec<Value>,
     revision: i32,
     armed: bool,
+}
+
+#[derive(FromRow)]
+struct Legacy {
+    title: String,
+    board: Option<String>,
+    #[sqlx(json)]
+    stages: Value,
+    #[sqlx(json)]
+    stage_history: Vec<Value>,
+    revision: i32,
+    armed: bool,
+    eligible: bool,
 }
 
 pub(super) enum Outcome {
@@ -122,6 +138,11 @@ async fn commit_once(
     request: &Move<'_>,
     allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
+    if split_requires_original()
+        && let Some(outcome) = commit_legacy(pool, request, allows).await?
+    {
+        return Ok(outcome);
+    }
     let mut tx = pool.begin().await?;
     let Move {
         org,
@@ -159,37 +180,13 @@ async fn commit_once(
     let Some(from) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
     };
-    let from = match allows(from) {
-        Some(Allowance::Allowed) => from,
-        Some(Allowance::Outside) => return Ok(Outcome::OutsideContract),
-        Some(Allowance::Refused(reason)) => {
-            return refuse(tx, request, title, from, &reason).await;
-        }
-        // The stage is not a phase of the requested board, so the card has no canonical phase.
-        None => {
-            return refuse(
-                tx,
-                request,
-                title,
-                from,
-                "The work item does not have one canonical phase on the requested board.",
-            )
-            .await;
-        }
-    };
+    match verdict(from, allows) {
+        Ok(()) => {}
+        Err(None) => return Ok(Outcome::OutsideContract),
+        Err(Some(reason)) => return refuse(tx, request, title, from, &reason).await,
+    }
     // Board definition writers lock the board row before changing any phases.
-    let locked: Option<bool> = sqlx::query_scalar(
-        "SELECT true FROM factory_boards WHERE id = $1::uuid AND org_id = $2
-         AND factory_project_id = $3 AND board_key = $4 AND revision = $5 FOR SHARE",
-    )
-    .bind(request.board_id)
-    .bind(org)
-    .bind(project)
-    .bind(request.board)
-    .bind(request.board_revision)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if locked.is_none() {
+    if !lock_board(&mut tx, request).await? {
         return Ok(Outcome::OutsideContract);
     }
     let card = sqlx::query_as::<_, Card>(card_query!(
@@ -223,8 +220,7 @@ async fn commit_once(
     .await?;
     if i64::from(revision) != request.expected {
         return Ok(Outcome::Evaluated {
-            result: json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
-                "code":"stale", "reason":format!("The card changed (now revision {revision}, in {current}). Retry with expectedRevision {revision} if the move still applies.")}),
+            result: stale(&transition, request.card, revision, current),
             from: Some(from.to_owned()),
             title: Some(title),
             changed: false,
@@ -262,16 +258,187 @@ async fn commit_once(
         .execute(&mut *tx)
         .await?;
     }
-    let queued = moved && request.queue_stage_move && request.cause != "run_start";
-    let decisions = if queued {
+    let result = accepted(&transition, &id, next_revision, from, request);
+    settle(tx, request, from, title, result, now, changed).await
+}
+
+/// Evaluates a move against an unsplit legacy `work_items` row in place, as the pending-split window's shipped engine
+/// does (base.js:1598-1603). `None` means there is no legacy row, so the split tables decide.
+async fn commit_legacy(
+    pool: &PgPool,
+    request: &Move<'_>,
+    allows: &impl Fn(&str) -> Option<Allowance>,
+) -> Result<Option<Outcome>, sqlx::Error> {
+    let table_exists: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
+        .fetch_one(pool)
+        .await?;
+    if !table_exists {
+        return Ok(None);
+    }
+    let (_guard, mut tx) =
+        factory_work_item_parent::begin(pool, request.org, request.project).await?;
+    if let Some(result) = replay(&mut tx, request.org, request.project, request.ingress).await? {
+        return Ok(Some(Outcome::Replay(result)));
+    }
+    let legacy: Option<Legacy> = sqlx::query_as(LEGACY_CARD)
+        .bind(request.org)
+        .bind(request.project)
+        .bind(request.card)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(Legacy {
+        title,
+        board,
+        stages,
+        mut stage_history,
+        revision,
+        armed,
+        eligible,
+    }) = legacy
+    else {
+        return Ok(None);
+    };
+    // A legacy row outside this subset, or on another board, belongs to the shipped engine.
+    if !eligible || board.as_deref() != Some(request.board) {
+        return Ok(Some(Outcome::OutsideContract));
+    }
+    let Some(from) = stage(&stages) else {
+        return Ok(Some(Outcome::OutsideContract));
+    };
+    match verdict(from, allows) {
+        Ok(()) => {}
+        Err(None) => return Ok(Some(Outcome::OutsideContract)),
+        Err(Some(reason)) => return Ok(Some(refuse(tx, request, title, from, &reason).await?)),
+    }
+    if !lock_board(&mut tx, request).await? {
+        return Ok(Some(Outcome::OutsideContract));
+    }
+    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
+        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if i64::from(revision) != request.expected {
+        return Ok(Some(Outcome::Evaluated {
+            result: stale(&transition, request.card, revision, from),
+            from: Some(from.to_owned()),
+            title: Some(title),
+            changed: false,
+            queued: false,
+        }));
+    }
+    let moved = from != request.stage;
+    let Some(next_revision) = revision.checked_add(i32::from(moved)) else {
+        return Ok(Some(Outcome::OutsideContract));
+    };
+    let changed = moved || armed;
+    if moved {
+        move_history(&mut stage_history, from, request, now);
+    }
+    if changed {
+        sqlx::query(
+            "UPDATE work_items SET autonomy_armed_at = NULL,
+                 stages = CASE WHEN $2 THEN $3::jsonb ELSE stages END,
+                 stage_history = CASE WHEN $2 THEN $4::jsonb ELSE stage_history END,
+                 revision = $5, updated_at = CASE WHEN $2 THEN $6 ELSE updated_at END
+             WHERE org_id = $7 AND factory_project_id = $8 AND id = $1::uuid",
+        )
+        .bind(request.card)
+        .bind(moved)
+        .bind(json!([request.stage]))
+        .bind(sqlx::types::Json(stage_history))
+        .bind(next_revision)
+        .bind(now)
+        .bind(request.org)
+        .bind(request.project)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let result = accepted(&transition, request.card, next_revision, from, request);
+    settle(tx, request, from, title, result, now, changed)
+        .await
+        .map(Some)
+}
+
+/// The legacy row's eligibility mirrors `card_query!`: no source, active run binding, subscription, or phase goal.
+const LEGACY_CARD: &str = "SELECT w.title, w.board, w.stages, w.stage_history, w.revision,
+    w.autonomy_armed_at IS NOT NULL AS armed,
+    w.external_source IS NULL
+    AND NOT EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = w.org_id
+        AND s.factory_project_id = w.factory_project_id AND s.work_item_id = w.id::text)
+    AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = w.org_id
+        AND rb.factory_project_id = w.factory_project_id AND rb.work_item_id = w.id::text
+        AND rb.status = 'active')
+    AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = w.org_id
+        AND s.work_item_id = w.id::text)
+    AND NOT coalesce(w.metadata::jsonb ? 'phaseGoal', false) AS eligible
+ FROM work_items w
+ WHERE w.org_id = $1 AND w.factory_project_id = $2 AND w.id = $3::uuid
+   AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id)
+   AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id)
+ FOR UPDATE OF w";
+
+/// Ok when the phase graph allows the move; `Err(None)` is outside this contract, `Err(Some)` a refusal.
+fn verdict(from: &str, allows: &impl Fn(&str) -> Option<Allowance>) -> Result<(), Option<String>> {
+    match allows(from) {
+        Some(Allowance::Allowed) => Ok(()),
+        Some(Allowance::Outside) => Err(None),
+        Some(Allowance::Refused(reason)) => Err(Some(reason)),
+        // The stage is not a phase of the requested board, so the card has no canonical phase.
+        None => Err(Some(
+            "The work item does not have one canonical phase on the requested board.".to_owned(),
+        )),
+    }
+}
+
+/// Board definition writers lock the board row before changing any phases.
+async fn lock_board(connection: &mut PgConnection, request: &Move<'_>) -> Result<bool, sqlx::Error> {
+    let locked: Option<bool> = sqlx::query_scalar(
+        "SELECT true FROM factory_boards WHERE id = $1::uuid AND org_id = $2
+         AND factory_project_id = $3 AND board_key = $4 AND revision = $5 FOR SHARE",
+    )
+    .bind(request.board_id)
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.board)
+    .bind(request.board_revision)
+    .fetch_optional(connection)
+    .await?;
+    Ok(locked.is_some())
+}
+
+fn queued_move(request: &Move<'_>, from: &str) -> bool {
+    from != request.stage && request.queue_stage_move && request.cause != "run_start"
+}
+
+fn accepted(transition: &str, card: &str, revision: i32, from: &str, request: &Move<'_>) -> Value {
+    let decisions = if queued_move(request, from) {
         json!([{"type":"sendMessage", "idempotencyKey":format!("factory-stage:{transition}"),
             "message":format!("This work was moved from the {from} stage to the {} stage.", request.stage),
             "priority":"urgent", "idleBehavior":"wake"}])
     } else {
         json!([])
     };
-    let result = json!({"status":"accepted", "transitionId":transition, "itemId":id,
-        "revision":next_revision, "stage":request.stage, "decisions":decisions});
+    json!({"status":"accepted", "transitionId":transition, "itemId":card,
+        "revision":revision, "stage":request.stage, "decisions":decisions})
+}
+
+fn stale(transition: &str, card: &str, revision: i32, current: &str) -> Value {
+    json!({"status":"rejected", "transitionId":transition, "itemId":card,
+        "code":"stale", "reason":format!("The card changed (now revision {revision}, in {current}). Retry with expectedRevision {revision} if the move still applies.")})
+}
+
+/// Records the evaluation and any queued stage-move decision, then commits the move.
+async fn settle(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    from: &str,
+    title: String,
+    result: Value,
+    now: DateTime<Utc>,
+    changed: bool,
+) -> Result<Outcome, sqlx::Error> {
+    let queued = queued_move(request, from);
     let evaluation = record_evaluation(&mut tx, request, &result, now).await?;
     if queued {
         let decision = &result["decisions"][0];
@@ -281,10 +448,10 @@ async fn commit_once(
                  delivery_generation, failure_occurrence, available_at, created_at, updated_at)
              VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, '[]'::jsonb, $6, 'pending', 0, 0, 0, $7, $7, $7)",
         )
-        .bind(org)
-        .bind(project)
+        .bind(request.org)
+        .bind(request.project)
         .bind(evaluation)
-        .bind(&id)
+        .bind(result["itemId"].as_str())
         .bind(decision["idempotencyKey"].as_str())
         .bind(decision)
         .bind(now)
