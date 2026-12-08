@@ -30,13 +30,17 @@ pub struct GithubRequest {
 /// Sends one GET and returns the raw response. Production code supplies the host HTTP
 /// client; tests supply a replay queue.
 pub trait GithubTransport {
-    fn get(&mut self, request: &GithubRequest) -> Result<GithubResponse, TransportError>;
+    /// Sends one GET. The future must be `Send`: the production transport runs on Tokio.
+    fn get(
+        &mut self,
+        request: &GithubRequest,
+    ) -> impl Future<Output = Result<GithubResponse, TransportError>> + Send;
 }
 
 /// Issues one authenticated GET and applies `fetch-wrapper`'s rules: a transport failure
 /// becomes a status-500 `HttpError` with a cause; a status of 400 or above becomes an
 /// `HttpError` whose message is [`error_message`] of the decoded body.
-pub(crate) fn get_body(
+pub(crate) async fn get_body(
     transport: &mut impl GithubTransport,
     token: &str,
     url: String,
@@ -49,6 +53,7 @@ pub(crate) fn get_body(
     let request = GithubRequest { url, headers };
     let response = transport
         .get(&request)
+        .await
         .map_err(|failure| GithubError::http(500, failure.message, true))?;
     let status = response.status;
     let body = decode_body(response);

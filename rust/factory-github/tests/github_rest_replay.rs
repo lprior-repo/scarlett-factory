@@ -10,6 +10,8 @@
 //! unconsumed-response count must match.
 
 use std::collections::VecDeque;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
 use factory_github::github_rest::{
     Auth, Connection, GithubError, GithubRequest, GithubResponse, GithubRest, GithubTransport,
@@ -27,7 +29,7 @@ struct Replay {
 }
 
 impl GithubTransport for Replay {
-    fn get(&mut self, request: &GithubRequest) -> Result<GithubResponse, TransportError> {
+    async fn get(&mut self, request: &GithubRequest) -> Result<GithubResponse, TransportError> {
         self.seen.push(request.clone());
         self.queue.pop_front().unwrap_or_else(|| {
             Err(TransportError {
@@ -101,34 +103,43 @@ fn str_field<'a>(input: &'a Value, key: &str) -> &'a str {
 }
 
 /// Runs one fixture row. Returns `(resultIsUndefined, result, error)`.
-fn run(row: &Value, rest: &mut GithubRest<Replay>) -> (bool, Value, Option<GithubError>) {
+async fn run(row: &Value, rest: &mut GithubRest<Replay>) -> (bool, Value, Option<GithubError>) {
     let input = &row["input"];
     let auth = Auth {
         installation_id: input["installationId"].as_u64().unwrap_or_default(),
         token: TOKEN,
     };
     match row["op"].as_str().unwrap_or_default() {
-        "fetchIssueState" => match rest.fetch_issue_state(
-            auth,
-            str_field(input, "repository"),
-            input["number"].as_u64().unwrap_or_default(),
-        ) {
+        "fetchIssueState" => match rest
+            .fetch_issue_state(
+                auth,
+                str_field(input, "repository"),
+                input["number"].as_u64().unwrap_or_default(),
+            )
+            .await
+        {
             None => (true, Value::Null, None),
             Some(value) => (false, value, None),
         },
         "listOpenIssueStates" => {
-            match rest.list_open_issue_states(auth, str_field(input, "repository")) {
+            match rest
+                .list_open_issue_states(auth, str_field(input, "repository"))
+                .await
+            {
                 Ok(issues) => (false, Value::Array(issues), None),
                 Err(error) => (true, Value::Null, Some(error)),
             }
         }
-        "listPullRequests" => match rest.list_pull_requests(
-            connection_of(input),
-            str_field(input, "sourceId"),
-            input.get("cursor").and_then(Value::as_str),
-            input.get("state").and_then(Value::as_str),
-            input.get("includeDrafts").and_then(Value::as_bool),
-        ) {
+        "listPullRequests" => match rest
+            .list_pull_requests(
+                connection_of(input),
+                str_field(input, "sourceId"),
+                input.get("cursor").and_then(Value::as_str),
+                input.get("state").and_then(Value::as_str),
+                input.get("includeDrafts").and_then(Value::as_bool),
+            )
+            .await
+        {
             Ok(page) => (
                 false,
                 json!({"pullRequests": page.pull_requests, "nextCursor": page.next_cursor}),
@@ -136,11 +147,14 @@ fn run(row: &Value, rest: &mut GithubRest<Replay>) -> (bool, Value, Option<Githu
             ),
             Err(error) => (true, Value::Null, Some(error)),
         },
-        "getPullRequest" => match rest.get_pull_request(
-            connection_of(input),
-            str_field(input, "sourceId"),
-            str_field(input, "pullRequestId"),
-        ) {
+        "getPullRequest" => match rest
+            .get_pull_request(
+                connection_of(input),
+                str_field(input, "sourceId"),
+                str_field(input, "pullRequestId"),
+            )
+            .await
+        {
             Ok(None) => (false, Value::Null, None),
             Ok(Some(value)) => (false, value, None),
             Err(error) => (true, Value::Null, Some(error)),
@@ -149,7 +163,7 @@ fn run(row: &Value, rest: &mut GithubRest<Replay>) -> (bool, Value, Option<Githu
     }
 }
 
-fn replay(row: &Value) -> Result<(), String> {
+async fn replay(row: &Value) -> Result<(), String> {
     let mut queue: VecDeque<_> = row["responses"]
         .as_array()
         .into_iter()
@@ -167,7 +181,7 @@ fn replay(row: &Value) -> Result<(), String> {
         queue,
         seen: Vec::new(),
     });
-    let (undefined, actual, error) = run(row, &mut rest);
+    let (undefined, actual, error) = run(row, &mut rest).await;
     let mut problems = Vec::new();
 
     let expected_undefined = row["resultIsUndefined"].as_bool().unwrap_or(false);
@@ -208,12 +222,22 @@ fn replay(row: &Value) -> Result<(), String> {
     }
 }
 
+/// The replay transport never suspends, so a single poll completes every request.
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("replay transport suspended"),
+    }
+}
+
 #[test]
 fn replays_github_rest_capture() {
     let mut failures = Vec::new();
     for line in FIXTURE.lines().filter(|line| !line.trim().is_empty()) {
         let row: Value = serde_json::from_str(line).unwrap();
-        if let Err(problem) = replay(&row) {
+        if let Err(problem) = block_on(replay(&row)) {
             failures.push(format!("{}: {problem}", row["name"]));
         }
     }

@@ -44,11 +44,20 @@ pub struct PullRequestPage {
 #[derive(Debug)]
 pub struct GithubRest<T> {
     transport: T,
+    api_base: String,
 }
 
 impl<T: GithubTransport> GithubRest<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport }
+        Self::with_api_base(transport, API_BASE)
+    }
+
+    /// Same as [`Self::new`], sending requests under `api_base` instead of [`API_BASE`].
+    pub fn with_api_base(transport: T, api_base: impl Into<String>) -> Self {
+        Self {
+            transport,
+            api_base: api_base.into(),
+        }
     }
 
     pub fn into_transport(self) -> T {
@@ -57,7 +66,7 @@ impl<T: GithubTransport> GithubRest<T> {
 
     /// `fetchIssueState`. `None` is JavaScript `undefined`: the repository is malformed,
     /// the issue is a pull request, or any step throws.
-    pub fn fetch_issue_state(
+    pub async fn fetch_issue_state(
         &mut self,
         auth: Auth<'_>,
         repository: &str,
@@ -65,14 +74,18 @@ impl<T: GithubTransport> GithubRest<T> {
     ) -> Option<Value> {
         let parts = split_repo_full_name(repository)?;
         let body = self
-            .get(auth.token, repo_url(&parts, &format!("issues/{number}")))
+            .get(
+                auth.token,
+                repo_url(&self.api_base, &parts, &format!("issues/{number}")),
+            )
+            .await
             .ok()?;
         issue_state(&body.into_value()).ok().flatten()
     }
 
     /// `listOpenIssueStates`: up to five pages of 100, pull requests excluded. A malformed
     /// repository yields no entries without a request.
-    pub fn list_open_issue_states(
+    pub async fn list_open_issue_states(
         &mut self,
         auth: Auth<'_>,
         repository: &str,
@@ -83,7 +96,10 @@ impl<T: GithubTransport> GithubRest<T> {
         let mut issues = Vec::new();
         for page in 1..=OPEN_ISSUE_MAX_PAGES {
             let path = format!("issues?state=open&per_page={OPEN_ISSUE_PAGE_SIZE}&page={page}");
-            let data = self.get(auth.token, repo_url(&parts, &path))?.into_value();
+            let data = self
+                .get(auth.token, repo_url(&self.api_base, &parts, &path))
+                .await?
+                .into_value();
             let Value::Array(items) = &data else {
                 return Err(GithubError::type_error("data is not iterable"));
             };
@@ -101,7 +117,7 @@ impl<T: GithubTransport> GithubRest<T> {
     }
 
     /// `#listPullRequests`: one page of `pulls.list`, drafts optionally dropped before parsing.
-    pub fn list_pull_requests(
+    pub async fn list_pull_requests(
         &mut self,
         connection: Connection<'_>,
         source: &str,
@@ -116,7 +132,10 @@ impl<T: GithubTransport> GithubRest<T> {
             "pulls?state={}&per_page={PULL_PAGE_SIZE}&page={page}",
             encode_path_segment(state.unwrap_or("open"))
         );
-        let data = self.get(auth.token, repo_url(&parts, &path))?.into_value();
+        let data = self
+            .get(auth.token, repo_url(&self.api_base, &parts, &path))
+            .await?
+            .into_value();
         let Value::Array(items) = &data else {
             return Err(GithubError::type_error(
                 "response.data.filter is not a function",
@@ -136,7 +155,7 @@ impl<T: GithubTransport> GithubRest<T> {
     }
 
     /// `#getPullRequest`. A 404 is `None`; every other failure propagates.
-    pub fn get_pull_request(
+    pub async fn get_pull_request(
         &mut self,
         connection: Connection<'_>,
         source: &str,
@@ -147,15 +166,21 @@ impl<T: GithubTransport> GithubRest<T> {
         let number = positive_integer(id).ok_or_else(|| {
             GithubError::plain("GitHub pull request id must be a positive integer.")
         })?;
-        match self.get(auth.token, repo_url(&parts, &format!("pulls/{number}"))) {
+        match self
+            .get(
+                auth.token,
+                repo_url(&self.api_base, &parts, &format!("pulls/{number}")),
+            )
+            .await
+        {
             Ok(body) => pull_request_record(&body.into_value()).map(Some),
             Err(error) if error.status == Some(404) => Ok(None),
             Err(error) => Err(error),
         }
     }
 
-    fn get(&mut self, token: &str, url: String) -> Result<Body, GithubError> {
-        get_body(&mut self.transport, token, url)
+    async fn get(&mut self, token: &str, url: String) -> Result<Body, GithubError> {
+        get_body(&mut self.transport, token, url).await
     }
 }
 
@@ -174,9 +199,9 @@ fn repo_parts(source: &str) -> Result<RepoParts<'_>, GithubError> {
     })
 }
 
-fn repo_url(parts: &RepoParts<'_>, path: &str) -> String {
+fn repo_url(api_base: &str, parts: &RepoParts<'_>, path: &str) -> String {
     format!(
-        "{API_BASE}/repos/{}/{}/{path}",
+        "{api_base}/repos/{}/{}/{path}",
         encode_path_segment(parts.owner),
         encode_path_segment(parts.repo)
     )
