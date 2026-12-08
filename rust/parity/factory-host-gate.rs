@@ -47,9 +47,6 @@ fn rejected(version: Version) -> Response {
 }
 
 fn request_url_accepted(request: &Request) -> bool {
-    if request.version() == Version::HTTP_2 {
-        return h2_request_accepted(request);
-    }
     let raw = request.uri().to_string();
     let Some(value) = request.headers().get(header::HOST) else {
         // The original's `newRequest` throws "Missing host header" for an HTTP/1.1 request without
@@ -63,23 +60,6 @@ fn request_url_accepted(request: &Request) -> bool {
         return validate_target(&raw) && url::Url::parse(&raw).is_ok();
     }
     build_url_accepted(&host, &raw)
-}
-
-/// Mirrors the `Http2ServerRequest` branch of the original's `newRequest`: the host is the
-/// `:authority` (any Host header is ignored), the scheme must be http or https, and an absolute
-/// `:path` is refused.
-fn h2_request_accepted(request: &Request) -> bool {
-    let uri = request.uri();
-    if !matches!(uri.scheme_str(), Some("http" | "https")) {
-        return false;
-    }
-    let target = uri.path_and_query().map_or("", |path| path.as_str());
-    if target.starts_with("http://") || target.starts_with("https://") {
-        return false;
-    }
-    let host = uri.authority().map_or("", |authority| authority.as_str());
-    let host = if host.is_empty() { DEFAULT_HOSTNAME } else { host };
-    build_url_accepted(host, target)
 }
 
 fn request_target_accepted(raw: &str, host: &str) -> bool {

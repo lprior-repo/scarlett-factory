@@ -18,19 +18,21 @@ mod host_gate;
 mod fresh_schema;
 #[path = "../../parity/factory-pg-mastra-schemas.rs"]
 mod mastra_schemas;
+mod http1_serve;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::serve::ListenerExt;
 use axum::{
+    body::Body,
     extract::{Request, State},
     http::{Method, StatusCode, Uri, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
+use hyper::body::Incoming;
 use dev::environment;
 use factory_spa::UiDist;
 use launch_root::shutdown_signal;
@@ -369,12 +371,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     units::run_boot_source_migrations(&pool).await;
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-        .await?
-        .tap_io(|connection| {
-            if let Err(error) = connection.set_nodelay(true) {
-                eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
-            }
-        });
+        .await?;
     launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
@@ -527,15 +524,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         app
     };
     let app = tower::ServiceBuilder::new()
+        .map_request(|request: Request<Incoming>| request.map(Body::new))
         .layer(middleware::from_fn(host_gate::host_gate))
         .map_request(units::route_on_hono_path)
         .service(app);
-    let serving = axum::serve(listener, axum::ServiceExt::into_make_service(app))
-        .with_graceful_shutdown(async move {
-            let mut shutdown = http_shutdown;
-            drop(shutdown.wait_for(|stopped| *stopped).await);
-        });
-    let serving = std::future::IntoFuture::into_future(serving);
+    let serving = http1_serve::serve(listener, app, async move {
+        let mut shutdown = http_shutdown;
+        drop(shutdown.wait_for(|stopped| *stopped).await);
+    });
     tokio::pin!(serving);
     let result = tokio::select! {
         served = &mut serving => served,

@@ -598,6 +598,8 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "icu_collator",
  "icu_locale",
  "indexmap",
