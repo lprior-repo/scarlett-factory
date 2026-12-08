@@ -68,6 +68,7 @@ where
         self,
         thread: String,
         resource: String,
+        system: String,
         prompt: String,
     ) -> Result<StartedTurn, FactoryError> {
         let slot = Slot::admit().ok_or_else(|| FactoryError::new("too many live turns"))?;
@@ -76,7 +77,7 @@ where
         let (registered_tx, registered_rx) = oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
             let _slot = slot;
-            self.run_turn_as(&id, &thread, &resource, &prompt, move || {
+            self.run_turn_as(&id, &thread, &resource, &system, &prompt, move || {
                 let _ = registered_tx.send(());
             })
             .await

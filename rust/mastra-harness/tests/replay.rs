@@ -190,7 +190,6 @@ fn runtime(
 ) -> Runtime<FakeProvider, FakeEnv, Lifecycle> {
     Runtime {
         model,
-        system: RECORDED_INSTRUCTIONS.to_owned(),
         provider: FakeProvider {
             script: Mutex::new(exchanges.iter().cloned().collect()),
             seen: Mutex::new(Vec::new()),
@@ -227,7 +226,9 @@ async fn run_case(case: &Value) -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let runtime = runtime(exchanges, model_of(case), &ends, &begun);
-    let turn = runtime.run_turn(THREAD, "r1", prompt).await?;
+    let turn = runtime
+        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, prompt)
+        .await?;
     check_turn(name, case, &turn)?;
 
     let seen = runtime
@@ -256,7 +257,12 @@ async fn run_case_through_kickoff(case: &Value) -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let started = runtime(exchanges, model_of(case), &ends, &begun)
-        .start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned())
+        .start_turn(
+            THREAD.to_owned(),
+            "r1".to_owned(),
+            RECORDED_INSTRUCTIONS.to_owned(),
+            prompt.to_owned(),
+        )
         .await?;
     assert!(is_uuid(started.run_id()), "{name}: run id");
     let registered = begun.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -371,7 +377,6 @@ async fn run_case_over_rig(case: &Value) -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
         model: model_of(case),
-        system: RECORDED_INSTRUCTIONS.to_owned(),
         provider: turn_model("test-model", base, "test-key")?,
         env: FakeEnv {
             ids: AtomicU64::new(0),
@@ -382,7 +387,12 @@ async fn run_case_over_rig(case: &Value) -> TestResult {
         },
     };
     let turn = runtime
-        .start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned())
+        .start_turn(
+            THREAD.to_owned(),
+            "r1".to_owned(),
+            RECORDED_INSTRUCTIONS.to_owned(),
+            prompt.to_owned(),
+        )
         .await?
         .finish()
         .await?;
@@ -427,7 +437,6 @@ async fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
     let begun = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
         model: responses(),
-        system: RECORDED_INSTRUCTIONS.to_owned(),
         provider: Unreachable,
         env: FakeEnv {
             ids: AtomicU64::new(0),
@@ -438,7 +447,12 @@ async fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
         },
     };
     let started = runtime
-        .start_turn(THREAD.to_owned(), "r1".to_owned(), "hi".to_owned())
+        .start_turn(
+            THREAD.to_owned(),
+            "r1".to_owned(),
+            RECORDED_INSTRUCTIONS.to_owned(),
+            "hi".to_owned(),
+        )
         .await?;
     let run_id = started.run_id().to_owned();
     assert!(
@@ -482,13 +496,15 @@ async fn parked_call_declined_replays_through_continuation() -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let parking = runtime(&exchanges[..1], model_of(case), &ends, &begun);
-    let parked_turn = parking.run_turn(THREAD, "r1", prompt).await?;
+    let parked_turn = parking
+        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, prompt)
+        .await?;
     let parked = parked_turn.parked.clone().ok_or("turn did not park")?;
     assert_eq!(parked.name, "submit_plan");
 
     let declining = runtime(&exchanges[1..], model_of(case), &ends, &begun);
     let continued = declining
-        .decline_parked("r1", THREAD, "r1", prompt, &parked)
+        .decline_parked("r1", THREAD, "r1", RECORDED_INSTRUCTIONS, prompt, &parked)
         .await?;
 
     let seen = declining
@@ -533,14 +549,22 @@ async fn parked_call_approved_after_restart_reparks_without_a_model_call() -> Te
     let begun = Arc::new(Mutex::new(Vec::new()));
     let parking = runtime(&exchanges[..1], model_of(case), &ends, &begun);
     let parked = parking
-        .run_turn(THREAD, "r1", prompt)
+        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, prompt)
         .await?
         .parked
         .ok_or("turn did not park")?;
 
     let reparking = runtime(&[], model_of(case), &ends, &begun);
     let turn = reparking
-        .follow_up_persisted("r1", THREAD, "r1", prompt, &parked, true)
+        .follow_up_persisted(
+            "r1",
+            THREAD,
+            "r1",
+            RECORDED_INSTRUCTIONS,
+            prompt,
+            &parked,
+            true,
+        )
         .await?;
 
     let seen = reparking

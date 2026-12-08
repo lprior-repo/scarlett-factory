@@ -3,6 +3,7 @@
 
 mod harness_runner;
 mod live;
+mod prompt_context;
 mod registry;
 mod send_message;
 mod start_controller;
@@ -12,6 +13,7 @@ mod workspace;
 
 pub use harness_runner::{HarnessRuntime, harness_runtime};
 pub use live::LiveSession;
+pub use prompt_context::StartupPrompt;
 #[cfg(test)]
 pub(crate) use registry::test_registry;
 pub use registry::{SessionError, SessionRegistry, SessionSpec};

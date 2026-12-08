@@ -80,8 +80,6 @@ pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub lifecycle: L,
     /// The model every turn calls.
     pub model: Model,
-    /// The agent's resolved instructions, sent as the system prompt of every turn.
-    pub system: String,
 }
 
 /// The request and response of a failed provider call, kept for the stored error.
@@ -279,10 +277,11 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         &self,
         thread: &str,
         resource: &str,
+        system: &str,
         prompt: &str,
     ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
-        self.run_turn_as(&run_id, thread, resource, prompt, || {})
+        self.run_turn_as(&run_id, thread, resource, system, prompt, || {})
             .await
     }
 
@@ -293,6 +292,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         run_id: &str,
         thread: &str,
         resource: &str,
+        system: &str,
         prompt: &str,
         registered: impl FnOnce(),
     ) -> Result<Turn, FactoryError> {
@@ -314,6 +314,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         self.drive(
             &mut guard,
             (run_id, thread, resource),
+            system,
             prompt,
             Vec::new(),
             Turn {
@@ -332,11 +333,12 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         run_id: &str,
         thread: &str,
         resource: &str,
+        system: &str,
         prompt: &str,
         parked: &ParkedCall,
     ) -> Result<Turn, FactoryError> {
         let output = ToolOutput::Denied(DECLINED_OUTPUT.to_owned());
-        self.continue_parked(run_id, thread, resource, prompt, parked, output)
+        self.continue_parked(run_id, thread, resource, system, prompt, parked, output)
             .await
     }
 
@@ -348,6 +350,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         run_id: &str,
         thread: &str,
         resource: &str,
+        system: &str,
         prompt: &str,
         parked: &ParkedCall,
         approved: bool,
@@ -356,7 +359,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             PersistedFollowUp::RePark => Ok(self.repark(run_id, thread, parked)),
             PersistedFollowUp::Refuse(refusal) => {
                 let output = ToolOutput::Denied(refusal.to_owned());
-                self.continue_parked(run_id, thread, resource, prompt, parked, output)
+                self.continue_parked(run_id, thread, resource, system, prompt, parked, output)
                     .await
             }
         }
@@ -393,6 +396,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         run_id: &str,
         thread: &str,
         resource: &str,
+        system: &str,
         prompt: &str,
         parked: &ParkedCall,
         answer: Option<&str>,
@@ -407,6 +411,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             run_id,
             thread,
             resource,
+            system,
             prompt,
             parked,
             ToolOutput::Json(output),
@@ -420,6 +425,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         run_id: &str,
         thread: &str,
         resource: &str,
+        system: &str,
         prompt: &str,
         parked: &ParkedCall,
         output: ToolOutput,
@@ -432,6 +438,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         self.drive(
             &mut guard,
             (run_id, thread, resource),
+            system,
             prompt,
             seed,
             Turn {
@@ -448,6 +455,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         &self,
         guard: &mut OpenRun<L::Guard>,
         (run_id, thread, resource): (&str, &str, &str),
+        system: &str,
         prompt: &str,
         seed: Vec<Message>,
         turn: Turn,
@@ -472,7 +480,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             &ParkAll,
             &Unrestricted,
             &HarnessWire {
-                system: &self.system,
+                system,
                 prompt,
                 model: self.model.clone(),
             },

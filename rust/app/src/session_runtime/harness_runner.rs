@@ -39,8 +39,9 @@ impl TurnRunner for HarnessRuntime {
         &self,
         thread: &str,
         resource: &str,
+        system: &str,
         prompt: &str,
     ) -> impl Future<Output = Result<Turn, FactoryError>> + Send {
-        Runtime::run_turn(self, thread, resource, prompt)
+        Runtime::run_turn(self, thread, resource, system, prompt)
     }
 }

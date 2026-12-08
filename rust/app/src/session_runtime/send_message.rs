@@ -1,7 +1,7 @@
 //! The `sendMessage` dispatch seam: the one turn call a live session makes.
 //!
 //! `TurnRunner` is the only thing the session side needs from the harness runtime. The
-//! harness's `Runtime::run_turn(thread, resource, prompt) -> Result<Turn, FactoryError>`
+//! harness's `Runtime::run_turn(thread, resource, system, prompt) -> Result<Turn, FactoryError>`
 //! implements it. Admission follows the shipped `#sendMessageUntilAdmitted`: a send waits out
 //! another run on its thread, and fails when that run is parked on a prompt.
 
@@ -13,18 +13,20 @@ use factory_turn::FactoryError;
 use mastra_harness::run::Turn;
 
 use super::live::LiveSession;
+use super::prompt_context::{StartupPrompt, system_prompt};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const STILL_HELD: &str =
     "Your message wasn't sent: another run still holds this thread. Try again shortly.";
 const PARKED: &str = "Your message wasn't sent: another agent's run on this thread is waiting for an answer to its own prompt.";
 
-/// Runs one turn of `prompt` on `thread` for `resource`.
+/// Runs one turn of `prompt` on `thread` for `resource`, under the system prompt `system`.
 pub trait TurnRunner: Sync {
     fn run_turn(
         &self,
         thread: &str,
         resource: &str,
+        system: &str,
         prompt: &str,
     ) -> impl Future<Output = Result<Turn, FactoryError>> + Send;
 }
@@ -36,6 +38,7 @@ pub async fn send_message<R: TurnRunner>(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
     runner: &R,
+    startup: &StartupPrompt,
     prompt: &str,
 ) -> Result<Turn, FactoryError> {
     let thread = session
@@ -44,8 +47,9 @@ pub async fn send_message<R: TurnRunner>(
     let _hold = admit(runs, &thread).await?;
     session.begin_turn();
     let _turn = TurnGuard(session);
+    let system = system_prompt(session, startup).await;
     let turn = runner
-        .run_turn(&thread, session.resource_id(), prompt)
+        .run_turn(&thread, session.resource_id(), &system, prompt)
         .await?;
     session.record_events(&turn.events);
     Ok(turn)
@@ -104,6 +108,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{PARKED, TurnRunner, send_message};
+    use crate::session_runtime::prompt_context::StartupPrompt;
     use crate::session_runtime::{SessionRegistry, SessionSpec, test_registry};
     use factory_live_sessions::live_runs::LiveRunRegistry;
 
@@ -132,6 +137,7 @@ mod tests {
             &self,
             thread: &str,
             _resource: &str,
+            _system: &str,
             _prompt: &str,
         ) -> impl Future<Output = Result<Turn, FactoryError>> + Send {
             self.threads
@@ -175,9 +181,15 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: recorded_events("tool-then-text"),
         };
-        send_message(&session, &runs, &runner, "Read the file.")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+        send_message(
+            &session,
+            &runs,
+            &runner,
+            &StartupPrompt::default(),
+            "Read the file.",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
         let pending = factory_live_sessions::live_sessions::LiveSession::pending_suspensions(
             session.as_ref(),
         );
@@ -197,9 +209,15 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events,
         };
-        send_message(&session, &runs, &runner, "Read the file.")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+        send_message(
+            &session,
+            &runs,
+            &runner,
+            &StartupPrompt::default(),
+            "Read the file.",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
         assert!(
             factory_live_sessions::live_sessions::LiveSession::pending_suspensions(
                 session.as_ref()
@@ -231,7 +249,7 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        send_message(&session, &runs, &runner, "hi")
+        send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let threads = runner
@@ -268,7 +286,7 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        send_message(&session, &runs, &runner, "hi")
+        send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let threads = runner
@@ -289,7 +307,9 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        let err = send_message(&session, &runs, &runner, "hi").await.err();
+        let err = send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
+            .await
+            .err();
         assert_eq!(err.map(|e| e.0).as_deref(), Some(PARKED));
         assert!(
             runner
