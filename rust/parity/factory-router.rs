@@ -865,6 +865,10 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/threads/subscribe",
+            any(factory_mastra_api_agent_subscribe::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/stream",
             any(factory_mastra_api_agent_generate::handle),
         )
