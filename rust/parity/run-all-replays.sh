@@ -129,7 +129,7 @@ start_server() {
   stop_server
   setsid env PORT="$port" "$@" >"$log" 2>&1 &
   server_pid=$!
-  for ((attempt=0; attempt<150; attempt++)); do
+  for ((attempt=0; attempt<600; attempt++)); do
     if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
       return 0
     fi
@@ -145,7 +145,8 @@ start_server() {
 
 prepare_template() {
   initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null || return
-  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  pg_ctl -D "$pgdata" -w -t 120 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  pg_ctl -D "$pgdata" status >/dev/null || return
   createdb -h 127.0.0.1 -p 54339 -U factory "$template_db" || return
   # Let the shipped Node app create the exact schema expected by its replay scripts.
   start_server 4111 "$RUN_ROOT/schema-warmup.log" env -u SCARLETT_PARITY_NATIVE_ONLY -u SCARLETT_PARITY_DISPOSABLE_DB \

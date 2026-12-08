@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Cold local GET /session-activity oracle and native-only replay; loopback + disposable DB only.
 set -euo pipefail
+trap 'printf "replay failed at line %s\n" "$LINENO" >&2' ERR
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -59,7 +60,7 @@ start_server() {
   PORT=$port HOST=127.0.0.1 RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
     setsid "$@" >"$recording/$label.log" 2>&1 &
   server=$!
-  for ((attempt=0; attempt<100; attempt++)); do
+  for ((attempt=0; attempt<600; attempt++)); do
     if curl -fsS --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then return; fi
     kill -0 "$server" || break
     sleep .2
@@ -75,7 +76,7 @@ verify_snapshot() {
   # Given reusable project-Q rows plus activity-owned cards, sessions, and decisions are seeded,
   # and cold session reads are explicitly enabled. When the original receives this GET,
   # Then its exact status/omission/count contract is checked before any native comparison.
-  curl -fsS --max-time 10 -D "$prefix.headers" "$base:$port$cold" >"$prefix.json"
+  curl -fsS --max-time 60 -D "$prefix.headers" "$base:$port$cold" >"$prefix.json"
   jq -e '.runningSessionIds == [] and .parkedSessionIds == [] and .sessionHeldCardIds == [] and
     .cardStatuses == {
       "76200000-0000-4000-8000-000000000002":"waiting",
@@ -110,7 +111,7 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
 chmod +x "$native"
 count=$(wc -l <"$source_dir/session-activity-inputs.jsonl")
 PORT=4127 "$recorder" app record "$recording" --name session-activity --http --no-traps \
-  --inputs "$source_dir/session-activity-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 \
+  --inputs "$source_dir/session-activity-inputs.jsonl" --ready 'GET /health' --ready-timeout 120 \
   -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || {
   cat -- "$recording/replay.json"

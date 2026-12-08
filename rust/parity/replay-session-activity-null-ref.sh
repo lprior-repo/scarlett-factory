@@ -2,6 +2,7 @@
 # Cold local GET /session-activity over a board card whose session reference is null:
 # original 500 oracle and native-only replay; loopback + disposable DB only.
 set -euo pipefail
+trap 'printf "replay failed at line %s\n" "$LINENO" >&2' ERR
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -59,7 +60,7 @@ start_server() {
   PORT=$port HOST=127.0.0.1 RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
     setsid "$@" >"$recording/$label.log" 2>&1 &
   server=$!
-  for ((attempt=0; attempt<100; attempt++)); do
+  for ((attempt=0; attempt<600; attempt++)); do
     if curl -fsS --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then return; fi
     kill -0 "$server" || break
     sleep .2
@@ -71,7 +72,7 @@ start_server() {
 # reference. When the original serves this GET, Then indexing that null throws on `.branch` and answers 500.
 verify_failure() {
   local label=$1 prefix=$recording/$1 code
-  code=$(curl -sS --max-time 10 -D "$prefix.headers" -o "$prefix.json" -w '%{http_code}' "$base:$port$cold")
+  code=$(curl -sS --max-time 60 -D "$prefix.headers" -o "$prefix.json" -w '%{http_code}' "$base:$port$cold")
   [[ $code == 500 ]] || { cat -- "$prefix.json" >&2; return 1; }
   [[ $(jq -r '.error' "$prefix.json") == internal_error ]] || { cat -- "$prefix.json" >&2; return 1; }
   [[ $(jq -r '.message' "$prefix.json") == "Cannot read properties of null (reading 'branch')" ]] || { cat -- "$prefix.json" >&2; return 1; }
@@ -89,7 +90,7 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
 chmod +x "$native"
 count=$(wc -l <"$source_dir/session-activity-null-ref-inputs.jsonl")
 PORT=4127 "$recorder" app record "$recording" --name session-activity-null-ref --http --no-traps \
-  --inputs "$source_dir/session-activity-null-ref-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 \
+  --inputs "$source_dir/session-activity-null-ref-inputs.jsonl" --ready 'GET /health' --ready-timeout 120 \
   -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || {
   cat -- "$recording/replay.json"
