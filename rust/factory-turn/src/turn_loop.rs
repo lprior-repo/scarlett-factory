@@ -7,6 +7,8 @@ use crate::FactoryError;
 use crate::provider::{Provider, ProviderReply};
 use crate::turn_messages::{Message, Part, Role, ToolOutput, to_outcome, upsert};
 use crate::turn_tools::{ToolSet, unknown_tool_message};
+use rig_core::wire::Mode;
+
 use crate::turn_wire::{ModelConfig, ModelStep, build_request, parse_step};
 
 /// The most model steps one turn may take.
@@ -46,7 +48,8 @@ pub fn run_turn(
     let mut steps = 0;
     loop {
         let request =
-            build_request(config, api_key, prompt, &messages, tools).map_err(TurnFailure::Other)?;
+            build_request(config, api_key, prompt, &messages, tools, Mode::Unary)
+                .map_err(TurnFailure::Other)?;
         let reply = provider.send(&request).map_err(TurnFailure::Other)?;
         if !(200..300).contains(&reply.status) {
             return Err(api_error(reply));

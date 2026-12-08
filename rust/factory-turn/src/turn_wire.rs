@@ -13,8 +13,9 @@ use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, Message as RigMessage, ToolChoice, ToolName,
     ToolResult, ToolResultContent,
 };
-use rig_core::providers::anthropic::{AnthropicConfig, ToolInputStreaming};
-use rig_core::wire::{Body, Mode, Wire};
+use rig_core::providers::anthropic::{AnthropicConfig, Messages, ToolInputStreaming};
+use rig_core::operation::Completion;
+use rig_core::wire::{Body, Encoded, Mode, Wire};
 use serde_json::{Map, Value, json};
 
 use crate::FactoryError;
@@ -51,14 +52,9 @@ pub fn build_request(
     prompt: &str,
     history: &[Message],
     tools: &ToolSet,
+    mode: Mode,
 ) -> Result<WireRequest, FactoryError> {
-    let mut client = AnthropicConfig::new(api_key).with_version(ANTHROPIC_VERSION);
-    if !tools.is_empty() {
-        client = client.with_beta(TOOLS_BETA);
-    }
-    let wire = client
-        .completion(config.model.as_str())
-        .with_tool_input_streaming(ToolInputStreaming::Off);
+    let wire = anthropic_wire(api_key, !tools.is_empty(), config.model.as_str());
 
     let mut request =
         CompletionRequest::new(RigMessage::user(prompt)).max_tokens(config.max_tokens);
@@ -88,17 +84,42 @@ pub fn build_request(
             .tool_choice(ToolChoice::Auto);
     }
 
+    encode_request(&wire, request, mode, |body| {
+        restore_tool_results(body, history);
+        restore_blank_prompt(body, prompt);
+    })
+}
+
+/// The Anthropic Messages wire for `model`, sending the headers the original
+/// sends: the pinned API version, and the tools beta only with tools.
+pub(crate) fn anthropic_wire(api_key: &str, has_tools: bool, model: &str) -> Messages {
+    let mut client = AnthropicConfig::new(api_key).with_version(ANTHROPIC_VERSION);
+    if has_tools {
+        client = client.with_beta(TOOLS_BETA);
+    }
+    client
+        .completion(model)
+        .with_tool_input_streaming(ToolInputStreaming::Off)
+}
+
+/// Encodes `request` on `wire` in `mode`, lets `fixup` repair rig's body to
+/// the original's shape, and returns the request in the original's key order.
+pub(crate) fn encode_request(
+    wire: &impl Wire<Op = Completion, Payload = Encoded>,
+    request: CompletionRequest,
+    mode: Mode,
+    fixup: impl FnOnce(&mut Value),
+) -> Result<WireRequest, FactoryError> {
     let encoded = wire
-        .encode(request, Mode::Unary)
+        .encode(request, mode)
         .map_err(|error| FactoryError::new(error.to_string()))?;
     let (parts, body) = encoded.request.into_parts();
     let Body::Bytes(bytes) = body else {
-        return Err(FactoryError::new("messages request has a multipart body"));
+        return Err(FactoryError::new("request has a multipart body"));
     };
     let mut body: Value =
         serde_json::from_slice(&bytes).map_err(|error| FactoryError::new(error.to_string()))?;
-    restore_tool_results(&mut body, history);
-    restore_blank_prompt(&mut body, prompt);
+    fixup(&mut body);
     let body = order_top_level(body);
 
     let headers = parts

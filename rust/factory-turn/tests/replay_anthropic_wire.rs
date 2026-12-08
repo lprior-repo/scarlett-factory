@@ -9,6 +9,7 @@ use factory_turn::FactoryError;
 use factory_turn::turn_messages::{Message, Part, Role, ToolOutput, upsert};
 use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet};
 use factory_turn::turn_wire::{ModelConfig, build_request};
+use rig_core::wire::Mode;
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -51,7 +52,7 @@ fn replay_case(case: &Value) -> TestResult {
     };
     let prompt = input["prompt"].as_str().unwrap_or_default();
     let tools = tool_set(case)?;
-    let request = build_request(&config, CAPTURED_KEY, prompt, &[], &tools)?;
+    let request = build_request(&config, CAPTURED_KEY, prompt, &[], &tools, Mode::Unary)?;
     let actual = json!({
         "path": request.path,
         "headers": request.headers,
@@ -138,7 +139,7 @@ fn reused_tool_use_id_keeps_each_result_in_order() -> TestResult {
     }
     assert_eq!(history.len(), 4, "upsert must keep both batches");
     let tools = ToolSet::new(Vec::new());
-    let request = build_request(&config, CAPTURED_KEY, "go", &history, &tools)?;
+    let request = build_request(&config, CAPTURED_KEY, "go", &history, &tools, Mode::Unary)?;
     assert_eq!(
         tool_result_blocks(&request),
         vec![
@@ -165,7 +166,7 @@ fn whitespace_only_prompt_is_sent_byte_exact() -> TestResult {
         api_key: Some(CAPTURED_KEY.to_owned()),
     };
     let tools = ToolSet::new(Vec::new());
-    let request = build_request(&config, CAPTURED_KEY, "  \n", &[], &tools)?;
+    let request = build_request(&config, CAPTURED_KEY, "  \n", &[], &tools, Mode::Unary)?;
     assert_eq!(
         request.body["messages"][0],
         json!({"role": "user", "content": [{"type": "text", "text": "  \n"}]}),

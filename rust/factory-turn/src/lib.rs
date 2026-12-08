@@ -15,6 +15,7 @@ pub mod message_store;
 pub mod model_packs;
 pub mod ports;
 pub mod provider;
+pub mod rig_boundary;
 pub mod provider_ids;
 pub mod reply_credential;
 pub mod request;
