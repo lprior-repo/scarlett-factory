@@ -17,6 +17,18 @@ export CARGO_NET_OFFLINE=true
 filter="${1:-}"
 
 mkdir -p "$work"
+# The crate's path dependencies (and theirs) sit beside it in the repository; the scratch copy needs them
+# beside it too, unmutated.
+rust_dir="$(cd "$crate/.." && pwd)"
+for dep in factory-board-engine mastra-contracts; do
+  rsync -rlc --delete --exclude target "$rust_dir/$dep/" "$(dirname "$work")/$dep/"
+done
+# A scratch copy that fails before any mutation would "catch" every mutant: refuse to start then.
+rsync -rlc --delete --exclude target "$crate/" "$work/"
+if ! (cd "$work" && cargo test --locked -q >"$work/.baseline.log" 2>&1); then
+  echo "baseline (unmutated copy) fails; see $work/.baseline.log" >&2
+  exit 2
+fi
 caught=0 survived=0 broken=0 total=0
 while IFS= read -r line; do
   [[ -z "$line" || "$line" == "#"* ]] && continue
