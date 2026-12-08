@@ -173,22 +173,38 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             else {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             };
-            let raw_system_or_tool = input["messages"].as_array().is_some_and(|messages| {
+            let raw_tool = input["messages"].as_array().is_some_and(|messages| {
                 messages
                     .iter()
-                    .any(|message| matches!(message["role"].as_str(), Some("system" | "tool")))
+                    .any(|message| message["role"].as_str() == Some("tool"))
             });
-            if instructions.is_empty() || raw_system_or_tool {
+            let leading_system = turns
+                .iter()
+                .take_while(|turn| turn.role == "system")
+                .count();
+            if instructions.is_empty()
+                || raw_tool
+                || turns[leading_system..]
+                    .iter()
+                    .any(|turn| turn.role == "system")
+            {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
-            let messages: Vec<Value> = turns
+            let mut system = Vec::with_capacity(leading_system + 1);
+            system.push(json!({"type":"text","text":instructions}));
+            system.extend(
+                turns[..leading_system]
+                    .iter()
+                    .map(|turn| json!({"type":"text","text":turn.text})),
+            );
+            let messages: Vec<Value> = turns[leading_system..]
                 .iter()
                 .map(|turn| json!({"role":turn.role,"content":[{"type":"text","text":turn.text}]}))
                 .collect();
             json!({
                 "model":model_id,
                 "max_tokens":max_tokens,
-                "system":[{"type":"text","text":instructions}],
+                "system":system,
                 "messages":messages
             })
         }
