@@ -223,6 +223,11 @@ pub(super) async fn handle(
             {
                 return native_json(status, json!({"error":error}), &headers);
             }
+            if let Some((status, error)) =
+                super::factory_mastra_model_dispatch::unknown_provider_error(provider, model)
+            {
+                return native_json(status, json!({"error":error}), &headers);
+            }
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
     };
