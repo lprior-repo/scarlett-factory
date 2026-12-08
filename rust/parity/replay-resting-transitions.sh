@@ -281,10 +281,12 @@ SQL
     post legacy-replay 6 200 "$legacy_move"
     snapshot >"$root/$mode.legacy-snapshot.json"
     assert_legacy_snapshot "$root/$mode.legacy-snapshot.json"
+    sql -c "UPDATE factory_board_items SET stages='[\"ghost\"]' WHERE factory_project_id='$project' AND id='${ids}5'"
+    post ghost-stage 5 422 "$(body held 5 7 'ghost-stage')"
     stop
 done
 [[ ! -s $root/native.journal ]]
-for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay; do
+for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay ghost-stage; do
     for mode in original native; do
         transition=$(jq -er '.result.transitionId | select(test("^[0-9a-f-]{36}$"))' "$root/$mode.$label.json")
         sed "s/$transition/<transition>/g" "$root/$mode.$label.json" >"$root/$mode.$label.normalized"

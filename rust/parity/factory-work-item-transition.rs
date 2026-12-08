@@ -205,7 +205,7 @@ pub(super) async fn handle(
         queue_stage_move: is_resting(input.stage),
     };
     match commit(pool, &request, |from| {
-        is_resting(from) && allowed(&board.definition, from, input.stage)
+        phase_kind(from).map(|_| is_resting(from) && allowed(&board.definition, from, input.stage))
     })
     .await
     {

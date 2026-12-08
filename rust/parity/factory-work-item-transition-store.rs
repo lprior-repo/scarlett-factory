@@ -79,7 +79,7 @@ pub(super) async fn replay(
 pub(super) async fn commit(
     pool: &PgPool,
     request: &Move<'_>,
-    allows: impl Fn(&str) -> bool,
+    allows: impl Fn(&str) -> Option<bool>,
 ) -> Result<Outcome, sqlx::Error> {
     match commit_once(pool, request, &allows).await {
         Err(failure @ sqlx::Error::Database(_))
@@ -106,7 +106,7 @@ pub(super) async fn commit(
 async fn commit_once(
     pool: &PgPool,
     request: &Move<'_>,
-    allows: &impl Fn(&str) -> bool,
+    allows: &impl Fn(&str) -> Option<bool>,
 ) -> Result<Outcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let Move {
@@ -127,8 +127,27 @@ async fn commit_once(
     let Some((title, stages)) = snapshot else {
         return Ok(Outcome::OutsideContract);
     };
-    let Some(from) = stage(&stages).filter(|from| allows(from)) else {
+    let Some(from) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
+    };
+    let from = match allows(from) {
+        Some(true) => from,
+        Some(false) => return Ok(Outcome::OutsideContract),
+        // The stage is not a phase of the requested board, so the card has no canonical phase.
+        None => {
+            let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+                .fetch_one(&mut *tx)
+                .await?;
+            return Ok(Outcome::Evaluated {
+                result: json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
+                    "code":"invalid_transition",
+                    "reason":"The work item does not have one canonical phase on the requested board."}),
+                from: from.to_owned(),
+                title,
+                changed: false,
+                queued: false,
+            });
+        }
     };
     if let Some(result) = replay(&mut tx, org, project, ingress).await? {
         return Ok(Outcome::Replay(result));
