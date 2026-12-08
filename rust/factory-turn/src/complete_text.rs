@@ -30,7 +30,10 @@ async fn anthropic(model_id: &str, system: &str, user: &str) -> Result<String, F
     let origin = if base_url.is_empty() {
         ANTHROPIC_DEFAULT_ORIGIN.to_owned()
     } else {
-        base_url.trim_end_matches('/').trim_end_matches("/v1").to_owned()
+        base_url
+            .trim_end_matches('/')
+            .trim_end_matches("/v1")
+            .to_owned()
     };
     let max_tokens = anthropic_max_output_tokens(model_id).ok_or_else(|| {
         FactoryError::new(format!("no Anthropic output cap for model {model_id}"))
