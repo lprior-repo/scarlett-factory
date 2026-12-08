@@ -34,13 +34,6 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
                 }
             })
             .collect(),
-        Some(Value::String(s)) => {
-            if s.is_empty() {
-                vec![]
-            } else {
-                vec![s.clone()]
-            }
-        }
         _ => vec![],
     }
 }
@@ -116,13 +109,14 @@ pub trait ProviderAdapter {
         external_id: Option<&str>,
         metadata: Option<&Map<String, Value>>,
     ) -> NormalizedSource {
+        eprintln!("DEBUG to_source called for {}", self.provider());
         let source_type = source_type(Some(source));
         NormalizedSource {
             provider: self.provider().to_owned(),
             integration_id: integration_id.map(String::from),
-            source_type,
+            source_type: source_type.clone(),
             url: url.map(String::from),
-            key: self.key("", url, integration_id, external_id, metadata),
+            key: self.key(&source_type, url, integration_id, external_id, metadata),
             state: self.state(metadata),
             labels: string_list(metadata.and_then(|m| m.get("labels"))),
             author: self.author(metadata),
@@ -151,7 +145,7 @@ impl ProviderAdapter for GithubAdapter {
                 let rest = url.trim_start_matches("https://github.com/");
                 let parts: Vec<&str> = rest.split('/').collect();
                 if parts.len() >= 4 && (parts[2] == "issues" || parts[2] == "pull") {
-                    return Some(format!("{}#{}", parts[0], parts[3]));
+                    return Some(format!("{}/{}#{}", parts[0], parts[1], parts[3]));
                 }
             }
         }
@@ -190,7 +184,11 @@ impl ProviderAdapter for GithubAdapter {
         key.and_then(|k| {
             if k.contains("#") {
                 let repo = k.split('#').next()?;
-                Some(repo.to_owned())
+                if repo.is_empty() {
+                    None
+                } else {
+                    Some(repo.to_owned())
+                }
             } else {
                 None
             }
@@ -215,19 +213,29 @@ impl ProviderAdapter for GitlabAdapter {
     ) -> Option<String> {
         if source_type == "pull-request" {
             if let Some(url) = url {
-                if url.contains("/-/merge_requests/") {
-                    let parts: Vec<&str> = url.split("/-/").collect();
-                    if parts.len() >= 2 {
-                        let before = parts[0];
-                        let after = parts[1];
-                        let project = before
-                            .trim_start_matches("https://")
-                            .trim_start_matches("http://");
-                        if let Some(iid) = after.split('/').next() {
-                            if let Some(host) = project.split('/').next() {
-                                let path = project.split('/').skip(1).collect::<Vec<_>>().join("/");
-                                return Some(format!("{}/{}!{}", host, path, iid));
-                            }
+                // Parse URL: https://host/project/-/merge_requests/N
+                if let Some(after_host) = url
+                    .strip_prefix("https://")
+                    .or_else(|| url.strip_prefix("http://"))
+                {
+                    let parts: Vec<&str> = after_host.split('/').collect();
+                    let mut i = 1;
+                    while i < parts.len()
+                        && parts[i] != "-/merge_requests"
+                        && parts[i] != "merge_requests"
+                    {
+                        i += 1;
+                    }
+                    if i < parts.len() - 1 {
+                        let project = parts[1..i]
+                            .iter()
+                            .copied()
+                            .filter(|p| !p.is_empty() && *p != "-")
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        if parts[i + 1].parse::<u64>().is_ok() {
+                            let result = format!("{}!{}", project, parts[i + 1]);
+                            return Some(result);
                         }
                     }
                 }
@@ -241,19 +249,30 @@ impl ProviderAdapter for GitlabAdapter {
             return Some(identifier);
         }
         if let Some(url) = url {
-            if url.contains("/-/issues/") || url.contains("/-/work_items/") {
-                let parts: Vec<&str> = url.split("/-/").collect();
-                if parts.len() >= 2 {
-                    let before = parts[0];
-                    let after = parts[1];
-                    let project = before
-                        .trim_start_matches("https://")
-                        .trim_start_matches("http://");
-                    if let Some(iid) = after.split('/').next() {
-                        if let Some(host) = project.split('/').next() {
-                            let path = project.split('/').skip(1).collect::<Vec<_>>().join("/");
-                            return Some(format!("{}/{}#{}", host, path, iid));
-                        }
+            // Parse URL: https://host/project/-/issues/N
+            if let Some(after_host) = url
+                .strip_prefix("https://")
+                .or_else(|| url.strip_prefix("http://"))
+            {
+                let parts: Vec<&str> = after_host.split('/').collect();
+                let mut i = 1;
+                while i < parts.len()
+                    && parts[i] != "-/issues"
+                    && parts[i] != "issues"
+                    && parts[i] != "-/work_items"
+                    && parts[i] != "work_items"
+                {
+                    i += 1;
+                }
+                if i < parts.len() - 1 {
+                    let project = parts[1..i]
+                        .iter()
+                        .copied()
+                        .filter(|p| !p.is_empty() && *p != "-")
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    if parts[i + 1].parse::<u64>().is_ok() {
+                        return Some(format!("{}#{}", project, parts[i + 1]));
                     }
                 }
             }
@@ -288,7 +307,11 @@ impl ProviderAdapter for GitlabAdapter {
                 } else {
                     k.split('!').next()?
                 };
-                Some(project.to_owned())
+                if project.is_empty() {
+                    None
+                } else {
+                    Some(project.to_owned())
+                }
             } else {
                 None
             }
@@ -335,7 +358,9 @@ impl ProviderAdapter for JiraAdapter {
         key: Option<&str>,
         metadata: Option<&Map<String, Value>>,
     ) -> Option<String> {
-        string_value(metadata.and_then(|m| m.get("project"))).or_else(|| issue_key_prefix(key))
+        string_value(metadata.and_then(|m| m.get("project")))
+            .filter(|s| !s.is_empty())
+            .or_else(|| issue_key_prefix(key))
     }
 }
 
@@ -379,12 +404,9 @@ impl ProviderAdapter for LinearAdapter {
         key: Option<&str>,
         metadata: Option<&Map<String, Value>>,
     ) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("linearTeam"))
-                .or_else(|| metadata.and_then(|m| m.get("teamKey"))),
-        )
-        .or_else(|| issue_key_prefix(key))
+        string_value(metadata.and_then(|m| m.get("linearTeam")))
+            .or_else(|| string_value(metadata.and_then(|m| m.get("teamKey"))))
+            .or_else(|| issue_key_prefix(key))
     }
 }
 
@@ -397,6 +419,8 @@ pub fn adapter_for(provider: &str, source_type: &str) -> Box<dyn ProviderAdapter
         "gitlab" => Box::new(GitlabAdapter),
         "jira" => Box::new(JiraAdapter),
         "linear" => Box::new(LinearAdapter),
+        "slack" => Box::new(SlackAdapter),
+        "incidentio" => Box::new(IncidentioAdapter),
         _ => Box::new(CustomAdapter),
     }
 }
@@ -417,6 +441,7 @@ impl ProviderAdapter for SlackAdapter {
         _external_id: Option<&str>,
         _metadata: Option<&Map<String, Value>>,
     ) -> Option<String> {
+        eprintln!("DEBUG Slack key called");
         None
     }
 
@@ -434,10 +459,10 @@ impl ProviderAdapter for SlackAdapter {
 
     fn repository(
         &self,
-        key: Option<&str>,
+        _key: Option<&str>,
         _metadata: Option<&Map<String, Value>>,
     ) -> Option<String> {
-        issue_key_prefix(key)
+        None
     }
 }
 
@@ -474,9 +499,53 @@ impl ProviderAdapter for CustomAdapter {
 
     fn repository(
         &self,
-        key: Option<&str>,
+        _key: Option<&str>,
         _metadata: Option<&Map<String, Value>>,
     ) -> Option<String> {
-        issue_key_prefix(key)
+        None
+    }
+}
+
+/// incident.io issues (`INC-7`).
+pub struct IncidentioAdapter;
+
+impl ProviderAdapter for IncidentioAdapter {
+    fn provider(&self) -> &str {
+        "incidentio"
+    }
+
+    fn key(
+        &self,
+        _source_type: &str,
+        _url: Option<&str>,
+        _integration_id: Option<&str>,
+        _external_id: Option<&str>,
+        metadata: Option<&Map<String, Value>>,
+    ) -> Option<String> {
+        string_value(metadata.and_then(|m| m.get("identifier")))
+    }
+
+    fn state(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
+        string_value(
+            metadata
+                .and_then(|m| m.get("incidentioState"))
+                .or_else(|| metadata.and_then(|m| m.get("state"))),
+        )
+    }
+
+    fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
+        string_value(
+            metadata
+                .and_then(|m| m.get("author"))
+                .or_else(|| metadata.and_then(|m| m.get("creator"))),
+        )
+    }
+
+    fn repository(
+        &self,
+        _key: Option<&str>,
+        _metadata: Option<&Map<String, Value>>,
+    ) -> Option<String> {
+        None
     }
 }

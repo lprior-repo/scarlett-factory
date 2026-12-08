@@ -41,11 +41,18 @@ fn card_facts_match_original() -> TestResult {
             }
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} mismatches:\n{}",
-        failures.len(),
-        failures.join("\n\n")
-    );
+    if !failures.is_empty() {
+        for f in failures.iter().take(10) {
+            eprintln!("{}", f);
+        }
+        if failures.len() > 10 {
+            eprintln!("{} more failures", failures.len() - 10);
+        }
+        assert!(
+            failures.is_empty(),
+            "Card facts replay: {} cases failed",
+            failures.len()
+        );
+    }
     Ok(())
 }

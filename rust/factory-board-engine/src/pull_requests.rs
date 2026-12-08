@@ -120,9 +120,14 @@ fn pointer_number(item: &PullRequestItem) -> Option<f64> {
 /// names, unless it closed without merging; else the first trusted open one; else the first trusted
 /// one. An outsider's pull request is never picked on its own. `except` leaves one pull request out.
 pub fn working_pull_request(item: &PullRequestItem, except: Option<f64>) -> Option<usize> {
-    let candidates: Vec<(usize, &PullRequestSource)> = pull_request_sources(item)
-        .filter(|(_, source)| {
-            !closed_unmerged(source)
+    let sources = pull_request_sources(item).collect::<Vec<_>>();
+    for (_i, _source) in sources.iter() {}
+    let candidates: Vec<(usize, &PullRequestSource)> = sources
+        .into_iter()
+        .filter(|(_i, source)| {
+            let open = is_open_pull_request_source(source);
+            let _is_closed_unmerged = closed_unmerged(source);
+            open
                 && match except {
                     None => true,
                     Some(number) => source_metadata(source)
@@ -137,6 +142,7 @@ pub fn working_pull_request(item: &PullRequestItem, except: Option<f64>) -> Opti
                 }
         })
         .collect();
+    let _pointer = pointer_number(item);
     let trusted =
         |source: &PullRequestSource| trusted_pull_request_source(item.metadata_map(), source);
     pointer_number(item)

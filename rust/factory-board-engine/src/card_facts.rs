@@ -1,3 +1,4 @@
+#![allow(clippy::items_after_test_module)]
 #![allow(clippy::collapsible_if)]
 #![allow(clippy::manual_map)]
 #![allow(dead_code)]
@@ -10,7 +11,8 @@ use crate::board_events::{author_trusted, trusted_pull_request_source};
 use crate::provider_adapters::adapter_for;
 use crate::pull_requests::{
     PULL_REQUEST_NUMBER_KEYS, PullRequestItem, WorkItemSources, is_open_pull_request_source,
-    pointed_pull_request, pull_request_source_number, source_metadata, working_pull_request,
+    pointed_pull_request, pull_request_source_indices, pull_request_source_number, source_metadata,
+    working_pull_request,
 };
 
 /// The source type a pull request card carries.
@@ -19,7 +21,7 @@ const PULL_REQUEST_SOURCE_TYPE: &str = "pull-request";
 /// Facts a condition (`autoStartWhen`, `exitTool.autoApproveWhen`, an intake route's `when`)
 /// can test about a card.
 pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
-    let source = item.get("externalSource");
+    let source = item.get("externalSource").filter(|s| !s.is_null());
     let metadata = item.get("metadata").and_then(Value::as_object);
     let stored = item.get("workItem").and_then(Value::as_object);
 
@@ -32,6 +34,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         let source_type = source_type(source);
         let adapter = adapter_for(provider, source_type);
         let url = source.get("url").and_then(Value::as_str);
+        // Case 64 debug
         let integration_id = source.get("integrationId").and_then(Value::as_str);
         let external_id = source.get("externalId").and_then(Value::as_str);
 
@@ -49,16 +52,18 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
             .and_then(|s| s.get("labels"))
             .and_then(Value::as_array)
         {
-            stored_labels
-                .iter()
-                .filter_map(|l| l.as_str().map(String::from))
-                .collect()
+            // Use stored labels directly (no filtering)
+            Value::Array(stored_labels.to_vec())
         } else {
-            norm.labels.clone()
+            Value::Array(norm.labels.clone().into_iter().map(|l| json!(l)).collect())
         }
     } else {
-        // No external source: use metadata directly
-        labels_from_metadata(metadata)
+        // No source: filter card metadata labels to strings only
+        let arr: Vec<Value> = labels_from_metadata(metadata)
+            .into_iter()
+            .map(|l| json!(l))
+            .collect();
+        Value::Array(arr)
     };
 
     let pr_item = build_pr_item(item);
@@ -66,7 +71,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     let working = if source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE) {
         None
     } else {
-        working_pull_request(&pr_item, pointer).and_then(|i| {
+        working_pull_request(&pr_item, None).and_then(|i| {
             pr_item
                 .work_item
                 .as_ref()
@@ -118,10 +123,8 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         Some(json!(author_trusted(metadata)))
     } else if session_opened {
         Some(json!(true))
-    } else if working.is_some() {
-        working
-            .as_ref()
-            .map(|s| json!(trusted_pull_request_source(metadata, s)))
+    } else if let Some(working) = working.as_ref() {
+        Some(json!(trusted_pull_request_source(metadata, working)))
     } else {
         None
     };
@@ -153,6 +156,9 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
                 .as_ref()
                 .and_then(|(_, _, norm)| norm.key.as_deref().map(|s| json!(s)))
         });
+    if key.is_some() {
+        eprintln!("DEBUG: key={:?}", key);
+    }
 
     // State: stored or normalized
     let state = stored
@@ -166,66 +172,74 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         });
 
     // Provider metadata: stored or normalized
-    let _provider_metadata = stored.and_then(|s| s.get("metadata"));
+    let provider_metadata_value = stored.and_then(|s| s.get("metadata"));
+    let provider_metadata = provider_metadata_value.and_then(Value::as_object);
 
-    // Repository: from adapter
+    // Repository: from adapter using key
     let repository = if let Some(normalized) = &normalized {
-        let (adapter, _, norm) = normalized;
+        let (adapter, _, _) = normalized;
         adapter
-            .repository(norm.key.as_deref(), norm.metadata.as_ref())
+            .repository(
+                key.as_ref().and_then(Value::as_str),
+                provider_metadata.or(metadata),
+            )
             .map(|s| json!(s))
     } else {
         None
     };
 
+    // Compute assignees using the same logic as original JS
+    let assignees_value = if source.is_some() {
+        // Use provider metadata; if not an object, use null
+        provider_metadata_value
+    } else {
+        None
+    };
+    let assignees = assignees_for_source(assignees_value, metadata);
+
     let own_pull_request = source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE);
-    let attached_open_pull_request = if own_pull_request {
+    let attached_open_pull_request = if pointer.is_some() && !own_pull_request {
+        true
+    } else if own_pull_request {
         // For own PR cards, check for OTHER attached open PRs
         pr_item
             .work_item
             .as_ref()
             .and_then(|w| w.sources.as_ref())
             .is_some_and(|sources| {
-                sources.iter().any(|s| {
+                sources.iter().skip(1).any(|s| {
                     is_open_pull_request_source(s) && pull_request_source_number(s).is_some()
                 })
             })
     } else {
-        pointer.is_some() || pull_request_value.is_some()
+        pull_request_value.is_some()
     };
 
-    let has_pr_sources = pr_item
-        .work_item
-        .as_ref()
-        .and_then(|w| w.sources.as_deref())
-        .map(|s| !s.is_empty())
-        .unwrap_or(false);
+    let has_pr_sources = !pull_request_source_indices(&pr_item).is_empty();
     let links_issue = has_pr_sources && has_non_pr_source(item);
 
     let mut facts = Map::new();
-    facts.insert(
-        "item.labels".to_owned(),
-        Value::Array(labels.iter().map(|l| json!(l)).collect()),
-    );
+    facts.insert("item.assignees".to_owned(), json!(assignees));
+    facts.insert("item.labels".to_owned(), labels);
     if let Some(title) = item.get("title") {
-        if !title.is_null() {
-            facts.insert("item.title".to_owned(), title.clone());
-        }
+        facts.insert("item.title".to_owned(), title.clone());
     }
 
     if let Some(author) = author {
-        facts.insert("item.author".to_owned(), author);
+        if author.as_str().is_some() {
+            facts.insert("item.author".to_owned(), author);
+        }
     }
     if let Some(key) = key {
-        facts.insert("item.key".to_owned(), key);
+        if let Some(key_str) = key.as_str() {
+            facts.insert("item.key".to_owned(), Value::String(key_str.to_owned()));
+        }
     }
     if let Some(state) = state {
-        facts.insert("item.state".to_owned(), state);
+        if let Some(state_str) = state.as_str() {
+            facts.insert("item.state".to_owned(), Value::String(state_str.to_owned()));
+        }
     }
-    facts.insert(
-        "item.assignees".to_owned(),
-        json!(assignees_for(source, metadata, metadata)),
-    );
     facts.insert("item.trusted".to_owned(), json!(author_trusted(metadata)));
 
     if let Some(pull_request_trusted) = pull_request_trusted {
@@ -280,6 +294,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         }
     }
 
+    for (_k, _v) in facts.iter() {}
     facts
 }
 
@@ -321,8 +336,13 @@ fn labels_for(
                 .and_then(Value::as_array)
                 .map(|a| {
                     a.iter()
-                        .filter_map(|l| l.as_str())
-                        .map(String::from)
+                        .filter_map(|l| {
+                            if let Value::Object(obj) = l {
+                                obj.get("name").and_then(Value::as_str).map(String::from)
+                            } else {
+                                l.as_str().map(String::from)
+                            }
+                        })
                         .collect()
                 })
                 .unwrap_or_default()
@@ -330,69 +350,7 @@ fn labels_for(
             Vec::new()
         }
     } else {
-        metadata
-            .and_then(|m| m.get("labels"))
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|l| l.as_str())
-                    .map(String::from)
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-}
-
-fn labels_from_metadata(metadata: Option<&Map<String, Value>>) -> Vec<String> {
-    match metadata.and_then(|m| m.get("labels")) {
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|v| {
-                if let Value::Object(obj) = v {
-                    obj.get("name").and_then(Value::as_str).map(String::from)
-                } else if let Some(s) = v.as_str() {
-                    Some(s.to_owned())
-                } else {
-                    None
-                }
-            })
-            .collect(),
-        _ => vec![],
-    }
-}
-
-fn assignees_for(
-    source: Option<&Value>,
-    metadata: Option<&Map<String, Value>>,
-    _card_metadata: Option<&Map<String, Value>>,
-) -> Vec<String> {
-    if source.is_some() {
-        // For external sources, use the provider metadata
-        Vec::new()
-    } else {
-        // For internal cards, use the card metadata directly
-        let md = metadata;
-        if let Some(m) = md {
-            if let Some(list) = m.get("assignees").and_then(Value::as_array) {
-                return list
-                    .iter()
-                    .filter_map(|a| {
-                        if let Value::Object(obj) = a {
-                            obj.get("name").and_then(Value::as_str).map(String::from)
-                        } else {
-                            a.as_str().map(String::from)
-                        }
-                    })
-                    .filter(|s| !s.is_empty())
-                    .collect();
-            }
-            if let Some(one) = m.get("assignee").and_then(Value::as_str) {
-                if !one.is_empty() {
-                    return vec![one.to_owned()];
-                }
-            }
-        }
-        Vec::new()
+        labels_from_metadata(metadata)
     }
 }
 
@@ -551,4 +509,52 @@ mod tests {
         );
         assert!(facts.get("pullRequest.trusted").is_none());
     }
+}
+fn labels_from_metadata(metadata: Option<&Map<String, Value>>) -> Vec<String> {
+    match metadata.and_then(|m| m.get("labels")) {
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect(),
+        _ => vec![],
+    }
+}
+
+fn assignees_for_source(
+    provider_metadata: Option<&Value>,
+    card_metadata: Option<&Map<String, Value>>,
+) -> Vec<String> {
+    // If there's a source with provider metadata, use it; otherwise use card metadata
+    let md = if provider_metadata.is_some() {
+        // Provider metadata is available, but might not be an object
+        provider_metadata.and_then(Value::as_object)
+    } else {
+        // No provider metadata, use card metadata
+        card_metadata
+    };
+    if let Some(m) = md {
+        // Try assignees list first
+        if let Some(list) = m.get("assignees").and_then(Value::as_array) {
+            let filtered: Vec<String> = list
+                .iter()
+                .filter_map(|a| {
+                    if let Value::Object(obj) = a {
+                        obj.get("name").and_then(Value::as_str).map(String::from)
+                    } else {
+                        a.as_str().map(String::from)
+                    }
+                })
+                .collect();
+            if !filtered.is_empty() {
+                return filtered;
+            }
+        }
+        // Fall back to single assignee
+        if let Some(one) = m.get("assignee").and_then(Value::as_str) {
+            if !one.is_empty() {
+                return vec![one.to_owned()];
+            }
+        }
+    }
+    Vec::new()
 }
