@@ -309,8 +309,8 @@ fn validate_messages(body: &serde_json::Map<String, Value>) -> Vec<Value> {
     }
 }
 
-fn validate_memory(body: &serde_json::Map<String, Value>) -> Vec<Value> {
-    let Some(memory_value) = body.get("memory") else {
+pub(super) fn validate_memory(memory: Option<&Value>) -> Vec<Value> {
+    let Some(memory_value) = memory else {
         return Vec::new();
     };
     let Some(memory) = memory_value.as_object() else {
@@ -595,7 +595,7 @@ fn validate_agent_body_value(payload: &Value, legacy: bool) -> Vec<Value> {
     [
         validate_messages(body),
         execution_type_issues(body, &[("context", "array", Value::is_array)]),
-        validate_memory(body),
+        validate_memory(body.get("memory")),
         execution_type_issues(
             body,
             &[

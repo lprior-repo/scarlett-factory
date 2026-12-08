@@ -56,8 +56,8 @@ pub(super) struct Run {
     history: Vec<Value>,
 }
 
-/// Decides how a memory-bearing generate request is served. `Ok(None)` means the
-/// request falls back to the proxy; no row has been written at that point.
+/// Decides how a memory-bearing request is served. `Ok(None)` means the
+/// requested shape is unsupported; no row has been written at that point.
 pub(super) async fn prepare(
     pool: &PgPool,
     input: &Value,
@@ -93,19 +93,20 @@ pub(super) async fn prepare(
         Some(Value::String(thread)) => thread.as_str(),
         _ => return Ok(None),
     };
-    let [turn] = turns else {
-        return Ok(None);
-    };
-    if turn.role != "user" {
-        return Ok(None);
-    }
-    if call.agent_id != "code-agent"
-        && (call.stream || matches!(call.provider, Provider::Anthropic))
+    if call.agent_id == "workflow-builder"
+        || (call.agent_id != "code-agent"
+            && (call.stream || matches!(call.provider, Provider::Anthropic)))
     {
         return Ok(Some(Memory::Ephemeral {
             thread: thread.to_owned(),
             resource: resource.to_owned(),
         }));
+    }
+    let [turn] = turns else {
+        return Ok(None);
+    };
+    if turn.role != "user" {
+        return Ok(None);
     }
     let Ok(exists) = mastra_memory::thread_exists(pool, thread, resource).await else {
         return Err(storage_failure(headers));
