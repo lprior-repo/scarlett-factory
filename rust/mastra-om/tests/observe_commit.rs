@@ -10,8 +10,8 @@ use std::{
     io,
     str::FromStr,
     sync::{
-        Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -24,7 +24,7 @@ use mastra_om::observe::cycle::{
     CycleError, CycleInput, CycleOutcome, NotCommitted, persist_observation_cycle,
 };
 use mastra_om::observe::index::{IndexEntry, ObservationIndexer, RetryPolicy};
-use mastra_om::observe::persist::PersistError;
+use mastra_om::observe::persist::{AbortCheck, PersistError};
 use mastra_om::observe::temporal::TemporalMessage;
 use mastra_pg::{
     om_lifecycle::{
@@ -582,9 +582,18 @@ impl ObservationIndexer for RecordingIndexer {
     }
 }
 
-/// Raises `flag` while indexing, so the abort lands after the commit and before the thread patch.
+/// Records the abort reason while indexing, so the abort lands after the commit and before the thread patch.
+#[derive(Debug, Default)]
+struct AbortSignal(OnceLock<Value>);
+
+impl AbortCheck for AbortSignal {
+    fn reason(&self) -> Option<Value> {
+        self.0.get().cloned()
+    }
+}
+
 struct AbortingIndexer<'a> {
-    flag: &'a AtomicBool,
+    flag: &'a AbortSignal,
 }
 
 impl ObservationIndexer for AbortingIndexer<'_> {
@@ -594,7 +603,7 @@ impl ObservationIndexer for AbortingIndexer<'_> {
         &self,
         _entry: IndexEntry<'_>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        self.flag.store(true, Ordering::SeqCst);
+        self.flag.0.get_or_init(|| json!("stop"));
         std::future::ready(Ok(()))
     }
 
@@ -887,7 +896,7 @@ async fn abort_before_the_thread_patch_keeps_the_commit_and_leaves_the_thread_li
         let r1 = init_r1(&pool).await?;
         seed_thread(&pool).await?;
         let before = thread_row(&pool).await?;
-        let aborted = AtomicBool::new(false);
+        let aborted = AbortSignal::default();
         let indexer = AbortingIndexer { flag: &aborted };
         let messages = cycle_messages();
         let recompose = async |_head: &ObservationalMemoryRecord| {
@@ -918,10 +927,10 @@ async fn abort_before_the_thread_patch_keeps_the_commit_and_leaves_the_thread_li
         )
         .await;
         assert!(matches!(
-            outcome,
-            Err(CycleError::Thread(PersistError::Aborted))
+            &outcome,
+            Err(CycleError::Thread(PersistError::Aborted(reason))) if *reason == json!("stop")
         ));
-        assert!(aborted.load(Ordering::SeqCst));
+        assert!(aborted.reason().is_some());
         assert_eq!(head(&pool).await?.active_observations, committed);
         assert_eq!(thread_row(&pool).await?, before);
         Ok(())

@@ -7,12 +7,12 @@ use std::{
     error::Error,
     future::Future,
     io,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use mastra_om::observe::{
-    persist::{PersistInput, persist_thread, plan_thread_patch},
+    persist::{AbortCheck, PersistInput, persist_thread, plan_thread_patch},
     temporal::TemporalMessage,
     thread_metadata::ExtractorSlot,
 };
@@ -238,7 +238,14 @@ async fn persist_thread_of_an_unknown_thread_writes_nothing() -> TestResult {
             extractors: &[],
             messages: &[],
         };
-        let aborted = AtomicBool::new(true);
+        #[derive(Debug)]
+        struct Aborted;
+        impl AbortCheck for Aborted {
+            fn reason(&self) -> Option<Value> {
+                Some(json!("stop"))
+            }
+        }
+        let aborted = Aborted;
         assert!(
             persist_thread(&pool, 1, "missing", &input, Some(&aborted))
                 .await?
