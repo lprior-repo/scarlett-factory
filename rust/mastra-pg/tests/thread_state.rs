@@ -82,17 +82,17 @@ async fn overwrite_replaces_value_and_keeps_created_at() -> TestResult {
 async fn state_is_keyed_by_thread_and_type() -> TestResult {
     let (pool, schema, store) = fresh_store().await?;
     let outcome = async {
-        store.set_state("thread-a", "goal", &json!("g")).await?;
+        store.set_state("thread-a", "goal", &json!({"v": "g"})).await?;
         store.set_state("thread-a", "task", &json!(["t"])).await?;
-        store.set_state("thread-b", "goal", &json!("other")).await?;
-        assert_eq!(store.get_state("thread-a", "goal").await?, Some(json!("g")));
+        store.set_state("thread-b", "goal", &json!({"v": "other"})).await?;
+        assert_eq!(store.get_state("thread-a", "goal").await?, Some(json!({"v": "g"})));
         assert_eq!(
             store.get_state("thread-a", "task").await?,
             Some(json!(["t"]))
         );
         assert_eq!(
             store.get_state("thread-b", "goal").await?,
-            Some(json!("other"))
+            Some(json!({"v": "other"}))
         );
         Ok::<(), Box<dyn Error>>(())
     }
@@ -106,12 +106,28 @@ async fn state_is_keyed_by_thread_and_type() -> TestResult {
 async fn delete_removes_only_the_addressed_row() -> TestResult {
     let (pool, schema, store) = fresh_store().await?;
     let outcome = async {
-        store.set_state("thread-a", "goal", &json!("g")).await?;
-        store.set_state("thread-a", "task", &json!("t")).await?;
+        store.set_state("thread-a", "goal", &json!({"v": "g"})).await?;
+        store.set_state("thread-a", "task", &json!({"v": "t"})).await?;
         store.delete_state("thread-a", "goal").await?;
         store.delete_state("thread-a", "goal").await?;
         assert_eq!(store.get_state("thread-a", "goal").await?, None);
-        assert_eq!(store.get_state("thread-a", "task").await?, Some(json!("t")));
+        assert_eq!(store.get_state("thread-a", "task").await?, Some(json!({"v": "t"})));
+        Ok::<(), Box<dyn Error>>(())
+    }
+    .await;
+    drop_schema(&pool, &schema).await?;
+    outcome
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL"]
+async fn jsonb_string_scalar_is_reparsed_as_json_text() -> TestResult {
+    let (pool, schema, store) = fresh_store().await?;
+    let outcome = async {
+        store.set_state("thread-c", "goal", &json!("42")).await?;
+        assert_eq!(store.get_state("thread-c", "goal").await?, Some(json!(42)));
+        store.set_state("thread-c", "goal", &json!("g")).await?;
+        assert!(store.get_state("thread-c", "goal").await.is_err());
         Ok::<(), Box<dyn Error>>(())
     }
     .await;

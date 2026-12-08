@@ -21,6 +21,8 @@ pub enum ThreadStateError {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Json(#[from] WorkflowJsonError),
+    #[error("stored thread state string is not JSON text")]
+    ReparseJson(#[source] serde_json::Error),
     #[error("invalid PostgreSQL schema identifier")]
     InvalidSchema,
 }
@@ -92,9 +94,14 @@ impl ThreadStateStore {
             return Ok(None);
         };
         let value = row.try_get::<Option<Json<Value>>, _>("value")?;
-        Ok(value
-            .map(|Json(value)| value)
-            .filter(|value| !value.is_null()))
+        match value.map(|Json(value)| value) {
+            None | Some(Value::Null) => Ok(None),
+            // Mirrors the shipped reader, which JSON.parses any string the pg driver returns.
+            Some(Value::String(text)) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(ThreadStateError::ReparseJson),
+            Some(value) => Ok(Some(value)),
+        }
     }
 
     /// Inserts or replaces the state for `(thread_id, kind)`. `createdAt` survives replacement.
