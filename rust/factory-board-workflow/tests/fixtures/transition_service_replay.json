@@ -8290,6 +8290,4533 @@
           }
         ]
       }
+    },
+    {
+      "name": "route_filing_intake_to_planning",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_intake_to_planning"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_intake_to_planning"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_intake_to_planning",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": true
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_intake_to_planning:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "precedingMessage": "This work was moved from the intake stage to the planning stage.",
+                  "startsAfterOwnMove": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_intake_to_execute",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_intake_to_execute"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "execute",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "execute",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_intake_to_execute"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_intake_to_execute",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": true
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_intake_to_execute:execute:factory-build",
+                  "role": "work",
+                  "skillName": "factory-build",
+                  "arguments": "Test item",
+                  "precedingMessage": "This work was moved from the intake stage to the execute stage.",
+                  "startsAfterOwnMove": true,
+                  "goal": {
+                    "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                    "maxRuns": 20
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_intake_to_pr-review",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "pr-review",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_intake_to_pr-review"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "pr-review",
+            "code": "invalid_transition",
+            "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_intake_to_pr-review"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "pr-review",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_intake_to_pr-review",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_intake_to_done",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "done",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_intake_to_done"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "done",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "done",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_intake_to_done"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "done",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_intake_to_done",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "sendMessage",
+                  "idempotencyKey": "factory-stage:test-id",
+                  "message": "This work was moved from the intake stage to the done stage.",
+                  "priority": "urgent",
+                  "idleBehavior": "wake"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_planning_to_execute",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_planning_to_execute"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "execute",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "planning",
+            "to": "execute",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_planning_to_execute"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_planning_to_execute",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_planning_to_execute:execute:factory-build",
+                  "role": "work",
+                  "skillName": "factory-build",
+                  "arguments": "Test item",
+                  "precedingMessage": "This work was moved from the planning stage to the execute stage.",
+                  "startsAfterOwnMove": true,
+                  "goal": {
+                    "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                    "maxRuns": 20
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_planning_to_pr-review",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "pr-review",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_planning_to_pr-review"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "planning",
+            "to": "pr-review",
+            "code": "invalid_transition",
+            "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_planning_to_pr-review"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "pr-review",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_planning_to_pr-review",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_planning_to_done",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "done",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_planning_to_done"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "done",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "planning",
+            "to": "done",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_planning_to_done"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "done",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_planning_to_done",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "sendMessage",
+                  "idempotencyKey": "factory-stage:test-id",
+                  "message": "This work was moved from the planning stage to the done stage.",
+                  "priority": "urgent",
+                  "idleBehavior": "wake"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_execute_to_planning",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_execute_to_planning"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "execute"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "execute",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_execute_to_planning"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_execute_to_planning",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_execute_to_planning:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "precedingMessage": "This work was moved from the execute stage to the planning stage.",
+                  "startsAfterOwnMove": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_execute_to_pr-review",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "pr-review",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_execute_to_pr-review"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "execute"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "execute",
+            "to": "pr-review",
+            "code": "invalid_transition",
+            "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_execute_to_pr-review"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "pr-review",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_execute_to_pr-review",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_execute_to_done",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "done",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_execute_to_done"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "execute"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "done",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "execute",
+            "to": "done",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_execute_to_done"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "done",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_execute_to_done",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "sendMessage",
+                  "idempotencyKey": "factory-stage:test-id",
+                  "message": "This work was moved from the execute stage to the done stage.",
+                  "priority": "urgent",
+                  "idleBehavior": "wake"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_pr-review_to_planning",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_pr-review_to_planning"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "pr-review"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "pr-review",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_pr-review_to_planning"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_pr-review_to_planning",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_pr-review_to_planning:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "precedingMessage": "This work was moved from the pr-review stage to the planning stage.",
+                  "startsAfterOwnMove": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_pr-review_to_execute",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_pr-review_to_execute"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "pr-review"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "execute",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "pr-review",
+            "to": "execute",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_pr-review_to_execute"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_pr-review_to_execute",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_pr-review_to_execute:execute:factory-build",
+                  "role": "work",
+                  "skillName": "factory-build",
+                  "arguments": "Test item",
+                  "precedingMessage": "This work was moved from the pr-review stage to the execute stage.",
+                  "startsAfterOwnMove": true,
+                  "goal": {
+                    "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                    "maxRuns": 20
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_pr-review_to_done",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "done",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_pr-review_to_done"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "pr-review"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "done",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "pr-review",
+            "to": "done",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_pr-review_to_done"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "done",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_pr-review_to_done",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "sendMessage",
+                  "idempotencyKey": "factory-stage:test-id",
+                  "message": "This work was moved from the pr-review stage to the done stage.",
+                  "priority": "urgent",
+                  "idleBehavior": "wake"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "untrusted_pr_planning",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-untrusted_pr_planning"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-untrusted_pr_planning"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-untrusted_pr_planning",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-untrusted_pr_planning:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true,
+                  "untrustedPullRequestEvent": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "untrusted_pr_no_card_planning",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-untrusted_pr_no_card_planning"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-untrusted_pr_no_card_planning"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-untrusted_pr_no_card_planning",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-untrusted_pr_no_card_planning:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true,
+                  "untrustedPullRequestEvent": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "untrusted_pr_execute",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-untrusted_pr_execute"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "execute",
+            "code": "invalid_transition",
+            "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-untrusted_pr_execute"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-untrusted_pr_execute",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "untrusted_pr_no_card_execute",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-untrusted_pr_no_card_execute"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "execute",
+            "code": "invalid_transition",
+            "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-untrusted_pr_no_card_execute"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-untrusted_pr_no_card_execute",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "untrusted_pr_gitlab_card",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "gitlab",
+          "username": "gl-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-untrusted_pr_gitlab_card"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gl",
+          "type": "merge_request",
+          "externalId": "9"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "gitlab:gl-bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-untrusted_pr_gitlab_card"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "gitlab:gl-bot",
+            "ingressIdentity": "ingress-untrusted_pr_gitlab_card",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-untrusted_pr_gitlab_card:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true,
+                  "untrustedPullRequestEvent": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "untrusted_pr_false",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-untrusted_pr_false"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": false,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-untrusted_pr_false"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-untrusted_pr_false",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-untrusted_pr_false:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_human_move",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-pr_card_human_move"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-pr_card_human_move"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-pr_card_human_move",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": true
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-pr_card_human_move:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "precedingMessage": "This work was moved from the intake stage to the planning stage.",
+                  "startsAfterOwnMove": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_human_to_done",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "done",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-pr_card_human_to_done"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "pr-review"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "done",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "pr-review",
+            "to": "done",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-pr_card_human_to_done"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "done",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-pr_card_human_to_done",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "sendMessage",
+                  "idempotencyKey": "factory-stage:test-id",
+                  "message": "This work was moved from the pr-review stage to the done stage.",
+                  "priority": "urgent",
+                  "idleBehavior": "wake"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_system_event_route",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "pr-review",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-pr_card_system_event_route"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": true,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "pr-review",
+            "code": "invalid_transition",
+            "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-pr_card_system_event_route"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "pr-review",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-pr_card_system_event_route",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_event_route_done",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "done",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-pr_card_event_route_done"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": true,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "pr-review"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "done",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "pr-review",
+            "to": "done",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-pr_card_event_route_done"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "done",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-pr_card_event_route_done",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_busy",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-pr_card_busy"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null,
+        "cardBusy": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "card_busy",
+        "reason": "Another run can't start while this card is busy."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "code": "card_busy",
+            "reason": "Another run can't start while this card is busy."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-pr_card_busy"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-pr_card_busy",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "card_busy",
+              "reason": "Another run can't start while this card is busy."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_busy_untrusted",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-pr_card_busy_untrusted"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null,
+        "cardBusy": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-pr_card_busy_untrusted"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-pr_card_busy_untrusted",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-pr_card_busy_untrusted:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true,
+                  "untrustedPullRequestEvent": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_busy",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_busy"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true,
+        "cardBusy": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "card_busy",
+        "reason": "Another run can't start while this card is busy."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "planning",
+            "to": "execute",
+            "code": "card_busy",
+            "reason": "Another run can't start while this card is busy."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_busy"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_busy",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "card_busy",
+              "reason": "Another run can't start while this card is busy."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_from_non_initial",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_from_non_initial"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "execute"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "execute",
+        "revision": 2
+      },
+      "audit": [],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_from_non_initial"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_from_non_initial",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_cross_board",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "review",
+        "stage": "review",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_cross_board"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "fromBoard": "work",
+            "toBoard": "review",
+            "to": "review",
+            "code": "invalid_transition",
+            "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_cross_board"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "review",
+            "destinationBoard": "review",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_cross_board",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_cross_board_terminal",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "review",
+        "stage": "done",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_cross_board_terminal"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "A card finishes on its own board; move it to a non-terminal Review phase instead."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "fromBoard": "work",
+            "toBoard": "review",
+            "to": "done",
+            "code": "invalid_transition",
+            "reason": "A card finishes on its own board; move it to a non-terminal Review phase instead."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_cross_board_terminal"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "done",
+            "destinationBoard": "review",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_cross_board_terminal",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "A card finishes on its own board; move it to a non-terminal Review phase instead."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_to_canceled",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "canceled",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_to_canceled"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "canceled",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "canceled",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_to_canceled"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "canceled",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_to_canceled",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "sendMessage",
+                  "idempotencyKey": "factory-stage:test-id",
+                  "message": "This work was moved from the intake stage to the canceled stage.",
+                  "priority": "urgent",
+                  "idleBehavior": "wake"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_system_actor",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "system",
+          "id": "factory"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-route_filing_system_actor"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "factory",
+          "actorType": "system",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_system_actor"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "factory",
+            "ingressIdentity": "ingress-route_filing_system_actor",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_system_actor:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_github_actor",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-route_filing_github_actor"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_github_actor"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "github:bot",
+            "ingressIdentity": "ingress-route_filing_github_actor",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_github_actor:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_pr_card_untrusted",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-route_filing_pr_card_untrusted"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_pr_card_untrusted"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-route_filing_pr_card_untrusted",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_pr_card_untrusted:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true,
+                  "untrustedPullRequestEvent": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_pr_card_execute",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_pr_card_execute"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "execute",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "planning",
+            "to": "execute",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_pr_card_execute"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "list_deferred_decisions",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "filter": {
+              "statuses": [
+                "pending",
+                "retry",
+                "leased"
+              ],
+              "workItemId": "item-1"
+            }
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_pr_card_execute",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-route_filing_pr_card_execute:execute:factory-build",
+                  "role": "work",
+                  "skillName": "factory-build",
+                  "arguments": "Test item",
+                  "precedingMessage": "This work was moved from the planning stage to the execute stage.",
+                  "startsAfterOwnMove": true,
+                  "goal": {
+                    "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                    "maxRuns": 20
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_review_intake",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "review",
+        "stage": "review",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_review_intake"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "review",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "review",
+            "code": "invalid_transition",
+            "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_review_intake"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "review",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_review_intake",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "route_filing_review_review",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "review",
+        "stage": "review",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-route_filing_review_review"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "review",
+        "title": "Test item",
+        "stages": [
+          "review"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "review",
+            "to": "review",
+            "code": "invalid_transition",
+            "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-route_filing_review_review"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "review",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-route_filing_review_review",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "untrusted_pr_review_board",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "review",
+        "stage": "review",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-untrusted_pr_review_board"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "review",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "review",
+            "code": "invalid_transition",
+            "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-untrusted_pr_review_board"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "review",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-untrusted_pr_review_board",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Reviewing holds only cards with a pull request; this work item enters it once a pull request is attached to it."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_stale_untrusted",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 9,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-pr_card_stale_untrusted"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "error",
+        "name": "TypeError",
+        "message": "Cannot read properties of undefined (reading 'status')"
+      },
+      "audit": [],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-pr_card_stale_untrusted"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 9,
+            "destinationStage": "planning",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-pr_card_stale_untrusted",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-pr_card_stale_untrusted:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true,
+                  "untrustedPullRequestEvent": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_causal_untrusted",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "github",
+          "login": "pr-bot"
+        },
+        "ingress": {
+          "type": "system",
+          "identity": "ingress-pr_card_causal_untrusted"
+        },
+        "cause": null,
+        "causalChain": [
+          "a"
+        ],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": true,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "accepted",
+        "stage": "planning",
+        "revision": 2
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "github:pr-bot",
+          "actorType": "human",
+          "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "system",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "planning",
+            "revision": 2
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress",
+            "orgId": "org",
+            "factoryProjectId": "project",
+            "identity": "ingress-pr_card_causal_untrusted"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-pr_card_causal_untrusted",
+            "transitionId": "test-id",
+            "causalChain": [
+              "a"
+            ],
+            "autonomy": null,
+            "consentedBy": null,
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": [
+                {
+                  "type": "invokeSkill",
+                  "idempotencyKey": "ingress-pr_card_causal_untrusted:planning:factory-plan",
+                  "role": "work",
+                  "skillName": "factory-plan",
+                  "arguments": "Test item",
+                  "startsAfterOwnMove": true,
+                  "untrustedPullRequestEvent": true
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }

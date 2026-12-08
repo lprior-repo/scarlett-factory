@@ -10,8 +10,9 @@ use super::decision::{DecisionKind, RunDecision, run_already_underway, starts_ru
 use super::evaluation::Decision;
 use super::phase_run::{PhaseEntry, phase_run_decision};
 use super::policy::{PolicyContext, PolicyVerdict, RuleFailure, TransitionPolicy, reason_failure};
+use super::pr_rejection::pull_request_card_rejection;
 use super::request::TransitionRequest;
-use super::service::{InstalledBoard, TransitionCall};
+use super::service::{InstalledBoard, TransitionCall, item_card_shape};
 use super::store::WorkItem;
 
 /// The longest causal chain a transition may carry before it is refused.
@@ -99,6 +100,10 @@ pub(super) fn route<'b>(
     })?;
     let board = &installed.board;
     let from_stage = canonical_stage(from_board, item)?;
+    if let Some(reason) = pull_request_card_rejection(board, item_card_shape(item), &request.stage)
+    {
+        return Err(refuse("invalid_transition", reason));
+    }
     let files_past_edges = call.route_filing && from_stage == from_board.initial_phase;
     check_transition(board, request, &from_stage, crosses, files_past_edges)?;
     if crosses && !request.event_route {

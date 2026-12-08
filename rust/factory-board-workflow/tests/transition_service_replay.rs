@@ -251,7 +251,7 @@ impl TransitionStore for MemoryStore {
 }
 
 /// Scenario count the captured JS fixture holds; a shorter or longer fixture is a failure.
-const EXPECTED_SCENARIOS: usize = 69;
+const EXPECTED_SCENARIOS: usize = 108;
 
 /// Placeholder both sides use for a UUID. The JS capture mints a random transition id per call and
 /// Rust mints its own, so a UUID is compared by shape, never by value.

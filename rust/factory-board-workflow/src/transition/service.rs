@@ -9,7 +9,7 @@ use super::consent::{ConsentEffect, consent_effect};
 use super::evaluation::Evaluation;
 use super::pipeline::{self, BUSY_CARD_MOVE_REFUSAL, Refusal, refuse};
 use super::policy::TransitionPolicy;
-use super::pr_rejection::{CardShape, pull_request_card_rejection};
+use super::pr_rejection::CardShape;
 use super::rejection::{
     CurrentPosition, Rejection, is_revision_conflict, rejection, stale_rejection,
 };
@@ -155,11 +155,6 @@ impl<'s> TransitionService<'s> {
             Ok(route) => route,
             Err(refusal) => return self.refused(call, transition_id, refusal),
         };
-        if let Some(reason) =
-            pull_request_card_rejection(route.board, item_card_shape(item), &call.request.stage)
-        {
-            return self.refused(call, transition_id, refuse("invalid_transition", reason));
-        }
         let busy = BusyQuery {
             org_id: &call.org_id,
             factory_project_id: &call.factory_project_id,
@@ -405,7 +400,7 @@ fn stale(result: &Rejection, current: &WorkItem) -> TransitionResult {
 }
 
 /// The card's pull request shape (`hasPullRequest`, `isPullRequestCard`, `pullRequestSources`).
-fn item_card_shape(item: &WorkItem) -> CardShape {
+pub(super) fn item_card_shape(item: &WorkItem) -> CardShape {
     let source = &item.external_source;
     let is_pr = matches!(
         source
