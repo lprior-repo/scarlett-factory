@@ -42,12 +42,19 @@ pub(super) fn body<'a>(cards: impl IntoIterator<Item = &'a Value>, since: i64) -
         {
             continue;
         }
-        let Some(done) = card["stageHistory"]
-            .as_array()?
-            .iter()
-            .rev()
-            .find(|entry| entry["stage"] == "done")
-        else {
+        let mut done = None;
+        for entry in card["stageHistory"].as_array()?.iter().rev() {
+            // The original's findLast reads `entry.stage` on each entry from the end; a null
+            // entry throws there, so it has no native result and must delegate.
+            if entry.is_null() {
+                return None;
+            }
+            if entry["stage"] == "done" {
+                done = Some(entry);
+                break;
+            }
+        }
+        let Some(done) = done else {
             continue;
         };
         let date = done["enteredAt"].as_str()?;
