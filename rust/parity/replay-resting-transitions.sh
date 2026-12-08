@@ -325,8 +325,11 @@ SQL
     IFS='|' read -r ingress_before evaluation_before audit_before <<<"$absent_before"
     IFS='|' read -r ingress_after evaluation_after audit_after <<<"$absent_after"
     printf '%s %s %s\n' "$((ingress_after - ingress_before))" "$((evaluation_after - evaluation_before))" "$((audit_after - audit_before))" >"$root/$mode.absent-delta"
-    [[ $(jq -r .result.transitionId "$root/$mode.absent-card.json") == "$(jq -r .result.transitionId "$root/$mode.absent-card-replay.json")" ]]
-    [[ $(cut -d' ' -f1,2 "$root/$mode.absent-delta") == "1 1" ]]
+    first_absent=$(jq -r .result.transitionId "$root/$mode.absent-card.json")
+    replay_absent=$(jq -r .result.transitionId "$root/$mode.absent-card-replay.json")
+    [[ $first_absent == "$replay_absent" ]] || { printf '%s absent-card replay transitionId %s != %s\n' "$mode" "$replay_absent" "$first_absent" >&2; exit 1; }
+    delta_absent=$(cat "$root/$mode.absent-delta")
+    [[ $delta_absent == "1 0 1" ]] || { printf '%s absent-card delta (ingress evaluation audit) %s, expected 1 0 1\n' "$mode" "$delta_absent" >&2; exit 1; }
     sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-000000000097','local','$project','Fixture 7',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
         INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}7','local','$project','71000000-0000-4000-8000-000000000097','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
     # Board edits bump factory_board_definition_versions.version, the ProjectBoardCache key (storage/domains/boards/base.js:825); a bare phase UPDATE is never seen.

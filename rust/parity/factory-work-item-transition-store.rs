@@ -314,12 +314,12 @@ async fn refuse(
     })
 }
 
-/// A move for a card that does not exist is refused and recorded like any refusal, but has no stage or name for its audit row.
+/// A move for a card that does not exist: the original records its receipt and audit row but no evaluation, since its commit finds no row.
 async fn refuse_absent(
     tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
 ) -> Result<Outcome, sqlx::Error> {
-    let result = record_refusal(tx, request, "Work item not found.").await?;
+    let result = record_missing_card(tx, request).await?;
     Ok(Outcome::Evaluated {
         result,
         from: None,
@@ -327,6 +327,23 @@ async fn refuse_absent(
         changed: false,
         queued: false,
     })
+}
+
+/// Records the receipt for a move whose card row is missing, with no evaluation.
+async fn record_missing_card(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+) -> Result<Value, sqlx::Error> {
+    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
+        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let result = json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
+        "code":"invalid_transition", "reason":"Work item not found."});
+    record_receipt(&mut tx, request, &result, now).await?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 async fn record_refusal(
@@ -348,19 +365,10 @@ async fn record_refusal(
 
 /// The original's commit finds no row once the card was deleted under its lock; it records only the receipt, with no evaluation.
 async fn refuse_vanished(
-    mut tx: Transaction<'_, Postgres>,
+    tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
 ) -> Result<Outcome, sqlx::Error> {
-    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
-        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let result = json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
-        "code":"invalid_transition", "reason":"Work item not found."});
-    record_receipt(&mut tx, request, &result, now).await?;
-    tx.commit().await?;
-    Ok(Outcome::Rejected(result))
+    Ok(Outcome::Rejected(record_missing_card(tx, request).await?))
 }
 
 async fn record_receipt(
