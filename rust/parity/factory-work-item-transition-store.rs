@@ -53,6 +53,7 @@ struct Card {
 pub(super) enum Outcome {
     OutsideContract,
     Replay(Value),
+    Rejected(Value),
     Evaluated {
         result: Value,
         from: String,
@@ -125,7 +126,25 @@ async fn commit_once(
         .fetch_optional(&mut *tx)
         .await?;
     let Some((title, stages)) = snapshot else {
-        return Ok(Outcome::OutsideContract);
+        // A card with no row in the project is a rejected move; a card that exists but fails the local-card subset stays outside it.
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid)",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(request.card)
+        .fetch_one(&mut *tx)
+        .await?;
+        if exists {
+            return Ok(Outcome::OutsideContract);
+        }
+        let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+            .fetch_one(&mut *tx)
+            .await?;
+        return Ok(Outcome::Rejected(
+            json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
+            "code":"invalid_transition", "reason":"Work item not found."}),
+        ));
     };
     let Some(from) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
