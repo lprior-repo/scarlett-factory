@@ -1,4 +1,4 @@
-//! Provider dispatch: loopback-only base URLs and the upstream HTTP call, through Rig's transport.
+//! OpenAI and Anthropic API roots, authentication headers, and dispatch through Rig.
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use factory_turn::FactoryError;
@@ -30,6 +30,13 @@ impl Provider {
         }
     }
 
+    fn default_base(self) -> &'static str {
+        match self {
+            Self::OpenAi => "https://api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com/v1",
+        }
+    }
+
     fn user_agent(self) -> String {
         let node = *NODE_MAJOR;
         match self {
@@ -51,7 +58,35 @@ impl Provider {
     }
 
     fn configured_base(self) -> Option<String> {
-        provider_base(&std::env::var(self.base_var()).unwrap_or_default())
+        match std::env::var(self.base_var()) {
+            Ok(base) => self.normalize_override(base),
+            Err(std::env::VarError::NotPresent) => Some(self.default_base().to_owned()),
+            Err(std::env::VarError::NotUnicode(_)) => None,
+        }
+    }
+
+    fn normalize_override(self, mut base: String) -> Option<String> {
+        let url = reqwest::Url::parse(&base).ok()?;
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        if url.scheme() != "https"
+            && !(url.scheme() == "http"
+                && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
+        {
+            return None;
+        }
+        if base.ends_with('/') {
+            base.pop();
+        }
+        if matches!(self, Self::Anthropic) && base == "https://api.anthropic.com" {
+            base.push_str("/v1");
+        }
+        Some(base)
     }
 
     pub(super) fn reachable(self) -> bool {
@@ -85,30 +120,34 @@ pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
     }
 }
 
-/// Prepares the configured loopback transport and makes the wire path relative to its API root.
-/// `None` means the caller should proxy the request to the original instead.
+/// Makes the wire path relative to the SDK's API root and prepares the Rig HTTP client.
+/// Unusable deployment settings and missing model credentials remain on the original route.
 pub(super) fn provider_http(
     provider: Provider,
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {
+    let has_key = match provider {
+        Provider::OpenAi => wire
+            .headers
+            .get("authorization")
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .is_some_and(|key| !key.is_empty()),
+        Provider::Anthropic => wire
+            .headers
+            .get("x-api-key")
+            .is_some_and(|key| !key.is_empty()),
+    };
+    if !has_key {
+        return None;
+    }
     let base = provider.configured_base()?;
     wire.headers
         .insert("user-agent".to_owned(), provider.user_agent());
-    // The configured base already names the API version root (`.../v1`); Rig's wire paths
-    // carry that `/v1` themselves, so the root-relative path drops it.
-    if let Some(rest) = wire.path.strip_prefix("/v1").map(str::to_owned) {
-        wire.path = rest;
+    // Rig paths carry `/v1`, which is already part of the default SDK roots.
+    if wire.path.starts_with("/v1/") {
+        wire.path.drain(..3);
     }
     Some(RigHttp::new(base))
-}
-
-pub(super) fn provider_base(base: &str) -> Option<String> {
-    let url = reqwest::Url::parse(base).ok()?;
-    let host = url.host_str()?;
-    if !url.scheme().eq_ignore_ascii_case("http") || !matches!(host, "127.0.0.1" | "::1") {
-        return None;
-    }
-    Some(base.trim_end_matches('/').to_owned())
 }
 
 #[cfg(test)]
@@ -116,7 +155,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_non_loopback_provider_base() {
-        assert_eq!(provider_base("https://api.openai.com/v1"), None);
+    fn normalizes_anthropic_public_origin_and_keeps_custom_https_prefixes() {
+        let base = "https://api.anthropic.com/";
+        assert_eq!(
+            Provider::Anthropic
+                .normalize_override(base.to_owned())
+                .as_deref(),
+            Some("https://api.anthropic.com/v1")
+        );
+        assert_eq!(
+            Provider::OpenAi
+                .normalize_override("https://gateway.example/openai/".to_owned())
+                .as_deref(),
+            Some("https://gateway.example/openai")
+        );
+        assert_eq!(
+            Provider::OpenAi
+                .normalize_override("https://api.openai.com/".to_owned())
+                .as_deref(),
+            Some("https://api.openai.com")
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_overrides_and_allows_local_http_labs() {
+        for base in [
+            "http://gateway.example/v1",
+            "https://user:password@gateway.example/v1",
+            "https://gateway.example/v1?query",
+            "https://gateway.example/v1#fragment",
+            "",
+        ] {
+            assert_eq!(Provider::OpenAi.normalize_override(base.to_owned()), None);
+        }
+        for base in ["http://localhost:4131/v1", "http://[::1]:4131/v1"] {
+            assert_eq!(
+                Provider::OpenAi
+                    .normalize_override(base.to_owned())
+                    .as_deref(),
+                Some(base)
+            );
+        }
     }
 }

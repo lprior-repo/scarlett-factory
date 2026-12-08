@@ -2,14 +2,44 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' fake='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local -a provider_env=() tls_env=()
+  case "$PROVIDER_ENDPOINTS" in
+    loopback) provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1) ;;
+    default) ;;
+    https-override) provider_env=(OPENAI_BASE_URL=https://provider.test/v1/ ANTHROPIC_BASE_URL=https://provider.test/v1/) ;;
+    *) printf 'Unknown PROVIDER_ENDPOINTS: %s\n' "$PROVIDER_ENDPOINTS" >&2; return 2 ;;
+  esac
+  if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
+    tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
+  fi
+  if ! pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; then
+    cat "$LAB/pg.log" >&2
+    return 1
+  fi
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     [[ -z ${fake:-} ]] || kill -TERM -- -"$fake" 2>/dev/null || true
+    [[ -z ${tls:-} ]] || kill -TERM -- -"$tls" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
+  start_tls() {
+    local kind=$1 deadline=$((SECONDS + 10))
+    : >"$LAB/$kind.tls.jsonl"
+    setsid node "$ROOT/factory-provider-oracle-tls.mjs" "$LAB/leaf.key" "$LAB/leaf.pem" \
+      "$LAB/$kind.tls.jsonl" >"$LAB/$kind.tls.log" 2>&1 &
+    tls=$!
+    while (( SECONDS < deadline )); do
+      curl -fsS --max-time 1 --cacert "$LAB/ca.pem" https://provider.test/health >/dev/null 2>&1 && return
+      kill -0 "$tls" || break
+      sleep .1
+    done
+    cat "$LAB/$kind.tls.log" >&2
+    printf 'Isolated HTTPS relay was not ready (%s)\n' "$kind" >&2
+    return 1
+  }
+  stop_tls() { kill -TERM -- -"$tls" 2>/dev/null || true; wait "$tls" 2>/dev/null || true; tls=''; }
   start_fake() {
     local kind=$1 deadline=$((SECONDS + 15))
     : >"$LAB/$kind.provider.jsonl"
@@ -33,8 +63,8 @@ run_inner() {
       setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle \
-        ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle \
+        FACTORY_STATE_SECRET=oracle-local-only "${provider_env[@]}" "${tls_env[@]}" \
+        OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle \
         PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH="$LAB/bin" HOME="$LAB/home" \
@@ -42,8 +72,7 @@ run_inner() {
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         SCARLETT_MASTRA_NODE_MAJOR="$NODE_MAJOR" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle \
-        ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle PORT=4127 \
+        "${provider_env[@]}" "${tls_env[@]}" OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle PORT=4127 \
         "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
@@ -85,9 +114,11 @@ run_inner() {
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_fake "$kind"
+    if [[ $PROVIDER_ENDPOINTS != loopback ]]; then start_tls "$kind"; fi
     start_app "$kind"
     replay >"$LAB/$kind.jsonl"
     stop_app
+    if [[ -n $tls ]]; then stop_tls; fi
     stop_fake
   done
   if [[ ${ORIGINAL_ONLY:-no} != yes ]]; then
@@ -97,6 +128,16 @@ run_inner() {
     jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/original.provider.jsonl" >"$LAB/original.provider.json"
     jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/native.provider.jsonl" >"$LAB/native.provider.json"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
+    if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
+      diff -u "$LAB/original.tls.jsonl" "$LAB/native.tls.jsonl"
+      if [[ $PROVIDER_ENDPOINTS == default ]]; then
+        jq -es 'any(.[]; .host == "api.openai.com" and .path == "/v1/responses" and .authorization == "Bearer oracle")
+          and any(.[]; .host == "api.anthropic.com" and .path == "/v1/messages" and .apiKey == "oracle" and .anthropicVersion == "2023-06-01")' \
+          "$LAB/native.tls.jsonl" >/dev/null
+      else
+        jq -es 'length > 0 and all(.[]; .host == "provider.test")' "$LAB/native.tls.jsonl" >/dev/null
+      fi
+    fi
     jq -e 'length > 0 and all(.[]; (.userAgent | length) == 1 and (.userAgent[0] | length) > 0)' \
       "$LAB/original.provider.json" >/dev/null
     printf 'Matched %s agent generate/stream HTTP cases and provider requests against the shipped original.\n' \
@@ -109,7 +150,7 @@ run_inner() {
 }
 
 if [[ ${1:-} == --inner ]]; then
-  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} FAKE_PROVIDER_SERVER=${FAKE_PROVIDER_SERVER:?} NODE_MAJOR=${NODE_MAJOR:?} ORIGINAL_ONLY=${ORIGINAL_ONLY:-no} run_inner
+  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} FAKE_PROVIDER_SERVER=${FAKE_PROVIDER_SERVER:?} NODE_MAJOR=${NODE_MAJOR:?} ORIGINAL_ONLY=${ORIGINAL_ONLY:-no} PROVIDER_ENDPOINTS=${PROVIDER_ENDPOINTS:?} run_inner
 else
   app=${1:?usage: run-factory-mastra-api-agent-generate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   binary=${2:?usage: run-factory-mastra-api-agent-generate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
@@ -138,18 +179,50 @@ else
   ln -s "$APP_SOURCE/node_modules" "$LAB/app/node_modules"
   APP="$LAB/app"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  endpoint_mode=${PROVIDER_ENDPOINTS:-loopback}
+  tls_sandbox=()
+  sandbox_devices=(--dev /dev)
+  case "$endpoint_mode" in
+    loopback) ;;
+    default|https-override)
+      command -v openssl >/dev/null
+      openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Scarlett Oracle CA' \
+        -keyout "$LAB/ca.key" -out "$LAB/ca.pem" >"$LAB/cert.log" 2>&1
+      openssl req -newkey rsa:2048 -nodes -subj '/CN=provider.test' \
+        -keyout "$LAB/leaf.key" -out "$LAB/leaf.csr" >>"$LAB/cert.log" 2>&1
+      printf 'subjectAltName=DNS:api.openai.com,DNS:api.anthropic.com,DNS:provider.test\nextendedKeyUsage=serverAuth\n' >"$LAB/leaf.ext"
+      openssl x509 -req -in "$LAB/leaf.csr" -CA "$LAB/ca.pem" -CAkey "$LAB/ca.key" \
+        -set_serial 1 -days 1 -extfile "$LAB/leaf.ext" -out "$LAB/leaf.pem" >>"$LAB/cert.log" 2>&1
+      printf '127.0.0.1 localhost api.openai.com api.anthropic.com provider.test\n::1 localhost\n' >"$LAB/hosts"
+      # The host's system resolver can otherwise take precedence over /etc/hosts
+      # even from an isolated network namespace.
+      awk '/^hosts:/ {print "hosts: files"; next} {print}' /etc/nsswitch.conf >"$LAB/nsswitch.conf"
+      tls_sandbox=(--unshare-user --cap-add CAP_NET_BIND_SERVICE
+        --ro-bind "$LAB/hosts" /etc/hosts --ro-bind "$LAB/nsswitch.conf" /etc/nsswitch.conf)
+      # bwrap's --dev drops the capability in a nested namespace. Mount only
+      # the device nodes needed by the HTTPS lab instead.
+      sandbox_devices=(--tmpfs /dev --tmpfs /dev/shm --dev-bind /dev/null /dev/null
+        --dev-bind /dev/zero /dev/zero --dev-bind /dev/urandom /dev/urandom
+        --dev-bind /dev/random /dev/random --symlink /proc/self/fd /dev/fd)
+      ;;
+    *) printf 'Unknown PROVIDER_ENDPOINTS: %s\n' "$endpoint_mode" >&2; exit 2 ;;
+  esac
   oracle_status=0
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
-    --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
+    "${tls_sandbox[@]}" \
+    --bind "$LAB/mastra" "$APP/.mastra" --proc /proc "${sandbox_devices[@]}" \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" \
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
+    --setenv PROVIDER_ENDPOINTS "$endpoint_mode" \
     /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner || oracle_status=$?
   if [[ -n ${ORACLE_ARTIFACT_DIR:-} ]]; then
     mkdir -p -- "$ORACLE_ARTIFACT_DIR"
-    cp -- "$LAB"/*.jsonl "$ORACLE_ARTIFACT_DIR"/
+    shopt -s nullglob
+    artifacts=("$LAB"/*.jsonl)
+    if (( ${#artifacts[@]} )); then cp -- "${artifacts[@]}" "$ORACLE_ARTIFACT_DIR"/; fi
   fi
   exit "$oracle_status"
 fi
