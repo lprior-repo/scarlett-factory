@@ -9,8 +9,9 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Transaction};
 
+use crate::js_value::{spread_into, truthy};
 use crate::memory_messages::{
-    MemoryMessage, bump_threads, content_text, distinct_threads, lock_message,
+    MemoryMessage, bump_threads, content_text, distinct_threads, lock_message, parse_content,
 };
 use crate::memory_threads::{FENCES, MESSAGES, MemoryThreadError};
 use crate::workflow_write_fence::{RunWriteFence, assert_claim_fence};
@@ -126,63 +127,94 @@ async fn apply_update(
     if let Some(role) = update.role {
         next.role = role.to_owned();
     }
-    if let Some(patch) = update.content {
-        next.content = merge_content(std::mem::take(&mut next.content), patch);
-    }
+    let content = match update.content {
+        Some(patch) => {
+            let (text, value) = content_update(std::mem::take(&mut next.content), patch)?;
+            next.content = value;
+            ContentBind::Set(text)
+        }
+        None => ContentBind::Keep,
+    };
     touched.push(next.thread_id.clone());
-    write_row(tx, &next, update.content.is_some()).await?;
+    write_row(tx, &next, &content).await?;
     Ok(Some(next))
+}
+
+/// How an update writes the content column: left alone, or set to this text (`None` is NULL).
+enum ContentBind {
+    Keep,
+    Set(Option<String>),
 }
 
 async fn write_row(
     tx: &mut Transaction<'_, Postgres>,
     row: &MemoryMessage,
-    write_content: bool,
+    content: &ContentBind,
 ) -> Result<(), MemoryThreadError> {
-    let sql = if write_content {
-        format!(
+    let sql = match content {
+        ContentBind::Set(_) => format!(
             r#"UPDATE {MESSAGES} SET thread_id = $2, "resourceId" = $3, role = $4, content = $5
            WHERE id = $1"#
-        )
-    } else {
-        format!(
+        ),
+        ContentBind::Keep => format!(
             r#"UPDATE {MESSAGES} SET thread_id = $2, "resourceId" = $3, role = $4
            WHERE id = $1"#
-        )
+        ),
     };
     let query = sqlx::query(&sql)
         .bind(&row.id)
         .bind(&row.thread_id)
         .bind(&row.resource_id)
         .bind(&row.role);
-    let query = if write_content {
-        query.bind(content_text(&row.content))
-    } else {
-        query
+    let query = match content {
+        ContentBind::Set(text) => query.bind(text.as_deref()),
+        ContentBind::Keep => query,
     };
     query.execute(&mut **tx).await?;
     Ok(())
 }
 
-/// Shallow top-level merge; a `metadata` object is merged key by key. Non-object content is replaced.
-fn merge_content(old: Value, patch: &Value) -> Value {
-    match (old, patch) {
-        (Value::Object(mut base), Value::Object(incoming)) => {
-            for (key, value) in incoming {
-                merge_key(&mut base, key, value);
-            }
-            Value::Object(base)
-        }
-        (_, patch) => patch.clone(),
+/// Content as the store writes it. A truthy patch merges into the stored value and is written
+/// as JSON; a falsy patch is written as its raw text, as the generic column write does, and
+/// reads back parsed. Returns the column text (`None` is SQL NULL) and the value read back.
+fn content_update(old: Value, patch: &Value) -> Result<(Option<String>, Value), MemoryThreadError> {
+    if !truthy(patch) {
+        let text = falsy_text(patch);
+        let value = text.as_deref().map_or(Value::Null, parse_content);
+        return Ok((text, value));
+    }
+    let merged = merge_content(old, patch)?;
+    Ok((Some(content_text(&merged)), merged))
+}
+
+/// PostgreSQL text for a falsy JS value: `0`, `false`, `""`, or NULL for `null`.
+fn falsy_text(patch: &Value) -> Option<String> {
+    match patch {
+        Value::Bool(_) => Some("false".to_owned()),
+        Value::Number(_) => Some("0".to_owned()),
+        Value::String(text) => Some(text.clone()),
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
-fn merge_key(base: &mut Map<String, Value>, key: &str, value: &Value) {
-    if let (Some(Value::Object(existing)), Value::Object(incoming)) =
-        (base.get_mut(key).filter(|_| key == "metadata"), value)
-    {
-        existing.extend(incoming.clone());
-        return;
+/// `{...old, ...patch}`; `metadata` is also spread key by key when both sides hold a truthy one.
+fn merge_content(old: Value, patch: &Value) -> Result<Value, MemoryThreadError> {
+    let mut base = Map::new();
+    spread_into(&mut base, &old)?;
+    spread_into(&mut base, patch)?;
+    if let (Some(old_meta), Some(new_meta)) = (metadata_of(&old), metadata_of(patch)) {
+        let mut meta = Map::new();
+        spread_into(&mut meta, old_meta)?;
+        spread_into(&mut meta, new_meta)?;
+        base.insert("metadata".to_owned(), Value::Object(meta));
     }
-    base.insert(key.to_owned(), value.clone());
+    Ok(Value::Object(base))
+}
+
+/// The truthy `metadata` property of an object value, if it has one.
+fn metadata_of(value: &Value) -> Option<&Value> {
+    match value {
+        Value::Object(entries) => entries.get("metadata").filter(|meta| truthy(meta)),
+        _ => None,
+    }
 }

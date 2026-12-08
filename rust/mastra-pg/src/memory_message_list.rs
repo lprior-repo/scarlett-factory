@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 
+use crate::locale_order::compare_ids;
 use crate::memory_message_include::{IncludeSpec, include_windows};
 use crate::memory_message_query::{
     DateRange, MessageFilter, count_rows, fetch_page, matches_metadata,
@@ -224,7 +225,7 @@ fn merge_includes(
     out.sort_by(|a, b| {
         a.created_at
             .cmp(&b.created_at)
-            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| compare_ids(&a.id, &b.id))
     });
     if desc {
         out.reverse();
