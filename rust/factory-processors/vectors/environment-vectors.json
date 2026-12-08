@@ -1,0 +1,1070 @@
+{
+ "source": "@mastra/factory/dist/session/environment-state-processor.js",
+ "cases": [
+  {
+   "name": "no-session",
+   "ops": [],
+   "calls": [
+    {
+     "sessionId": null,
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    null
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "unrecorded-session",
+   "ops": [],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    null
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "single-repo-first",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:51a14c638b00aede",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 1 repository, acme/app at /work/acme/app, your working directory.\n1. acme/app at /work/acme/app on main (default main, setup ready)\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "acme/app",
+         "dir": "/work/acme/app",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work/acme/app",
+      "repositories": 1
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "acme/app",
+          "dir": "/work/acme/app",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "single-repo-untrusted",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": true
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:51a14c638b00aede:untrusted",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 1 repository, acme/app at /work/acme/app, your working directory.\n1. acme/app at /work/acme/app on main (default main, setup ready)",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "acme/app",
+         "dir": "/work/acme/app",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work/acme/app",
+      "repositories": 1
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "acme/app",
+          "dir": "/work/acme/app",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "multi-repo-with-detached-and-pr",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       },
+       {
+        "slug": "acme/<lib>&co",
+        "dir": "/work/acme/<lib>&co",
+        "branch": null,
+        "defaultBranch": "main",
+        "setupStatus": "ready",
+        "changeRequestUrl": "https://x/pr/1"
+       }
+      ]
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:f24334c0069f298d",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 2 repositories under /work, your working directory.\n1. acme/app at /work/acme/app on main (default main, setup ready)\n2. acme/&lt;lib&gt;&amp;co at /work/acme/&lt;lib&gt;&amp;co on (detached) (default main, setup ready), change request https://x/pr/1\nRun git and project commands inside the repository directory they belong to.\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "acme/app",
+         "dir": "/work/acme/app",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        },
+        {
+         "slug": "acme/<lib>&co",
+         "dir": "/work/acme/<lib>&co",
+         "branch": null,
+         "defaultBranch": "main",
+         "setupStatus": "ready",
+         "changeRequestUrl": "https://x/pr/1"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work",
+      "repositories": 2
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "acme/app",
+          "dir": "/work/acme/app",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         },
+         {
+          "slug": "acme/<lib>&co",
+          "dir": "/work/acme/<lib>&co",
+          "branch": null,
+          "defaultBranch": "main",
+          "setupStatus": "ready",
+          "changeRequestUrl": "https://x/pr/1"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "unchanged-with-base-is-silent",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false,
+     "hasSnapshot": true,
+     "tracking": "k"
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:51a14c638b00aede",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 1 repository, acme/app at /work/acme/app, your working directory.\n1. acme/app at /work/acme/app on main (default main, setup ready)\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "acme/app",
+         "dir": "/work/acme/app",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work/acme/app",
+      "repositories": 1
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "acme/app",
+          "dir": "/work/acme/app",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "tracking-undefined-falls-to-meta",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false,
+     "hasSnapshot": true,
+     "meta": "environment:0000000000000000"
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:51a14c638b00aede",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 1 repository, acme/app at /work/acme/app, your working directory.\n1. acme/app at /work/acme/app on main (default main, setup ready)\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "acme/app",
+         "dir": "/work/acme/app",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work/acme/app",
+      "repositories": 1
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "acme/app",
+          "dir": "/work/acme/app",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "tracking-null-falls-to-meta",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false,
+     "hasSnapshot": true,
+     "tracking": null,
+     "meta": "x"
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:51a14c638b00aede",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 1 repository, acme/app at /work/acme/app, your working directory.\n1. acme/app at /work/acme/app on main (default main, setup ready)\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "acme/app",
+         "dir": "/work/acme/app",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work/acme/app",
+      "repositories": 1
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "acme/app",
+          "dir": "/work/acme/app",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "no-snapshot-flag-never-silent",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false,
+     "hasSnapshot": false,
+     "tracking": "k"
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:51a14c638b00aede",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 1 repository, acme/app at /work/acme/app, your working directory.\n1. acme/app at /work/acme/app on main (default main, setup ready)\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "acme/app",
+         "dir": "/work/acme/app",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work/acme/app",
+      "repositories": 1
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "acme/app",
+          "dir": "/work/acme/app",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {},
+   "teardown": {}
+  },
+  {
+   "name": "update-branch-and-pr-case-insensitive",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       },
+       {
+        "slug": "acme/<lib>&co",
+        "dir": "/work/acme/<lib>&co",
+        "branch": null,
+        "defaultBranch": "main",
+        "setupStatus": "ready",
+        "changeRequestUrl": "https://x/pr/1"
+       }
+      ]
+     }
+    },
+    {
+     "op": "update",
+     "sessionId": "s1",
+     "slug": "ACME/APP",
+     "patch": {
+      "branch": "feat/x",
+      "changeRequestUrl": "https://x/pr/9"
+     }
+    },
+    {
+     "op": "update",
+     "sessionId": "s1",
+     "slug": "acme/<LIB>&CO",
+     "patch": {
+      "branch": null
+     }
+    },
+    {
+     "op": "update",
+     "sessionId": "s1",
+     "slug": "nope",
+     "patch": {
+      "branch": "ignored"
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:cc29253fe8524227",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 2 repositories under /work, your working directory.\n1. acme/app at /work/acme/app on feat/x (default main, setup ready), change request https://x/pr/9\n2. acme/&lt;lib&gt;&amp;co at /work/acme/&lt;lib&gt;&amp;co on (detached) (default main, setup ready), change request https://x/pr/1\nRun git and project commands inside the repository directory they belong to.\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "acme/app",
+         "dir": "/work/acme/app",
+         "branch": "feat/x",
+         "defaultBranch": "main",
+         "setupStatus": "ready",
+         "changeRequestUrl": "https://x/pr/9"
+        },
+        {
+         "slug": "acme/<lib>&co",
+         "dir": "/work/acme/<lib>&co",
+         "branch": null,
+         "defaultBranch": "main",
+         "setupStatus": "ready",
+         "changeRequestUrl": "https://x/pr/1"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work",
+      "repositories": 2
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "acme/app",
+          "dir": "/work/acme/app",
+          "branch": "feat/x",
+          "defaultBranch": "main",
+          "setupStatus": "ready",
+          "changeRequestUrl": "https://x/pr/9"
+         },
+         {
+          "slug": "acme/<lib>&co",
+          "dir": "/work/acme/<lib>&co",
+          "branch": null,
+          "defaultBranch": "main",
+          "setupStatus": "ready",
+          "changeRequestUrl": "https://x/pr/1"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {
+    "s1": {
+     "workingDirectory": "/work",
+     "repositories": [
+      {
+       "slug": "acme/app",
+       "dir": "/work/acme/app",
+       "branch": "feat/x",
+       "defaultBranch": "main",
+       "setupStatus": "ready",
+       "changeRequestUrl": "https://x/pr/9"
+      },
+      {
+       "slug": "acme/<lib>&co",
+       "dir": "/work/acme/<lib>&co",
+       "branch": null,
+       "defaultBranch": "main",
+       "setupStatus": "ready",
+       "changeRequestUrl": "https://x/pr/1"
+      }
+     ]
+    }
+   },
+   "teardown": {}
+  },
+  {
+   "name": "update-unrecorded-session-is-noop",
+   "ops": [
+    {
+     "op": "update",
+     "sessionId": "ghost",
+     "slug": "acme/app",
+     "patch": {
+      "branch": "b"
+     }
+    },
+    {
+     "op": "note",
+     "sessionId": "ghost",
+     "note": "n"
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "ghost",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    null
+   ],
+   "peeked": {
+    "ghost": null
+   },
+   "teardown": {}
+  },
+  {
+   "name": "note-set-moves_to_end-and-escapes",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "note": "old",
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "a/b",
+        "dir": "/work/a/b",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    },
+    {
+     "op": "note",
+     "sessionId": "s1",
+     "note": "use <tags> & more"
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:4ebd2e990c0996ed",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 1 repository, a/b at /work/a/b, your working directory.\n1. a/b at /work/a/b on main (default main, setup ready)\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.\nuse &lt;tags&gt; &amp; more",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "a/b",
+         "dir": "/work/a/b",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        }
+       ],
+       "note": "use <tags> & more"
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work/a/b",
+      "repositories": 1
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "a/b",
+          "dir": "/work/a/b",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         }
+        ],
+        "note": "use <tags> & more"
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {
+    "s1": {
+     "workingDirectory": "/work",
+     "repositories": [
+      {
+       "slug": "a/b",
+       "dir": "/work/a/b",
+       "branch": "main",
+       "defaultBranch": "main",
+       "setupStatus": "ready"
+      }
+     ],
+     "note": "use <tags> & more"
+    }
+   },
+   "teardown": {}
+  },
+  {
+   "name": "note-empty-clears",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "note": "old",
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "a/b",
+        "dir": "/work/a/b",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    },
+    {
+     "op": "note",
+     "sessionId": "s1",
+     "note": ""
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:98c29eeff995025c",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 1 repository, a/b at /work/a/b, your working directory.\n1. a/b at /work/a/b on main (default main, setup ready)\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": [
+        {
+         "slug": "a/b",
+         "dir": "/work/a/b",
+         "branch": "main",
+         "defaultBranch": "main",
+         "setupStatus": "ready"
+        }
+       ]
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work/a/b",
+      "repositories": 1
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": [
+         {
+          "slug": "a/b",
+          "dir": "/work/a/b",
+          "branch": "main",
+          "defaultBranch": "main",
+          "setupStatus": "ready"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {
+    "s1": {
+     "workingDirectory": "/work",
+     "repositories": [
+      {
+       "slug": "a/b",
+       "dir": "/work/a/b",
+       "branch": "main",
+       "defaultBranch": "main",
+       "setupStatus": "ready"
+      }
+     ]
+    }
+   },
+   "teardown": {}
+  },
+  {
+   "name": "clear-then-silent",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     }
+    },
+    {
+     "op": "clear",
+     "sessionId": "s1"
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    null
+   ],
+   "peeked": {
+    "s1": null
+   },
+   "teardown": {}
+  },
+  {
+   "name": "teardown-recorded",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": [
+       {
+        "slug": "acme/app",
+        "dir": "/work/acme/app",
+        "branch": "main",
+        "defaultBranch": "main",
+        "setupStatus": "ready"
+       }
+      ]
+     },
+     "teardown": [
+      {
+       "command": "make clean",
+       "position": 1
+      }
+     ]
+    }
+   ],
+   "calls": [],
+   "signals": [],
+   "peeked": {
+    "s1": {
+     "workingDirectory": "/work",
+     "repositories": [
+      {
+       "slug": "acme/app",
+       "dir": "/work/acme/app",
+       "branch": "main",
+       "defaultBranch": "main",
+       "setupStatus": "ready"
+      }
+     ]
+    }
+   },
+   "teardown": {
+    "s1": [
+     {
+      "command": "make clean",
+      "position": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "zero-repositories-multi-header",
+   "ops": [
+    {
+     "op": "record",
+     "sessionId": "s1",
+     "state": {
+      "workingDirectory": "/work",
+      "repositories": []
+     }
+    }
+   ],
+   "calls": [
+    {
+     "sessionId": "s1",
+     "untrusted": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-environment",
+     "cacheKey": "environment:1e2394a5a8571d62",
+     "mode": "snapshot",
+     "tagName": "factory-environment",
+     "contents": "Factory environment: 0 repositories under /work, your working directory.\n\nRun git and project commands inside the repository directory they belong to.\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+     "value": {
+      "environment": {
+       "workingDirectory": "/work",
+       "repositories": []
+      }
+     },
+     "attributes": {
+      "workingDirectory": "/work",
+      "repositories": 0
+     },
+     "metadata": {
+      "value": {
+       "environment": {
+        "workingDirectory": "/work",
+        "repositories": []
+       }
+      }
+     }
+    }
+   ],
+   "peeked": {},
+   "teardown": {}
+  }
+ ]
+}
