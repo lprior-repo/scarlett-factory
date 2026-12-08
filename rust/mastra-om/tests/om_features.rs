@@ -6,7 +6,7 @@ use mastra_om::observe::attachments::{
     AttachmentFilter, ObserverFilePart, PartKind, parse_observe_attachments,
     resolve_attachment_filter, resolve_mime_type, should_include_attachment,
 };
-use mastra_om::observe::degenerate::detect_degenerate_repetition;
+use mastra_om::observe::degenerate::{describe_degenerate_output, detect_degenerate_repetition};
 use mastra_om::observe::observation_lines::sanitize_observation_lines;
 use mastra_om::observe::observer_output::{
     ParsedObserverOutput, parse_multi_thread_observer_output, parse_observer_output,
@@ -464,6 +464,12 @@ fn degenerate_detection_matches_dist() -> TestResult {
             .ok_or("degenerate")?;
         let actual = detect_degenerate_repetition(&sanitize_observation_lines(text));
         assert_eq!(actual, expected, "detection: {text:?}");
+        let description = str_field(entry, "description")?;
+        assert_eq!(
+            describe_degenerate_output(text),
+            description,
+            "description: {text:?}"
+        );
     }
     Ok(())
 }
