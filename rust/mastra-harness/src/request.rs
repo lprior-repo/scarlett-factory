@@ -1,5 +1,6 @@
 //! Request bodies for one harness turn, one per provider wire.
 
+use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
 use serde_json::{Value, json};
 
 /// The provider wire a turn speaks.
@@ -44,16 +45,25 @@ const ANTHROPIC_MAX_TOKENS: u64 = 128_000;
 const BUILTIN_TOOLS: &str = include_str!("../data/builtin-tools.json");
 const ANTHROPIC_TOOLS: &str = include_str!("../data/builtin-tools-anthropic.json");
 
-/// Builds the body for a turn with no prior history: the system prompt, then the user text.
-pub fn turn_body(model: &Model, user_text: &str) -> Result<Value, serde_json::Error> {
+/// Builds the body for a turn: the system prompt, the user text, then the transcript the turn
+/// has so far. An empty transcript is a turn with no prior history.
+pub fn turn_body(
+    model: &Model,
+    user_text: &str,
+    history: &[Message],
+) -> Result<Value, serde_json::Error> {
     match model.wire {
         Wire::Responses => {
             let tools: Value = serde_json::from_str(BUILTIN_TOOLS)?;
+            let mut input = vec![
+                json!({ "content": SYSTEM_PROMPT, "role": "system" }),
+                json!({ "content": [{ "text": user_text, "type": "input_text" }], "role": "user" }),
+            ];
+            for message in history {
+                responses_items(message, &mut input);
+            }
             Ok(json!({
-                "input": [
-                    { "content": SYSTEM_PROMPT, "role": "system" },
-                    { "content": [{ "text": user_text, "type": "input_text" }], "role": "user" }
-                ],
+                "input": input,
                 "model": model.id,
                 "stream": true,
                 "tool_choice": "auto",
@@ -62,11 +72,16 @@ pub fn turn_body(model: &Model, user_text: &str) -> Result<Value, serde_json::Er
         }
         Wire::Anthropic => {
             let tools: Value = serde_json::from_str(ANTHROPIC_TOOLS)?;
+            let mut messages = vec![json!({
+                "content": [{ "text": user_text, "type": "text" }],
+                "role": "user"
+            })];
+            for message in history {
+                messages.push(anthropic_message(message));
+            }
             Ok(json!({
                 "max_tokens": ANTHROPIC_MAX_TOKENS,
-                "messages": [
-                    { "content": [{ "text": user_text, "type": "text" }], "role": "user" }
-                ],
+                "messages": messages,
                 "model": model.id,
                 "stream": true,
                 "system": [{ "text": SYSTEM_PROMPT, "type": "text" }],
@@ -74,5 +89,60 @@ pub fn turn_body(model: &Model, user_text: &str) -> Result<Value, serde_json::Er
                 "tools": tools,
             }))
         }
+    }
+}
+
+/// The Responses input items of one transcript message. A refused call's output is its refusal text.
+fn responses_items(message: &Message, input: &mut Vec<Value>) {
+    for part in &message.parts {
+        match part {
+            Part::Text(text) => input.push(json!({
+                "content": [{ "text": text, "type": "output_text" }],
+                "role": "assistant"
+            })),
+            Part::ToolCall { id, name, input: args } => input.push(json!({
+                "arguments": args.to_string(),
+                "call_id": id,
+                "name": name,
+                "type": "function_call"
+            })),
+            Part::ToolResult { id, output, .. } => input.push(json!({
+                "call_id": id,
+                "output": tool_output_text(output),
+                "type": "function_call_output"
+            })),
+        }
+    }
+}
+
+/// One Anthropic message of a transcript message.
+fn anthropic_message(message: &Message) -> Value {
+    let role = match message.role {
+        Role::Assistant => "assistant",
+        Role::Tool => "user",
+    };
+    let content: Vec<Value> = message
+        .parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => json!({ "text": text, "type": "text" }),
+            Part::ToolCall { id, name, input } => {
+                json!({ "id": id, "input": input, "name": name, "type": "tool_use" })
+            }
+            Part::ToolResult { id, output, .. } => json!({
+                "content": [{ "text": tool_output_text(output), "type": "text" }],
+                "tool_use_id": id,
+                "type": "tool_result"
+            }),
+        })
+        .collect();
+    json!({ "content": content, "role": role })
+}
+
+/// The text the model reads as a call's output.
+fn tool_output_text(output: &ToolOutput) -> String {
+    match output {
+        ToolOutput::Json(value) => value.to_string(),
+        ToolOutput::ErrorText(text) | ToolOutput::Denied(text) => text.clone(),
     }
 }

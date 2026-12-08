@@ -108,9 +108,12 @@ pub fn approval_follow_up(approved: bool) -> Option<&'static str> {
     if approved {
         None
     } else {
-        Some("Tool call was not approved by the user")
+        Some(DECLINED_OUTPUT)
     }
 }
+
+/// The refusal a declined call answers with: the output the model reads for it.
+pub const DECLINED_OUTPUT: &str = "Tool call was not approved by the user";
 
 #[cfg(test)]
 mod tests {

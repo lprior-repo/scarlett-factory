@@ -14,9 +14,9 @@ use factory_turn::responses_stream::StreamReducer;
 use factory_turn::responses_wire::parse_responses_step;
 use factory_turn::step_observer::StepObserver;
 use factory_turn::turn_loop::{
-    Authorization, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_with,
+    Authorization, ParkedCall, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_seeded,
 };
-use factory_turn::turn_messages::{Message, Part, Role};
+use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
 use factory_turn::turn_registry::Registry;
 use factory_turn::turn_tools::ToolSet;
 use factory_turn::turn_wire::{ModelStep, TurnWire, parse_step as parse_anthropic_step};
@@ -27,6 +27,8 @@ use crate::env::Env;
 use crate::messages::{provider_error_row, user_row, user_signal_event};
 use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
 use crate::request::{Model, Wire, turn_body};
+use crate::resume::DECLINED_OUTPUT;
+use crate::suspend_tools::suspend_tools;
 use crate::stream::Recorder;
 
 /// Events emitted and rows stored by one turn.
@@ -34,6 +36,8 @@ use crate::stream::Recorder;
 pub struct Turn {
     pub events: Vec<Value>,
     pub messages: Vec<Value>,
+    /// The call the turn parked at, awaiting an approve or decline; `None` when it ended.
+    pub parked: Option<ParkedCall>,
 }
 
 /// Live-run bookkeeping the host owns (`LiveRunRegistry` in `factory-live-sessions`).
@@ -96,8 +100,8 @@ impl ToolAuthorizer for ParkAll {
     }
 }
 
-/// The model's wire for one harness turn. A turn parks at its first tool call, so the model is
-/// called once per turn and the request carries only the prompt.
+/// The model's wire for one harness turn. The request carries the prompt and the transcript the
+/// turn has so far.
 struct HarnessWire<'p> {
     prompt: &'p str,
     model: Model,
@@ -108,10 +112,10 @@ impl TurnWire for HarnessWire<'_> {
 
     fn request(
         &self,
-        _transcript: &Vec<Message>,
+        transcript: &Vec<Message>,
         _tools: &ToolSet,
     ) -> Result<WireRequest, FactoryError> {
-        let body = turn_body(&self.model, self.prompt)
+        let body = turn_body(&self.model, self.prompt, transcript)
             .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(WireRequest {
             path: self.model.wire.path().to_owned(),
@@ -304,7 +308,62 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         events.push(json!({"type": "message_end", "id": user_id}));
         messages.push(user_row(&user_id, thread, resource, prompt, &ts));
 
-        let tools = Registry::new(Vec::new())?.for_turn(None)?;
+        self.drive(
+            &mut guard,
+            (run_id, thread, resource),
+            prompt,
+            Vec::new(),
+            Turn {
+                events,
+                messages,
+                parked: None,
+            },
+        )
+    }
+
+    /// Answers a parked call with a decline and runs the continuation: the model is called with
+    /// the parked step and its refusal, and its reply is the turn's answer.
+    pub fn decline_parked(
+        &self,
+        run_id: &str,
+        thread: &str,
+        resource: &str,
+        prompt: &str,
+        parked: &ParkedCall,
+    ) -> Result<Turn, FactoryError> {
+        let mut guard = OpenRun {
+            guard: self.lifecycle.begin_run(thread, run_id),
+            open: true,
+        };
+        let seed = declined_transcript(parked);
+        self.drive(
+            &mut guard,
+            (run_id, thread, resource),
+            prompt,
+            seed,
+            Turn {
+                events: Vec::new(),
+                messages: Vec::new(),
+                parked: None,
+            },
+        )
+    }
+
+    /// Runs the turn loop from `seed` and turns its outcome into events and rows.
+    fn drive(
+        &self,
+        guard: &mut OpenRun<L::Guard>,
+        (run_id, thread, resource): (&str, &str, &str),
+        prompt: &str,
+        seed: Vec<Message>,
+        turn: Turn,
+    ) -> Result<Turn, FactoryError> {
+        let Turn {
+            mut events,
+            mut messages,
+            ..
+        } = turn;
+        let tools = Registry::new(suspend_tools()?)?.for_turn(None)?;
         let recorder = Recorder::new(self.model, thread, resource, run_id, &self.env);
         let adapter = Adapter {
             provider: &self.provider,
@@ -313,7 +372,8 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             model: self.model,
             failure: RefCell::new(None),
         };
-        let outcome = block_on(drive_turn_with(
+        let mut parked = None;
+        let outcome = block_on(drive_turn_seeded(
             &adapter,
             &ParkAll,
             &Unrestricted,
@@ -323,6 +383,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             },
             prompt,
             &tools,
+            seed,
         ));
         let failure = adapter.failure.take();
         let stream_failed = recorder.stream_failed();
@@ -339,6 +400,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     events.push(json!({"type": "agent_end", "reason": "complete"}));
                     guard.agent_end(false);
                 }
+                parked = output.parked;
             }
             Err(TurnFailure::Other(_)) if stream_failed => {
                 events.push(json!({"type": "agent_end", "reason": "error"}));
@@ -387,6 +449,34 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 return Err(FactoryError::new("missing API key"));
             }
         }
-        Ok(Turn { events, messages })
+        Ok(Turn {
+            events,
+            messages,
+            parked,
+        })
     }
+}
+
+/// The transcript a parked turn leaves once its call is declined: the parked step, then the
+/// refusal as its result.
+fn declined_transcript(parked: &ParkedCall) -> Vec<Message> {
+    vec![
+        Message {
+            role: Role::Assistant,
+            parts: vec![Part::ToolCall {
+                id: parked.id.clone(),
+                name: parked.name.clone(),
+                input: parked.input.clone(),
+            }],
+        },
+        Message {
+            role: Role::Tool,
+            parts: vec![Part::ToolResult {
+                id: parked.id.clone(),
+                name: parked.name.clone(),
+                input: parked.input.clone(),
+                output: ToolOutput::Denied(DECLINED_OUTPUT.to_owned()),
+            }],
+        },
+    ]
 }
