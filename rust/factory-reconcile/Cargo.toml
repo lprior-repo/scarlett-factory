@@ -12,6 +12,8 @@ futures-util = "0.3.34"
 indexmap = "2"
 regex = "1.13.2"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+tracing = "0.1"
+url = "2.5.9"
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync"] }

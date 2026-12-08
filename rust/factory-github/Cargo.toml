@@ -6,11 +6,17 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+factory-decisions = { path = "../factory-decisions" }
 hmac = "0.13"
+icu_collator = "=2.4.0"
+icu_locale = "=2.4.0"
 mastra-contracts = { path = "../mastra-contracts" }
+regex = "1"
 ryu-js = "=1.0.4"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.11"
+url = "2.5"
 
 [lints.rust]
 unsafe_code = "forbid"

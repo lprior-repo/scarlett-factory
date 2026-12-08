@@ -637,14 +637,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-decisions"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "mastra-contracts",
+ "serde_json",
+]
+
+[[package]]
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
+ "factory-decisions",
  "hmac 0.13.0",
+ "icu_collator",
+ "icu_locale",
  "mastra-contracts",
+ "regex",
  "ryu-js",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
+ "url",
 ]
 
 [[package]]
