@@ -1,7 +1,7 @@
 //! Lazy, atomic copy of one legacy work-item card into the split tables.
 
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use sqlx::{PgConnection, PgPool, types::Json};
 
@@ -267,6 +267,91 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
             source
         }),
     })
+}
+
+/// `toWorkItem(row)` for a legacy row read in dry-run (base.js:175-230) over the split fallback
+/// (cards.js:26-36, split-migration.js:63-124). The fallback's work item has no parent, revision 1,
+/// and its only source carries the row's timestamps and revision 1. Card fields are raw row values.
+pub(super) fn legacy_read_wire(row: &Value) -> Option<Value> {
+    let id = text(row, "id")?;
+    let card = split_legacy_work_item(row, id)?;
+    let created_at = card.created_at.map(iso_millis);
+    let updated_at = card.updated_at.map(iso_millis);
+    let primary = card.source.as_ref();
+    let sources: Vec<Value> = primary
+        .map(|source| {
+            json!({
+                "id": id,
+                "workItemId": id,
+                "provider": source.provider,
+                "integrationId": source.integration_id,
+                "sourceType": source.source_type,
+                "workspaceId": source.workspace_id,
+                "externalId": source.external_id,
+                "sourceKey": source.source_key,
+                "key": source.key,
+                "url": source.url,
+                "state": source.state,
+                "labels": source.labels,
+                "author": source.author,
+                "metadata": source.metadata,
+                "revision": 1,
+                "syncedAt": null,
+                "createdAt": created_at,
+                "updatedAt": updated_at,
+            })
+        })
+        .into_iter()
+        .collect();
+    Some(json!({
+        "workItem": {
+            "sources": sources,
+            "id": id,
+            "orgId": card.org_id,
+            "factoryProjectId": card.project,
+            "provider": primary.map_or("factory", |source| source.provider.as_str()),
+            "externalId": primary.map_or(id, |source| source.external_id.as_str()),
+            "key": primary.and_then(|source| source.key.as_deref()),
+            "url": primary.and_then(|source| source.url.as_deref()),
+            "title": card.title,
+            "state": primary.and_then(|source| source.state.as_deref()),
+            "labels": primary.map_or_else(|| json!([]), |source| source.labels.clone()),
+            "author": primary.and_then(|source| source.author.as_deref()),
+            "parentWorkItemId": null,
+            "metadata": primary.and_then(|source| source.metadata.clone()),
+            "revision": 1,
+            "syncedAt": null,
+            "createdAt": created_at,
+            "updatedAt": updated_at,
+        },
+        "workItemId": id,
+        "parentBoardItemId": json_field(row, "parent_work_item_id"),
+        "id": id,
+        "orgId": card.org_id,
+        "factoryProjectId": card.project,
+        "board": json_field(row, "board"),
+        "externalSource": json_field(row, "external_source"),
+        "parentWorkItemId": json_field(row, "parent_work_item_id"),
+        "title": json_field(row, "title"),
+        "description": json_field(row, "description"),
+        "stages": json_field(row, "stages"),
+        "stageHistory": json_field(row, "stage_history"),
+        "sessions": json_field(row, "sessions"),
+        "metadata": card.metadata,
+        "triageType": json_field(row, "triage_type"),
+        "autonomyArmedAt": card.autonomy_armed_at.map(iso_millis),
+        "acceptedAt": card.accepted_at.map(iso_millis),
+        "revision": json_field(row, "revision"),
+        "createdBy": json_field(row, "created_by"),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "changedAt": json_field(row, "changed_at"),
+    }))
+}
+
+/// Millisecond ISO-8601 UTC, as JSON.stringify writes a JS Date (pg timestamps arrive as Date).
+fn iso_millis(time: DateTime<Utc>) -> Value {
+    Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
 /// Adapter selection and provider facts mirror providers/index.js:11-31, base.js:13-45,
@@ -668,7 +753,7 @@ fn legacy_hash(row: &Value) -> Option<String> {
                 | "updated_at"
         ) {
             timestamp_field(row, field)
-                .map(|time| Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true)))
+                .map(iso_millis)
                 .unwrap_or(Value::Null)
         } else {
             row.get(*field).cloned().unwrap_or(Value::Null)
