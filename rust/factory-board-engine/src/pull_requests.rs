@@ -125,9 +125,7 @@ pub fn working_pull_request(item: &PullRequestItem, except: Option<f64>) -> Opti
     let candidates: Vec<(usize, &PullRequestSource)> = sources
         .into_iter()
         .filter(|(_i, source)| {
-            let open = is_open_pull_request_source(source);
-            let _is_closed_unmerged = closed_unmerged(source);
-            open
+            !closed_unmerged(source)
                 && match except {
                     None => true,
                     Some(number) => source_metadata(source)

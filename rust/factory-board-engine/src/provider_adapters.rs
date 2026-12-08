@@ -72,6 +72,7 @@ fn merged_state(metadata: Option<&Map<String, Value>>) -> Option<String> {
         .map(String::from)
 }
 
+#[derive(Debug)]
 pub struct NormalizedSource {
     pub provider: String,
     pub integration_id: Option<String>,
@@ -114,17 +115,18 @@ pub trait ProviderAdapter {
         external_id: Option<&str>,
         metadata: Option<&Map<String, Value>>,
     ) -> NormalizedSource {
-        eprintln!("DEBUG to_source called for {}", self.provider());
         let source_type = source_type(Some(source));
+        let author = self.author(metadata);
+        let key = self.key(&source_type, url, integration_id, external_id, metadata);
         NormalizedSource {
             provider: self.provider().to_owned(),
             integration_id: integration_id.map(String::from),
             source_type: source_type.clone(),
             url: url.map(String::from),
-            key: self.key(&source_type, url, integration_id, external_id, metadata),
+            key,
             state: self.state(metadata),
             labels: string_list(metadata.and_then(|m| m.get("labels"))),
-            author: self.author(metadata),
+            author,
             metadata: None,
         }
     }
@@ -263,24 +265,23 @@ impl ProviderAdapter for GitlabAdapter {
             {
                 let parts: Vec<&str> = after_host.split('/').collect();
                 let mut i = 1;
-                while i < parts.len()
-                    && parts[i] != "-/issues"
-                    && parts[i] != "issues"
-                    && parts[i] != "-/work_items"
-                    && parts[i] != "work_items"
-                {
-                    i += 1;
-                }
-                if i < parts.len() - 1 {
-                    let project = parts[1..i]
-                        .iter()
-                        .copied()
-                        .filter(|p| !p.is_empty() && *p != "-")
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    if parts[i + 1].parse::<u64>().is_ok() {
-                        return Some(format!("{}#{}", project, parts[i + 1]));
+                while i + 1 < parts.len() {
+                    if (parts[i] == "-" && parts[i + 1] == "issues")
+                        || (parts[i] == "-" && parts[i + 1] == "work_items")
+                    {
+                        // Found GitLab issue URL pattern: .../-/issues/N
+                        let project = parts[1..i]
+                            .iter()
+                            .copied()
+                            .filter(|p| !p.is_empty() && *p != "-")
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        if i + 2 < parts.len() && parts[i + 2].parse::<u64>().is_ok() {
+                            return Some(format!("{}#{}", project, parts[i + 2]));
+                        }
+                        break;
                     }
+                    i += 1;
                 }
             }
         }
@@ -343,11 +344,9 @@ impl ProviderAdapter for JiraAdapter {
         _external_id: Option<&str>,
         metadata: Option<&Map<String, Value>>,
     ) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("identifier"))
-                .or_else(|| metadata.and_then(|m| m.get("key"))),
-        )
+        let identifier = string_value(metadata.and_then(|m| m.get("identifier")));
+        let key = string_value(metadata.and_then(|m| m.get("key")));
+        identifier.or(key)
     }
 
     fn state(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
@@ -450,7 +449,6 @@ impl ProviderAdapter for SlackAdapter {
         _external_id: Option<&str>,
         _metadata: Option<&Map<String, Value>>,
     ) -> Option<String> {
-        eprintln!("DEBUG Slack key called");
         None
     }
 
@@ -535,11 +533,9 @@ impl ProviderAdapter for IncidentioAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("author"))
-                .or_else(|| metadata.and_then(|m| m.get("creator"))),
-        )
+        let author_val = string_value(metadata.and_then(|m| m.get("author")));
+        let creator_val = string_value(metadata.and_then(|m| m.get("creator")));
+        author_val.or(creator_val)
     }
 
     fn repository(
