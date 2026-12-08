@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::plugin_entry::normalize;
 use super::plugin_transform::strip_types;
+use super::plugin_url::{FILE_PREFIX, file_href, module_path};
 
 const PATH_SPECIFIER: &str = "node:path";
 const PATH_SOURCE: &str = include_str!("plugin_path.js");
@@ -29,7 +30,8 @@ impl Resolver for NodeResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        resolve_specifier(base, name).map_err(|message| Exception::throw_message(ctx, &message))
+        let base = module_path(base).to_string_lossy().into_owned();
+        resolve_specifier(&base, name).map_err(|message| Exception::throw_message(ctx, &message))
     }
 }
 
@@ -45,19 +47,21 @@ impl Loader for NodeLoader {
         if name == PATH_SPECIFIER {
             return Module::declare(ctx.clone(), name, PATH_SOURCE);
         }
-        let path = Path::new(name);
-        let source = fs::read_to_string(path)
-            .map_err(|err| Exception::throw_message(ctx, &format!("{err}: {name}")))?;
-        let code = if is_typescript(path) {
-            strip_types(path, &source).map_err(|message| Exception::throw_message(ctx, &message))?
+        let path = module_path(name);
+        let source = fs::read_to_string(&path)
+            .map_err(|err| Exception::throw_message(ctx, &format!("{err}: {}", path.display())))?;
+        let code = if is_typescript(&path) {
+            strip_types(&path, &source)
+                .map_err(|message| Exception::throw_message(ctx, &message))?
         } else {
             source
         };
         let module = Module::declare(ctx.clone(), name, code)?;
         let meta = module.meta()?;
+        meta.set("url", name)?;
         let dirname = path.parent().map(|dir| dir.to_string_lossy().into_owned());
         meta.set("dirname", dirname)?;
-        meta.set("filename", name)?;
+        meta.set("filename", path.to_string_lossy().into_owned())?;
         Ok(module)
     }
 }
@@ -79,13 +83,24 @@ fn path_text(path: &Path) -> String {
 }
 
 /// Node's ESM resolution for the specifier forms plugins use. Returns the module name the
-/// loader receives: `node:path` or an absolute file path.
+/// loader receives: `node:path` or a `file:` href.
 fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
     if let Some(builtin) = name.strip_prefix("node:") {
         return if builtin == "path" {
             Ok(PATH_SPECIFIER.to_owned())
         } else {
             Err(format!("No such built-in module: {name}"))
+        };
+    }
+    if name.starts_with(FILE_PREFIX) {
+        let target = module_path(name);
+        return if target.is_file() {
+            Ok(name.to_owned())
+        } else {
+            Err(format!(
+                "Cannot find module '{}' imported from {base}",
+                path_text(&target)
+            ))
         };
     }
     if name.starts_with('/') || name.starts_with("./") || name.starts_with("../") {
@@ -95,7 +110,7 @@ fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
             normalize(&base_dir(base).join(name))
         };
         return if target.is_file() {
-            Ok(path_text(&target))
+            Ok(file_href(&target))
         } else {
             Err(format!(
                 "Cannot find module '{}' imported from {base}",
@@ -183,7 +198,7 @@ fn resolve_in_package(package_dir: &Path, subpath: &str, base: &str) -> Result<S
         };
         let file = normalize(&package_dir.join(target));
         return if file.is_file() {
-            Ok(path_text(&file))
+            Ok(file_href(&file))
         } else {
             Err(format!(
                 "Cannot find module '{}' imported from {base}",
@@ -194,7 +209,7 @@ fn resolve_in_package(package_dir: &Path, subpath: &str, base: &str) -> Result<S
     if !subpath.is_empty() {
         let file = normalize(&package_dir.join(subpath.trim_start_matches('/')));
         return if file.is_file() {
-            Ok(path_text(&file))
+            Ok(file_href(&file))
         } else {
             Err(format!(
                 "Cannot find module '{}' imported from {base}",
@@ -210,7 +225,7 @@ fn resolve_in_package(package_dir: &Path, subpath: &str, base: &str) -> Result<S
     for candidate in [main, "index.js"] {
         let file = normalize(&package_dir.join(candidate));
         if file.is_file() {
-            return Ok(path_text(&file));
+            return Ok(file_href(&file));
         }
     }
     Err(format!(

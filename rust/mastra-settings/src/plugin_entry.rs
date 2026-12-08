@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::plugin_modules::load_plugin;
 use super::plugin_registry::{MergedPlugin, Source};
+use super::plugin_url::plugin_entry_href;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginStatus {
@@ -173,7 +174,7 @@ fn evaluate(
             "scope": plugin.scope.as_str(),
             "config": plugin.record.config,
         },
-        "entryPath": path_text(&entry),
+        "entryPath": plugin_entry_href(&entry)?,
         "pluginDir": entry.parent().map(path_text).unwrap_or_default(),
         "projectRoot": path_text(project_root),
         "skillPaths": existing_asset_dirs(&plugin_root, "skills"),

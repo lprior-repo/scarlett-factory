@@ -4,19 +4,20 @@
 // calls `__scarlettLoadPlugin` with those results; `import()` runs the module through the native
 // module loader.
 
-// ES modules have no CommonJS scope; Node reports these names with this wording.
+// ES modules have no CommonJS scope. QuickJS reports these names as undeclared, so map its text
+// to the wording Node's ESM loader uses. `typeof` on them stays "undefined", as in Node.
 const esmScopeMessages = {
 	__dirname: "__dirname is not defined in ES module scope",
 	__filename: "__filename is not defined in ES module scope",
 	require: "require is not defined in ES module scope, you can use import instead",
 };
-for (const [name, message] of Object.entries(esmScopeMessages)) {
-	Object.defineProperty(globalThis, name, {
-		configurable: true,
-		get() {
-			throw new ReferenceError(message);
-		},
-	});
+
+function loadErrorMessage(error) {
+	if (!(error instanceof Error)) return String(error);
+	for (const [name, message] of Object.entries(esmScopeMessages)) {
+		if (error.message === `${name} is not defined`) return message;
+	}
+	return error.message;
 }
 
 function validatePluginExport(value) {
@@ -159,7 +160,7 @@ globalThis.__scarlettLoadPlugin = async function (inputJson) {
 	} catch (error) {
 		return JSON.stringify({
 			status: "load failed",
-			error: error instanceof Error ? error.message : String(error),
+			error: loadErrorMessage(error),
 		});
 	}
 };

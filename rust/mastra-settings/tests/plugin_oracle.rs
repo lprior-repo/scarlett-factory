@@ -4,10 +4,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mastra_settings::plugin_entry::{PluginStatus, plugin_status};
 use mastra_settings::plugin_registry::{Scope, load_registry_text, merge_registries};
 use serde_json::Value;
+
+/// Mtime pinned on every materialized file; `plugin-registry-record.mjs` pins the same instant.
+fn pinned_mtime() -> SystemTime {
+    UNIX_EPOCH + Duration::from_millis(1_767_225_600_500)
+}
 
 fn parity_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../parity")
@@ -34,7 +40,10 @@ fn materialize(root: &Path, files: &serde_json::Map<String, Value>) -> Result<()
                 serde_json::to_string_pretty(other).map_err(|err| err.to_string())?
             ),
         };
-        fs::write(target, text).map_err(|err| err.to_string())?;
+        fs::write(&target, text).map_err(|err| err.to_string())?;
+        fs::File::open(&target)
+            .and_then(|file| file.set_modified(pinned_mtime()))
+            .map_err(|err| err.to_string())?;
     }
     Ok(())
 }

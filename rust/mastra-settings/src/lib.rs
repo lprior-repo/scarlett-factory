@@ -19,6 +19,7 @@ pub mod plugin_entry;
 pub mod plugin_modules;
 pub mod plugin_registry;
 pub mod plugin_transform;
+pub mod plugin_url;
 pub mod providers;
 pub mod save;
 pub mod sections;
