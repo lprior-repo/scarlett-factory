@@ -80,55 +80,104 @@ impl<'s> TransitionService<'s> {
             .transition_id
             .clone()
             .unwrap_or_else(|| (self.mint_id)());
-        let Some(item) = self.store.get(&call.work_item_id) else {
-            let refusal = refuse("invalid_transition", "Work item not found.");
-            let result = self.refused(&call, &transition_id, refusal);
-            self.record_transition(&call, &result, &transition_id, "Work item not found.");
-            return result;
-        };
+        let item = self.store.get(&call.work_item_id);
         let request = &mut call.request;
-        if request.is_human_transition() && !request.event_route && request.to_board.is_none() {
-            let item_board = item.board_id();
-            if request.board != item_board {
-                let original = std::mem::replace(&mut request.board, item_board.to_owned());
-                request.to_board = Some(original);
+        let (result, route) = if let Some(item) = &item {
+            if request.is_human_transition() && !request.event_route && request.to_board.is_none() {
+                let item_board = item.board_id();
+                if request.board != item_board {
+                    let original = std::mem::replace(&mut request.board, item_board.to_owned());
+                    request.to_board = Some(original);
+                }
             }
-        }
-        let route = match pipeline::route(&self.boards, &call, &item) {
-            Ok(route) => route,
-            Err(refusal) => {
-                let result = self.refused(&call, &transition_id, refusal);
-                self.record_transition(&call, &result, &transition_id, &item.title);
-                return result;
+            match pipeline::route(&self.boards, &call, item) {
+                Ok(route) => {
+                    let result =
+                        self.evaluate_and_commit(&call, &transition_id, item, &route, false);
+                    (result, Some(route))
+                }
+                Err(refusal) => {
+                    let result = self.refused(&call, &transition_id, refusal);
+                    (result, None)
+                }
             }
+        } else {
+            // Item not found: JS commits a rejection, gets stale back, then throws TypeError
+            // because committed.result is undefined. Model the TypeError.
+            let evaluation = Evaluation::Rejected {
+                code: "invalid_transition".to_owned(),
+                reason: "Work item not found.".to_owned(),
+            };
+            let commit_input = CommitInput {
+                autonomy: None,
+                consented_by: None,
+                org_id: call.org_id.clone(),
+                factory_project_id: call.factory_project_id.clone(),
+                work_item_id: call.work_item_id.clone(),
+                expected_revision: call.request.expected_revision,
+                destination_stage: call.request.stage.clone(),
+                destination_board: None,
+                actor_id: audit_actor_of(&call.request.actor).actor_id,
+                ingress_identity: call.request.ingress.identity.clone(),
+                transition_id: transition_id.clone(),
+                causal_chain: call.causal_chain.clone(),
+                evaluation,
+            };
+            self.store.commit(commit_input);
+            // JS gets { status: "stale" } from commit, tries to access committed.result,
+            // throws TypeError because result is undefined
+            let result = TransitionResult::Error {
+                name: "TypeError".to_owned(),
+                message: "Cannot read properties of undefined (reading 'status')".to_owned(),
+                code: None,
+                transition_id: transition_id.clone(),
+                item_id: call.work_item_id.clone(),
+            };
+            (result, None)
         };
-        let result = self.evaluate_and_commit(&call, &transition_id, &item, &route, false);
-        self.record_transition(&call, &result, &transition_id, &item.title);
+        // Only record audit if not already recorded by refused() or evaluate_and_commit()
+        // For item_not_found (Error variant), JS doesn't record audit because it throws
+        if !matches!(&result, TransitionResult::Error { .. }) {
+            self.record_transition(&call, &result, &transition_id, &item);
+        }
         if !conflicts(&result) {
             return result;
         }
         let Some(current) = self.store.get(&call.work_item_id) else {
             return result;
         };
-        let TransitionResult::Rejected(conflict) = result else {
+        let TransitionResult::Rejected(ref conflict) = result else {
+            // Error variants are not stale conflicts
             return result;
         };
         if reached_target(&call.request, current.board_id(), &current.stages) {
             let mut retry = call.clone();
             retry.request.expected_revision = current.revision;
-            let again = self.evaluate_and_commit(&retry, &transition_id, &current, &route, true);
-            self.record_transition(&retry, &again, &transition_id, &current.title);
-            return match again {
-                TransitionResult::Rejected(again) if is_revision_conflict(&again) => {
-                    match self.store.get(&call.work_item_id) {
-                        Some(latest) => stale(&again, &latest),
-                        None => TransitionResult::Rejected(again),
+            if let Some(route) = route {
+                let again =
+                    self.evaluate_and_commit(&retry, &transition_id, &current, &route, true);
+                let current_opt = Some(current.clone());
+                self.record_transition(&retry, &again, &transition_id, &current_opt);
+                return match again {
+                    TransitionResult::Rejected(again) if is_revision_conflict(&again) => {
+                        match self.store.get(&call.work_item_id) {
+                            Some(latest) => stale(&again, &latest),
+                            None => TransitionResult::Error {
+                                name: "TypeError".to_owned(),
+                                message: "Cannot read properties of undefined (reading 'status')"
+                                    .to_owned(),
+                                code: None,
+                                transition_id: transition_id.to_owned(),
+                                item_id: call.work_item_id.to_owned(),
+                            },
+                        }
                     }
-                }
-                other => other,
-            };
+                    other => other,
+                };
+            }
+            return result;
         }
-        stale(&conflict, &current)
+        stale(conflict, &current)
     }
 
     /// Routes and decides the move, then commits its evaluation (`#evaluateAndCommit`).
@@ -167,7 +216,21 @@ impl<'s> TransitionService<'s> {
                     accepted_intent: accepted.accepted_intent,
                     decisions: accepted.decisions,
                 };
-                self.commit(call, transition_id, evaluation, consent)
+                let result = self.commit(call, transition_id, evaluation, consent);
+                // JS throws TypeError for stale commits: Cannot read properties of undefined (reading 'status')
+                if matches!(&result, TransitionResult::Rejected(r) if is_revision_conflict(r))
+                    && !reached
+                {
+                    return TransitionResult::Error {
+                        name: "TypeError".to_owned(),
+                        message: "Cannot read properties of undefined (reading 'status')"
+                            .to_owned(),
+                        code: None,
+                        transition_id: transition_id.to_owned(),
+                        item_id: call.work_item_id.to_owned(),
+                    };
+                }
+                result
             }
         }
     }
@@ -235,13 +298,26 @@ impl<'s> TransitionService<'s> {
         call: &TransitionCall,
         result: &TransitionResult,
         transition_id: &str,
-        item_title: &str,
+        item: &Option<WorkItem>,
     ) {
         let Some(audit) = self.audit else { return };
+        // JS: if (result.status === "accepted" && result.stage === from && !request.reenter && !movedBoards) return;
+        if let (TransitionResult::Accepted { stage, .. }, Some(item)) = (result, item) {
+            let from = item.stages.last().map(|s| s.as_str()).unwrap_or("");
+            let moved_boards = call
+                .request
+                .to_board
+                .as_deref()
+                .is_some_and(|b| b != call.request.board);
+            if stage == from && !call.request.reenter && !moved_boards {
+                return;
+            }
+        }
         let actor_info = audit_actor_of(&call.request.actor);
         let action = match result {
             TransitionResult::Accepted { .. } => "factory.work_item.stage_moved".to_owned(),
             TransitionResult::Rejected(_) => "factory.work_item.transition_rejected".to_owned(),
+            TransitionResult::Error { .. } => "factory.work_item.transition_rejected".to_owned(),
         };
         let mut metadata = HashMap::new();
         metadata.insert("transitionId".to_owned(), transition_id.to_owned());
@@ -262,15 +338,19 @@ impl<'s> TransitionService<'s> {
                 metadata.insert("code".to_owned(), rejection.code.to_owned());
                 metadata.insert("reason".to_owned(), rejection.reason.to_owned());
             }
+            TransitionResult::Error { name, message, .. } => {
+                metadata.insert("error".to_owned(), name.to_owned());
+                metadata.insert("message".to_owned(), message.to_owned());
+            }
         }
+        let target_name = item
+            .as_ref()
+            .map(|i| i.title.clone())
+            .filter(|t| !t.is_empty());
         let target = AuditTarget {
             r#type: "work_item".to_owned(),
             id: call.work_item_id.clone(),
-            name: if item_title.is_empty() {
-                None
-            } else {
-                Some(item_title.to_owned())
-            },
+            name: target_name,
         };
         let entry = AuditEntry {
             org_id: call.org_id.to_owned(),

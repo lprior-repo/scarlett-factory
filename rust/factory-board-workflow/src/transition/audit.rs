@@ -9,7 +9,16 @@ use std::collections::HashMap;
 pub fn audit_actor_of(actor: &TransitionActor) -> AuditActorInfo {
     let id = actor.id();
     let kind = match actor {
-        TransitionActor::Human { .. } => "human",
+        TransitionActor::Human { .. } => {
+            // JS: human actors with IDs like "agent:xxx" are treated as agents for audit
+            if id.starts_with("agent:") || id == "factory-tool-result-rule" {
+                "agent"
+            } else if is_factory_principal_id(&id) {
+                "system"
+            } else {
+                "human"
+            }
+        }
         TransitionActor::System { .. } => "system",
         TransitionActor::Agent { .. } => "agent",
         TransitionActor::Github { .. } | TransitionActor::Gitlab { .. } => "human",
@@ -18,6 +27,11 @@ pub fn audit_actor_of(actor: &TransitionActor) -> AuditActorInfo {
         actor_id: id,
         actor_type: kind.to_owned(),
     }
+}
+
+/// Whether an ID is a Factory principal (`isFactoryPrincipalId`).
+fn is_factory_principal_id(id: &str) -> bool {
+    id.starts_with("factory:") || id.starts_with("tool:") || id.starts_with("automation:")
 }
 
 /// Serialized actor info for the audit log.

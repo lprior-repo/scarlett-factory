@@ -54,6 +54,14 @@ pub enum TransitionResult {
         decisions: Vec<Value>,
     },
     Rejected(Rejection),
+    /// An error thrown by the transition service (JS: caught exceptions with name/message/code).
+    Error {
+        name: String,
+        message: String,
+        code: Option<String>,
+        transition_id: String,
+        item_id: String,
+    },
 }
 
 impl TransitionResult {
@@ -81,6 +89,25 @@ impl TransitionResult {
                 "code": r.code,
                 "reason": r.reason,
             }),
+            Self::Error {
+                name,
+                message,
+                code,
+                transition_id,
+                item_id,
+            } => {
+                let mut obj = json!({
+                    "status": "error",
+                    "name": name,
+                    "message": message,
+                    "transitionId": transition_id,
+                    "itemId": item_id,
+                });
+                if let Some(c) = code {
+                    obj["code"] = json!(c);
+                }
+                obj
+            }
         }
     }
 }

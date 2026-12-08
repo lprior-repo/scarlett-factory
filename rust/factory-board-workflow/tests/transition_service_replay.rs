@@ -197,7 +197,8 @@ impl TransitionStore for MemoryStore {
                     transition_id: input.transition_id.clone(),
                     item_id: input.work_item_id.clone(),
                     code: "stale".to_owned(),
-                    reason: "stale".to_owned(),
+                    reason: factory_board_workflow::transition::rejection::REVISION_CONFLICT_REASON
+                        .to_owned(),
                 }));
             }
             if let factory_board_workflow::transition::evaluation::Evaluation::Rejected {
@@ -260,7 +261,7 @@ fn make_work_board() -> TransitionBoard {
                 "intake".to_owned(),
                 Phase {
                     kind: PhaseKind::Resting,
-                    name: "intake".to_owned(),
+                    name: "Intake".to_owned(),
                     context: None,
                     tools: vec![],
                     exit_tool: None,
@@ -275,7 +276,7 @@ fn make_work_board() -> TransitionBoard {
                 "planning".to_owned(),
                 Phase {
                     kind: PhaseKind::Working,
-                    name: "planning".to_owned(),
+                    name: "Planning".to_owned(),
                     context: Some("work".to_owned()),
                     tools: vec![],
                     exit_tool: Some("submit_plan".to_owned()),
@@ -290,7 +291,7 @@ fn make_work_board() -> TransitionBoard {
                 "execute".to_owned(),
                 Phase {
                     kind: PhaseKind::Working,
-                    name: "execute".to_owned(),
+                    name: "Building".to_owned(),
                     context: Some("work".to_owned()),
                     tools: vec![],
                     exit_tool: Some("submit_build".to_owned()),
@@ -305,7 +306,7 @@ fn make_work_board() -> TransitionBoard {
                 "pr-review".to_owned(),
                 Phase {
                     kind: PhaseKind::Working,
-                    name: "pr-review".to_owned(),
+                    name: "Pr-review".to_owned(),
                     context: Some("review".to_owned()),
                     tools: vec!["factory_review_source".to_owned()],
                     exit_tool: Some("factory_record_review_verdict".to_owned()),
@@ -320,7 +321,7 @@ fn make_work_board() -> TransitionBoard {
                 "done".to_owned(),
                 Phase {
                     kind: PhaseKind::Terminal,
-                    name: "done".to_owned(),
+                    name: "Done".to_owned(),
                     context: None,
                     tools: vec![],
                     exit_tool: None,
@@ -335,7 +336,7 @@ fn make_work_board() -> TransitionBoard {
                 "canceled".to_owned(),
                 Phase {
                     kind: PhaseKind::Terminal,
-                    name: "canceled".to_owned(),
+                    name: "Canceled".to_owned(),
                     context: None,
                     tools: vec![],
                     exit_tool: None,
@@ -384,6 +385,7 @@ fn make_work_board() -> TransitionBoard {
                     "canceled".to_owned(),
                 ],
             ),
+            ("done".to_owned(), vec!["pr-review".to_owned()]),
         ],
         source_closed: None,
     }
@@ -393,15 +395,33 @@ fn make_review_board() -> TransitionBoard {
     TransitionBoard {
         id: "review".to_owned(),
         name: "Review".to_owned(),
-        initial_phase: "review".to_owned(),
+        initial_phase: "intake".to_owned(),
         phases: vec![
+            (
+                "intake".to_owned(),
+                Phase {
+                    kind: PhaseKind::Resting,
+                    name: "Intake".to_owned(),
+                    context: None,
+                    tools: vec![],
+                    exit_tool: None,
+                    exit_tool_auto_approve: false,
+                    exit_tool_auto_approve_when: None,
+                    skill: None,
+                    instructions: None,
+                    goal: None,
+                },
+            ),
             (
                 "review".to_owned(),
                 Phase {
                     kind: PhaseKind::Working,
-                    name: "review".to_owned(),
-                    context: Some("reviewer".to_owned()),
-                    tools: vec![],
+                    name: "Reviewing".to_owned(),
+                    context: Some("review".to_owned()),
+                    tools: vec![
+                        "factory_record_review_verdict".to_owned(),
+                        "factory_review_source".to_owned(),
+                    ],
                     exit_tool: None,
                     exit_tool_auto_approve: false,
                     exit_tool_auto_approve_when: None,
@@ -411,10 +431,25 @@ fn make_review_board() -> TransitionBoard {
                 },
             ),
             (
-                "approved".to_owned(),
+                "done".to_owned(),
                 Phase {
                     kind: PhaseKind::Terminal,
-                    name: "approved".to_owned(),
+                    name: "Done".to_owned(),
+                    context: None,
+                    tools: vec![],
+                    exit_tool: None,
+                    exit_tool_auto_approve: false,
+                    exit_tool_auto_approve_when: None,
+                    skill: None,
+                    instructions: None,
+                    goal: None,
+                },
+            ),
+            (
+                "canceled".to_owned(),
+                Phase {
+                    kind: PhaseKind::Terminal,
+                    name: "Canceled".to_owned(),
                     context: None,
                     tools: vec![],
                     exit_tool: None,
@@ -426,7 +461,26 @@ fn make_review_board() -> TransitionBoard {
                 },
             ),
         ],
-        transitions: vec![("review".to_owned(), vec!["approved".to_owned()])],
+        transitions: vec![
+            (
+                "intake".to_owned(),
+                vec![
+                    "review".to_owned(),
+                    "done".to_owned(),
+                    "canceled".to_owned(),
+                ],
+            ),
+            (
+                "review".to_owned(),
+                vec![
+                    "intake".to_owned(),
+                    "done".to_owned(),
+                    "canceled".to_owned(),
+                ],
+            ),
+            ("done".to_owned(), vec!["review".to_owned()]),
+            ("canceled".to_owned(), vec!["review".to_owned()]),
+        ],
         source_closed: None,
     }
 }
@@ -435,12 +489,14 @@ fn result_status(result: &TransitionResult) -> &str {
     match result {
         TransitionResult::Accepted { .. } => "accepted",
         TransitionResult::Rejected(_) => "rejected",
+        TransitionResult::Error { .. } => "error",
     }
 }
 
 fn result_code(result: &TransitionResult) -> Option<&str> {
     match result {
         TransitionResult::Rejected(r) => Some(&r.code),
+        TransitionResult::Error { code: Some(c), .. } => Some(c),
         _ => None,
     }
 }
@@ -448,6 +504,7 @@ fn result_code(result: &TransitionResult) -> Option<&str> {
 fn result_reason(result: &TransitionResult) -> Option<&str> {
     match result {
         TransitionResult::Rejected(r) => Some(&r.reason),
+        TransitionResult::Error { message, .. } => Some(message),
         _ => None,
     }
 }
@@ -517,6 +574,26 @@ fn transition_service_scenarios_match_js() {
 
         if bool_field(input_value, "cardBusy") {
             store.set_card_busy("item-1", true);
+        }
+        // Set up replay result if the scenario expects it
+        let replay_result = input_value.get("replayResult");
+        if let Some(rr) = replay_result {
+            let rr_val: Value = serde_json::from_value(rr.clone()).unwrap();
+            let rr_transition_id = str_field(&rr_val, "transitionId");
+            let rr_stage = str_field(&rr_val, "stage");
+            let rr_revision = u64_field(&rr_val, "revision");
+            let rr_result = TransitionResult::Accepted {
+                transition_id: rr_transition_id.to_owned(),
+                item_id: str_field(input_value, "workItemId").to_owned(),
+                stage: rr_stage.to_owned(),
+                revision: rr_revision,
+                decisions: vec![],
+            };
+            let ingress_identity = str_field(input_value.get("ingress").unwrap(), "identity");
+            store
+                .result_by_ingress
+                .borrow_mut()
+                .insert(ingress_identity.to_owned(), rr_result);
         }
         if let Some(iv) = item_value {
             let board_str = str_field(iv, "board");
