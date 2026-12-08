@@ -32,6 +32,7 @@ pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod state_signal;
 pub mod step_observer;
+pub mod task_signals;
 pub mod task_state;
 pub mod turn_loop;
 pub mod turn_messages;
