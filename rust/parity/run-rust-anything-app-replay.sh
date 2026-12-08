@@ -109,7 +109,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv HOME "$case_dir/home" --setenv TMPDIR "$case_dir/tmp" \
   --setenv LAB "$case_dir" --setenv CASES_REPO "$case_dir/repo" \
   --setenv CANDIDATE "$build" --setenv RECORDER "$recorder" \
-  --setenv PORT "$port" \
+  --setenv PORT "$port" --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT "$SCARLETT_PARITY_PG_PORT" --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes \
