@@ -4,7 +4,7 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then echo "usage: $0 LAB RUST_ANYTHING FRONT_DOOR" >&2; exit 2; fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   echo 'Refusing: exact disposable parity DB opt-in and URL are required.' >&2; exit 2
 fi

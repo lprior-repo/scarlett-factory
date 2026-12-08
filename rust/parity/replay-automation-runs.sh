@@ -2,7 +2,7 @@
 # Compare the shipped automation-run route with the native front door in a disposable DB.
 set -euo pipefail
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2; exit 2; fi
-if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
   printf 'Refusing: exact disposable localhost DATABASE_URL and opt-in required.\n' >&2; exit 2
 fi
 while IFS=: read -r iface _; do

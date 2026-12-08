@@ -13,7 +13,8 @@ BEGIN;
 
 DO $$
 BEGIN
-  IF current_database() <> 'scarlett_rust_parity' THEN
+  IF current_database() !~ '^scarlett_rust_parity(_[0-9]+_[0-9]+)?$' THEN
+ THEN
     RAISE EXCEPTION 'use the disposable Scarlett parity database';
   END IF;
   IF to_regclass('factory_projects') IS NULL

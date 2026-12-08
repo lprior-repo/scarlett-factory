@@ -10,7 +10,7 @@ AUTHORIZED_BOTS='Ops-Bot[bot], ,ops-extra[bot]'
 SCRIPT=$(realpath -e -- "$0")
 CASES=$(dirname "$SCRIPT")/webhook-ingress-cases.txt
 FIXTURE=$(dirname "$SCRIPT")/github-api-fixture.py
-DB=scarlett_rust_parity
+DB=${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 
 run_inner() {
   local server='' fixture=''

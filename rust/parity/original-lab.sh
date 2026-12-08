@@ -65,7 +65,7 @@ if [[ ! -e $marker ]]; then
 fi
 
 # --- environment and dependency guards ---
-expected_db=postgres://factory:factory@127.0.0.1:54347/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:54347/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   refuse "set SCARLETT_PARITY_DISPOSABLE_DB=yes and DATABASE_URL=$expected_db"
 fi
