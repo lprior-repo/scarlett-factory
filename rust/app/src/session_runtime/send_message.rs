@@ -182,6 +182,7 @@ mod tests {
                     sink.emit(event);
                 }
                 Ok(Turn {
+                    run_id: "run-scripted".to_owned(),
                     events,
                     messages: Vec::new(),
                     parked: None,
