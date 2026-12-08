@@ -42,7 +42,8 @@ fi
 node_bin=$(dirname -- "$node_path")
 recorder_bin=$(dirname -- "$recorder")
 # Host cargo is a wrapper that calls systemd-run --user, which fails inside --clearenv; use the real 1.97.1 toolchain cargo.
-cargo_bin=$(dirname -- "$(rustup which --toolchain 1.97.1 cargo)")
+cargo_path=$(${RUSTUP:-$HOME/.cargo/bin/rustup} which --toolchain 1.97.1 cargo) || { printf "Cannot resolve the pinned 1.97.1 cargo through rustup.\n" >&2; exit 2; }
+cargo_bin=$(dirname -- "$cargo_path")
 cargo_home=${CARGO_HOME:?CARGO_HOME must name the shared cargo cache}
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
 host_tmp="$HOME/.cache/tmp"
