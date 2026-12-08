@@ -197,7 +197,13 @@ async fn check_run(
     let metadata = start.input.remove("metadata");
     let draft_is_external = externally_authored(source, metadata.as_ref());
     let card = match run_target(
-        &mut conn, storage, project, &provider, &link, start.card, metadata,
+        &mut conn,
+        &storage.split_window,
+        project,
+        &provider,
+        &link,
+        start.card,
+        metadata,
     )
     .await?
     {

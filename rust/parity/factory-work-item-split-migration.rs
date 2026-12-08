@@ -3,7 +3,7 @@
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgConnection, PgPool, types::Json};
+use sqlx::{Connection as _, PgConnection, PgPool, types::Json};
 
 use super::factory_metrics_storage::SplitWindow;
 
@@ -149,6 +149,32 @@ pub(super) async fn copy_legacy_card(
     }
     drop(connection);
     copy_legacy_row(pool, window, &row).await
+}
+
+/// Copies the legacy card on a connection the caller already holds, in its own transaction:
+/// a unique race is the original's benign no-op. It never acquires from the pool, so a
+/// request holding a connection can copy without a nested acquire.
+pub(super) async fn copy_legacy_card_owned(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    org_id: &str,
+    card_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = connection.begin().await?;
+    match copy_legacy_card_on(&mut transaction, window, org_id, card_id).await {
+        Ok(copied) => {
+            transaction.commit().await?;
+            Ok(copied)
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
 }
 
 /// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
