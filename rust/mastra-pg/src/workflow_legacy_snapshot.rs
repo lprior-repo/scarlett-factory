@@ -196,7 +196,7 @@ async fn snapshot_column_type(pool: &PgPool, schema: &str) -> Result<String, sql
     .await
 }
 
-fn status_expression(column: &str, snapshot_type: &str) -> String {
+pub(crate) fn status_expression(column: &str, snapshot_type: &str) -> String {
     if snapshot_type == "jsonb" {
         format!("{column} ->> 'status'")
     } else {
