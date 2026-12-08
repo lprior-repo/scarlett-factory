@@ -640,6 +640,7 @@ dependencies = [
  "mastra-pg",
  "serde_json",
  "sqlx",
+ "tokio",
 ]
 
 [[package]]

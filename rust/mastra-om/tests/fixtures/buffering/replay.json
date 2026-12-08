@@ -1,0 +1,835 @@
+{
+  "steps": [
+    {
+      "op": "lockKey",
+      "scope": "thread",
+      "threadId": "t1",
+      "resourceId": "r1",
+      "result": "thread:t1"
+    },
+    {
+      "op": "lockKey",
+      "scope": "resource",
+      "threadId": "t1",
+      "resourceId": "r1",
+      "result": "resource:r1"
+    },
+    {
+      "op": "lockKey",
+      "scope": "resource",
+      "threadId": "t1",
+      "result": "thread:t1"
+    },
+    {
+      "op": "lockKey",
+      "scope": "thread",
+      "result": "thread:unknown"
+    },
+    {
+      "op": "enabled",
+      "bufferTokens": 1000,
+      "bufferActivation": 0.5,
+      "result": {
+        "obs": true,
+        "refl": true
+      }
+    },
+    {
+      "op": "enabled",
+      "bufferTokens": 0,
+      "bufferActivation": 0,
+      "result": {
+        "obs": false,
+        "refl": false
+      }
+    },
+    {
+      "op": "enabled",
+      "result": {
+        "obs": false,
+        "refl": false
+      }
+    },
+    {
+      "op": "opStart",
+      "key": "obs:thread:t1",
+      "name": "A1",
+      "result": null
+    },
+    {
+      "op": "setBoundary",
+      "key": "obs:thread:t1",
+      "tokens": 500,
+      "owner": "A1",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t1",
+      "result": {
+        "boundary": 500,
+        "boundaryOwner": "A1",
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": true,
+        "pending": false
+      }
+    },
+    {
+      "op": "setBoundary",
+      "key": "obs:thread:t1",
+      "tokens": 800,
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t1",
+      "result": {
+        "boundary": 800,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": true,
+        "pending": false
+      }
+    },
+    {
+      "op": "opEnd",
+      "key": "obs:thread:t1",
+      "name": "A1",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t1",
+      "result": {
+        "boundary": 800,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "startRefl",
+      "key": "refl:thread:t2",
+      "tokens": 300,
+      "recordId": "rec-1",
+      "name": "R1",
+      "result": null
+    },
+    {
+      "op": "setCycle",
+      "key": "refl:thread:t2",
+      "cycleId": "cyc-1",
+      "result": null
+    },
+    {
+      "op": "opStart",
+      "key": "refl:thread:t2",
+      "name": "RO1",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t2",
+      "result": {
+        "boundary": 300,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": "cyc-1",
+        "reflOwner": {
+          "recordId": "rec-1",
+          "retired": false
+        },
+        "inProgress": true,
+        "pending": false
+      }
+    },
+    {
+      "op": "retireRefl",
+      "key": "refl:thread:t2",
+      "recordId": "rec-1",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t2",
+      "result": {
+        "boundary": 300,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": "cyc-1",
+        "reflOwner": {
+          "recordId": "rec-1",
+          "retired": true
+        },
+        "inProgress": true,
+        "pending": false
+      }
+    },
+    {
+      "op": "consumeRefl",
+      "key": "refl:thread:t2",
+      "recordId": "rec-1",
+      "result": "cyc-1"
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t2",
+      "result": {
+        "boundary": 300,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": "cyc-1",
+        "reflOwner": {
+          "recordId": "rec-1",
+          "retired": true
+        },
+        "inProgress": true,
+        "pending": false
+      }
+    },
+    {
+      "op": "opEnd",
+      "key": "refl:thread:t2",
+      "name": "RO1",
+      "result": null
+    },
+    {
+      "op": "finishRefl",
+      "key": "refl:thread:t2",
+      "owner": "R1",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t2",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "startRefl",
+      "key": "refl:thread:t3",
+      "tokens": 100,
+      "recordId": "rec-a",
+      "name": "RA",
+      "result": null
+    },
+    {
+      "op": "retireRefl",
+      "key": "refl:thread:t3",
+      "recordId": "rec-b",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t3",
+      "result": {
+        "boundary": 100,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": {
+          "recordId": "rec-a",
+          "retired": false
+        },
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "retireRefl",
+      "key": "refl:thread:t3",
+      "recordId": "rec-a",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t3",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "consumeRefl",
+      "key": "refl:thread:t3",
+      "recordId": "rec-a",
+      "result": null
+    },
+    {
+      "op": "startRefl",
+      "key": "refl:thread:t4",
+      "tokens": 10,
+      "recordId": "rec-x",
+      "name": "RX",
+      "result": null
+    },
+    {
+      "op": "reconcile",
+      "key": "refl:thread:t4",
+      "headId": "rec-x",
+      "liveHead": null,
+      "result": {
+        "readCalls": 0
+      }
+    },
+    {
+      "op": "reconcile",
+      "key": "refl:thread:t4",
+      "headId": "rec-y",
+      "liveHead": "rec-x",
+      "result": {
+        "readCalls": 1
+      }
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t4",
+      "result": {
+        "boundary": 10,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": {
+          "recordId": "rec-x",
+          "retired": false
+        },
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "reconcile",
+      "key": "refl:thread:t4",
+      "headId": "rec-y",
+      "liveHead": "rec-z",
+      "result": {
+        "readCalls": 1
+      }
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t4",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "startRefl",
+      "key": "refl:thread:t5",
+      "tokens": 20,
+      "recordId": "rec-p",
+      "name": "RP",
+      "result": null
+    },
+    {
+      "op": "reconcile",
+      "key": "refl:thread:t5",
+      "headId": "rec-q",
+      "liveHead": null,
+      "replaceDuring": {
+        "tokens": 30,
+        "recordId": "rec-r",
+        "name": "RR"
+      },
+      "result": {
+        "readCalls": 1
+      }
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t5",
+      "result": {
+        "boundary": 30,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": {
+          "recordId": "rec-r",
+          "retired": false
+        },
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "startRefl",
+      "key": "refl:thread:t6",
+      "tokens": 40,
+      "recordId": "rec-m",
+      "name": "RM",
+      "result": null
+    },
+    {
+      "op": "opStart",
+      "key": "refl:thread:t6",
+      "name": "RMO",
+      "result": null
+    },
+    {
+      "op": "reconcile",
+      "key": "refl:thread:t6",
+      "headId": "rec-n",
+      "liveHead": null,
+      "result": {
+        "readCalls": 1
+      }
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t6",
+      "result": {
+        "boundary": 40,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": {
+          "recordId": "rec-m",
+          "retired": true
+        },
+        "inProgress": true,
+        "pending": false
+      }
+    },
+    {
+      "op": "opEnd",
+      "key": "refl:thread:t6",
+      "name": "RMO",
+      "result": null
+    },
+    {
+      "op": "finishRefl",
+      "key": "refl:thread:t6",
+      "owner": "RM",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t6",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "trackChunk",
+      "key": "obs:thread:t7",
+      "name": "W1",
+      "result": null
+    },
+    {
+      "op": "trackChunk",
+      "key": "obs:thread:t7",
+      "name": "W2",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t7",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": true
+      }
+    },
+    {
+      "op": "release",
+      "name": "W1",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t7",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": true
+      }
+    },
+    {
+      "op": "release",
+      "name": "W2",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t7",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "setBoundary",
+      "key": "obs:thread:t8",
+      "tokens": 5,
+      "result": null
+    },
+    {
+      "op": "setAtTime",
+      "key": "obs:thread:t8",
+      "value": 1000,
+      "result": null
+    },
+    {
+      "op": "startRefl",
+      "key": "refl:thread:t8",
+      "tokens": 9,
+      "recordId": "rec-k",
+      "name": "RK",
+      "result": null
+    },
+    {
+      "op": "setCycle",
+      "key": "refl:thread:t8",
+      "cycleId": "cyc-k",
+      "result": null
+    },
+    {
+      "op": "cleanup",
+      "scope": "thread",
+      "threadId": "t8",
+      "activated": true,
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t8",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t8",
+      "result": {
+        "boundary": 9,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": "cyc-k",
+        "reflOwner": {
+          "recordId": "rec-k",
+          "retired": false
+        },
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "cleanup",
+      "scope": "thread",
+      "threadId": "t8",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "refl:thread:t8",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 2500,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r1",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 0
+      },
+      "result": {
+        "trigger": true,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 1900,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r1",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 2000
+      },
+      "result": {
+        "trigger": false,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 2500,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r2",
+        "isBufferingObservation": true
+      },
+      "activeOp": true,
+      "storage": true,
+      "result": {
+        "trigger": false,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 500,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r4",
+        "isBufferingObservation": true
+      },
+      "storage": true,
+      "result": {
+        "trigger": false,
+        "flagCleared": [
+          {
+            "id": "r4",
+            "flag": false
+          }
+        ]
+      }
+    },
+    {
+      "op": "opStart",
+      "key": "obs:thread:t9",
+      "name": "TO",
+      "result": null
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 5000,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r5",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 0
+      },
+      "result": {
+        "trigger": false,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "opEnd",
+      "key": "obs:thread:t9",
+      "name": "TO",
+      "result": null
+    },
+    {
+      "op": "trigger",
+      "currentTokens": 5000,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r5b",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 0
+      },
+      "result": {
+        "trigger": false,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 2500,
+      "messageTokensThreshold": 3000,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r6",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 0
+      },
+      "result": {
+        "trigger": true,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 1950,
+      "messageTokensThreshold": 3000,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r7",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 1900
+      },
+      "result": {
+        "trigger": false,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "setBoundary",
+      "key": "obs:thread:t9",
+      "tokens": 3000,
+      "result": null
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 3500,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r8",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 0
+      },
+      "result": {
+        "trigger": false,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 4000,
+      "lockKey": "thread:t9",
+      "record": {
+        "id": "r9",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 0
+      },
+      "result": {
+        "trigger": true,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "awaitBuffering",
+      "scope": "thread",
+      "threadId": "t10",
+      "timeoutMs": 2000,
+      "result": {
+        "returned": true
+      }
+    },
+    {
+      "op": "opStart",
+      "key": "obs:thread:t10",
+      "name": "AW1",
+      "result": null
+    },
+    {
+      "op": "awaitBuffering",
+      "scope": "thread",
+      "threadId": "t10",
+      "timeoutMs": 2000,
+      "endOpAfterMs": 30,
+      "endOpName": "AW1",
+      "endOpKey": "obs:thread:t10",
+      "result": {
+        "returned": true
+      }
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t10",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    },
+    {
+      "op": "opStart",
+      "key": "obs:thread:t10",
+      "name": "AW2",
+      "result": null
+    },
+    {
+      "op": "awaitBuffering",
+      "scope": "thread",
+      "threadId": "t10",
+      "timeoutMs": 50,
+      "result": {
+        "returned": true
+      }
+    },
+    {
+      "op": "opEnd",
+      "key": "obs:thread:t10",
+      "name": "AW2",
+      "result": null
+    },
+    {
+      "op": "snapshot",
+      "key": "obs:thread:t10",
+      "result": {
+        "boundary": null,
+        "boundaryOwner": null,
+        "atTime": null,
+        "cycle": null,
+        "reflOwner": null,
+        "inProgress": false,
+        "pending": false
+      }
+    }
+  ]
+}
