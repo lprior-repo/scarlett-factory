@@ -19,9 +19,9 @@ pub enum ProviderResponse {
     Transport { message: String },
 }
 
-pub trait Provider {
+pub trait Provider: Sync {
     /// POSTs one model request of `wire` with `body`.
-    fn post(&self, wire: Wire, body: &Value) -> ProviderResponse;
+    fn post(&self, wire: Wire, body: &Value) -> impl Future<Output = ProviderResponse> + Send;
 }
 
 /// Total attempts per model request, including the first.

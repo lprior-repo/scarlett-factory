@@ -1,4 +1,4 @@
-//! The model wires over factory-turn's Rig transport: one blocking POST per model request.
+//! The model wires over factory-turn's Rig transport: one POST per model request.
 //! The model is `factory_turn::turn_model::build_turn_model`; this module only maps a wire's
 //! path and key headers onto it.
 
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
-use factory_turn::rig_http::RigProvider;
+use factory_turn::rig_http::RigHttp;
 use factory_turn::turn_model::build_turn_model;
 use factory_turn::turn_wire::{ANTHROPIC_VERSION, ModelConfig, TOOLS_BETA};
 use serde_json::Value;
@@ -31,8 +31,8 @@ fn headers(wire: Wire, api_key: &str) -> BTreeMap<String, String> {
     headers
 }
 
-impl Provider for (RigProvider, ModelConfig) {
-    fn post(&self, wire: Wire, body: &Value) -> ProviderResponse {
+impl Provider for (RigHttp, ModelConfig) {
+    async fn post(&self, wire: Wire, body: &Value) -> ProviderResponse {
         let (http, config) = self;
         let Some(api_key) = config.api_key.as_deref() else {
             return ProviderResponse::Transport {
@@ -44,7 +44,7 @@ impl Provider for (RigProvider, ModelConfig) {
             headers: headers(wire, api_key),
             body: body.clone(),
         };
-        match http.send_raw_blocking(&request) {
+        match http.send_raw(&request).await {
             Ok(reply) => {
                 let body = String::from_utf8_lossy(&reply.body).into_owned();
                 if (200..300).contains(&reply.status) {
@@ -71,13 +71,11 @@ impl Provider for (RigProvider, ModelConfig) {
     }
 }
 
-/// The synchronous model for the sync [`Provider`] harness: `build_turn_model` with its transport
-/// wrapped in an owned runtime. Build and drop it outside async code.
-pub fn sync_turn_model(
+/// The model for the harness: `build_turn_model`'s transport and config, for `Provider::post`.
+pub fn turn_model(
     model_id: impl Into<String>,
     base_url: impl Into<String>,
     api_key: impl Into<String>,
-) -> Result<(RigProvider, ModelConfig), FactoryError> {
-    let (http, config) = build_turn_model(model_id, base_url, api_key)?;
-    Ok((RigProvider::from_http(http)?, config))
+) -> Result<(RigHttp, ModelConfig), FactoryError> {
+    build_turn_model(model_id, base_url, api_key)
 }

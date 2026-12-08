@@ -1,7 +1,5 @@
 //! Records one Responses stream, event by event as it arrives, into harness events and stored rows.
 
-use std::cell::{Cell, RefCell};
-
 use factory_turn::FactoryError;
 use factory_turn::step_observer::StepObserver;
 use serde_json::{Value, json};
@@ -11,6 +9,7 @@ use crate::messages::{
     TextRow, ToolCallRecord, text_row, text_start_event, tool_approval_row, tool_call_start_event,
 };
 use crate::request::{Model, Wire};
+use crate::sync_cell::SyncCell;
 use crate::usage::{anthropic_usage_update, usage_update};
 
 /// Status the harness records for an `invalid_request_error` frame.
@@ -59,20 +58,20 @@ pub struct Recorder<'a, E: Env> {
     env: &'a E,
     model: Model,
     /// The request body of the attempt being streamed, reported in stream errors.
-    request: RefCell<Value>,
-    events: RefCell<Vec<Value>>,
-    rows: RefCell<Vec<Value>>,
-    text: RefCell<Option<Text>>,
-    tool: RefCell<Option<Tool>>,
-    parked: Cell<bool>,
-    error: RefCell<Option<FactoryError>>,
+    request: SyncCell<Value>,
+    events: SyncCell<Vec<Value>>,
+    rows: SyncCell<Vec<Value>>,
+    text: SyncCell<Option<Text>>,
+    tool: SyncCell<Option<Tool>>,
+    parked: SyncCell<bool>,
+    error: SyncCell<Option<FactoryError>>,
     /// The `response.failed` event carrying an error payload. The attempt is retried with it.
-    payload_error: RefCell<Option<Value>>,
+    payload_error: SyncCell<Option<Value>>,
     /// Set when the stream failed for good; the run ends with an error.
-    stream_failed: Cell<bool>,
+    stream_failed: SyncCell<bool>,
     /// Anthropic usage: input tokens from `message_start`, output from `message_delta`.
-    anth_input: Cell<u64>,
-    anth_output: Cell<u64>,
+    anth_input: SyncCell<u64>,
+    anth_output: SyncCell<u64>,
 }
 
 impl<'a, E: Env> Recorder<'a, E> {
@@ -89,17 +88,17 @@ impl<'a, E: Env> Recorder<'a, E> {
             run_id,
             model,
             env,
-            request: RefCell::new(Value::Null),
-            events: RefCell::new(Vec::new()),
-            rows: RefCell::new(Vec::new()),
-            text: RefCell::new(None),
-            tool: RefCell::new(None),
-            parked: Cell::new(false),
-            error: RefCell::new(None),
-            payload_error: RefCell::new(None),
-            stream_failed: Cell::new(false),
-            anth_input: Cell::new(0),
-            anth_output: Cell::new(0),
+            request: SyncCell::new(Value::Null),
+            events: SyncCell::new(Vec::new()),
+            rows: SyncCell::new(Vec::new()),
+            text: SyncCell::new(None),
+            tool: SyncCell::new(None),
+            parked: SyncCell::new(false),
+            error: SyncCell::new(None),
+            payload_error: SyncCell::new(None),
+            stream_failed: SyncCell::new(false),
+            anth_input: SyncCell::new(0),
+            anth_output: SyncCell::new(0),
         }
     }
 

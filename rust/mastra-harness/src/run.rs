@@ -3,7 +3,6 @@
 //! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the model's wire,
 //! the provider adapter that streams each reply into the recorder, and the run's events.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use factory_turn::FactoryError;
@@ -20,7 +19,6 @@ use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
 use factory_turn::turn_registry::Registry;
 use factory_turn::turn_tools::ToolSet;
 use factory_turn::turn_wire::{ModelStep, TurnWire, parse_step as parse_anthropic_step};
-use futures_executor::block_on;
 use serde_json::{Value, json};
 
 use crate::env::Env;
@@ -30,6 +28,7 @@ use crate::request::{Model, Wire, turn_body};
 use crate::resume::DECLINED_OUTPUT;
 use crate::stream::Recorder;
 use crate::suspend_tools::suspend_tools;
+use crate::sync_cell::SyncCell;
 
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
@@ -42,12 +41,12 @@ pub struct Turn {
 
 /// Live-run bookkeeping the host owns (`LiveRunRegistry` in `factory-live-sessions`).
 /// The turn registers at `agent_start` and reports its end through the guard.
-pub trait RunLifecycle {
-    type Guard: RunGuard;
+pub trait RunLifecycle: Sync {
+    type Guard: RunGuard + Send;
     fn begin_run(&self, thread: &str, run_id: &str) -> Self::Guard;
 }
 
-pub trait RunGuard {
+pub trait RunGuard: Send {
     /// `agent_end`; `suspended` keeps the run registered until resume or abort.
     fn agent_end(&mut self, suspended: bool);
 }
@@ -192,15 +191,15 @@ struct Adapter<'a, P: Provider, E: Env> {
     env: &'a E,
     recorder: &'a Recorder<'a, E>,
     model: Model,
-    failure: RefCell<Option<HttpFailure>>,
+    failure: SyncCell<Option<HttpFailure>>,
 }
 
 impl<P: Provider, E: Env> Adapter<'_, P, E> {
-    fn exchange(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+    async fn exchange(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
         self.recorder.set_request(&request.body);
         let mut attempt = 1;
         loop {
-            match self.provider.post(self.model.wire, &request.body) {
+            match self.provider.post(self.model.wire, &request.body).await {
                 ProviderResponse::Ok { body } => {
                     let mut reducer = Reducer::new(self.model.wire);
                     reducer.push(body.as_bytes(), self.recorder)?;
@@ -216,7 +215,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                             self.recorder.fail_exhausted(&failed);
                             return Err(FactoryError::new(failed.to_string()));
                         };
-                        self.env.sleep_ms(ms);
+                        self.env.sleep_ms(ms).await;
                         attempt += 1;
                         continue;
                     }
@@ -237,7 +236,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     if is_retryable(status)
                         && let Some(ms) = retry_delay_ms(attempt)
                     {
-                        self.env.sleep_ms(ms);
+                        self.env.sleep_ms(ms).await;
                         attempt += 1;
                         continue;
                     }
@@ -267,13 +266,13 @@ impl<P: Provider, E: Env> ReplySource for Adapter<'_, P, E> {
         &self,
         request: &WireRequest,
     ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send {
-        std::future::ready(self.exchange(request))
+        self.exchange(request)
     }
 }
 
 impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// Runs one user turn on a thread with no prior history.
-    pub fn run_turn(
+    pub async fn run_turn(
         &self,
         thread: &str,
         resource: &str,
@@ -281,11 +280,12 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
         self.run_turn_as(&run_id, thread, resource, prompt, || {})
+            .await
     }
 
     /// Runs the turn under `run_id`, which the caller minted. `registered` runs once the
     /// lifecycle has the run.
-    pub(crate) fn run_turn_as(
+    pub(crate) async fn run_turn_as(
         &self,
         run_id: &str,
         thread: &str,
@@ -319,11 +319,12 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 parked: None,
             },
         )
+        .await
     }
 
     /// Answers a parked call with a decline and runs the continuation: the model is called with
     /// the parked step and its refusal, and its reply is the turn's answer.
-    pub fn decline_parked(
+    pub async fn decline_parked(
         &self,
         run_id: &str,
         thread: &str,
@@ -347,10 +348,11 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 parked: None,
             },
         )
+        .await
     }
 
     /// Runs the turn loop from `seed` and turns its outcome into events and rows.
-    fn drive(
+    async fn drive(
         &self,
         guard: &mut OpenRun<L::Guard>,
         (run_id, thread, resource): (&str, &str, &str),
@@ -370,10 +372,10 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             env: &self.env,
             recorder: &recorder,
             model: self.model.clone(),
-            failure: RefCell::new(None),
+            failure: SyncCell::new(None),
         };
         let mut parked = None;
-        let outcome = block_on(drive_turn_seeded(
+        let outcome = drive_turn_seeded(
             &adapter,
             &ParkAll,
             &Unrestricted,
@@ -384,7 +386,8 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             prompt,
             &tools,
             seed,
-        ));
+        )
+        .await;
         let failure = adapter.failure.take();
         let stream_failed = recorder.stream_failed();
         let open_text = recorder.take_open_text();

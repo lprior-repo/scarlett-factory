@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 
 use mastra_harness::request::Wire;
-use mastra_harness::rig::sync_turn_model;
+use mastra_harness::rig::turn_model;
 use mastra_harness::{Provider, ProviderResponse};
 use serde_json::{Value, json};
 
@@ -63,13 +63,13 @@ fn read_request(stream: &TcpStream) -> io::Result<(String, String)> {
     Ok((head, String::from_utf8_lossy(&body).into_owned()))
 }
 
-#[test]
-fn responses_success_sends_bearer_key_and_json_body_and_returns_sse_text() -> TestResult {
+#[tokio::test]
+async fn responses_success_sends_bearer_key_and_json_body_and_returns_sse_text() -> TestResult {
     let (base, captured) = serve_once("200 OK", SSE)?;
-    let provider = sync_turn_model("test-model", base, "test-key")?;
+    let provider = turn_model("test-model", base, "test-key")?;
     let body = json!({"model": "gpt-4o-mini", "stream": true});
 
-    let reply = provider.post(Wire::Responses, &body);
+    let reply = provider.post(Wire::Responses, &body).await;
 
     let (head, sent) = captured.recv()?;
     assert!(head.starts_with("POST /v1/responses HTTP/1.1"), "{head}");
@@ -85,13 +85,13 @@ fn responses_success_sends_bearer_key_and_json_body_and_returns_sse_text() -> Te
     Ok(())
 }
 
-#[test]
-fn messages_success_sends_key_version_and_tools_beta_headers() -> TestResult {
+#[tokio::test]
+async fn messages_success_sends_key_version_and_tools_beta_headers() -> TestResult {
     let (base, captured) = serve_once("200 OK", SSE)?;
-    let provider = sync_turn_model("test-model", base, "sk-test")?;
+    let provider = turn_model("test-model", base, "sk-test")?;
     let body = json!({"model": "claude-haiku-5-5", "stream": true});
 
-    let reply = provider.post(Wire::Anthropic, &body);
+    let reply = provider.post(Wire::Anthropic, &body).await;
 
     let (head, sent) = captured.recv()?;
     let head = head.to_ascii_lowercase();
@@ -108,14 +108,14 @@ fn messages_success_sends_key_version_and_tools_beta_headers() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn error_status_returns_captured_http_response() -> TestResult {
+#[tokio::test]
+async fn error_status_returns_captured_http_response() -> TestResult {
     let (base, _captured) = serve_once("500 Internal Server Error", r#"{"error":"boom"}"#)?;
-    let provider = sync_turn_model("test-model", base.clone(), "k")?;
+    let provider = turn_model("test-model", base.clone(), "k")?;
 
     let ProviderResponse::Http {
         url, status, body, ..
-    } = provider.post(Wire::Responses, &json!({}))
+    } = provider.post(Wire::Responses, &json!({})).await
     else {
         return Err("expected Http".into());
     };
@@ -125,12 +125,13 @@ fn error_status_returns_captured_http_response() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn refused_connection_returns_transport_failure() -> TestResult {
+#[tokio::test]
+async fn refused_connection_returns_transport_failure() -> TestResult {
     let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-    let provider = sync_turn_model("test-model", format!("http://127.0.0.1:{port}"), "k")?;
+    let provider = turn_model("test-model", format!("http://127.0.0.1:{port}"), "k")?;
 
-    let ProviderResponse::Transport { message } = provider.post(Wire::Responses, &json!({})) else {
+    let ProviderResponse::Transport { message } = provider.post(Wire::Responses, &json!({})).await
+    else {
         return Err("expected Transport".into());
     };
     assert!(!message.is_empty());
