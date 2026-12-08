@@ -15,6 +15,19 @@ const BODY_LIMIT: usize = 4 * 1024 * 1024;
 const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 const CODE_AGENT_PROCESSOR_ERROR: &str = "Processor workflow code-agent-output-processor failed with status: failed — ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.; step processor:observational-memory: ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
+/// Output cap for Claude ids outside `@mastra/core`'s capability table.
+const ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS: u64 = 128_000;
+
+fn received_type(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
 
 pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
@@ -88,26 +101,29 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
     let model = match input.get("model") {
-        None => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":NO_MODEL_ERROR}),
-                &headers,
-            );
-        }
+        None => "",
         Some(model) => match model.as_str() {
             Some(model) => model,
-            None if model.is_number() => {
+            None => {
                 return invalid_request(
                     &headers,
                     "model",
-                    "Invalid input: expected string, received number",
+                    &format!(
+                        "Invalid input: expected string, received {}",
+                        received_type(model)
+                    ),
                 );
             }
-            None => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
         },
     };
-    let Some((provider, model_id)) = model.split_once('/') else {
+    if model.is_empty() {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":NO_MODEL_ERROR}),
+            &headers,
+        );
+    }
+    let Some((provider, model_id)) = model.split_once('/').filter(|(_, id)| !id.is_empty()) else {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":format!(
@@ -122,9 +138,6 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         "anthropic" => Provider::Anthropic,
         _ => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
     };
-    if model_id.is_empty() {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-    }
     let instructions = match input.get("instructions") {
         None => agent.get("instructions").and_then(Value::as_str),
         Some(Value::String(text)) if text.is_empty() => {
@@ -150,7 +163,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
         if action == "stream" {
-            if input.get("threadId").is_some() || turns.len() != 1 || turns[0].role != "user" {
+            if turns.len() != 1 || turns[0].role != "user" {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
             return code_agent_stream_error(turns[0].text, &headers);
@@ -171,38 +184,28 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             json!({"input":provider_input,"model":model_id})
         }
         Provider::Anthropic => {
-            let Some(max_tokens) =
-                super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
-            else {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-            };
-            let raw_tool = input["messages"].as_array().is_some_and(|messages| {
-                messages
-                    .iter()
-                    .any(|message| message["role"].as_str() == Some("tool"))
-            });
-            let leading_system = turns
-                .iter()
-                .take_while(|turn| turn.role == "system")
-                .count();
-            if instructions.is_empty()
-                || raw_tool
-                || turns[leading_system..]
-                    .iter()
-                    .any(|turn| turn.role == "system")
-            {
+            if instructions.is_empty() {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
-            let mut system = Vec::with_capacity(leading_system + 1);
-            system.push(json!({"type":"text","text":instructions}));
-            system.extend(
-                turns[..leading_system]
-                    .iter()
-                    .map(|turn| json!({"type":"text","text":turn.text})),
-            );
-            let messages: Vec<Value> = turns[leading_system..]
-                .iter()
-                .map(|turn| json!({"role":turn.role,"content":[{"type":"text","text":turn.text}]}))
+            let max_tokens =
+                super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
+                    .unwrap_or(ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
+            let mut system = vec![json!({"type":"text","text":instructions})];
+            let mut messages: Vec<(&str, Vec<Value>)> = Vec::new();
+            for turn in &turns {
+                let part = json!({"type":"text","text":turn.text});
+                if turn.role == "system" {
+                    system.push(part);
+                    continue;
+                }
+                match messages.last_mut() {
+                    Some((role, content)) if *role == turn.role => content.push(part),
+                    _ => messages.push((turn.role, vec![part])),
+                }
+            }
+            let messages: Vec<Value> = messages
+                .into_iter()
+                .map(|(role, content)| json!({"role":role,"content":content}))
                 .collect();
             json!({
                 "model":model_id,
@@ -713,6 +716,19 @@ fn anthropic_generate_result(
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let usage = anthropic_usage(provider_response);
+    let warnings = if super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
+        .is_none()
+    {
+        vec![json!({
+            "type":"compatibility",
+            "feature":"maxOutputTokens",
+            "details":format!(
+                "The model \"{model_id}\" is unknown. The max output tokens have been limited to {ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS}. Set maxOutputTokens explicitly to override this limit."
+            )
+        })]
+    } else {
+        Vec::new()
+    };
     let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
     let provider_meta = anthropic_provider_metadata(provider_response);
     let request_data = json!({"body":request});
@@ -759,7 +775,7 @@ fn anthropic_generate_result(
         "dynamicToolCalls":[],"dynamicToolResults":[],"files":[],"finishReason":"stop",
         "providerMetadata":provider_meta,"reasoning":[],"reasoningText":"","sources":[],
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
-        "usage":usage,"warnings":[],"request":request_data,"response":response_data
+        "usage":usage,"warnings":warnings,"request":request_data,"response":response_data
     });
     let mut messages: Vec<Value> = turns
         .iter()
@@ -780,7 +796,7 @@ fn anthropic_generate_result(
         "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
         "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
-        "usedFallbackValue":false,"usage":usage,"warnings":[]
+        "usedFallbackValue":false,"usage":usage,"warnings":warnings
     });
     native_json(StatusCode::OK, body, headers)
 }
