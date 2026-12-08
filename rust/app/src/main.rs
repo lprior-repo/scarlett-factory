@@ -67,34 +67,58 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     }
     Ok(database_url)
 }
-#[cfg(not(feature = "native-only"))]
 mod original {
+    #[cfg(feature = "native-only")]
+    use std::convert::Infallible;
+
     use axum::{
         extract::{Request, State},
         http::StatusCode,
         response::{IntoResponse, Response},
     };
 
+    #[cfg(not(feature = "native-only"))]
     use super::generated_original;
+
+    /// Native-only builds have no comparison process, so the variant cannot be constructed there.
+    #[cfg(not(feature = "native-only"))]
+    type ComparisonProcess = generated_original::Original;
+    #[cfg(feature = "native-only")]
+    type ComparisonProcess = Infallible;
 
     #[derive(Clone)]
     pub enum Original {
-        Comparison(generated_original::Original),
+        #[cfg_attr(feature = "native-only", allow(dead_code))]
+        Comparison(ComparisonProcess),
         Disabled,
     }
 
-    pub async fn proxy(State(original): State<Original>, mut request: Request) -> Response {
+    pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
         match original {
-            Original::Comparison(original) => {
-                super::units::restore_raw_uri(&mut request);
-                generated_original::proxy(State(original), request).await
+            Original::Comparison(process) => comparison_proxy(process, request).await,
+            Original::Disabled => {
+                drop(request);
+                (
+                    StatusCode::NOT_IMPLEMENTED,
+                    axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
+                )
+                    .into_response()
             }
-            Original::Disabled => (
-                StatusCode::NOT_IMPLEMENTED,
-                axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
-            )
-                .into_response(),
         }
+    }
+
+    #[cfg(not(feature = "native-only"))]
+    async fn comparison_proxy(
+        original: generated_original::Original,
+        mut request: Request,
+    ) -> Response {
+        super::units::restore_raw_uri(&mut request);
+        generated_original::proxy(State(original), request).await
+    }
+
+    #[cfg(feature = "native-only")]
+    async fn comparison_proxy(original: Infallible, _request: Request) -> Response {
+        match original {}
     }
 }
 
@@ -329,6 +353,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
+    #[cfg(feature = "native-only")]
+    let original = original::Original::Disabled;
     #[cfg(not(feature = "native-only"))]
     let original = if native_only {
         original::Original::Disabled

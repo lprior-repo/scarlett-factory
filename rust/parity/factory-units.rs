@@ -439,6 +439,7 @@ pub(crate) fn raw_uri(request: &Request) -> &axum::http::Uri {
         .map_or(request.uri(), |raw| &raw.0)
 }
 
+#[cfg(not(feature = "native-only"))]
 pub(crate) fn restore_raw_uri(request: &mut Request) {
     if let Some(RawTarget(uri)) = request.extensions_mut().remove::<RawTarget>() {
         *request.uri_mut() = uri;
