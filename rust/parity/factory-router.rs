@@ -842,7 +842,7 @@ pub fn router(
         )
         .route(
             "/api/agents/{agent_id}/speakers",
-            any(factory_mastra_api_agents::get_agent_speakers),
+            any(factory_mastra_api_agent_voice::get_speakers),
         )
         .route(
             "/api/agents/{agent_id}/skills/{skill_name}",
@@ -854,11 +854,27 @@ pub fn router(
         )
         .route(
             "/api/agents/{agent_id}/voice/listener",
-            any(factory_mastra_api_agents::get_agent_listener),
+            any(factory_mastra_api_agent_voice::get_listener),
         )
         .route(
             "/api/agents/{agent_id}/voice/speakers",
-            any(factory_mastra_api_agents::get_agent_speakers),
+            any(factory_mastra_api_agent_voice::get_speakers),
+        )
+        .route(
+            "/api/agents/{agent_id}/voice/speak",
+            any(factory_mastra_api_agent_voice::speak),
+        )
+        .route(
+            "/api/agents/{agent_id}/speak",
+            any(factory_mastra_api_agent_voice::speak),
+        )
+        .route(
+            "/api/agents/{agent_id}/voice/listen",
+            any(factory_mastra_api_agent_voice::listen),
+        )
+        .route(
+            "/api/agents/{agent_id}/listen",
+            any(factory_mastra_api_agent_voice::listen),
         )
         .route(
             "/api/agents/{agent_id}/generate",

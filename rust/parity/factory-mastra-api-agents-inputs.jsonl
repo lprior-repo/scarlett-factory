@@ -88,3 +88,34 @@
 {"name":"tool-execute-malformed-json","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":"}
 {"name":"enhance-instructions-nonlocal-post","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
 {"name":"tool-execute-nonlocal-post","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"voice-speakers-unknown-agent","method":"GET","path":"/api/agents/no-such-agent/voice/speakers"}
+{"name":"voice-listener-unknown-agent","method":"GET","path":"/api/agents/no-such-agent/voice/listener"}
+{"name":"voice-speak","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hello there\"}"}
+{"name":"voice-speak-deprecated-speaker","method":"POST","path":"/api/agents/code-agent/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hello\",\"speakerId\":\"alloy\",\"options\":{\"speaker\":\"nova\"}}"}
+{"name":"voice-speak-empty-text","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"\"}"}
+{"name":"voice-speak-missing-text","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"voice-speak-number-text","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":5}"}
+{"name":"voice-speak-unknown-agent","method":"POST","path":"/api/agents/no-such-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\"}"}
+{"name":"voice-speak-malformed-json","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":"}
+{"name":"voice-speak-no-body","method":"POST","path":"/api/agents/code-agent/voice/speak"}
+{"name":"voice-speak-array-body","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"[1]"}
+{"name":"voice-listen","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"aGVsbG8=\"}"}
+{"name":"voice-listen-deprecated-options","method":"POST","path":"/api/agents/code-agent/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"aGVsbG8=\",\"options\":{\"language\":\"en\"}}"}
+{"name":"voice-listen-missing-audio","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"voice-listen-number-audio","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":5}"}
+{"name":"voice-listen-unknown-agent","method":"POST","path":"/api/agents/no-such-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"aGk=\"}"}
+{"name":"voice-listen-malformed-json","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"nope"}
+{"name":"voice-speak-null-root","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"null"}
+{"name":"voice-speak-null-text","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":null}"}
+{"name":"voice-speak-speakerid-number","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\",\"speakerId\":5}"}
+{"name":"voice-speak-options-number","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\",\"options\":5}"}
+{"name":"voice-speak-options-null","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\",\"options\":null}"}
+{"name":"voice-speak-options-speaker-number","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\",\"options\":{\"speaker\":5}}"}
+{"name":"voice-speak-empty-text-unknown-agent","method":"POST","path":"/api/agents/no-such-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"\"}"}
+{"name":"voice-listen-null-root","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"null"}
+{"name":"voice-listen-array-body","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"[1]"}
+{"name":"voice-listen-no-body","method":"POST","path":"/api/agents/code-agent/voice/listen"}
+{"name":"voice-listen-empty-audio","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"\"}"}
+{"name":"voice-listen-null-audio","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":null}"}
+{"name":"voice-listen-empty-audio-unknown-agent","method":"POST","path":"/api/agents/no-such-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"\"}"}
+{"name":"voice-listen-options-number","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"aGk=\",\"options\":5}"}
