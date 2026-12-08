@@ -11,7 +11,7 @@ const ObjectGetPrototypeOf = Object.getPrototypeOf;
 const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const ObjectPrototypeHasOwn = Object.prototype.hasOwnProperty;
 const ReflectApply = Reflect.apply;
-const dateGetTime = Date.prototype.getTime;
+const dateGetTime = (value) => ReflectApply(Date.prototype.getTime, value, []);
 const mapHas = Map.prototype.has;
 const setHas = Set.prototype.has;
 const weakMapHas = WeakMap.prototype.has;
@@ -23,13 +23,14 @@ const stringValueOf = String.prototype.valueOf;
 const booleanValueOf = Boolean.prototype.valueOf;
 const symbolValueOf = Symbol.prototype.valueOf;
 const bigintValueOf = BigInt.prototype.valueOf;
-const regexpSourceGet = ObjectGetOwnPropertyDescriptor(RegExp.prototype, "source").get;
-const arrayBufferByteLength = ObjectGetOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
-const sharedArrayBufferByteLength = ObjectGetOwnPropertyDescriptor(
-  globalThis.SharedArrayBuffer.prototype,
-  "byteLength",
-).get;
-const dataViewByteLength = ObjectGetOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
+const regexpSourceGet = (value) =>
+  ReflectApply(ObjectGetOwnPropertyDescriptor(RegExp.prototype, "source").get, value, []);
+const arrayBufferByteLength = (value) =>
+  ReflectApply(ObjectGetOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get, value, []);
+const sharedArrayBufferByteLength = (value) =>
+  ReflectApply(ObjectGetOwnPropertyDescriptor(globalThis.SharedArrayBuffer.prototype, "byteLength").get, value, []);
+const dataViewByteLength = (value) =>
+  ReflectApply(ObjectGetOwnPropertyDescriptor(DataView.prototype, "byteLength").get, value, []);
 const asyncFunctionPrototype = ObjectGetPrototypeOf(async function () {});
 const generatorFunctionPrototype = ObjectGetPrototypeOf(function* () {});
 const generatorPrototype = generatorFunctionPrototype.prototype;
@@ -315,14 +316,29 @@ const errorsBinding = {
     kInvalidCommandLineArgument: 9, kBootstrapFailure: 10, kInvalidCommandLineArgument2: 12,
     kUnsettledTopLevelAwait: 13, kStartupSnapshotFailure: 14, kAbort: 134,
   },
-  // Reads nothing user-observable: prototype lookups and getters can run user code (Proxy traps included),
-  // and this runs while a rejection is being reported. V8 names the constructor here; this host cannot
-  // do that without running user code, so objects print as #<Object>.
+  // Mirrors V8's NoSideEffectsToString for objects. Walks only data descriptors and the prototype chain: no
+  // getter, no Proxy trap, and no user code runs, since this runs while a rejection is being reported.
   noSideEffectsToString(value) {
     if (typeof value === "string") return value;
     if (typeof value === "function") return Function.prototype.toString.call(value);
-    if (value !== null && typeof value === "object") return "#<Object>";
-    return String(value);
+    if (value === null || typeof value !== "object") return String(value);
+    if (host.isProxy(value)) return "#<Object>";
+    if (Array.isArray(value)) return "[object Array]";
+    if (succeeds(dateGetTime, value)) return "[object Date]";
+    if (isBoxed(value, stringValueOf)) return "[object String]";
+    if (isBoxed(value, numberValueOf)) return "[object Number]";
+    if (isBoxed(value, booleanValueOf)) return "[object Boolean]";
+    for (let o = value; o !== null; o = ObjectGetPrototypeOf(o)) {
+      if (host.isProxy(o)) return "#<Object>";
+      const desc = ObjectGetOwnPropertyDescriptor(o, "constructor");
+      if (desc === undefined) continue;
+      if (!("value" in desc) || typeof desc.value !== "function") return "[object Object]";
+      const name = ObjectGetOwnPropertyDescriptor(desc.value, "name");
+      return name !== undefined && typeof name.value === "string" && name.value !== ""
+        ? `#<${name.value}>`
+        : "[object Object]";
+    }
+    return "[object Object]";
   },
   triggerUncaughtException(error) {
     throw error;

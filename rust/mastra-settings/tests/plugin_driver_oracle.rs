@@ -190,6 +190,13 @@ fn timer_failure_child() {
         "rejection" => "Promise.reject(new Error(\"boom-rej\"));",
         "proxy" => "Promise.reject(new Proxy({}, { getPrototypeOf() { process.stderr.write(\"TRAP \"); return Object.prototype; }, get() { process.stderr.write(\"TRAP \"); return undefined; } }));",
         "getter" => "Promise.reject(Object.create({ get constructor() { process.stderr.write(\"TRAP \"); return Object; } }));",
+        "shape-plain" => "Promise.reject({});",
+        "shape-null" => "Promise.reject(Object.create(null));",
+        "shape-class" => "class Foo {} Promise.reject(new Foo());",
+        "shape-array" => "Promise.reject([1]);",
+        "shape-map" => "Promise.reject(new Map());",
+        "shape-date" => "Promise.reject(new Date(0));",
+        "shape-own-ctor" => "Promise.reject({ constructor: { name: \"Fake\" } });",
         _ => "throw new Error(\"boom-throw\");",
     };
     run_timer_failure(case.to_string_lossy().as_ref(), source);
@@ -220,5 +227,23 @@ fn non_error_rejection_report_runs_no_user_code() {
         let stderr = spawn_timer_failure_child(case);
         assert!(stderr.contains("plugin timer failed:"), "{case}: no report: {stderr}");
         assert!(!stderr.contains("TRAP"), "{case}: reporting ran user code: {stderr}");
+    }
+}
+
+/// V8 names a non-Error reason from its constructor chain by data descriptors only; these are the strings Node
+/// 24.14.0 prints for each shape.
+#[test]
+fn non_error_reason_names_match_node_24_14() {
+    for (case, expected) in [
+        ("shape-plain", "#<Object>"),
+        ("shape-null", "[object Object]"),
+        ("shape-class", "#<Foo>"),
+        ("shape-array", "[object Array]"),
+        ("shape-map", "#<Map>"),
+        ("shape-date", "[object Date]"),
+        ("shape-own-ctor", "[object Object]"),
+    ] {
+        let stderr = spawn_timer_failure_child(case);
+        assert!(stderr.contains(expected), "{case}: expected {expected:?} in: {stderr}");
     }
 }
