@@ -540,6 +540,7 @@ dependencies = [
  "icu_locale",
  "indexmap",
  "mastra-contracts",
+ "mastra-harness",
  "reqwest",
  "ring",
  "rustix",
@@ -1448,6 +1449,16 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-harness"
+version = "0.1.0"
+dependencies = [
+ "factory-turn",
+ "futures-executor",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
