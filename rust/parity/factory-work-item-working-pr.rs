@@ -219,7 +219,7 @@ async fn select_working_pr(
 ) -> Result<Decision, WriteError> {
     // base.js:1020-1025 copies a missed card on lookup while split is pending; a card that is
     // already split is a no-op there, so this runs before every select, as factory-work-item-patch-store.rs does.
-    copy_legacy_card(pool, window, LOCAL, work_item).await?;
+    copy_legacy_card(pool, window, LOCAL, Some(project), work_item).await?;
     let mut conn = pool.acquire().await?;
     let Some(initial) = read_card(&mut conn, CARD, project, work_item).await? else {
         return Ok(Decision::NotFound);

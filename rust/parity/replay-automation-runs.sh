@@ -113,7 +113,7 @@ for mode in original native; do
       DELETE FROM factory_rule_evaluations WHERE ingress_id IN (SELECT id::text FROM factory_rule_ingress WHERE identity LIKE 'external-orchestrator:8b000000-0000-4000-8000-%');
       DELETE FROM factory_rule_ingress WHERE identity LIKE 'external-orchestrator:8b000000-0000-4000-8000-%';
       DELETE FROM factory_board_items WHERE id='8d000000-0000-4000-8000-000000000006';
-      DELETE FROM factory_work_items WHERE id='8d000000-0000-4000-8000-000000000006';
+      DELETE FROM factory_work_items WHERE id IN ('8d000000-0000-4000-8000-000000000006','8d000000-0000-4000-8000-000000000007');
       DELETE FROM factory_work_item_split_state WHERE id='work_item_split';"
   fi
   start "$mode"
@@ -135,6 +135,10 @@ for mode in original native; do
   [[ $(<"$root/$mode.oracle-seated.status") == 202 ]]; jq -e '.status=="committed"' "$root/$mode.oracle-seated.body" >/dev/null
   post "$mode.work-item-missing" "/web/factory/projects/$project/work-items/8c000000-0000-4000-8000-000000000005/automation-runs" "$(jq -cn --arg id 8b000000-0000-4000-8000-000000000005 '{requestId:$id,expectedRevision:2,role:"work",skillName:"factory-build"}')"
   [[ $(<"$root/$mode.work-item-missing.status") == 500 ]]
+  post "$mode.legacy-other-project" "/web/factory/projects/$project/work-items/8d000000-0000-4000-8000-000000000007/automation-runs" "$(jq -cn --arg id 8b000000-0000-4000-8000-000000000008 '{requestId:$id,expectedRevision:2,role:"oracle-role",skillName:"factory-build"}')"
+  [[ $(<"$root/$mode.legacy-other-project.status") == 404 ]]
+  [[ $(sql -c "SELECT count(*) FROM factory_work_items WHERE id='8d000000-0000-4000-8000-000000000007'") == 0 ]]
+  [[ $(sql -c "SELECT factory_project_id FROM work_items WHERE id='8d000000-0000-4000-8000-000000000007'") == "$project2" ]]
   post "$mode.legacy-copied" "/web/factory/projects/$project/work-items/8d000000-0000-4000-8000-000000000006/automation-runs" "$(jq -cn --arg id 8b000000-0000-4000-8000-000000000004 '{requestId:$id,expectedRevision:2,role:"oracle-role",skillName:"factory-build"}')"
   [[ $(<"$root/$mode.legacy-copied.status") == 202 ]]; jq -e '.status=="committed"' "$root/$mode.legacy-copied.body" >/dev/null
   post "$mode.padded-role" "$path" "$padded"; [[ $(<"$root/$mode.padded-role.status") == 202 ]]; jq -e --arg id "$padded_req" '.status=="committed" and .requestId==$id' "$root/$mode.padded-role.body" >/dev/null
@@ -183,7 +187,7 @@ SQL
   stop
 done
 [[ ! -s $root/native.journal ]]
-for case in invalid-project invalid-json invalid-schema invalid-role unseated-board oracle-seated work-item-missing legacy-copied accepted project-scoped repeat conflict-item conflict-role conflict-skill conflict-arguments stale; do
+for case in invalid-project invalid-json invalid-schema invalid-role unseated-board oracle-seated work-item-missing legacy-other-project legacy-copied accepted project-scoped repeat conflict-item conflict-role conflict-skill conflict-arguments stale; do
   cmp "$root/original.$case.status" "$root/native.$case.status"
   cmp "$root/original.$case.body" "$root/native.$case.body"
 done

@@ -10,8 +10,9 @@ use super::factory_work_item_reads::WorkItemReadError;
 use super::factory_work_item_wire::{CardWireError, card_wire};
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
+// $3 scopes the lookup to one project (Cards.findOne via getForProject); NULL matches any project.
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
-    WHERE w.org_id = $1 AND w.id::text = $2";
+    WHERE w.org_id = $1 AND w.id::text = $2 AND ($3::text IS NULL OR w.factory_project_id = $3)";
 const LEGACY_PROJECT_CARDS_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.factory_project_id = $2 \
     ORDER BY w.created_at DESC, w.id DESC";
@@ -107,6 +108,7 @@ pub(super) async fn copy_legacy_card_on(
     connection: &mut PgConnection,
     window: &SplitWindow,
     org_id: &str,
+    project: Option<&str>,
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
     let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
@@ -118,6 +120,7 @@ pub(super) async fn copy_legacy_card_on(
     let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
         .bind(org_id)
         .bind(card_id)
+        .bind(project)
         .fetch_optional(&mut *connection)
         .await?
     else {
@@ -132,6 +135,7 @@ pub(super) async fn copy_legacy_card(
     pool: &PgPool,
     window: &SplitWindow,
     org_id: &str,
+    project: Option<&str>,
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
     let mut connection = pool.acquire().await?;
@@ -144,6 +148,7 @@ pub(super) async fn copy_legacy_card(
     let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
         .bind(org_id)
         .bind(card_id)
+        .bind(project)
         .fetch_optional(&mut *connection)
         .await?
     else {

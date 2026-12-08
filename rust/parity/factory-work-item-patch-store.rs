@@ -66,7 +66,7 @@ pub(super) async fn patch(
     } else {
         // board-work-items.js:380-385 reads the card before applying its update; base.js:1598-1603
         // uses #cards, whose pending split copy is transactional (base.js:1005-1017).
-        copy_legacy_card(pool, window, org, id).await?;
+        copy_legacy_card(pool, window, org, None, id).await?;
     }
     // The original validates against an unlocked snapshot before updating. Even if the
     // locked row still has no board, a different revision must reject the assignment.
@@ -210,7 +210,7 @@ pub(super) async fn patch(
             Relation::Legacy => {
                 // update copies a missing legacy parent before validating the split project list
                 // (base.js:1020-1025, 3025-3028; split-migration.js:263-291).
-                copy_legacy_card_on(&mut tx, window, org, parent).await?;
+                copy_legacy_card_on(&mut tx, window, org, Some(&project), parent).await?;
                 match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent)
                     .await?
                 {

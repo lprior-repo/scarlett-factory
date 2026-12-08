@@ -63,7 +63,8 @@ VALUES
  ('8e000000-0000-4000-8000-000000000003','local','@PROJECT@','oracle','oracle-doing',1,'Oracle doing','working','{"context":"oracle-role"}','["oracle-done"]',false,NULL),
  ('8e000000-0000-4000-8000-000000000004','local','@PROJECT@','oracle','oracle-done',2,'Oracle done','terminal',NULL,'[]',false,NULL);
 INSERT INTO work_items (id, org_id, factory_project_id, board, external_source, source_key, parent_work_item_id, title, description, stages, stage_history, sessions, metadata, triage_type, revision, created_by, created_at, updated_at)
-VALUES ('8d000000-0000-4000-8000-000000000006','local','@PROJECT@','oracle',NULL,NULL,NULL,'Automation run legacy only',NULL,'["planning"]','[]','{}','{}',NULL,2,'local','2026-01-10T00:00:00Z','2026-01-10T00:00:00Z');
+VALUES ('8d000000-0000-4000-8000-000000000006','local','@PROJECT@','oracle',NULL,NULL,NULL,'Automation run legacy only',NULL,'["planning"]','[]','{}','{}',NULL,2,'local','2026-01-10T00:00:00Z','2026-01-10T00:00:00Z'),
+ ('8d000000-0000-4000-8000-000000000007','local','@PROJECT2@','oracle',NULL,NULL,NULL,'Automation run legacy in second project',NULL,'["planning"]','[]','{}','{}',NULL,2,'local','2026-01-10T00:00:00Z','2026-01-10T00:00:00Z');
 -- The legacy-only card is copied on lookup only while the work-item split is pending; clear the shared marker.
 DO $$ BEGIN
   IF to_regclass('factory_work_item_split_state') IS NOT NULL THEN

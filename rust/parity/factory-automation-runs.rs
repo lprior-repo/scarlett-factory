@@ -126,7 +126,10 @@ async fn prepare(
     let legacy = std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run");
     let mut card_row = find_card(pool, legacy, project, card).await?;
     // Cards.findOne copies a pending legacy card on its first miss, then looks it up again.
-    if card_row.is_none() && !legacy && copy_legacy_card(pool, window, LOCAL, card).await? {
+    if card_row.is_none()
+        && !legacy
+        && copy_legacy_card(pool, window, LOCAL, Some(project), card).await?
+    {
         card_row = find_card(pool, legacy, project, card).await?;
     }
     let Some(card_row) = card_row else {

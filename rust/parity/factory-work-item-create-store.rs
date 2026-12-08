@@ -118,7 +118,7 @@ async fn file_once(
             Relation::Legacy => {
                 // The shipped parent lookup copies lazily in the caller transaction
                 // (base.js:1020-1025; cards.js:143-164; split-migration.js:263-291).
-                copy_legacy_card_on(&mut tx, window, org, parent).await?;
+                copy_legacy_card_on(&mut tx, window, org, Some(project), parent).await?;
                 match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await?
                 {
                     Relation::Valid => {}
