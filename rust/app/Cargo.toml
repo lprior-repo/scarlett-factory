@@ -23,6 +23,7 @@ cron = "=0.15.0"
 factory-github = { path = "../factory-github" }
 factory-turn = { path = "../factory-turn" }
 factory-live-sessions = { path = "../factory-live-sessions" }
+mastra-pg = { path = "../mastra-pg" }
 flate2 = "1"
 form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

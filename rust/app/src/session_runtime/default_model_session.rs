@@ -5,33 +5,40 @@
 use factory_turn::FactoryError;
 use factory_turn::default_model::DefaultModelSession;
 use factory_turn::ports::SessionState;
+use mastra_pg::thread_messages::thread_has_user_message;
 use serde_json::{Map, Value};
+use sqlx::PgPool;
 
 use super::live::LiveSession;
 
-/// `session.thread.firstUserMessage`: whether the thread already holds a user message.
-pub trait FirstUserMessage {
-    fn has_user_message(&self, thread_id: &str) -> Result<bool, FactoryError>;
-}
-
 pub struct LiveDefaultModelSession<'a> {
     session: &'a LiveSession,
-    messages: &'a dyn FirstUserMessage,
     thread_id: String,
     resource_id: String,
+    first_user_message: bool,
     snapshot: Map<String, Value>,
     current_model: String,
 }
 
 impl<'a> LiveDefaultModelSession<'a> {
-    pub fn new(session: &'a LiveSession, messages: &'a dyn FirstUserMessage) -> Self {
+    /// Reads `session.thread.firstUserMessage` up front: the port's probe is synchronous.
+    pub async fn open(session: &'a LiveSession, pool: &PgPool) -> Result<Self, FactoryError> {
+        let thread_id = session.current_thread().unwrap_or_default();
+        let first_user_message = !thread_id.is_empty()
+            && thread_has_user_message(pool, &thread_id)
+                .await
+                .map_err(|e| FactoryError(e.to_string()))?;
+        Ok(Self::new(session, thread_id, first_user_message))
+    }
+
+    fn new(session: &'a LiveSession, thread_id: String, first_user_message: bool) -> Self {
         Self {
-            thread_id: session.current_thread().unwrap_or_default(),
+            thread_id,
             resource_id: session.resource_id(),
+            first_user_message,
             snapshot: session.state().get(),
             current_model: session.state().model().unwrap_or_default(),
             session,
-            messages,
         }
     }
 }
@@ -76,8 +83,17 @@ impl DefaultModelSession for LiveDefaultModelSession<'_> {
         true
     }
 
+    /// Answers only for the thread read in `open`; any other thread is a caller bug, not a
+    /// silent `false`.
     fn first_user_message(&self, thread_id: &str) -> Result<bool, FactoryError> {
-        self.messages.has_user_message(thread_id)
+        if thread_id == self.thread_id {
+            Ok(self.first_user_message)
+        } else {
+            Err(FactoryError(format!(
+                "first user message was read for thread {}, not {thread_id}",
+                self.thread_id
+            )))
+        }
     }
 
     fn current_model(&self) -> &str {
@@ -104,21 +120,12 @@ impl DefaultModelSession for LiveDefaultModelSession<'_> {
 
 #[cfg(test)]
 mod tests {
-    use factory_turn::FactoryError;
     use factory_turn::default_model::DefaultModelSession;
     use factory_turn::ports::SessionState;
     use serde_json::{Map, Value, json};
 
-    use super::{FirstUserMessage, LiveDefaultModelSession};
+    use super::LiveDefaultModelSession;
     use crate::session_runtime::live::LiveSession;
-
-    struct Messages(bool);
-
-    impl FirstUserMessage for Messages {
-        fn has_user_message(&self, _thread_id: &str) -> Result<bool, FactoryError> {
-            Ok(self.0)
-        }
-    }
 
     fn live(initial: Map<String, Value>) -> LiveSession {
         LiveSession::new(
@@ -131,11 +138,14 @@ mod tests {
         )
     }
 
+    fn wrap(session: &LiveSession, first_user_message: bool) -> LiveDefaultModelSession<'_> {
+        LiveDefaultModelSession::new(session, "t1".to_owned(), first_user_message)
+    }
+
     #[test]
     fn writes_update_the_snapshot_and_the_live_state() {
         let session = live(Map::from_iter([("keep".to_owned(), json!(1))]));
-        let messages = Messages(false);
-        let mut port = LiveDefaultModelSession::new(&session, &messages);
+        let mut port = wrap(&session, false);
         port.set(vec![
             ("factoryModelScope", Some(json!("factory"))),
             ("keep", None),
@@ -156,8 +166,7 @@ mod tests {
     #[test]
     fn switched_model_is_visible_to_both_ports() {
         let session = live(Map::new());
-        let messages = Messages(true);
-        let mut port = LiveDefaultModelSession::new(&session, &messages);
+        let mut port = wrap(&session, true);
         port.switch_model("openai/gpt-a").unwrap();
         port.set_default_model("openai/gpt-b");
         assert_eq!(port.current_model(), "openai/gpt-a");
@@ -169,11 +178,11 @@ mod tests {
     }
 
     #[test]
-    fn first_user_message_asks_the_thread_store() {
+    fn first_user_message_is_the_prefetched_answer_for_its_thread() {
         let session = live(Map::new());
-        let messages = Messages(true);
-        let port = LiveDefaultModelSession::new(&session, &messages);
+        let port = wrap(&session, true);
         assert_eq!(port.thread_id(), "t1");
         assert_eq!(port.first_user_message("t1"), Ok(true));
+        assert!(port.first_user_message("t2").is_err());
     }
 }
