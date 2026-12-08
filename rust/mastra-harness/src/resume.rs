@@ -4,7 +4,7 @@
 //! `method` is the original's method name (`resumeStream`, `resumeGenerate`) or
 //! `sendToolApproval`.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fmt;
 
 /// A resume or send refused before anything runs.
@@ -133,6 +133,39 @@ fn push_gated_id(payload: &Value, ids: &mut Vec<String>) {
     }
 }
 
+/// The original's answer to a persisted tool approval, decided in the route's check order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalReply {
+    Accepted,
+    Rejected(&'static str),
+}
+
+impl ApprovalReply {
+    /// The route's JSON body. The route answers 200 with it whether or not the approval landed.
+    pub fn body(self) -> Value {
+        match self {
+            Self::Accepted => json!({"ok": true}),
+            Self::Rejected(reason) => json!({"ok": false, "reason": reason}),
+        }
+    }
+}
+
+/// The original's tool-approval route, for a call that is not armed on the live session.
+/// `armed` is the session's `approval.isArmed()` without a tool call id.
+pub fn persisted_approval_reply(armed: bool, has_persisted: bool, claimed: bool) -> ApprovalReply {
+    if !has_persisted {
+        return ApprovalReply::Rejected(if armed {
+            "stale_tool_call"
+        } else {
+            "not_pending"
+        });
+    }
+    if !claimed {
+        return ApprovalReply::Rejected("not_pending");
+    }
+    ApprovalReply::Accepted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +289,78 @@ mod tests {
             "context": {"step": {"status": "suspended", "suspendPayload": {"requireToolApproval": {"toolName": "x"}}}}
         });
         assert!(approval_gated_tool_call_ids(&snapshot).is_empty());
+    }
+
+    #[test]
+    fn persisted_reply_checks_in_the_routes_order() {
+        assert_eq!(
+            persisted_approval_reply(true, false, true),
+            ApprovalReply::Rejected("stale_tool_call")
+        );
+        assert_eq!(
+            persisted_approval_reply(false, false, true),
+            ApprovalReply::Rejected("not_pending")
+        );
+        assert_eq!(
+            persisted_approval_reply(false, true, false),
+            ApprovalReply::Rejected("not_pending")
+        );
+        assert_eq!(
+            persisted_approval_reply(false, true, true),
+            ApprovalReply::Accepted
+        );
+    }
+
+    #[test]
+    fn reply_bodies_are_the_routes_json() {
+        assert_eq!(ApprovalReply::Accepted.body(), json!({"ok": true}));
+        assert_eq!(
+            ApprovalReply::Rejected("not_pending").body(),
+            json!({"ok": false, "reason": "not_pending"})
+        );
+    }
+
+    /// The recorded approve step of each park case, replayed through the pure reader and the
+    /// route's reply. The original's route answers 200 `{"ok": true}` for a persisted approval
+    /// (`routes-BZIBhu2P.mjs`, AGENT_CONTROLLER_TOOL_APPROVAL_ROUTE). The recording has no claim
+    /// state, so the replay assumes the approval was unclaimed.
+    #[test]
+    fn recorded_silent_approve_replays_to_the_originals_ok_true()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let recorded: Value = serde_json::from_str(include_str!(
+            "../../parity/harness-recorder/fixtures/park-approval-resume.json"
+        ))?;
+        let cases = recorded["cases"]
+            .as_array()
+            .ok_or("cases is not an array")?;
+        assert!(!cases.is_empty());
+        for case in cases {
+            let approve = case["steps"]
+                .as_array()
+                .ok_or("steps is not an array")?
+                .iter()
+                .find(|step| step["action"] == "approve")
+                .ok_or("no approve step")?;
+            assert!(approve["error"].is_null(), "recorded approve must not fail");
+            let tool_call_id = case["events"]
+                .as_array()
+                .ok_or("events is not an array")?
+                .iter()
+                .rev()
+                .find(|event| event["type"] == "tool_approval_required")
+                .and_then(|event| event["toolCallId"].as_str())
+                .ok_or("no tool_approval_required event")?;
+            let gated: Vec<String> = case["parkedRows"]
+                .as_array()
+                .ok_or("parkedRows is not an array")?
+                .iter()
+                .flat_map(|row| approval_gated_tool_call_ids(&row["snapshot"]))
+                .collect();
+            let gated: Vec<&str> = gated.iter().map(String::as_str).collect();
+            assert!(target_is_suspended(&gated, Some(tool_call_id)));
+            let reply = persisted_approval_reply(false, gated.contains(&tool_call_id), true);
+            assert_eq!(reply.body(), json!({"ok": true}));
+        }
+        Ok(())
     }
 }
