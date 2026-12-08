@@ -5,6 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::task::{Context, Poll, Waker};
 
 use super::flight::{Sched, YieldNow};
@@ -161,4 +163,82 @@ fn a_caller_dropped_before_its_task_finishes_leaves_no_place_in_line() {
     gate_one.wake();
     gate_two.wake();
     assert_eq!(poll_once(&mut wait_two), Poll::Ready(2));
+}
+
+/// A waker that counts how often it was woken.
+#[derive(Default)]
+struct Counter(std::sync::atomic::AtomicUsize);
+
+impl std::task::Wake for Counter {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Counter {
+    fn count(&self) -> usize {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn reset(&self) {
+        self.0.store(0, Ordering::SeqCst);
+    }
+}
+
+fn poll_with<F: Future + Unpin>(future: &mut F, counter: &Arc<Counter>) -> Poll<F::Output> {
+    let waker = Waker::from(Arc::clone(counter));
+    Pin::new(future).poll(&mut Context::from_waker(&waker))
+}
+
+/// Two callers outside the queue whose tasks finished in the order `second`, `first`: the line is
+/// `second`, then `first`; every wake they received so far is forgotten.
+struct TwoInLine {
+    wait_first: super::flight::HandleWait<i32>,
+    wait_second: super::flight::HandleWait<i32>,
+    first: Arc<Counter>,
+    second: Arc<Counter>,
+}
+
+fn two_callers_in_line() -> TwoInLine {
+    let sched = Sched::new();
+    let (gate_first, gate_second) = (Rc::new(Gate::default()), Rc::new(Gate::default()));
+    let first_task = sched.spawn(parked_then(Rc::clone(&gate_first), 1));
+    let second_task = sched.spawn(parked_then(Rc::clone(&gate_second), 2));
+    let (mut wait_first, mut wait_second) = (first_task.wait(), second_task.wait());
+    let (first, second) = (Arc::default(), Arc::default());
+    assert!(poll_with(&mut wait_first, &first).is_pending());
+    assert!(poll_with(&mut wait_second, &second).is_pending());
+    gate_second.open.set(true);
+    gate_first.open.set(true);
+    gate_second.wake();
+    gate_first.wake();
+    // Both tasks finish inside this poll, the second one first.
+    assert!(poll_with(&mut wait_first, &first).is_pending());
+    first.reset();
+    second.reset();
+    TwoInLine {
+        wait_first,
+        wait_second,
+        first,
+        second,
+    }
+}
+
+#[test]
+fn a_caller_that_resumes_wakes_the_caller_due_next() {
+    let mut line = two_callers_in_line();
+    assert_eq!(
+        poll_with(&mut line.wait_second, &line.second),
+        Poll::Ready(2)
+    );
+    assert_eq!(line.first.count(), 1, "the next caller was left asleep");
+}
+
+#[test]
+fn a_front_caller_that_gives_up_wakes_the_caller_behind_it() {
+    let line = two_callers_in_line();
+    drop(line.wait_second);
+    assert_eq!(line.first.count(), 1, "the next caller was left asleep");
+    let mut wait_first = line.wait_first;
+    assert_eq!(poll_with(&mut wait_first, &line.first), Poll::Ready(1));
 }

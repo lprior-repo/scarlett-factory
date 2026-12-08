@@ -232,7 +232,11 @@ impl Inner {
                 .seed_boards(scope.clone(), seeds, options)
                 .await?;
         }
-        self.describe(scope).await
+        // `return this.describe(scope)`: the promise it returns is adopted, which is a turn of
+        // its own, as `load`'s await of `describe` is.
+        let described = self.describe(scope).await;
+        YieldNow::default().await;
+        described
     }
 
     pub(super) async fn preload(self: &Rc<Self>) -> PortResult<()> {

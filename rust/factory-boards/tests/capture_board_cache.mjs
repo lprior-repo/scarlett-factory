@@ -1063,6 +1063,74 @@ scenario("order-cold-reads-of-two-projects-one-failing-then-preload", {
 scenario("order-public-describes-resume-in-the-order-their-loads-finish", { setup: {"projects":true,"reviewBoardInUse":false,"projectSkills":true,"retiredAutomationSettings":false}, ports: { listAll: [ok([{ orgId: "o1", id: "p1" }, { orgId: "o1", id: "p2" }, { orgId: "o1", id: "p3" }, { orgId: "o1", id: "p4" }, { orgId: "o1", id: "p5" }, { orgId: "o1", id: "p6" }, { orgId: "o1", id: "p1" }])], seededBoardKeys: [ok(["work"], { gate: "g" }), ok([]), ok([], { gate: "g" }), ok([], { gate: "g" }), ok([]), err("sk", { gate: "g" })], seedBoards: [ok(null, { gate: "g" })], readVersion: [ok("v1", { gate: "h" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "h" }), ok("v1"), ok("v1")], snapshot: [ok({ version: "v1", boards: [row("work")] })], revision: [ok(1), ok(1, { gate: "g" }), ok(1), ok(1, { gate: "h" })], names: [ok(["a"], { gate: "h" }), ok(["a"], { gate: "g" }), ok(["a"], { gate: "h" }), ok(["a"]), err("nm"), ok(["a"]), ok(["a"], { gate: "g" })] }, steps: [{ op: "start", id: "a0", call: "describe", scope: projectScope(6) }, { op: "start", id: "a1", call: "describe", scope: projectScope(2) }, { op: "flush" }, { op: "start", id: "p", call: "preload" }, { op: "start", id: "q", call: "preload" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "a0" }, { op: "settle", id: "a1" }, { op: "settle", id: "p" }, { op: "advance", ms: 5000 }, { op: "forProject", scope: projectScope(2) }, { op: "invalidate", scope: projectScope(6) }, { op: "forProject", scope: projectScope(6) }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "q" }] });
 scenario("order-failed-names-read-warns-after-two-turns-amid-nine-projects", { setup: {"projects":true,"reviewBoardInUse":true,"projectSkills":true,"retiredAutomationSettings":false}, ports: { listAll: [ok([{ orgId: "o1", id: "p1" }, { orgId: "o1", id: "p2" }, { orgId: "o1", id: "p3" }, { orgId: "o1", id: "p4" }, { orgId: "o1", id: "p5" }, { orgId: "o1", id: "p6" }, { orgId: "o1", id: "p7" }, { orgId: "o1", id: "p8" }, { orgId: "o1", id: "p9" }])], seededBoardKeys: [ok(["work"], { gate: "g" }), ok(["work"], { gate: "g" }), ok([], { gate: "g" }), ok(["work"], { gate: "h" })], seedBoards: [ok(null), ok(null), ok(null, { gate: "g" }), ok(null), ok(null, { gate: "g" }), ok(null)], readVersion: [ok("v1"), ok("v1"), ok("v1", { gate: "g" })], reviewBoardInUse: [ok(false), ok(false)], revision: [ok(1, { gate: "g" }), ok(1), ok(1, { gate: "g" }), ok(1, { gate: "g" }), ok(1, { gate: "g" }), ok(1, { gate: "g" }), ok(1, { gate: "g" }), ok(1)], names: [err("nm", { gate: "h" }), err("nm", { gate: "h" })], applyBoardMigrations: [ok([]), ok([], { gate: "g" }), ok([], { gate: "h" }), ok([], { gate: "h" })] }, steps: [{ op: "start", id: "a0", call: "describe", scope: projectScope(6) }, { op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "a0" }, { op: "settle", id: "p" }, { op: "advance", ms: 5000 }, { op: "start", id: "b1", call: "preload" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "b1" }] });
 scenario("order-failed-names-read-warns-after-two-turns-amid-dups", { setup: {"projects":true,"reviewBoardInUse":true,"projectSkills":true,"retiredAutomationSettings":false}, ports: { listAll: [ok([{ orgId: "o1", id: "p1" }, { orgId: "o1", id: "p2" }, { orgId: "o1", id: "p3" }])], seededBoardKeys: [ok(["work"]), err("sk"), ok([])], readVersion: [err("rv"), err("rv"), ok("v1")], reviewBoardInUse: [ok(false), ok(false, { gate: "g" }), ok(false, { gate: "g" })], revision: [err("rev")], names: [err("nm", { gate: "g" }), ok(["a"], { gate: "g" }), err("nm")], applyBoardMigrations: [ok([]), ok([], { gate: "g" }), ok([], { gate: "g" })] }, steps: [{ op: "start", id: "a0", call: "load", scope: projectScope(2) }, { op: "flush" }, { op: "start", id: "a1", call: "describe", scope: projectScope(1) }, { op: "flush" }, { op: "start", id: "a2", call: "load", scope: projectScope(2) }, { op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "a0" }, { op: "settle", id: "a1" }, { op: "settle", id: "a2" }, { op: "settle", id: "p" }, { op: "advance", ms: 5000 }, { op: "forProject", scope: projectScope(2) }, { op: "start", id: "b3", call: "describe", scope: projectScope(3) }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "b3" }] });
+// Own differential probes (AtFinish): public call layers (seedNewProject/load/describe) sharing one flight, invalidate mid-flight,
+// forProject warm-ups against preload, recheck windows, mixed failures.
+const PGATE = { setup: { projects: true }, ports: { seededBoardKeys: [ok(["work"])] } };
+const gated = (n, over = {}) => ({ setup: { projects: true, ...(over.setup ?? {}) }, ports: { listAll: [ok(PROJECTS(n))], seededBoardKeys: [ok(["work"])], readVersion: [ok("v1", { gate: "g" })], ...(over.ports ?? {}) } });
+const fin = [{ op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }];
+scenario("probe-seed-new-project-joins-load-flight-then-load-order", {
+  ports: { readVersion: [ok("v1", { gate: "g" })] },
+  steps: [{ op: "start", id: "a", call: "load", scope: S1 }, { op: "start", id: "b", call: "seedNewProject", scope: S1 }, { op: "start", id: "c", call: "describe", scope: S1 }, ...fin, { op: "settle", id: "c" }, { op: "settle", id: "b" }, { op: "settle", id: "a" }],
+});
+scenario("probe-seed-new-project-first-then-describe-and-load", {
+  ports: { readVersion: [ok("v1", { gate: "g" })], seedBoards: [ok(null, { gate: "g" })] },
+  steps: [{ op: "start", id: "a", call: "seedNewProject", scope: S1 }, { op: "start", id: "b", call: "describe", scope: S1 }, { op: "start", id: "c", call: "load", scope: S1 }, ...fin, { op: "settle", id: "a" }, { op: "settle", id: "b" }, { op: "settle", id: "c" }],
+});
+scenario("probe-seed-new-project-on-fresh-project-after-load", {
+  steps: [...run("load", S1), { op: "start", id: "a", call: "seedNewProject", scope: S1 }, { op: "start", id: "b", call: "load", scope: S1 }, { op: "flush" }, { op: "settle", id: "a" }, { op: "settle", id: "b" }],
+});
+scenario("probe-seed-new-project-failing-flight", {
+  ports: { readVersion: [err("rv", { gate: "g" })] },
+  steps: [{ op: "start", id: "a", call: "load", scope: S1 }, { op: "start", id: "b", call: "seedNewProject", scope: S1 }, ...fin, { op: "settle", id: "b" }, { op: "settle", id: "a" }],
+});
+scenario("probe-invalidate-mid-flight-then-describe-starts-second-flight", {
+  ports: { readVersion: [ok("v1", { gate: "g" }), ok("v2", { gate: "h" })] },
+  steps: [{ op: "start", id: "a", call: "describe", scope: S1 }, { op: "flush" }, { op: "invalidate", scope: S1 }, { op: "start", id: "b", call: "load", scope: S1 }, { op: "start", id: "c", call: "describe", scope: S1 }, { op: "flush" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "settle", id: "c" }, { op: "settle", id: "b" }, { op: "settle", id: "a" }],
+});
+scenario("probe-invalidate-during-preload-of-six", {
+  ...gated(6),
+  steps: [{ op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "invalidate", scope: projectScope(2) }, { op: "invalidate", scope: projectScope(5) }, { op: "start", id: "d", call: "load", scope: projectScope(2) }, ...fin, { op: "settle", id: "d" }, { op: "settle", id: "p" }],
+});
+scenario("probe-two-preloads-overlap-twelve-gated", {
+  ...gated(12),
+  steps: [{ op: "start", id: "p", call: "preload" }, { op: "start", id: "q", call: "preload" }, ...fin, { op: "settle", id: "q" }, { op: "settle", id: "p" }],
+});
+scenario("probe-preload-fail-every-other-gated", {
+  ...gated(9, { ports: { readVersion: [err("a", { gate: "g" }), ok("v1", { gate: "g" }), err("c", { gate: "g" }), ok("v1", { gate: "g" })] } }),
+  steps: [{ op: "start", id: "p", call: "preload" }, ...fin, { op: "settle", id: "p" }],
+});
+scenario("probe-preload-fail-last-worker-chain-ninth-and-tenth", {
+  ...gated(10, { ports: { readVersion: [ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), err("e9", { gate: "g" }), err("e10", { gate: "g" })] } }),
+  steps: [{ op: "start", id: "p", call: "preload" }, ...fin, { op: "settle", id: "p" }],
+});
+scenario("probe-for-project-cold-then-describe-same-project-then-preload", {
+  ...gated(4),
+  steps: [{ op: "forProject", scope: projectScope(3) }, { op: "start", id: "d", call: "describe", scope: projectScope(3) }, { op: "start", id: "p", call: "preload" }, ...fin, { op: "settle", id: "d" }, { op: "settle", id: "p" }, { op: "forProject", scope: projectScope(3) }],
+});
+scenario("probe-for-project-cold-all-after-preload-started", {
+  ...gated(5),
+  steps: [{ op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "forProject", scope: projectScope(1) }, { op: "forProject", scope: projectScope(5) }, ...fin, { op: "settle", id: "p" }, { op: "forProject", scope: projectScope(5) }],
+});
+scenario("probe-preload-recheck-zero-refreshes-already-loaded", {
+  ...gated(3, { setup: { recheckMs: 0 } }),
+  steps: [{ op: "start", id: "a", call: "describe", scope: projectScope(2) }, ...fin, { op: "settle", id: "a" }, { op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "settle", id: "p" }],
+});
+scenario("probe-preload-after-advance-past-recheck", {
+  ...gated(3, { setup: { recheckMs: 1000 } }),
+  steps: [{ op: "start", id: "a", call: "describe", scope: projectScope(2) }, ...fin, { op: "settle", id: "a" }, { op: "advance", ms: 2000 }, { op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "settle", id: "p" }],
+});
+scenario("probe-preload-list-all-fails-then-retry", {
+  ...gated(3, { ports: { listAll: [err("la"), ok(PROJECTS(3))] } }),
+  steps: [{ op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "settle", id: "p" }, { op: "start", id: "q", call: "preload" }, ...fin, { op: "settle", id: "q" }],
+});
+scenario("probe-describe-fresh-and-running-mix-resume-order", {
+  ...gated(2),
+  steps: [...run("describe", projectScope(1)).slice(0, 1), { op: "start", id: "x", call: "load", scope: projectScope(1) }, { op: "start", id: "y", call: "describe", scope: projectScope(2) }, ...fin, { op: "start", id: "z", call: "load", scope: projectScope(1) }, { op: "start", id: "w", call: "seedNewProject", scope: projectScope(1) }, { op: "flush" }, { op: "settle", id: "w" }, { op: "settle", id: "z" }, { op: "settle", id: "y" }, { op: "settle", id: "x" }],
+});
+scenario("probe-names-and-revision-failures-amid-preload-of-five", {
+  ...gated(5, { setup: { projectSkills: true }, ports: { revision: [err("r1", { gate: "g" }), ok(2, { gate: "g" })], names: [ok(["a"], { gate: "g" }), err("n2", { gate: "g" })] } }),
+  steps: [{ op: "start", id: "p", call: "preload" }, { op: "start", id: "n", call: "projectSkillNames", scope: projectScope(2) }, ...fin, { op: "settle", id: "p" }, { op: "settle", id: "n" }],
+});
 
 // ---------------------------------------------------------------------------------------------
 // The runner.
@@ -1306,7 +1374,19 @@ async function runScenario({ name, spec }) {
 }
 
 const scenarios = [];
-for (const entry of SCENARIOS) scenarios.push(await runScenario(entry));
+// Generated scenarios (tests/fuzz_board_cache.mjs) kept because they separate a flight's `finally` window from a
+// call that lands in it; captured from the real class like every other scenario.
+const KEPT = JSON.parse(readFileSync(new URL("./fuzz_kept.json", import.meta.url), "utf8"));
+if (process.env.FUZZ_COUNT) {
+  const { generate } = await import("./fuzz_board_cache.mjs");
+  for (const entry of generate(Number(process.env.FUZZ_SEED ?? 1), Number(process.env.FUZZ_COUNT))) {
+    try {
+      scenarios.push(await runScenario(entry));
+    } catch (error) {
+      process.stderr.write(`fuzz scenario ${entry.name} skipped: ${error.message}\n`);
+    }
+  }
+} else for (const entry of [...SCENARIOS, ...KEPT]) scenarios.push(await runScenario(entry));
 if (new Set(scenarios.map((s) => s.name)).size !== scenarios.length) throw new Error("duplicate scenario names");
 
 const behaviours = Object.fromEntries(Object.entries(LIBRARY).map(([name, board]) => [name, { builtin: board === workBoard, behaviour: codeBehaviourOf(board) }]));

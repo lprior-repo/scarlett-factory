@@ -21,9 +21,13 @@ use support::run::{Library, run_scenario};
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn fixture() -> Result<Value, Box<dyn Error>> {
-    Ok(serde_json::from_str(include_str!(
-        "fixtures/project_board_cache_capture.json"
-    ))?)
+    // FUZZ_FIXTURE replays another capture (see tests/fuzz_board_cache.mjs) in place of the committed one.
+    match std::env::var("FUZZ_FIXTURE") {
+        Ok(path) => Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?),
+        Err(_) => Ok(serde_json::from_str(include_str!(
+            "fixtures/project_board_cache_capture.json"
+        ))?),
+    }
 }
 
 fn library(fixture: &Value) -> Result<Rc<Library>, Box<dyn Error>> {
@@ -71,7 +75,9 @@ fn the_fixture_holds_every_captured_scenario() -> TestResult {
         .get("scenarioCount")
         .and_then(Value::as_u64)
         .ok_or("fixture needs scenarioCount")?;
-    assert_eq!(declared, 124);
+    if std::env::var("FUZZ_FIXTURE").is_err() {
+        assert_eq!(declared, 145);
+    }
     assert_eq!(scenarios(&fixture)?.len() as u64, declared);
     let mut names: Vec<&str> = scenarios(&fixture)?
         .iter()
@@ -97,6 +103,12 @@ fn every_captured_scenario_replays_to_the_same_journal() -> TestResult {
         match run_scenario(&library, scenario) {
             Ok(actual) if Value::Array(actual.clone()) == expected => {}
             Ok(actual) => {
+                if let Ok(dir) = std::env::var("FUZZ_DUMP") {
+                    let _ = std::fs::write(
+                        format!("{dir}/{name}.rust.json"),
+                        Value::Array(actual.clone()).to_string(),
+                    );
+                }
                 failures.push(format!("{name}: {}", first_difference(&actual, &expected)))
             }
             Err(error) => failures.push(format!("{name}: replay failed: {error}")),

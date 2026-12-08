@@ -1,0 +1,1055 @@
+[
+ {
+  "name": "drain-seed-new-project-joins-failed-flight-before-its-callback",
+  "spec": {
+   "setup": {
+    "boards": [
+     "work"
+    ],
+    "codeSkills": [],
+    "recheckMs": null,
+    "customWarn": true,
+    "projects": true,
+    "retiredAutomationSettings": false,
+    "projectSkills": false,
+    "reviewBoardInUse": false,
+    "releaseReviewCards": false,
+    "occupiedPhases": true
+   },
+   "ports": {
+    "seededBoardKeys": [
+     {
+      "error": "e65"
+     },
+     {
+      "error": "e50",
+      "gate": "g"
+     }
+    ],
+    "seedBoards": [
+     {
+      "value": null,
+      "gate": "g"
+     }
+    ],
+    "adoptSeed": [
+     {
+      "value": null
+     }
+    ],
+    "readVersion": [
+     {
+      "error": "e74",
+      "gate": "g"
+     }
+    ],
+    "snapshot": [
+     {
+      "error": "e38"
+     },
+     {
+      "error": "e62"
+     },
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      }
+     }
+    ],
+    "applyBoardMigrations": [
+     {
+      "value": [],
+      "gate": "g"
+     }
+    ],
+    "listAll": [
+     {
+      "value": [
+       {
+        "orgId": "o1",
+        "id": "p1"
+       },
+       {
+        "orgId": "o1",
+        "id": "p2"
+       }
+      ]
+     }
+    ],
+    "retiredAutomationSettings": [
+     {
+      "value": {
+       "a": 1
+      },
+      "gate": "g"
+     }
+    ],
+    "names": [
+     {
+      "value": [
+       "a"
+      ]
+     }
+    ],
+    "revision": [
+     {
+      "value": 3,
+      "gate": "g"
+     },
+     {
+      "value": 3
+     },
+     {
+      "value": 3
+     }
+    ],
+    "reviewBoardInUse": [
+     {
+      "value": false,
+      "gate": "g"
+     }
+    ],
+    "releaseReviewCards": [
+     {
+      "value": null
+     }
+    ],
+    "occupiedPhases": [
+     {
+      "value": [
+       [
+        "work",
+        [
+         "intake"
+        ]
+       ]
+      ]
+     },
+     {
+      "error": "e41",
+      "gate": "g"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "t0",
+     "call": "load",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p2"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "start",
+     "id": "t1",
+     "call": "seedNewProject",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p2"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "start",
+     "id": "t2",
+     "call": "load",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p2"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "release",
+     "gate": "g"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "settle",
+     "id": "t0"
+    },
+    {
+     "op": "settle",
+     "id": "t1"
+    },
+    {
+     "op": "settle",
+     "id": "t2"
+    }
+   ]
+  }
+ },
+ {
+  "name": "drain-seed-new-project-new-flight-after-callback",
+  "spec": {
+   "setup": {
+    "boards": [
+     "work"
+    ],
+    "codeSkills": [],
+    "recheckMs": 0,
+    "customWarn": true,
+    "projects": true,
+    "retiredAutomationSettings": false,
+    "projectSkills": true,
+    "reviewBoardInUse": true,
+    "releaseReviewCards": false,
+    "occupiedPhases": false
+   },
+   "ports": {
+    "seededBoardKeys": [
+     {
+      "error": "e26"
+     }
+    ],
+    "seedBoards": [
+     {
+      "value": null
+     },
+     {
+      "value": null,
+      "gate": "g"
+     },
+     {
+      "value": null
+     }
+    ],
+    "adoptSeed": [
+     {
+      "value": null,
+      "gate": "g"
+     },
+     {
+      "error": "e36"
+     }
+    ],
+    "readVersion": [
+     {
+      "value": "v1"
+     },
+     {
+      "value": "v1",
+      "gate": "g"
+     },
+     {
+      "value": "v1"
+     }
+    ],
+    "snapshot": [
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      }
+     },
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      }
+     },
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      }
+     }
+    ],
+    "applyBoardMigrations": [
+     {
+      "error": "e97",
+      "gate": "g"
+     },
+     {
+      "value": []
+     },
+     {
+      "value": [],
+      "gate": "g"
+     }
+    ],
+    "listAll": [
+     {
+      "value": [
+       {
+        "orgId": "o1",
+        "id": "p1"
+       },
+       {
+        "orgId": "o1",
+        "id": "p2"
+       },
+       {
+        "orgId": "o1",
+        "id": "p3"
+       }
+      ]
+     }
+    ],
+    "retiredAutomationSettings": [
+     {
+      "value": {
+       "a": 1
+      },
+      "gate": "g"
+     },
+     {
+      "value": {
+       "a": 1
+      },
+      "gate": "g"
+     }
+    ],
+    "names": [
+     {
+      "value": [
+       "a"
+      ],
+      "gate": "g"
+     }
+    ],
+    "revision": [
+     {
+      "value": 3,
+      "gate": "g"
+     },
+     {
+      "value": 3
+     },
+     {
+      "value": 3,
+      "gate": "g"
+     }
+    ],
+    "reviewBoardInUse": [
+     {
+      "error": "e73",
+      "gate": "g"
+     },
+     {
+      "value": false
+     }
+    ],
+    "releaseReviewCards": [
+     {
+      "value": null
+     }
+    ],
+    "occupiedPhases": [
+     {
+      "error": "e48",
+      "gate": "g"
+     },
+     {
+      "value": [
+       [
+        "work",
+        [
+         "intake"
+        ]
+       ]
+      ],
+      "gate": "g"
+     },
+     {
+      "error": "e44"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "t0",
+     "call": "preload"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "start",
+     "id": "t1",
+     "call": "seedNewProject",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p1"
+     }
+    },
+    {
+     "op": "start",
+     "id": "t2",
+     "call": "seedNewProject",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p1"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "release",
+     "gate": "g"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "settle",
+     "id": "t0"
+    },
+    {
+     "op": "settle",
+     "id": "t1"
+    },
+    {
+     "op": "settle",
+     "id": "t2"
+    }
+   ]
+  }
+ },
+ {
+  "name": "drain-seed-new-project-warn-order-after-callback",
+  "spec": {
+   "setup": {
+    "boards": [
+     "work"
+    ],
+    "codeSkills": [],
+    "recheckMs": null,
+    "customWarn": true,
+    "projects": true,
+    "retiredAutomationSettings": false,
+    "projectSkills": true,
+    "reviewBoardInUse": true,
+    "releaseReviewCards": false,
+    "occupiedPhases": true
+   },
+   "ports": {
+    "seededBoardKeys": [
+     {
+      "value": [
+       "work"
+      ]
+     }
+    ],
+    "seedBoards": [
+     {
+      "value": null
+     },
+     {
+      "value": null,
+      "gate": "g"
+     }
+    ],
+    "adoptSeed": [
+     {
+      "value": null
+     },
+     {
+      "value": null
+     }
+    ],
+    "readVersion": [
+     {
+      "error": "e34",
+      "gate": "g"
+     },
+     {
+      "error": "e56"
+     },
+     {
+      "value": "v1"
+     }
+    ],
+    "snapshot": [
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      }
+     },
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      },
+      "gate": "g"
+     }
+    ],
+    "applyBoardMigrations": [
+     {
+      "value": []
+     }
+    ],
+    "listAll": [
+     {
+      "value": [
+       {
+        "orgId": "o1",
+        "id": "p1"
+       },
+       {
+        "orgId": "o1",
+        "id": "p2"
+       }
+      ]
+     }
+    ],
+    "retiredAutomationSettings": [
+     {
+      "error": "e56",
+      "gate": "g"
+     },
+     {
+      "value": {
+       "a": 1
+      },
+      "gate": "g"
+     }
+    ],
+    "names": [
+     {
+      "value": [
+       "a"
+      ]
+     }
+    ],
+    "revision": [
+     {
+      "value": 3
+     },
+     {
+      "value": 3
+     },
+     {
+      "value": 3
+     }
+    ],
+    "reviewBoardInUse": [
+     {
+      "value": false,
+      "gate": "g"
+     },
+     {
+      "error": "e46",
+      "gate": "g"
+     }
+    ],
+    "releaseReviewCards": [
+     {
+      "value": null
+     }
+    ],
+    "occupiedPhases": [
+     {
+      "value": [
+       [
+        "work",
+        [
+         "intake"
+        ]
+       ]
+      ],
+      "gate": "g"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "t0",
+     "call": "preload"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "start",
+     "id": "t1",
+     "call": "load",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p2"
+     }
+    },
+    {
+     "op": "start",
+     "id": "t2",
+     "call": "seedNewProject",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p1"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "release",
+     "gate": "g"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "settle",
+     "id": "t0"
+    },
+    {
+     "op": "settle",
+     "id": "t1"
+    },
+    {
+     "op": "settle",
+     "id": "t2"
+    }
+   ]
+  }
+ },
+ {
+  "name": "drain-seed-new-project-and-load-race-for-one-flight-seed-first",
+  "spec": {
+   "setup": {
+    "boards": [
+     "work"
+    ],
+    "codeSkills": [],
+    "recheckMs": null,
+    "customWarn": true,
+    "projects": true,
+    "retiredAutomationSettings": true,
+    "projectSkills": true,
+    "reviewBoardInUse": false,
+    "releaseReviewCards": false,
+    "occupiedPhases": false
+   },
+   "ports": {
+    "seededBoardKeys": [
+     {
+      "value": [
+       "work"
+      ],
+      "gate": "g"
+     },
+     {
+      "value": [
+       "work"
+      ]
+     }
+    ],
+    "seedBoards": [
+     {
+      "value": null
+     },
+     {
+      "value": null
+     }
+    ],
+    "adoptSeed": [
+     {
+      "value": null,
+      "gate": "g"
+     },
+     {
+      "value": null,
+      "gate": "g"
+     },
+     {
+      "value": null
+     }
+    ],
+    "readVersion": [
+     {
+      "value": "v1"
+     }
+    ],
+    "snapshot": [
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      },
+      "gate": "g"
+     },
+     {
+      "error": "e11"
+     },
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      }
+     }
+    ],
+    "applyBoardMigrations": [
+     {
+      "value": []
+     },
+     {
+      "value": []
+     }
+    ],
+    "listAll": [
+     {
+      "value": [
+       {
+        "orgId": "o1",
+        "id": "p1"
+       },
+       {
+        "orgId": "o1",
+        "id": "p2"
+       }
+      ]
+     }
+    ],
+    "retiredAutomationSettings": [
+     {
+      "value": {
+       "a": 1
+      },
+      "gate": "g"
+     }
+    ],
+    "names": [
+     {
+      "value": [
+       "a"
+      ]
+     }
+    ],
+    "revision": [
+     {
+      "value": 3
+     },
+     {
+      "value": 3
+     },
+     {
+      "error": "e87"
+     }
+    ],
+    "reviewBoardInUse": [
+     {
+      "value": false,
+      "gate": "g"
+     },
+     {
+      "value": false,
+      "gate": "g"
+     }
+    ],
+    "releaseReviewCards": [
+     {
+      "value": null
+     }
+    ],
+    "occupiedPhases": [
+     {
+      "value": [
+       [
+        "work",
+        [
+         "intake"
+        ]
+       ]
+      ],
+      "gate": "g"
+     },
+     {
+      "value": [
+       [
+        "work",
+        [
+         "intake"
+        ]
+       ]
+      ]
+     },
+     {
+      "value": [
+       [
+        "work",
+        [
+         "intake"
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "t0",
+     "call": "seedNewProject",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p1"
+     }
+    },
+    {
+     "op": "start",
+     "id": "t1",
+     "call": "load",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p1"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "release",
+     "gate": "g"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "settle",
+     "id": "t0"
+    },
+    {
+     "op": "settle",
+     "id": "t1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "drain-load-and-seed-new-project-race-for-one-flight-load-first",
+  "spec": {
+   "setup": {
+    "boards": [
+     "work"
+    ],
+    "codeSkills": [],
+    "recheckMs": null,
+    "customWarn": true,
+    "projects": true,
+    "retiredAutomationSettings": false,
+    "projectSkills": true,
+    "reviewBoardInUse": false,
+    "releaseReviewCards": false,
+    "occupiedPhases": false
+   },
+   "ports": {
+    "seededBoardKeys": [
+     {
+      "error": "e53",
+      "gate": "g"
+     },
+     {
+      "error": "e90",
+      "gate": "g"
+     },
+     {
+      "value": [
+       "work"
+      ],
+      "gate": "g"
+     }
+    ],
+    "seedBoards": [
+     {
+      "value": null,
+      "gate": "g"
+     },
+     {
+      "error": "e53",
+      "gate": "g"
+     },
+     {
+      "value": null
+     }
+    ],
+    "adoptSeed": [
+     {
+      "value": null
+     },
+     {
+      "value": null
+     }
+    ],
+    "readVersion": [
+     {
+      "value": "v1"
+     },
+     {
+      "value": "v1"
+     }
+    ],
+    "snapshot": [
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      }
+     },
+     {
+      "value": {
+       "version": "v1",
+       "boards": []
+      }
+     }
+    ],
+    "applyBoardMigrations": [
+     {
+      "error": "e50",
+      "gate": "g"
+     },
+     {
+      "value": []
+     }
+    ],
+    "listAll": [
+     {
+      "value": [
+       {
+        "orgId": "o1",
+        "id": "p1"
+       },
+       {
+        "orgId": "o1",
+        "id": "p2"
+       },
+       {
+        "orgId": "o1",
+        "id": "p3"
+       }
+      ]
+     }
+    ],
+    "retiredAutomationSettings": [
+     {
+      "value": {
+       "a": 1
+      }
+     },
+     {
+      "value": {
+       "a": 1
+      },
+      "gate": "g"
+     },
+     {
+      "value": {
+       "a": 1
+      }
+     }
+    ],
+    "names": [
+     {
+      "value": [
+       "a"
+      ],
+      "gate": "g"
+     }
+    ],
+    "revision": [
+     {
+      "value": 3,
+      "gate": "g"
+     },
+     {
+      "value": 3
+     },
+     {
+      "value": 3,
+      "gate": "g"
+     }
+    ],
+    "reviewBoardInUse": [
+     {
+      "value": false,
+      "gate": "g"
+     },
+     {
+      "value": false
+     }
+    ],
+    "releaseReviewCards": [
+     {
+      "value": null
+     }
+    ],
+    "occupiedPhases": [
+     {
+      "error": "e55",
+      "gate": "g"
+     },
+     {
+      "value": [
+       [
+        "work",
+        [
+         "intake"
+        ]
+       ]
+      ],
+      "gate": "g"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "t0",
+     "call": "load",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p2"
+     }
+    },
+    {
+     "op": "start",
+     "id": "t1",
+     "call": "seedNewProject",
+     "scope": {
+      "orgId": "o1",
+      "factoryProjectId": "p2"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "release",
+     "gate": "g"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "settle",
+     "id": "t0"
+    },
+    {
+     "op": "settle",
+     "id": "t1"
+    }
+   ]
+  }
+ }
+]
