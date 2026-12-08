@@ -1,8 +1,9 @@
 //! Parity against the recorded `@mastra/fastembed` oracle (`parity/fastembed_small.json`).
-//! Ignored by default: needs the model directory and the ONNX Runtime shared library.
-//!   MASTRA_EMBED_MODEL_DIR=~/.cache/mastra/fastembed-models/fast-bge-small-en-v1.5
+//! Needs the fastembed model directory and the ONNX Runtime shared library. Both
+//! default to the locations on this workstation; override with
+//!   MASTRA_EMBED_MODEL_DIR=<.../fast-bge-small-en-v1.5>
 //!   MASTRA_EMBED_ORT_DYLIB=<.../libonnxruntime.so.1>
-//!   cargo test --test fastembed_parity -- --ignored
+//! A missing file fails the test rather than skipping it.
 
 use std::path::PathBuf;
 
@@ -11,10 +12,13 @@ use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn env_path(key: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    std::env::var_os(key)
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("{key} must be set for this test").into())
+/// Override from `key`, else `default` under `$HOME`.
+fn path_or_home_default(key: &str, default: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if let Some(path) = std::env::var_os(key) {
+        return Ok(PathBuf::from(path));
+    }
+    let home = std::env::var_os("HOME").ok_or("HOME must be set when no override is given")?;
+    Ok(PathBuf::from(home).join(default))
 }
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
@@ -34,11 +38,16 @@ fn as_f64_vec(value: &Value) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
 }
 
 #[test]
-#[ignore = "requires MASTRA_EMBED_MODEL_DIR and MASTRA_EMBED_ORT_DYLIB"]
 fn local_bge_matches_fastembed_oracle() -> TestResult {
     let model = LocalBge::load(
-        &env_path("MASTRA_EMBED_MODEL_DIR")?,
-        &env_path("MASTRA_EMBED_ORT_DYLIB")?,
+        &path_or_home_default(
+            "MASTRA_EMBED_MODEL_DIR",
+            ".cache/mastra/fastembed-models/fast-bge-small-en-v1.5",
+        )?,
+        &path_or_home_default(
+            "MASTRA_EMBED_ORT_DYLIB",
+            "src/Scarlett/node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime.so.1",
+        )?,
     )?;
 
     let doc = oracle()?;
