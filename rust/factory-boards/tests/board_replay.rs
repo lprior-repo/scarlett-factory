@@ -556,3 +556,47 @@ fn gap_cases_match_the_original_or_refuse_the_unported_rule_groups() -> TestResu
     }
     Ok(())
 }
+
+/// Replays `tests/fixtures/landing.jsonl`, captured from the shipped `landingPhase` and
+/// `resumeLandingPhase` over every captured board (`rust/parity/dispatcher-oracle/landing.mjs`).
+#[test]
+fn landing_phases_match_the_shipped_helpers() -> TestResult {
+    let fixture = fixture()?;
+    let mut boards = std::collections::HashMap::new();
+    for entry in fixture
+        .get("boards")
+        .and_then(Value::as_array)
+        .ok_or("missing boards")?
+    {
+        let label = str_of(entry, "label")?.to_owned();
+        let decl = decl_from_json(entry.get("decl").ok_or("missing decl")?)?;
+        boards.insert(label, Board::define(&decl)?);
+    }
+    let text = include_str!("fixtures/landing.jsonl");
+    let mut graded = 0usize;
+    for line in text.lines() {
+        let record: Value = serde_json::from_str(line)?;
+        let label = str_of(&record, "label")?;
+        let board = boards
+            .get(label)
+            .ok_or_else(|| format!("no board {label}"))?;
+        let phase = optional_string(&record, "phase");
+        let source_kind = optional_string(&record, "sourceKind");
+        let carries = record
+            .get("carries")
+            .and_then(Value::as_bool)
+            .ok_or("carries")?;
+        let landing = factory_boards::landing_phase(board, phase.as_deref());
+        assert_eq!(landing, str_of(&record, "landing")?, "{record}");
+        let resume = factory_boards::resume_landing_phase(
+            board,
+            phase.as_deref(),
+            source_kind.as_deref(),
+            carries,
+        );
+        assert_eq!(resume, str_of(&record, "resume")?, "{record}");
+        graded += 1;
+    }
+    assert!(graded > 0, "no landing cases graded");
+    Ok(())
+}
