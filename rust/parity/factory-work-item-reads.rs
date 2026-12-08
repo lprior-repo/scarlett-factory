@@ -779,11 +779,13 @@ pub(super) async fn project_cards(
     org_id: &str,
     project_id: &str,
 ) -> Result<Option<Vec<Value>>, WorkItemReadError> {
-    let legacy: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
-        .fetch_one(&mut *connection)
-        .await?;
-    if legacy || requires_oracle(connection, (org_id, project_id), None).await? {
+    if requires_oracle(connection, (org_id, project_id), None).await? {
         return Ok(None);
+    }
+    if super::factory_board_reads::split_requires_original() {
+        let cards =
+            super::factory_legacy_work_items::list(&mut *connection, org_id, project_id).await?;
+        return Ok(Some(cards));
     }
     let rows = board_query((org_id, project_id), false)
         .push(" ORDER BY ")
