@@ -1,11 +1,14 @@
 //! Database-only preflight and mutations for user-session lifecycle routes.
 
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use factory_live_sessions::live_runs::LiveRunRegistry;
 use factory_turn::FactoryError;
 use factory_turn::message_store::{Author, MessageStore, SignalThread, mark_owner_change};
 use serde_json::{Value, json};
@@ -745,6 +748,7 @@ enum VisibilityMutation {
 async fn mutate_visibility(
     pool: &PgPool,
     integrations: &[&str],
+    live_runs: &LiveRunRegistry,
     session: &Session,
     session_id: &str,
     target: &str,
@@ -758,7 +762,9 @@ async fn mutate_visibility(
     };
     let thread_ids =
         thread_move::threads_to_move(pool, user_id, project, session_id, resource_id).await?;
-    if thread_move::any_active_run(pool, &thread_ids).await? {
+    if live_runs.any_blocking_run(&thread_ids)
+        || thread_move::any_active_run(pool, &thread_ids).await?
+    {
         return Ok(VisibilityMutation::ActiveRun);
     }
     if target == "private" {
@@ -779,6 +785,7 @@ async fn mutate_visibility(
 
 pub(super) async fn visibility(
     Extension(storage): Extension<ProjectReads>,
+    Extension(live_runs): Extension<Arc<LiveRunRegistry>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -825,6 +832,7 @@ pub(super) async fn visibility(
     match mutate_visibility(
         &storage.pool,
         integrations,
+        &live_runs,
         &session,
         &session_id,
         visibility,

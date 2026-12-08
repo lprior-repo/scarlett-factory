@@ -509,6 +509,7 @@ dependencies = [
  "chrono-tz",
  "cron",
  "factory-github",
+ "factory-live-sessions",
  "factory-turn",
  "flate2",
  "form_urlencoded",
@@ -646,6 +647,16 @@ dependencies = [
  "ryu-js",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "factory-live-sessions"
+version = "0.1.0"
+dependencies = [
+ "mastra-contracts",
+ "mastra-sessions",
+ "mastra-workspace",
+ "serde_json",
 ]
 
 [[package]]
@@ -1345,6 +1356,19 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-sessions"
+version = "0.1.0"
+
+[[package]]
+name = "mastra-workspace"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

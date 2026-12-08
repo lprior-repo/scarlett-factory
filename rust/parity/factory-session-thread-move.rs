@@ -32,8 +32,9 @@ pub(super) async fn threads_to_move(
     .await
 }
 
-/// Whether any of `thread_ids` has an active run. The native server keeps no in-process run
-/// registry, so the durable `factory_run_bindings` rows stand in for `listActiveThreadRuns`.
+/// Whether any of `thread_ids` has an active run in the durable `factory_run_bindings` rows.
+/// Kept beside the in-process registry until the native runtime feeds that registry, so the
+/// `visibility-denied-run-bound` oracle case keeps its 409.
 pub(super) async fn any_active_run(
     pool: &PgPool,
     thread_ids: &[String],

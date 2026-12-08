@@ -13,6 +13,7 @@ use axum::{
     Router,
     routing::{any, post},
 };
+use factory_live_sessions::live_runs::LiveRunRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -1680,6 +1681,7 @@ pub fn router(
             factory_mastra_api_stored_extra::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
+        .layer(Extension(Arc::new(LiveRunRegistry::default())))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(Extension(projects))
