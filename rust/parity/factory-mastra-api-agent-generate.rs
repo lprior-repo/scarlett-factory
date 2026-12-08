@@ -281,14 +281,15 @@ fn parse_message_array(messages: &[Value]) -> Turns<'_> {
     }
     let mut turns = Vec::with_capacity(messages.len());
     for message in messages {
-        let role = message["role"].as_str().unwrap_or_default();
-        match role {
-            "system" | "user" | "assistant" => {}
-            "tool" => return Turns::Proxy,
-            _ => return Turns::Failed(format!("Unsupported role: {role}")),
-        }
+        let raw_role = message["role"].as_str().unwrap_or_default();
+        let role = match raw_role {
+            "system" | "user" | "assistant" => raw_role,
+            "tool" => "assistant",
+            _ => return Turns::Failed(format!("Unsupported role: {raw_role}")),
+        };
         let text = match &message["content"] {
             Value::String(text) => text.as_str(),
+            Value::Array(_) if raw_role == "tool" => return Turns::Proxy,
             Value::Array(parts) if role != "system" => match parts.as_slice() {
                 [part] if part["type"] == "text" => match part["text"].as_str() {
                     Some(text) => text,
@@ -447,6 +448,32 @@ fn generate_result(
     let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"openai"});
     let provider_meta = json!({"openai":{"responseId":response_id}});
     let request_data = json!({"body":request});
+    let prior = turns
+        .iter()
+        .rev()
+        .find(|turn| turn.role != "system")
+        .filter(|turn| turn.role == "assistant")
+        .map(|turn| turn.text);
+    let prior_at = timestamp - 1;
+    let with_prior = |prior_part: fn(&str, i64) -> Value, own: Value| -> Vec<Value> {
+        prior
+            .map(|text| prior_part(text, prior_at))
+            .into_iter()
+            .chain([own])
+            .collect()
+    };
+    let ai_parts = with_prior(
+        |text, at| json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":at}}}),
+        json!({"type":"text","text":text,"providerOptions":{"openai":{"itemId":item_id},"mastra":{"createdAt":timestamp}}}),
+    );
+    let ui_parts = with_prior(
+        |text, at| json!({"type":"text","text":text,"providerMetadata":{"mastra":{"createdAt":at}}}),
+        json!({"type":"text","text":text,"providerMetadata":{"openai":{"itemId":item_id},"mastra":{"createdAt":timestamp}}}),
+    );
+    let db_parts = with_prior(
+        |text, at| json!({"type":"text","text":text,"createdAt":at}),
+        json!({"type":"text","text":text,"providerMetadata":{"openai":{"itemId":item_id}},"createdAt":timestamp}),
+    );
     let response_data = json!({
         "id":response_id,
         "modelId":model_id,
@@ -454,19 +481,13 @@ fn generate_result(
         "timestamp":created_at,
         "headers":provider_headers(response_headers),
         "body":provider_response,
-        "messages":[{"role":"assistant","content":[{"type":"text","text":text,"providerOptions":{"openai":{"itemId":item_id},"mastra":{"createdAt":timestamp}}}]}],
-        "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"modelId":model_id,"provider":"openai","createdAt":timestamp},"parts":[{"type":"text","text":text,"providerMetadata":{"openai":{"itemId":item_id},"mastra":{"createdAt":timestamp}}}]}],
-        "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"format":2,"parts":[{"type":"text","text":text,"providerMetadata":{"openai":{"itemId":item_id}},"createdAt":timestamp}],"content":text,"metadata":{"modelId":model_id,"provider":"openai"}},"createdAt":created_at}]
-    });
-    let message_assistant = json!({
-        "id":STABLE_UUID,
-        "role":"assistant",
-        "createdAt":timestamp,
-        "content":{"format":2,"parts":[{"type":"text","text":text,"providerMetadata":{"openai":{"itemId":item_id}},"createdAt":timestamp}],"content":text,"metadata":{"modelId":model_id,"provider":"openai"}}
+        "messages":[{"role":"assistant","content":ai_parts}],
+        "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"modelId":model_id,"provider":"openai","createdAt":timestamp},"parts":ui_parts}],
+        "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"openai"}},"createdAt":created_at}]
     });
     let step = json!({
         "stepType":"initial",
-        "content":[{"type":"text","text":text,"providerOptions":{"openai":{"itemId":item_id},"mastra":{"createdAt":timestamp}}}],
+        "content":ai_parts,
         "dynamicToolCalls":[],"dynamicToolResults":[],"files":[],"finishReason":"stop",
         "providerMetadata":provider_meta,"reasoning":[],"reasoningText":"","sources":[],
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
@@ -477,7 +498,15 @@ fn generate_result(
         .filter(|turn| turn.role != "system")
         .map(|turn| stored_message(turn.role, turn.text, timestamp - 1))
         .collect();
-    messages.push(message_assistant);
+    if prior.is_some() {
+        messages.pop();
+    }
+    messages.push(json!({
+        "id":STABLE_UUID,
+        "role":"assistant",
+        "createdAt":timestamp,
+        "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"openai"}}
+    }));
     let body = json!({
         "files":[],"finishReason":"stop","messages":messages,
         "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
