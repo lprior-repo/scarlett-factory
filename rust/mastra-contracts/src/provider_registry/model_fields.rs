@@ -4,14 +4,14 @@
 use super::TransformError;
 use super::js::truthy;
 use super::reasoning::parse_reasoning_options;
-use crate::js_json::{js_string_from_unit, js_utf16_units, ordered_entries, sort_js_strings};
+use crate::js_json::{JsStr, js_string_from_unit, ordered_entries, sort_js_strings};
 use serde_json::{Map, Value, json};
 
 /// `Object.entries(models)` with each model's info. Owned so string `models` can yield per-character entries.
 pub type ModelEntries = Vec<(String, Value)>;
 
-/// `Object.entries(models)`. Arrays yield index keys. A string yields one entry per UTF-16 code unit, and a lone
-/// surrogate, which a Rust `String` cannot hold, becomes U+FFFD: the value stays a truthy non-object, as the original's is.
+/// `Object.entries(models)`. Arrays yield index keys. A string yields one entry per UTF-16 code unit; a lone surrogate
+/// unit stays a lone surrogate in the stored form. The value stays a truthy non-object, as the original's is.
 /// Other scalars yield nothing, and `null` throws as `Object.entries(null)` does.
 pub fn model_entries(models: &Value) -> Result<ModelEntries, TransformError> {
     match models {
@@ -24,7 +24,8 @@ pub fn model_entries(models: &Value) -> Result<ModelEntries, TransformError> {
             .enumerate()
             .map(|(index, info)| (index.to_string(), info.clone()))
             .collect()),
-        Value::String(text) => Ok(js_utf16_units(text)
+        Value::String(text) => Ok(JsStr::new(text)
+            .utf16_units()
             .enumerate()
             .map(|(index, unit)| {
                 let unit = js_string_from_unit(unit);

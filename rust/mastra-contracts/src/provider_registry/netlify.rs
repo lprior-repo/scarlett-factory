@@ -4,7 +4,7 @@
 
 use super::js::js_string;
 use super::{Capabilities, Gateway, TransformError};
-use crate::js_json::ordered_entries;
+use crate::js_json::{JsStr, ordered_entries};
 use serde_json::{Map, Value, json};
 
 const GATEWAY_ID: &str = "netlify";
@@ -40,7 +40,10 @@ fn provider_models(provider: &Value) -> Result<Vec<String>, TransformError> {
     };
     match map.get("models") {
         Some(Value::Array(items)) => Ok(items.iter().map(js_string).collect()),
-        Some(Value::String(text)) => Ok(text.chars().map(String::from).collect()),
+        Some(Value::String(text)) => Ok(JsStr::new(text)
+            .code_points()
+            .map(|point| point.to_stored())
+            .collect()),
         Some(_) | None => Err(TransformError(ERR_MODELS_NOT_ITERABLE)),
     }
 }

@@ -166,3 +166,44 @@ fn lone_surrogate_model_ids_become_replacement_in_types_file() -> TestResult {
     assert!(types.contains("readonly openrouter: readonly ['x/\u{fffd}', 'y/ok'];"));
     Ok(())
 }
+
+/// `models: [...openrouterConfig.models]` (provider-registry-B9YvVrng.js:129,146) yields one element per code point.
+/// Recorded from Node 24.14.0 with `models` = `"\u{10FFFF}"`: one element, U+10FFFF. The stored form escapes that
+/// literal, so the element is the escape marker followed by the character.
+#[test]
+fn mastra_v1_string_models_spread_one_element_for_u10ffff() -> TestResult {
+    let registry = mastra_contracts::js_json::parse_js_json(
+        r#"{"providers":{"openrouter":{"models":"\udbff\udfff"}}}"#,
+    )?;
+    let gateway = mastra_contracts::provider_registry::mastra::bundled_v1(Some(&registry))?;
+    let (_, config) = gateway
+        .providers
+        .iter()
+        .find(|(id, _)| id == "mastra")
+        .ok_or("mastra provider must be present")?;
+    assert_eq!(
+        config["models"],
+        serde_json::json!(["\u{10FFFF}\u{10FFFF}"])
+    );
+    Ok(())
+}
+
+/// Mixed string `"\uD83D" + U+F0000 + "a"` spreads to three elements (recorded from Node 24.14.0: `"\ud83d"`,
+/// U+F0000, `"a"`). The lone surrogate is one stand-in, and the literal U+F0000 is escaped.
+#[test]
+fn mastra_v1_string_models_spread_lone_surrogate_and_stand_in_block_as_elements() -> TestResult {
+    let registry = mastra_contracts::js_json::parse_js_json(
+        r#"{"providers":{"openrouter":{"models":"\ud83d\udb80\udc00a"}}}"#,
+    )?;
+    let gateway = mastra_contracts::provider_registry::mastra::bundled_v1(Some(&registry))?;
+    let (_, config) = gateway
+        .providers
+        .iter()
+        .find(|(id, _)| id == "mastra")
+        .ok_or("mastra provider must be present")?;
+    assert_eq!(
+        config["models"],
+        serde_json::json!(["\u{F003D}", "\u{10FFFF}\u{F0000}", "a"])
+    );
+    Ok(())
+}

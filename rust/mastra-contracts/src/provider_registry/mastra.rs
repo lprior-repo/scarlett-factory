@@ -4,6 +4,7 @@
 
 use super::{Capabilities, Gateway, TransformError};
 use crate::gateway_catalog::{openrouter_models, openrouter_release_dates};
+use crate::js_json::JsStr;
 use serde_json::{Map, Value, json};
 
 const GATEWAY_ID: &str = "mastra";
@@ -31,10 +32,10 @@ fn from_registry(registry: &Value) -> Result<(Vec<Value>, Option<Value>), Transf
     let models = match config.and_then(|config| config.get("models")) {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(items)) => items.clone(),
-        // `[...text]` iterates code points, not UTF-16 units.
-        Some(Value::String(text)) => text
-            .chars()
-            .map(|ch| Value::String(ch.to_string()))
+        // `[...text]` yields one element per code point, a lone surrogate as one element.
+        Some(Value::String(text)) => JsStr::new(text)
+            .code_points()
+            .map(|point| Value::String(point.to_stored()))
             .collect(),
         Some(_) => return Err(TransformError("openrouter models is not iterable")),
     };

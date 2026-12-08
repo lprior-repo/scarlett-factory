@@ -17,25 +17,95 @@ const STAND_IN_LAST: u32 = STAND_IN_BASE + 0x7FF;
 /// Marks that the following stored character is literal, so a literal stand-in or escape character is unambiguous.
 const ESCAPE: char = '\u{10FFFF}';
 
-/// One decoded unit of stored text.
-enum Glyph {
-    Char(char),
+/// One code point of a JavaScript string: a Unicode scalar value, or a lone surrogate unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodePoint {
+    Scalar(char),
     Lone(u16),
 }
 
-/// Decodes stored text into its characters and lone surrogate units.
-fn glyphs(text: &str) -> impl Iterator<Item = Glyph> + '_ {
-    let mut chars = text.chars();
-    std::iter::from_fn(move || {
-        let ch = chars.next()?;
-        if ch == ESCAPE {
-            return chars.next().map(Glyph::Char);
+impl CodePoint {
+    /// The stored form of this one-element JavaScript string.
+    pub fn to_stored(self) -> String {
+        match self {
+            Self::Lone(unit) => js_string_from_unit(unit),
+            Self::Scalar(ch) if ch == ESCAPE || lone_surrogate_unit(ch).is_some() => {
+                format!("{ESCAPE}{ch}")
+            }
+            Self::Scalar(ch) => ch.to_string(),
         }
-        Some(match lone_surrogate_unit(ch) {
-            Some(unit) => Glyph::Lone(unit),
-            None => Glyph::Char(ch),
+    }
+}
+
+/// Stored JavaScript string text. Its characters are reachable only through the code-point and UTF-16 views, which
+/// decode the stored form, so an escape marker is never read as a character.
+#[derive(Clone, Copy)]
+pub struct JsStr<'a>(&'a str);
+
+impl<'a> JsStr<'a> {
+    pub fn new(stored: &'a str) -> Self {
+        Self(stored)
+    }
+
+    /// The elements `[...text]` yields: one per code point, a lone surrogate as one element.
+    pub fn code_points(self) -> impl Iterator<Item = CodePoint> + 'a {
+        let mut chars = self.0.chars();
+        std::iter::from_fn(move || {
+            let ch = chars.next()?;
+            if ch == ESCAPE {
+                return chars.next().map(CodePoint::Scalar);
+            }
+            Some(match lone_surrogate_unit(ch) {
+                Some(unit) => CodePoint::Lone(unit),
+                None => CodePoint::Scalar(ch),
+            })
         })
-    })
+    }
+
+    /// The UTF-16 code units of the string, with a lone surrogate yielding its unit.
+    pub fn utf16_units(self) -> impl Iterator<Item = u16> + 'a {
+        self.code_points().flat_map(|point| {
+            let mut buf = [0u16; 2];
+            let len = match point {
+                CodePoint::Lone(unit) => {
+                    buf[0] = unit;
+                    1
+                }
+                CodePoint::Scalar(ch) => ch.encode_utf16(&mut buf).len(),
+            };
+            buf.into_iter().take(len)
+        })
+    }
+
+    /// JavaScript `String.prototype.length`.
+    pub fn utf16_len(self) -> usize {
+        self.utf16_units().count()
+    }
+
+    /// Whether the string holds a lone surrogate, which `encodeURIComponent` rejects.
+    pub fn has_lone_surrogate(self) -> bool {
+        self.code_points()
+            .any(|point| matches!(point, CodePoint::Lone(_)))
+    }
+
+    /// The text a Node UTF-8 write produces: decoded, with each lone surrogate as `U+FFFD`.
+    pub fn to_utf8_lossy(self) -> Cow<'a, str> {
+        if !self
+            .0
+            .chars()
+            .any(|ch| ch == ESCAPE || lone_surrogate_unit(ch).is_some())
+        {
+            return Cow::Borrowed(self.0);
+        }
+        Cow::Owned(
+            self.code_points()
+                .map(|point| match point {
+                    CodePoint::Scalar(ch) => ch,
+                    CodePoint::Lone(_) => '\u{fffd}',
+                })
+                .collect(),
+        )
+    }
 }
 
 /// `Object.entries` order: canonical array-index keys ascending, then the remaining keys in insertion order.
@@ -54,12 +124,7 @@ pub fn ordered_entries(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
 
 /// `Array.prototype.sort()` on strings: UTF-16 code unit order.
 pub fn sort_js_strings(values: &mut [String]) {
-    values.sort_by(|a, b| js_utf16_units(a).cmp(js_utf16_units(b)));
-}
-
-/// JavaScript `String.prototype.length` of stored text.
-pub fn js_utf16_len(text: &str) -> usize {
-    js_utf16_units(text).count()
+    values.sort_by(|a, b| JsStr::new(a).utf16_units().cmp(JsStr::new(b).utf16_units()));
 }
 
 /// The stored string of one UTF-16 code unit, as `String.fromCharCode` would build it: a surrogate unit becomes its
@@ -69,44 +134,6 @@ pub fn js_string_from_unit(unit: u16) -> String {
         Some(ch) => ch.to_string(),
         None => String::from_utf16_lossy(&[unit]),
     }
-}
-
-/// Whether stored text holds a lone surrogate, which `encodeURIComponent` rejects.
-pub fn contains_lone_surrogate(text: &str) -> bool {
-    glyphs(text).any(|glyph| matches!(glyph, Glyph::Lone(_)))
-}
-
-/// The text a Node UTF-8 write produces for stored text: decoded, with each lone surrogate as `U+FFFD`.
-pub fn lone_surrogates_as_replacement(text: &str) -> Cow<'_, str> {
-    if !text
-        .chars()
-        .any(|ch| ch == ESCAPE || lone_surrogate_unit(ch).is_some())
-    {
-        return Cow::Borrowed(text);
-    }
-    Cow::Owned(
-        glyphs(text)
-            .map(|glyph| match glyph {
-                Glyph::Char(ch) => ch,
-                Glyph::Lone(_) => '\u{fffd}',
-            })
-            .collect(),
-    )
-}
-
-/// The UTF-16 code units of stored text, with a lone surrogate yielding its unit.
-pub fn js_utf16_units(text: &str) -> impl Iterator<Item = u16> + '_ {
-    glyphs(text).flat_map(|glyph| {
-        let mut buf = [0u16; 2];
-        let len = match glyph {
-            Glyph::Lone(unit) => {
-                buf[0] = unit;
-                1
-            }
-            Glyph::Char(ch) => ch.encode_utf16(&mut buf).len(),
-        };
-        buf.into_iter().take(len)
-    })
 }
 
 /// The lone surrogate unit a stand-in code point carries.
@@ -149,7 +176,19 @@ fn store_string_literals(text: &str) -> Cow<'_, str> {
             '"' => in_string = false,
             '\\' => match escape_unit(bytes, at) {
                 Some(unit) if (0xD800..=0xDBFF).contains(&unit) && low_escape_at(bytes, at + 6) => {
-                    skip_before(&mut chars, at + 12);
+                    let low = escape_unit(bytes, at + 6).unwrap_or(0xDC00);
+                    let code =
+                        0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+                    let pair = char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER);
+                    if pair == ESCAPE || lone_surrogate_unit(pair).is_some() {
+                        let buf = flush(text, &mut out, &mut copied, at);
+                        buf.push(ESCAPE);
+                        buf.push(pair);
+                        skip_before(&mut chars, at + 12);
+                        copied = at + 12;
+                    } else {
+                        skip_before(&mut chars, at + 12);
+                    }
                 }
                 Some(unit) if (0xD800..=0xDFFF).contains(&unit) => {
                     let buf = flush(text, &mut out, &mut copied, at);
@@ -274,15 +313,15 @@ pub fn write_js_value(value: &Value, out: &mut String) {
 pub fn write_js_string(text: &str, out: &mut String) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push('"');
-    for glyph in glyphs(text) {
-        match glyph {
-            Glyph::Lone(unit) => {
+    for point in JsStr::new(text).code_points() {
+        match point {
+            CodePoint::Lone(unit) => {
                 out.push_str("\\u");
                 for shift in [12, 8, 4, 0] {
                     out.push(char::from(HEX[usize::from((unit >> shift) & 0xf)]));
                 }
             }
-            Glyph::Char(ch) => match ch {
+            CodePoint::Scalar(ch) => match ch {
                 '"' => out.push_str("\\\""),
                 '\\' => out.push_str("\\\\"),
                 '\u{8}' => out.push_str("\\b"),

@@ -2,10 +2,7 @@
 //! the registry JSON and each per-provider capability file, plus the `encodeURIComponent` file names.
 
 use super::{Capabilities, Registry};
-use crate::js_json::{
-    contains_lone_surrogate, lone_surrogates_as_replacement, ordered_entries, write_js_string,
-    write_js_value,
-};
+use crate::js_json::{JsStr, ordered_entries, write_js_string, write_js_value};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
@@ -73,10 +70,11 @@ impl std::error::Error for UriMalformed {}
 /// `encodeURIComponent`: keeps `A-Za-z0-9` and `-_.!~*'()`, percent-encodes every other UTF-8 byte in uppercase hex.
 pub fn encode_uri_component(text: &str) -> Result<String, UriMalformed> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    if contains_lone_surrogate(text) {
+    let decoded = JsStr::new(text);
+    if decoded.has_lone_surrogate() {
         return Err(UriMalformed);
     }
-    let decoded = lone_surrogates_as_replacement(text);
+    let decoded = decoded.to_utf8_lossy();
     let mut out = String::with_capacity(decoded.len());
     for byte in decoded.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
