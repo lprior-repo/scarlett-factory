@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::commit::Composed;
 use super::observer_output::{ExtractedValues, ExtractionFailure, ParsedObserverOutput};
-use super::thread_metadata::iso_timestamp;
+use super::thread_metadata::{ExtractorSlot, iso_timestamp};
 use super::thread_tag::{ObservationScope, create_observation_group, wrap_observations};
 
 /// The `Date` time clip: outside ±8.64e15 ms `new Date(t)` is invalid, and `toISOString` throws.
@@ -25,6 +25,9 @@ const MAX_DATE_MS: i64 = 8_640_000_000_000_000;
 /// One observer cycle to compose onto a record's observations.
 pub struct ComposeInput<'a> {
     pub output: ParsedObserverOutput,
+    /// `output.extractors` in the dist: the observer call's resolved extractor list, which
+    /// `persist` prefers over the config list. `None` is JS `undefined`.
+    pub observer_extractors: Option<&'a [ExtractorSlot<'a>]>,
     pub existing_observations: Option<&'a str>,
     /// `baseRecord.observedMessageIds`; `None` when the record has none.
     pub base_observed_message_ids: Option<Value>,
@@ -40,7 +43,8 @@ pub struct ComposeInput<'a> {
 }
 
 /// The output of `compose`: what one cycle wants written, plus what `persist` needs next.
-pub struct ProcessedObservations {
+#[derive(Debug)]
+pub struct ProcessedObservations<'a> {
     pub composed: Composed,
     pub cycle_observation_tokens: u64,
     pub new_observation_group: Option<ObservationGroup>,
@@ -50,6 +54,8 @@ pub struct ProcessedObservations {
     pub thread_title: Option<String>,
     pub extracted_values: ExtractedValues,
     pub extraction_failures: Vec<ExtractionFailure>,
+    /// `processed.extractors`, passed through unchanged from `ComposeInput::observer_extractors`.
+    pub extractors: Option<&'a [ExtractorSlot<'a>]>,
 }
 
 /// Failures the dist raises as thrown errors.
@@ -66,9 +72,10 @@ pub enum ComposeError {
     NonStringPartType,
 }
 
-pub fn compose(input: ComposeInput<'_>) -> Result<ProcessedObservations, ComposeError> {
+pub fn compose<'a>(input: ComposeInput<'a>) -> Result<ProcessedObservations<'a>, ComposeError> {
     let ComposeInput {
         output,
+        observer_extractors,
         existing_observations,
         base_observed_message_ids,
         thread_id,
@@ -132,6 +139,7 @@ pub fn compose(input: ComposeInput<'_>) -> Result<ProcessedObservations, Compose
         thread_title,
         extracted_values,
         extraction_failures,
+        extractors: observer_extractors,
     })
 }
 

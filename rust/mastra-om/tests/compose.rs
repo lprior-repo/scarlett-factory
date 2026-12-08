@@ -9,13 +9,14 @@ use mastra_om::observe::compose::{
     ComposeError, ComposeInput, build_message_range, compose, message_has_visible_content,
 };
 use mastra_om::observe::observer_output::ParsedObserverOutput;
+use mastra_om::observe::thread_metadata::ExtractorSlot;
 use mastra_om::observe::thread_tag::ObservationScope;
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("fixtures/compose-dist-vectors.json");
 /// Clock fallback for messages without `createdAt`; every oracle message carries one.
 const NOW_MS: i64 = 42;
-const COMPOSE_CASES: usize = 83;
+const COMPOSE_CASES: usize = 85;
 const RANGE_CASES: usize = 7;
 
 fn str_field<'v>(value: &'v Value, key: &str) -> Result<&'v str, Box<dyn Error>> {
@@ -58,6 +59,23 @@ fn scope(raw: &str) -> Result<ObservationScope, Box<dyn Error>> {
     }
 }
 
+/// The `extractors` echo: `null` is the dist's `undefined`; `metadataKeyPath: false` is `None`.
+type Extractors = Vec<(String, Option<String>)>;
+fn extractors(raw: Option<&Value>) -> Result<Option<Extractors>, Box<dyn Error>> {
+    let Some(list) = raw.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let mut owned = Vec::new();
+    for slot in list.as_array().ok_or("extractors")? {
+        let key = slot
+            .get("metadataKeyPath")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        owned.push((str_field(slot, "slug")?.to_owned(), key));
+    }
+    Ok(Some(owned))
+}
+
 fn check_compose(case: &Value, anchor_id: &str) -> Result<(), Box<dyn Error>> {
     let set = str_field(case, "messageSet")?;
     let output_raw = case.get("output").ok_or("missing output")?;
@@ -77,8 +95,18 @@ fn check_compose(case: &Value, anchor_id: &str) -> Result<(), Box<dyn Error>> {
         .and_then(|record| record.get("observedMessageIds"))
         .cloned();
     let thread_id = str_field(case, "threadId")?;
+    let owned_extractors = extractors(output_raw.get("extractors"))?;
+    let slots: Option<Vec<ExtractorSlot>> = owned_extractors.as_ref().map(|list| {
+        list.iter()
+            .map(|(slug, key)| ExtractorSlot {
+                slug: slug.as_str(),
+                metadata_key_path: key.as_deref(),
+            })
+            .collect()
+    });
     let processed = compose(ComposeInput {
         output,
+        observer_extractors: slots.as_deref(),
         existing_observations: existing.as_deref(),
         base_observed_message_ids: base_ids,
         thread_id,
@@ -101,6 +129,19 @@ fn check_compose(case: &Value, anchor_id: &str) -> Result<(), Box<dyn Error>> {
         "compose case {set} {}",
         case.get("scope").unwrap_or(&Value::Null)
     );
+    let expected_extractors = extractors(expected.get("extractors"))?;
+    let actual_extractors = processed.extractors.map(|slots| {
+        slots
+            .iter()
+            .map(|slot| {
+                (
+                    slot.slug.to_owned(),
+                    slot.metadata_key_path.map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(actual_extractors, expected_extractors, "{ctx}: extractors");
     assert_eq!(
         processed.composed.observations,
         str_field(expected, "observations")?,

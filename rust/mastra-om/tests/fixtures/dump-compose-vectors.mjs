@@ -143,6 +143,7 @@ async function runCase({ messageSet, scope, retrieval, obscureThreadIds = false,
       currentTask: output.currentTask ?? null,
       suggestedContinuation: output.suggestedContinuation ?? null,
       threadTitle: output.threadTitle ?? null,
+      extractors: output.extractors ?? null,
     },
     expected: {
       observations: s.observations,
@@ -156,6 +157,7 @@ async function runCase({ messageSet, scope, retrieval, obscureThreadIds = false,
       suggestedContinuation: s.suggestedContinuation ?? null,
       currentTask: s.currentTask ?? null,
       threadTitle: s.threadTitle ?? null,
+      extractors: s.extractors ?? null,
     },
   };
 }
@@ -191,6 +193,29 @@ jobs.push({
   overrides: { threadTitle: undefined, suggestedContinuation: undefined, currentTask: undefined },
 });
 
+jobs.push({
+  messageSet: "textPair",
+  scope: "thread",
+  retrieval: false,
+  observations: OBSERVATIONS.lines,
+  existing: undefined,
+  baseIds: undefined,
+  overrides: {
+    extractors: [
+      { slug: "current-task", metadataKeyPath: "currentTask" },
+      { slug: "custom-notes", metadataKeyPath: false },
+    ],
+  },
+});
+jobs.push({
+  messageSet: "dataTail",
+  scope: "resource",
+  retrieval: true,
+  observations: OBSERVATIONS.padded,
+  existing: EXISTING[2],
+  baseIds: BASE_IDS[1],
+  overrides: { extractors: [] },
+});
 const compose = [];
 for (const job of jobs) compose.push(await runCase(job));
 
