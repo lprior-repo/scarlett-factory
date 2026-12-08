@@ -226,6 +226,9 @@ run_case() {
       replay_gitlab_recording record-gitlab-status.sh "$script" gitlab-status-oracle \
         "$RUN_ROOT/output/gitlab-status-fixture" "$RUN_ROOT/logs/$key.record.log"
       ;;
+    replay-integration-readiness-origin.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$PARITY_DIR/integration-readiness-origin-recordings.json"
+      ;;
     replay-integration-readiness.sh)
       local recording
       bash "$PARITY_DIR/record-integration-readiness.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
