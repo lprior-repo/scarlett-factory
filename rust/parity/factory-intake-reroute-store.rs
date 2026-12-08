@@ -4,7 +4,6 @@ use chrono::{SecondsFormat, SubsecRound, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 
-use super::factory_board_create::lock_review_placements;
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
 use super::factory_intake_registry::RegisteredBoard;
@@ -68,9 +67,6 @@ pub(super) async fn move_card(
     feed: &Feed,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    if planned.to == "review" {
-        lock_review_placements(&mut tx, org, project).await?;
-    }
     let current: Option<CurrentCard> = sqlx::query_as(
         "SELECT b.board, b.revision, b.stages, b.stage_history, \
            CASE WHEN b.board IS NULL THEN (SELECT s.source_type FROM factory_work_item_sources s \

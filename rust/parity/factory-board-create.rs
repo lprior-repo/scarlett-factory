@@ -241,35 +241,15 @@ pub(super) struct LockedReviewRows {
     pub(super) ids: Vec<String>,
 }
 
-/// The project-wide lock every writer that can place a card on the Review board takes before
-/// touching it, and the Review takeover takes before counting. A placement that commits first is
-/// counted; one that starts after the takeover sees the released board.
-pub(super) async fn lock_review_placements(
-    connection: &mut sqlx::PgConnection,
-    org: &str,
-    project: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtextextended(\
-         jsonb_build_array($1::text, $2::text, 'review-placement')::text, 0))",
-    )
-    .bind(org)
-    .bind(project)
-    .execute(connection)
-    .await?;
-    Ok(())
-}
-
 /// Open cards left on the retired Review board: the vendor counts placements whose stage is
-/// not Done or Canceled, a null stage included (legacy-review.js:21-23, :83). The lock comes first
-/// so no placement onto Review is in flight; the statement then locks every Review row it sees
-/// and returns their ids, so the release that follows acts only on the rows checked.
+/// not Done or Canceled, a null stage included (legacy-review.js:21-23, :83). The statement locks
+/// every Review row it sees and returns their ids, so the release that follows in the same
+/// transaction acts only on the rows checked, as legacy-review.js's snapshot-and-update does.
 pub(super) async fn open_review_cards(
     connection: &mut sqlx::PgConnection,
     org: &str,
     project: &str,
 ) -> Result<LockedReviewRows, sqlx::Error> {
-    lock_review_placements(connection, org, project).await?;
     let (open, ids): (i64, Vec<String>) = sqlx::query_as(OPEN_REVIEW_CARDS_SQL)
         .bind(org)
         .bind(project)
@@ -362,47 +342,4 @@ pub(super) fn review_in_use_body(cards: i64) -> Value {
         "The retired Review board still has {cards} open {count}; move or finish {verb} before a board takes the key \"review\"."
     );
     json!({"error":"board_in_use","message":message,"cards":cards})
-}
-
-#[cfg(test)]
-mod tests {
-    use super::lock_review_placements;
-    use sqlx::Connection;
-    use std::time::Duration;
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn review_takeover_waits_for_an_in_flight_placement_until_it_commits() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            return;
-        };
-        assert_eq!(
-            std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
-            Ok("yes")
-        );
-        let (org, project) = ("lock-org", "lock-project");
-        let mut placement = sqlx::PgConnection::connect(&url).await.unwrap();
-        let mut takeover = sqlx::PgConnection::connect(&url).await.unwrap();
-        let mut in_flight = placement.begin().await.unwrap();
-        lock_review_placements(&mut in_flight, org, project)
-            .await
-            .unwrap();
-        let waiter = tokio::spawn(async move {
-            let mut tx = takeover.begin().await.unwrap();
-            lock_review_placements(&mut tx, org, project).await.unwrap();
-            tx.commit().await.unwrap();
-        });
-        let mut waiter = waiter;
-        assert!(
-            tokio::time::timeout(Duration::from_millis(500), &mut waiter)
-                .await
-                .is_err(),
-            "takeover ran while a placement still held the Review lock"
-        );
-        in_flight.commit().await.unwrap();
-        tokio::time::timeout(Duration::from_secs(10), waiter)
-            .await
-            .expect("takeover should proceed once the placement commits")
-            .unwrap();
-    }
 }
