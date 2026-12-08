@@ -117,7 +117,7 @@ APP=$LAB/app
 initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
 openssl genrsa -out "$LAB/app-key.pem" 2048 2>/dev/null
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$LAB/ca-key.pem" -out "$LAB/ca.pem" -days 2 \
-  -subj /CN=api.github.com -addext 'subjectAltName=DNS:api.github.com' -addext 'basicConstraints=critical,CA:TRUE' 2>/dev/null
+  -subj '/CN=Parity Lab CA' -addext 'basicConstraints=critical,CA:TRUE' 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -keyout "$LAB/leaf-key.pem" -out "$LAB/leaf.csr" -subj /CN=api.github.com 2>/dev/null
 printf 'subjectAltName=DNS:api.github.com\nbasicConstraints=CA:FALSE\n' >"$LAB/leaf.ext"
 openssl x509 -req -in "$LAB/leaf.csr" -CA "$LAB/ca.pem" -CAkey "$LAB/ca-key.pem" -CAcreateserial -out "$LAB/leaf.pem" -days 2 -extfile "$LAB/leaf.ext" 2>/dev/null
