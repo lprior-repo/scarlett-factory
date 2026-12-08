@@ -19,6 +19,7 @@ pub mod provider;
 pub mod provider_ids;
 pub mod reply_credential;
 pub mod request;
+pub mod responses_tool_loop;
 pub mod rig_boundary;
 pub mod rig_http;
 pub mod routed_model_defaults;
