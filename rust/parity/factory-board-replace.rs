@@ -63,10 +63,7 @@ pub(super) async fn handle(
         Err(error) => return internal(&error, headers),
     }
     let reset = request.method() == Method::POST;
-    if project.bytes().any(|byte| byte.is_ascii_uppercase())
-        || key == "review"
-        || (!reset && key == WORK_BOARD_KEY)
-    {
+    if key == "review" || (!reset && key == WORK_BOARD_KEY) {
         return original::proxy(State(original), request).await;
     }
     if !valid_board_key(&key) {

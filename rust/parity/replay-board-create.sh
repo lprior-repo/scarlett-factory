@@ -44,6 +44,7 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
     post("invalid-project-before-json"; "invalid-id"; "{"),
     post("unknown-project-before-json"; "b3400000-0000-4000-8000-000000000099"; "{"),
     post("other-org-before-json"; $foreign; "{"),
+    post("uppercase-project-before-json"; ($settled|ascii_upcase); "{"),
     post("invalid-json"; $settled; "{"),
     post("code-key-before-definition"; $settled; ({key:"work",notAField:true}|tojson)),
     post("unknown-skill"; $settled; ({key:"unknown-skill",name:"Unknown skill",phases:[
@@ -56,7 +57,7 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
     cat "$proof/replay.json" >&2
     exit 1
 }
-jq -e '.passed == 6 and .total == 6 and .fallback.names == []' "$proof/replay.json"
+jq -e '.passed == 7 and .total == 7 and .fallback.names == []' "$proof/replay.json"
 
 serve() {
     local log=$1

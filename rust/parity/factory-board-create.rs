@@ -50,9 +50,6 @@ pub(super) async fn handle(
     if !is_uuid(&project) {
         return missing(request.headers());
     }
-    if project.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        return original::proxy(State(original), request).await;
-    }
     match project_exists(pool, LOCAL, &project).await {
         Ok(true) => {}
         Ok(false) => return missing(request.headers()),

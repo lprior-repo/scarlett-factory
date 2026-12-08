@@ -186,6 +186,7 @@ jq -cn --arg path "$path" --arg project "$project" --arg foreign "$foreign" --sl
     def patch($name; $path; $body): {name:$name,method:"PATCH",path:$path,body:$body};
     def target($id): $path|sub($project;$id);
     patch("bad-project-before-json";target("bad-project");"{"),
+    patch("uppercase-project-before-json";target($project|ascii_upcase);"{"),
     patch("foreign-project-before-json";target($foreign);"{"),
     patch("invalid-json";$path;"{"),
     patch("empty-definition";$path;"{}"),
@@ -204,7 +205,7 @@ snapshot > "$root/before-record.json"
     cat "$root/replay.json" >&2
     exit 1
 }
-jq -e '.passed == 11 and .total == 11 and .fallback.names == []' "$root/replay.json"
+jq -e '.passed == 12 and .total == 12 and .fallback.names == []' "$root/replay.json"
 snapshot > "$root/after-record.json"
 cmp "$root/before-record.json" "$root/after-record.json"
 printf 'PASS ordinary board edit: exact HTTP and PostgreSQL, equivalent no-op, occupancy ordering, concurrent edit and late rollback.\n'
