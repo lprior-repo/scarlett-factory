@@ -6,10 +6,12 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
-icu_collator = "=2.4.0"
+icu_collator = { version = "=2.4.0", default-features = false, features = ["serde"] }
 icu_locale_core = "=2.4.0"
 icu_provider = "=2.4.0"
+icu_provider_blob = { version = "=2.4.0", features = ["alloc"] }
 icu_provider_export = { version = "=2.4.0", default-features = false, features = ["blob_exporter"] }
 icu_provider_source = { version = "=2.4.0", default-features = false }
 icu_normalizer = "=2.4.0"
 icu_properties = "=2.4.0"
+sha2 = "=0.10.9"
