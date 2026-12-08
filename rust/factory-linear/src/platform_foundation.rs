@@ -17,32 +17,47 @@ impl From<ConnectionCredential> for Value {
     }
 }
 
-/// One connection known to the integration.
+/// The message, status and problem metadata an error carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Connection {
-    pub id: String,
-    pub status: String,
+pub struct ErrorFields {
+    pub message: String,
+    pub status: Option<u16>,
+    pub source: Option<String>,
+    pub problem_code: Option<String>,
 }
 
-impl Connection {
-    fn from_value(v: &Value) -> Self {
-        Self {
-            id: v["id"].as_str().unwrap_or("").to_string(),
-            status: v["status"].as_str().unwrap_or("").to_string(),
-        }
-    }
+/// A `MastraConnectError`: the typed Connect client error, with its code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectError {
+    pub code: String,
+    pub fields: ErrorFields,
 }
 
-/// Thrown when a caller-supplied connection id names no active connection.
+/// A value the Connect client threw. Only `Connect` is a `MastraConnectError`
+/// instance; plain objects and `Error` instances are `Untyped`, even when their
+/// fields match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThrownError {
+    Connect(ConnectError),
+    Untyped(ErrorFields),
+}
+
+/// Thrown when the platform reports that a connection needs reconnecting.
+/// `status` is always 401 so callers that map HTTP-ish errors treat it as
+/// "not connected"; the typed platform error is kept as `cause`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformConnectionNotConnectedError {
     pub connection_id: String,
+    pub cause: Option<ConnectError>,
 }
 
 impl PlatformConnectionNotConnectedError {
-    pub fn new(connection_id: &str) -> Self {
+    pub const STATUS: u16 = 401;
+
+    pub fn new(connection_id: &str, cause: Option<ConnectError>) -> Self {
         Self {
             connection_id: connection_id.to_string(),
+            cause,
         }
     }
 }
@@ -58,6 +73,22 @@ impl std::fmt::Display for PlatformConnectionNotConnectedError {
 }
 
 impl std::error::Error for PlatformConnectionNotConnectedError {}
+
+/// A provider's own not-connected error, built by its `notConnectedError` hook.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderNotConnectedError {
+    pub message: String,
+    pub status: u16,
+}
+
+/// Linear's not-connected error for a workspace id.
+#[must_use]
+pub fn linear_not_connected_error(workspace_id: &str) -> ProviderNotConnectedError {
+    ProviderNotConnectedError {
+        message: format!("Linear workspace {workspace_id} is not connected to this Factory."),
+        status: 401,
+    }
+}
 
 /// The Platform connection id an intake credential names, or null.
 #[must_use]
@@ -87,140 +118,217 @@ pub fn connection_id_of(prefix: &str, conn_type: &str, access_token: &str) -> Op
 }
 
 /// The active connection with this id. A caller-supplied id is only a claim,
-/// so anything that isn't an active connection throws
-/// `PlatformConnectionNotConnectedError` before a proxy request is made.
-pub fn active_connection_by_id<'a>(
+/// so anything that isn't an active connection fails with the provider's own
+/// `not_connected` error before a proxy request is made. A connection without
+/// an `id` never matches.
+pub fn active_connection_by_id<'a, E>(
     connection_id: &str,
     connections: impl IntoIterator<Item = &'a Value>,
-) -> Result<&'a Value, PlatformConnectionNotConnectedError> {
-    for v in connections {
-        let conn = Connection::from_value(v);
-        if conn.id == connection_id && conn.status == "active" {
-            return Ok(v);
-        }
-    }
-    Err(PlatformConnectionNotConnectedError::new(connection_id))
+    not_connected: impl FnOnce(&str) -> E,
+) -> Result<&'a Value, E> {
+    connections
+        .into_iter()
+        .find(|v| v["id"].as_str() == Some(connection_id) && v["status"].as_str() == Some("active"))
+        .ok_or_else(|| not_connected(connection_id))
 }
 
-/// Whether the platform (not the provider) is saying the connection needs
-/// reauthentication. The Rust port cannot use `instanceof`, so the caller
-/// checks the source and problemCode fields directly.
+/// Whether a typed error is the platform (not the provider) saying the
+/// connection needs reauthentication.
+fn is_platform_reauth(error: &ConnectError) -> bool {
+    error.fields.source.as_deref() == Some("platform")
+        && error.fields.problem_code.as_deref() == Some("connection_needs_reauth")
+}
+
+/// Whether a thrown value is the platform saying the connection needs
+/// reauthentication. Plain objects and `Error` instances never qualify.
 #[must_use]
-pub fn is_platform_needs_reauth(source: &str, problem_code: &str) -> bool {
-    source == "platform" && problem_code == "connection_needs_reauth"
+pub fn is_platform_needs_reauth(error: &ThrownError) -> bool {
+    match error {
+        ThrownError::Connect(c) => is_platform_reauth(c),
+        ThrownError::Untyped(_) => false,
+    }
+}
+
+/// What the proxy throws for a failed call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProxyFailure {
+    NotConnected(PlatformConnectionNotConnectedError),
+    Passthrough(ThrownError),
+}
+
+/// A platform reauth report becomes `PlatformConnectionNotConnectedError`,
+/// keeping the typed error as its cause; every other error passes through.
+#[must_use]
+pub fn map_platform_error(connection_id: &str, error: ThrownError) -> ProxyFailure {
+    match error {
+        ThrownError::Connect(c) if is_platform_reauth(&c) => ProxyFailure::NotConnected(
+            PlatformConnectionNotConnectedError::new(connection_id, Some(c)),
+        ),
+        other => ProxyFailure::Passthrough(other),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+        v[key]
+            .as_str()
+            .ok_or_else(|| format!("missing captured {key}"))
+    }
+
+    fn fields_from(spec: &Value) -> Result<ErrorFields, String> {
+        Ok(ErrorFields {
+            message: text(spec, "message")?.to_string(),
+            status: spec["status"].as_u64().and_then(|s| u16::try_from(s).ok()),
+            source: spec["source"].as_str().map(str::to_string),
+            problem_code: spec["problemCode"].as_str().map(str::to_string),
+        })
+    }
+
+    fn thrown_from(spec: &Value) -> Result<ThrownError, String> {
+        let fields = fields_from(spec)?;
+        match spec["kind"].as_str() {
+            Some("mastra") => Ok(ThrownError::Connect(ConnectError {
+                code: text(spec, "code")?.to_string(),
+                fields,
+            })),
+            _ => Ok(ThrownError::Untyped(fields)),
+        }
+    }
+
+    fn cause_json(cause: Option<&ConnectError>) -> Value {
+        match cause {
+            None => Value::Null,
+            Some(c) => json!({
+                "kind": "mastra",
+                "code": c.code,
+                "message": c.fields.message,
+                "status": c.fields.status,
+                "source": c.fields.source,
+                "problemCode": c.fields.problem_code,
+            }),
+        }
+    }
+
+    fn check_credential(name: &str, case: &Value) -> R {
+        let input = &case["input"];
+        let cc = connection_credential(text(input, "prefix")?, text(input, "connectionId")?);
+        assert_eq!(Value::from(cc), case["expected"], "{name}");
+        Ok(())
+    }
+
+    fn check_id_of(name: &str, case: &Value) -> R {
+        let input = &case["input"];
+        let conn = &input["connection"];
+        let result = connection_id_of(
+            text(input, "prefix")?,
+            text(conn, "type")?,
+            text(conn, "accessToken")?,
+        );
+        let expected = case["expected"].as_str().map(str::to_string);
+        assert_eq!(result, expected, "{name}");
+        Ok(())
+    }
+
+    fn check_lookup(name: &str, case: &Value) -> R {
+        let conn_id = text(&case["input"], "connectionId")?;
+        let conns = case["input"]["connections"]
+            .as_array()
+            .ok_or("missing captured connections")?;
+        let expected = &case["expected"];
+        match active_connection_by_id(conn_id, conns, linear_not_connected_error) {
+            Ok(v) => assert_eq!(
+                *expected,
+                json!({ "found": true, "id": v["id"].clone() }),
+                "{name}"
+            ),
+            Err(e) => {
+                assert_eq!(expected["found"], json!(false), "{name}");
+                assert_eq!(expected["error"]["message"], json!(e.message), "{name}");
+                assert_eq!(expected["error"]["status"], json!(e.status), "{name}");
+            }
+        }
+        Ok(())
+    }
+
+    fn check_error_message(name: &str, case: &Value) -> R {
+        let conn_id = text(&case["input"], "connectionId")?;
+        let err = PlatformConnectionNotConnectedError::new(conn_id, None);
+        check_not_connected(name, &case["expected"], &err);
+        Ok(())
+    }
+
+    fn check_provider_error(name: &str, case: &Value) -> R {
+        let ws_id = text(&case["input"], "connectionId")?;
+        let err = linear_not_connected_error(ws_id);
+        assert_eq!(
+            json!({ "message": err.message, "status": err.status }),
+            case["expected"],
+            "{name}"
+        );
+        Ok(())
+    }
+
+    fn check_reauth(name: &str, case: &Value) -> R {
+        let error = thrown_from(&case["input"]["error"])?;
+        let expected = case["expected"].as_bool().ok_or("missing captured bool")?;
+        assert_eq!(is_platform_needs_reauth(&error), expected, "{name}");
+        Ok(())
+    }
+
+    fn check_not_connected(name: &str, expected: &Value, e: &PlatformConnectionNotConnectedError) {
+        assert_eq!(expected["message"], json!(e.to_string()), "{name}");
+        assert_eq!(
+            expected["status"],
+            json!(PlatformConnectionNotConnectedError::STATUS),
+            "{name}"
+        );
+        assert_eq!(expected["connectionId"], json!(e.connection_id), "{name}");
+        assert_eq!(expected["cause"], cause_json(e.cause.as_ref()), "{name}");
+    }
+
+    fn check_proxy(name: &str, case: &Value) -> R {
+        let conn_id = text(&case["input"], "connectionId")?;
+        let input_error = thrown_from(&case["input"]["error"])?;
+        let expected = &case["expected"];
+        match map_platform_error(conn_id, input_error.clone()) {
+            ProxyFailure::Passthrough(e) => {
+                assert_eq!(expected["outcome"], json!("passthrough"), "{name}");
+                assert_eq!(e, input_error, "{name}");
+            }
+            ProxyFailure::NotConnected(e) => {
+                assert_eq!(expected["outcome"], json!("notConnected"), "{name}");
+                check_not_connected(name, expected, &e);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_case(case: &Value) -> R {
+        let name = text(case, "name")?;
+        match text(case, "type")? {
+            "connectionCredential" => check_credential(name, case),
+            "connectionIdOf" => check_id_of(name, case),
+            "activeConnectionById" => check_lookup(name, case),
+            "errorMessage" => check_error_message(name, case),
+            "providerNotConnectedError" => check_provider_error(name, case),
+            "isPlatformNeedsReauth" => check_reauth(name, case),
+            "proxyError" => check_proxy(name, case),
+            other => Err(format!("unknown case type {other} in {name}").into()),
+        }
+    }
+
     #[test]
-    fn matches_pinned_factory_platform_foundation() -> Result<(), Box<dyn std::error::Error>> {
+    fn matches_pinned_factory_platform_foundation() -> R {
         let raw = include_str!("../parity/platform_foundation.json");
         let cases: Vec<Value> = serde_json::from_str(raw)?;
-        assert_eq!(cases.len(), 18);
-
-        for case in cases {
-            let name = case["name"].as_str().ok_or("missing captured name")?;
-            let conn_type = case["type"].as_str().ok_or("missing captured type")?;
-
-            match conn_type {
-                "connectionCredential" => {
-                    let prefix = case["input"]["prefix"]
-                        .as_str()
-                        .ok_or("missing captured prefix")?;
-                    let conn_id = case["input"]["connectionId"]
-                        .as_str()
-                        .ok_or("missing captured connectionId")?;
-                    let result = connection_credential(prefix, conn_id);
-                    assert_eq!(
-                        json!({ "type": result.r#type, "accessToken": result.access_token }),
-                        case["expected"],
-                        "{name}"
-                    );
-                }
-                "connectionIdOf" => {
-                    let prefix = case["input"]["prefix"]
-                        .as_str()
-                        .ok_or("missing captured prefix")?;
-                    let conn = &case["input"]["connection"];
-                    let conn_type = conn["type"]
-                        .as_str()
-                        .ok_or("missing captured connection type")?;
-                    let access_token = conn["accessToken"]
-                        .as_str()
-                        .ok_or("missing captured access token")?;
-                    let result = connection_id_of(prefix, conn_type, access_token);
-                    let expected = if case["expected"].is_null() {
-                        None
-                    } else {
-                        Some(
-                            case["expected"]
-                                .as_str()
-                                .ok_or("missing captured expected string")?
-                                .to_string(),
-                        )
-                    };
-                    assert_eq!(result, expected, "{name}");
-                }
-                "activeConnectionById" => {
-                    let conn_id = case["input"]["connectionId"]
-                        .as_str()
-                        .ok_or("missing captured connectionId")?;
-                    let conns: Vec<Value> = case["input"]["connections"]
-                        .as_array()
-                        .ok_or("missing captured connections")?
-                        .to_vec();
-                    let result = active_connection_by_id(conn_id, conns.iter());
-                    match result {
-                        Ok(v) => {
-                            assert!(
-                                case["expected"]["found"].is_boolean()
-                                    && case["expected"]["found"].as_bool().unwrap_or(false),
-                                "{name}"
-                            );
-                            let expected_id = case["expected"]["id"]
-                                .as_str()
-                                .ok_or("missing captured expected id")?;
-                            assert_eq!(v["id"].as_str().unwrap_or(""), expected_id, "{name}");
-                        }
-                        Err(e) => {
-                            assert!(
-                                !case["expected"]["found"].is_boolean()
-                                    || !case["expected"]["found"].as_bool().unwrap_or(false),
-                                "{name}"
-                            );
-                            let expected_id = case["expected"]["connectionId"]
-                                .as_str()
-                                .ok_or("missing captured expected connectionId")?;
-                            assert_eq!(e.connection_id, expected_id, "{name}");
-                        }
-                    }
-                }
-                "errorMessage" => {
-                    let conn_id = case["input"]["connectionId"]
-                        .as_str()
-                        .ok_or("missing captured connectionId")?;
-                    let err = PlatformConnectionNotConnectedError::new(conn_id);
-                    let expected = case["expected"]
-                        .as_str()
-                        .ok_or("missing captured expected message")?;
-                    assert_eq!(err.to_string(), expected, "{name}");
-                }
-                "linearErrorMessage" => {
-                    // Linear overrides notConnectedError with its own message;
-                    // this tests the message format only, not the base class.
-                    let ws_id = case["input"]["workspaceId"]
-                        .as_str()
-                        .ok_or("missing captured workspaceId")?;
-                    let expected =
-                        format!("Linear workspace {ws_id} is not connected to this Factory.");
-                    assert_eq!(expected, case["expected"].as_str().unwrap_or(""), "{name}");
-                }
-                other => {
-                    return Err(format!("unknown case type {other} in {name}").into());
-                }
-            }
+        assert_eq!(cases.len(), 39);
+        for case in &cases {
+            check_case(case)?;
         }
         Ok(())
     }
