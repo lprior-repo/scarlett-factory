@@ -236,6 +236,27 @@ SQL
     [[ $status == 201 ]]
     [[ $(pg -c "SELECT board FROM factory_board_items WHERE id='72000000-0000-4000-8000-0000000001e1'") == work ]]
     [[ $(pg -c "SELECT stage_history->0->>'stage' FROM factory_board_items WHERE id='72000000-0000-4000-8000-0000000001e1'") == pr-review ]]
+    pg <<SQL
+DELETE FROM factory_board_phases WHERE org_id='$org' AND factory_project_id='$project' AND board_key='review';
+DELETE FROM factory_boards WHERE org_id='$org' AND factory_project_id='$project' AND board_key='review';
+INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
+VALUES ('74000000-0000-4000-8000-0000000001a1', '$org', '$project', 'review', 'Review', 0, 1,
+        'factory', '2026-02-01T00:00:00Z', 'factory', '2026-02-01T00:00:00Z');
+INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, runner, next_phases, auto_start, tools)
+VALUES ('74000000-0000-4000-8000-0000000001b0', '$org', '$project', 'review', 'intake', 0, 'Intake', 'resting', NULL, '["review","done","canceled"]', false, NULL),
+       ('74000000-0000-4000-8000-0000000001b1', '$org', '$project', 'review', 'review', 1, 'Reviewing', 'working', NULL, '["intake","done","canceled"]', false, NULL),
+       ('74000000-0000-4000-8000-0000000001b2', '$org', '$project', 'review', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL),
+       ('74000000-0000-4000-8000-0000000001b3', '$org', '$project', 'review', 'canceled', 3, 'Canceled', 'terminal', NULL, '[]', false, NULL);
+SQL
+    dump_state "$dir/seed-review-before.tsv"
+    status=$(curl -sS --max-time 15 -o "$dir/seed-review-create.body" -w '%{http_code}' \
+        -H 'Accept: application/json' -H 'Content-Type: application/json' \
+        --data '{"key":"review","name":"Review","description":null,"phases":[{"key":"todo","name":"Todo","kind":"resting"}]}' \
+        "$base$project_path/boards")
+    [[ $status == 201 ]]
+    jq -e '.board.key=="review" and .board.revision==2 and [.board.phases[].key]==["todo"]' "$dir/seed-review-create.body" >/dev/null
+    [[ $(pg -c "SELECT id||','||revision||','||created_by FROM factory_boards WHERE org_id='$org' AND factory_project_id='$project' AND board_key='review'") == 74000000-0000-4000-8000-0000000001a1,2,factory ]]
+    dump_state "$dir/seed-review-after.tsv"
     stop_server
 }
 [[ -z $(pg -c "SELECT id FROM factory_projects WHERE id='$project'") ]] || {
@@ -247,7 +268,7 @@ original_command="env HOME=$(printf '%q' "$ORIGINAL_HOME") MASTRA_AUTO_REFRESH_P
 native_command=$(printf '%q' "$wrapper")
 exercise_edges original-edges "$original_command"
 exercise_edges native-edges "$native_command"
-for artifact in identity.body after-identity.tsv before-rollback.tsv after-rollback.tsv before-occupied.tsv after-occupied.tsv rollback.body occupied.body modern.body missing-reset.body custom-reset.body review-create.body released-review-create.body; do
+for artifact in identity.body after-identity.tsv before-rollback.tsv after-rollback.tsv before-occupied.tsv after-occupied.tsv rollback.body occupied.body modern.body missing-reset.body custom-reset.body review-create.body released-review-create.body seed-review-create.body seed-review-after.tsv; do
     cmp "$root/original-edges/$artifact" "$root/native-edges/$artifact"
 done
 cold_reset original-cold "$original_command"
