@@ -12,7 +12,7 @@ use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, Message as RigMessage, ToolChoice, ToolName,
     ToolResult, ToolResultContent,
 };
-use rig_core::completion::{CompletionRequest, ToolDefinition};
+use rig_core::completion::CompletionRequest;
 use rig_core::providers::anthropic::{AnthropicConfig, ToolInputStreaming};
 use rig_core::wire::{Body, Mode, Wire};
 use serde_json::{Map, Value, json};
@@ -71,17 +71,21 @@ pub fn build_request(
         request.chat_history.push(Arc::new(to_rig(message)?));
     }
     if !tools.is_empty() {
+        // Rig would rewrite root `allOf`/`anyOf`/`oneOf` in a typed definition;
+        // the original sends each schema as given, so the tools go in raw.
         let definitions = tools
             .iter()
             .map(|tool| {
-                Ok(Arc::new(ToolDefinition::new(
-                    tool_name(&tool.name)?,
-                    tool.description.as_str(),
-                    tool.input_schema.clone(),
-                )))
+                json!({
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": tool.input_schema,
+                })
             })
-            .collect::<Result<Vec<_>, FactoryError>>()?;
-        request = request.tools(definitions).tool_choice(ToolChoice::Auto);
+            .collect::<Vec<_>>();
+        request = request
+            .additional_params(json!({ "tools": definitions }))
+            .tool_choice(ToolChoice::Auto);
     }
 
     let encoded = wire
@@ -94,6 +98,7 @@ pub fn build_request(
     let mut body: Value =
         serde_json::from_slice(&bytes).map_err(|error| FactoryError::new(error.to_string()))?;
     restore_tool_results(&mut body, history);
+    restore_blank_prompt(&mut body, prompt);
     let body = order_top_level(body);
 
     let headers = parts
@@ -210,6 +215,20 @@ fn restore_tool_results(body: &mut Value, history: &[Message]) {
                 "is_error": true,
             }),
         };
+    }
+}
+
+/// Rig drops a user message whose text is empty; the original sends it with
+/// the empty text block, first, ahead of the history.
+fn restore_blank_prompt(body: &mut Value, prompt: &str) {
+    if !prompt.is_empty() {
+        return;
+    }
+    if let Some(messages) = body["messages"].as_array_mut() {
+        messages.insert(
+            0,
+            json!({"role": "user", "content": [{"type": "text", "text": ""}]}),
+        );
     }
 }
 
