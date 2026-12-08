@@ -553,11 +553,7 @@ async fn create_thread(
     .await;
     match result {
         Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
-        Ok(None) => native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Thread belongs to a different resource"}),
-            headers,
-        ),
+        Ok(None) => session_not_found(headers),
         Err(_) => storage_failure(headers),
     }
 }
@@ -802,7 +798,12 @@ async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::Header
                 .collect();
             native_json(StatusCode::OK, json!({"messages":saved}), headers)
         }
-        Err(_) => rejected(),
+        Err(mastra_memory::MemoryError::ThreadNotFound(thread_id)) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":format!("Thread {thread_id} not found")}),
+            headers,
+        ),
+        Err(mastra_memory::MemoryError::Database(_)) => storage_failure(headers),
     }
 }
 
