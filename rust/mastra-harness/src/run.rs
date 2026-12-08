@@ -35,6 +35,8 @@ use crate::sync_cell::SyncCell;
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
 pub struct Turn {
+    /// The run the turn ran under; parked rows are keyed by it.
+    pub run_id: String,
     pub events: Vec<Value>,
     pub messages: Vec<Value>,
     /// The call the turn parked at, awaiting an approve or decline; `None` when it ended.
@@ -388,6 +390,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             prompt,
             Vec::new(),
             Turn {
+                run_id: run_id.to_owned(),
                 events,
                 messages,
                 parked: None,
@@ -470,6 +473,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             }),
         );
         Turn {
+            run_id: run_id.to_owned(),
             events,
             messages: Vec::new(),
             parked: Some(parked.clone()),
@@ -533,6 +537,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             prompt,
             seed,
             Turn {
+                run_id: run_id.to_owned(),
                 events: Vec::new(),
                 messages: Vec::new(),
                 parked: None,
@@ -675,6 +680,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             }
         }
         Ok(Turn {
+            run_id: run_id.to_owned(),
             events,
             messages,
             parked,
