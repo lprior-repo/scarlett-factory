@@ -541,6 +541,7 @@ dependencies = [
  "indexmap",
  "mastra-contracts",
  "mastra-harness",
+ "mastra-sandbox",
  "reqwest",
  "ring",
  "rustix",
@@ -1461,6 +1462,14 @@ dependencies = [
  "factory-turn",
  "futures-executor",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mastra-sandbox"
+version = "0.1.0"
+dependencies = [
+ "mastra-workspace",
  "serde_json",
 ]
 

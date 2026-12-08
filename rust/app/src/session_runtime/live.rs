@@ -1,14 +1,17 @@
 //! One live session: identity, thread binding, and state. Mirrors the session record `createSession` builds.
 
-use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::live_sessions::PendingSuspension;
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore, plan_org_seed};
+use factory_live_sessions::session_conversation::ConversationLive;
+use factory_live_sessions::session_sandbox_start::{HostError, StartLive};
+use mastra_sandbox::local_sandbox::LocalSandboxSpec;
 use serde_json::{Map, Value};
 
 use super::state::LiveSessionState;
+use super::workspace::{LocalWorkspace, NoStartHooks};
 
 /// A session the registry tracks. Identity fields are fixed at creation; the thread, the
 /// turn count, the pending approvals and the state change through `&self`.
@@ -22,6 +25,7 @@ pub struct LiveSession {
     active_turns: AtomicUsize,
     pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
+    workspace: Mutex<Option<LocalWorkspace>>,
 }
 
 impl LiveSession {
@@ -42,6 +46,7 @@ impl LiveSession {
             active_turns: AtomicUsize::new(0),
             pending: Mutex::new(Vec::new()),
             state: LiveSessionState::new(initial_state),
+            workspace: Mutex::new(None),
         }
     }
 
@@ -74,6 +79,17 @@ impl LiveSession {
 
     fn pending_slot(&self) -> MutexGuard<'_, Vec<PendingSuspension>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn workspace_slot(&self) -> MutexGuard<'_, Option<LocalWorkspace>> {
+        self.workspace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Attach the session's workspace host, built from the sandbox spec the session runs in.
+    pub fn attach_workspace(&self, spec: &LocalSandboxSpec) {
+        *self.workspace_slot() = Some(LocalWorkspace::new(spec));
     }
 
     /// Bind the session to `thread_id`, as `session.thread.switch` does.
@@ -118,11 +134,12 @@ impl LiveSession {
     }
 
     /// Seed the org state for `org_id`, as `seedSessionOrg` runs on every `createSession`.
-    pub(super) fn seed_org(&self, org_id: Option<&str>) {
-        let state = self.read_org_state().unwrap_or_else(|never| match never {});
+    pub(super) fn seed_org(&self, org_id: Option<&str>) -> Result<(), HostError> {
+        let state = self.read_org_state()?;
         if let Some(updates) = plan_org_seed(&state, org_id) {
             self.apply_org_updates(&updates);
         }
+        Ok(())
     }
 
     fn apply_org_updates(&self, updates: &OrgUpdates) {
@@ -170,9 +187,9 @@ fn js_truthy(value: &Value) -> bool {
 }
 
 impl SessionOrgStore for LiveSession {
-    type Error = Infallible;
+    type Error = HostError;
 
-    fn read_org_state(&self) -> Result<OrgState, Infallible> {
+    fn read_org_state(&self) -> Result<OrgState, HostError> {
         let factory_org_id = self
             .state
             .value("factoryOrgId")
@@ -188,8 +205,32 @@ impl SessionOrgStore for LiveSession {
         })
     }
 
-    fn write_org_state(&mut self, updates: &OrgUpdates) -> Result<(), Infallible> {
+    fn write_org_state(&mut self, updates: &OrgUpdates) -> Result<(), HostError> {
         self.apply_org_updates(updates);
         Ok(())
+    }
+}
+
+impl ConversationLive for LiveSession {
+    fn set_state(&mut self, updates: serde_json::Map<String, Value>) -> Result<(), HostError> {
+        self.state.merge(updates);
+        Ok(())
+    }
+}
+
+impl StartLive for LiveSession {
+    fn has_sandbox_start(&self) -> bool {
+        self.workspace_slot().is_some()
+    }
+
+    fn start_sandbox(&self) -> Result<(), HostError> {
+        let mut slot = self.workspace_slot();
+        let workspace = slot
+            .as_mut()
+            .ok_or_else(|| HostError("This session has no sandbox to start.".to_owned()))?;
+        workspace
+            .start(&mut NoStartHooks)
+            .map(|_| ())
+            .map_err(|error| HostError(error.to_string()))
     }
 }

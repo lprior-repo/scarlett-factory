@@ -5,6 +5,7 @@ mod live;
 mod registry;
 mod send_message;
 mod state;
+mod workspace;
 
 pub use live::LiveSession;
 pub use registry::{SessionError, SessionRegistry, SessionSpec};

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::org_seed::seed_session_org;
+use factory_live_sessions::session_sandbox_start::HostError;
 use serde_json::{Map, Value};
 
 use super::live::LiveSession;
@@ -27,6 +28,8 @@ pub struct SessionSpec {
 pub enum SessionError {
     #[error("Session {0} belongs to another resource")]
     OtherResource(String),
+    #[error(transparent)]
+    Host(#[from] HostError),
 }
 
 #[derive(Debug, Default)]
@@ -63,8 +66,7 @@ impl SessionRegistry {
             spec.project_id.clone(),
             spec.initial_state.clone(),
         );
-        seed_session_org(&mut session, spec.org_id.as_deref())
-            .unwrap_or_else(|never| match never {});
+        seed_session_org(&mut session, spec.org_id.as_deref()).map_err(SessionError::Host)?;
         let mut sessions = self.lock();
         if let Some(existing) = sessions.get(&spec.id).cloned() {
             drop(sessions);
@@ -90,7 +92,7 @@ fn adopt(session: Arc<LiveSession>, spec: &SessionSpec) -> Result<Arc<LiveSessio
     {
         session.switch_thread(thread_id);
     }
-    session.seed_org(spec.org_id.as_deref());
+    session.seed_org(spec.org_id.as_deref())?;
     Ok(session)
 }
 
