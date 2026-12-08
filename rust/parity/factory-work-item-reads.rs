@@ -319,6 +319,7 @@ async fn read(
     }
     // The original builds the full activity board before applying `since`; an orphan therefore
     // fails even when it predates the cursor and the seeded-board fast path cannot serve it.
+    let mut activity_work_done = true;
     if matches!(filter, Filter::Activity(_)) {
         // The original's board load seeds a project whose Work board is not stored yet
         // (boards/project-boards.js describe), before it reads the cards. The seed commits
@@ -335,11 +336,17 @@ async fn read(
                 !blocked
             }
         };
+        // A failed seed is logged and the rows still stored compile (project-boards.js:328-330,
+        // `#refresh` continues to `#consistentSnapshot`). The Work board is then the stored row,
+        // or absent: a card on an absent board has no completed phase (work-item-activity.js:5-8,
+        // `boardFlow(undefined)`).
+        let mut seed_failed = false;
+        let mut work_stored = true;
         if cold {
             tx.rollback().await?;
-            if !registry_snapshot(pool, org_id, project_id).await?.prepared {
-                return Ok(WorkItemRead::Delegate);
-            }
+            let registry = registry_snapshot(pool, org_id, project_id).await?;
+            seed_failed = !registry.prepared;
+            work_stored = registry.work.is_some();
             tx = begin_read(pool).await?;
         }
         let orphan = sqlx::query_as::<_, (String, String)>(ORPHAN_ACTIVITY_CARD)
@@ -360,13 +367,17 @@ async fn read(
                     .bind(project_id)
                     .fetch_one(&mut *tx)
                     .await?;
-                if !blocked {
+                if !blocked && !seed_failed {
                     return Ok(WorkItemRead::Delegate);
                 }
-                match require_stored_work(&mut *tx, org_id, project_id).await {
-                    Ok(()) => {}
-                    Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-                    Err(_) => return Ok(WorkItemRead::Delegate),
+                if seed_failed && !work_stored {
+                    activity_work_done = false;
+                } else {
+                    match require_stored_work(&mut *tx, org_id, project_id).await {
+                        Ok(()) => {}
+                        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
+                        Err(_) => return Ok(WorkItemRead::Delegate),
+                    }
                 }
             }
         }
@@ -377,7 +388,9 @@ async fn read(
         .fetch_optional(&mut *tx)
         .await?
         .flatten();
-    if let Some(version) = version {
+    if let Some(version) =
+        version.filter(|_| activity_work_done || !matches!(filter, Filter::Activity(_)))
+    {
         let previous = cache.fresh(scope);
         let board = match previous {
             Some(board) if board.version == version => board,
@@ -511,7 +524,7 @@ async fn read(
         );
     }
     if let Filter::Activity(since) = filter {
-        return Ok(read_activity(&cards, since)?);
+        return Ok(read_activity(&cards, since, activity_work_done)?);
     }
     if matches!(filter, Filter::Options) {
         return match factory_filter_options::snapshot(&cards) {
@@ -530,8 +543,9 @@ async fn read(
 fn read_activity<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
     since: i64,
+    work_done: bool,
 ) -> Result<WorkItemRead, JsFault> {
-    Ok(factory_card_activity_read::body(cards, since)?
+    Ok(factory_card_activity_read::body(cards, since, work_done)?
         .map_or(WorkItemRead::Delegate, WorkItemRead::Hashed))
 }
 
@@ -708,7 +722,7 @@ fn read_cached(
     let cards = board.cards.iter().map(|card| &card.wire);
     match filter {
         Filter::Whole => Ok(WorkItemRead::Snapshot(board.full())),
-        Filter::Activity(since) => read_activity(cards, since),
+        Filter::Activity(since) => read_activity(cards, since, true),
         Filter::Options => Ok(board
             .filter_options()?
             .map_or(WorkItemRead::Delegate, WorkItemRead::Snapshot)),

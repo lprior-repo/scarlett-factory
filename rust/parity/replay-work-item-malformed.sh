@@ -71,8 +71,8 @@ cp -- "$source_dir/work-item-malformed-inputs.jsonl" "$recording/inputs.jsonl"
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || true
-# 80 = the 78 malformed shapes plus the two cold-project activity reads (no Work board pre-seed).
-jq -e '.passed == .total and .total == 80 and .fallback.names == []' "$report" >/dev/null || {
+# 81 = the 78 malformed shapes plus the three cold-project activity reads (ed, ee, ef: no Work board pre-seed).
+jq -e '.passed == .total and .total == 81 and .fallback.names == []' "$report" >/dev/null || {
     jq -c '.failures[:30][]' "$report" >&2
     exit 1
 }

@@ -53,13 +53,13 @@ ON CONFLICT (org_id, factory_project_id) DO NOTHING;
 INSERT INTO factory_projects (id, org_id, created_by, name, environment_backfilled_at, created_at, updated_at)
 SELECT ('a1000000-0000-4000-8000-0000000000' || p)::uuid, 'local', 'local', 'Malformed shape ' || p,
        '2026-02-01', '2026-02-01', '2026-02-01'
-FROM (VALUES ('ed'), ('ee')) AS cases(p)
+FROM (VALUES ('ed'), ('ee'), ('ef')) AS cases(p)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
 SELECT ('71600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-0000-4000-8000-0000000000' || p)::uuid,
        'Malformed shape ' || p, '2026-02-01', '2026-02-01'
-FROM (VALUES ('ed'), ('ee')) AS cases(p)
+FROM (VALUES ('ed'), ('ee'), ('ef')) AS cases(p)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
@@ -69,7 +69,8 @@ SELECT ('72600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-00
        '{}'::json, 'local', '2026-02-01', '2026-02-01', '2026-02-01'
 FROM (VALUES
   ('ed', '["done"]', '[{"stage":"done"}]'),
-  ('ee', '["done"]', '[{"stage":"done","enteredAt":"2026-02-02T00:00:00Z"}]')
+  ('ee', '["done"]', '[{"stage":"done","enteredAt":"2026-02-02T00:00:00Z"}]'),
+  ('ef', '5', '[{"stage":"done","enteredAt":"2026-02-02T00:00:00Z"}]')
 ) AS cases(p, stages, history)
 ON CONFLICT (id) DO NOTHING;
 

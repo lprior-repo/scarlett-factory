@@ -41,10 +41,13 @@ fn done_entry(history: Option<&Value>) -> Result<Option<&Value>, JsFault> {
 
 /// Use only after the storage guard proves the built-in Work definition, whose completed stage
 /// is `done`. A card on a missing board has no completed phase. Sessions are irrelevant.
-/// `Ok(None)` is a shape the native body does not model, so the Node route answers it.
+/// `Ok(None)` is a shape the native body does not model, so the Node route answers it. `work_done`
+/// is whether the stored Work board has its completed phase; an absent Work board (a failed seed)
+/// gives its cards no completed phase (`boardFlow(undefined)`, semantics.js:37-38).
 pub(super) fn body<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
     since: i64,
+    work_done: bool,
 ) -> Result<Option<String>, JsFault> {
     let mut total = 0;
     let mut created_at = Vec::new();
@@ -67,6 +70,9 @@ pub(super) fn body<'a>(
             if board != "work" {
                 continue;
             }
+        }
+        if !work_done {
+            continue;
         }
         if !includes_done(card.get("stages"))? {
             continue;
