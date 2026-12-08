@@ -490,7 +490,7 @@ async fn source_card_id(
     project: &str,
     source: Option<&Value>,
 ) -> Result<Option<String>, sqlx::Error> {
-    let Some(key) = source.and_then(external_source_key) else {
+    let Some(key) = external_source_key(source) else {
         return Ok(None);
     };
     sqlx::query_scalar(SOURCE_CARD_SQL)
@@ -501,17 +501,95 @@ async fn source_card_id(
         .await
 }
 
-/// base.js:1009-1011 externalSourceKey: integrationId:type:[workspaceId:]externalId.
-fn external_source_key(source: &Value) -> Option<String> {
-    let text = |key: &str| source.get(key).and_then(Value::as_str);
-    let integration = text("integrationId")?;
-    let kind = text("type")?;
-    let external = text("externalId")?;
-    let workspace = text("workspaceId")
-        .filter(|workspace| !workspace.is_empty())
-        .map(|workspace| format!("{workspace}:"))
-        .unwrap_or_default();
-    Some(format!("{integration}:{kind}:{workspace}{external}"))
+/// base.js:148-152 externalSourceKey, evaluated with JS semantics: a falsy source has no key,
+/// and each segment is JS `String()` of its field, so a missing field reads as `undefined`.
+fn external_source_key(source: Option<&Value>) -> Option<String> {
+    if !js_truthy(source) {
+        return None;
+    }
+    let field = |key: &str| source.and_then(|value| value.get(key));
+    let workspace = if js_truthy(field("workspaceId")) {
+        format!("{}:", js_string(field("workspaceId")))
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{}:{}:{workspace}{}",
+        js_string(field("integrationId")),
+        js_string(field("type")),
+        js_string(field("externalId")),
+    ))
+}
+
+/// JS truthiness of an optional JSON value.
+fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(_) | Value::Object(_)) => true,
+    }
+}
+
+/// JS `String(value)`; an absent field is `undefined`.
+fn js_string(value: Option<&Value>) -> String {
+    match value {
+        None => "undefined".to_owned(),
+        Some(Value::Null) => "null".to_owned(),
+        Some(Value::Bool(flag)) => flag.to_string(),
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .map_or_else(|| number.to_string(), js_number),
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Object(_)) => "[object Object]".to_owned(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::Null => String::new(),
+                other => js_string(Some(other)),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+    }
+}
+
+/// JS Number::toString(10): shortest round-trip digits, positional up to 1e21, exponent form beyond.
+fn js_number(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    let scientific = format!("{:e}", value.abs());
+    let Some((mantissa, exponent)) = scientific.split_once('e') else {
+        return scientific;
+    };
+    let Ok(exponent) = exponent.parse::<i32>() else {
+        return scientific;
+    };
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let len = digits.len() as i32;
+    let point = exponent + 1;
+    let body = if (len..=21).contains(&point) {
+        format!("{digits}{}", "0".repeat((point - len) as usize))
+    } else if (1..=21).contains(&point) {
+        format!(
+            "{}.{}",
+            &digits[..point as usize],
+            &digits[point as usize..]
+        )
+    } else if (-5..=0).contains(&point) {
+        format!("0.{}{digits}", "0".repeat((-point) as usize))
+    } else {
+        let tail = if len == 1 {
+            String::new()
+        } else {
+            format!(".{}", &digits[1..])
+        };
+        let exp_sign = if exponent >= 0 { "+" } else { "-" };
+        format!("{}{tail}e{exp_sign}{}", &digits[..1], exponent.abs())
+    };
+    format!("{sign}{body}")
 }
 
 async fn prepare(
@@ -770,4 +848,22 @@ async fn insert_card(
         ));
     }
     Ok(Ok(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// externalSourceKey outputs recorded from the shipped original (base.js:148-152).
+    const VECTORS: &str = include_str!("external-source-key-vectors.json");
+
+    #[test]
+    fn external_source_key_matches_the_shipped_original() {
+        let recorded: Value = serde_json::from_str(VECTORS).expect("vectors are JSON");
+        for vector in recorded["vectors"].as_array().expect("vector list") {
+            let expected = vector["key"].as_str();
+            let actual = external_source_key(vector.get("source"));
+            assert_eq!(actual.as_deref(), expected, "vector {}", vector["name"]);
+        }
+    }
 }
