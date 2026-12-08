@@ -13,4 +13,5 @@ pub mod session_switch;
 pub mod session_tools;
 pub mod shell_commands;
 pub mod side_sessions;
+pub mod store_error;
 pub mod tool_permissions;

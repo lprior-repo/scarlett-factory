@@ -10,7 +10,7 @@ use factory_board_engine::board::{Board, Boards};
 use factory_board_engine::phase_outcome_move::{
     Binding, BoardEngine, BoardSource, ClearPhaseOutcome, MoveRequest, MoveResult, OutcomeDeps,
     OutcomeError, OutcomeStore, PullRequestDiscovery, REJECTED_ERROR_NAME, ReviewLinks,
-    apply_phase_outcome,
+    apply_phase_outcome, reviewed_on_linked_card,
 };
 use factory_board_engine::store::DependencyError;
 use serde_json::{Map, Value, json};
@@ -138,16 +138,8 @@ impl ReviewLinks for PrLinks {
         false
     }
 
-    fn reviewed_on_linked_card(&self, card: &Value, linked: &[Value]) -> bool {
-        linked.iter().any(|link| {
-            link.get("parentWorkItemId") == card.get("id")
-                && link
-                    .pointer("/externalSource/integrationId")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| id == "github" || id == "gitlab")
-                && link.pointer("/externalSource/type").and_then(Value::as_str)
-                    == Some("pull-request")
-        })
+    fn reviewed_on_linked_card(&self, boards: &Boards, card: &Value, linked: &[Value]) -> bool {
+        reviewed_on_linked_card(boards, card, linked)
     }
 }
 

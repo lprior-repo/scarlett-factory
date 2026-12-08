@@ -1,0 +1,448 @@
+[
+  {
+    "name": "unverified-with-counter",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": true,
+          "id": "evt-1",
+          "eventType": "Issue Hook",
+          "payload": {
+            "object_kind": "push",
+            "project": {
+              "path_with_namespace": "acme/app"
+            },
+            "commits": [
+              {
+                "id": "abc123"
+              }
+            ]
+          }
+        }
+      ],
+      "hasCounter": true
+    },
+    "processorCalls": [],
+    "logs": [
+      "[Mastra Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-1\",\"eventType\":\"Issue Hook\"}\n"
+    ],
+    "droppedCount": 1,
+    "errors": []
+  },
+  {
+    "name": "unverified-no-counter",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": true,
+          "id": "evt-2",
+          "eventType": "Issue Hook",
+          "payload": {
+            "object_kind": "push",
+            "project": {
+              "path_with_namespace": "acme/app"
+            },
+            "commits": [
+              {
+                "id": "abc123"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "processorCalls": [],
+    "logs": [
+      "[Mastra Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-2\",\"eventType\":\"Issue Hook\"}\n"
+    ],
+    "droppedCount": 0,
+    "errors": []
+  },
+  {
+    "name": "unverified-malformed",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": true,
+          "id": "evt-3",
+          "eventType": "Issue Hook",
+          "payload": "not-an-object"
+        }
+      ],
+      "hasCounter": true
+    },
+    "processorCalls": [],
+    "logs": [
+      "[Mastra Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-3\",\"eventType\":\"Issue Hook\"}\n"
+    ],
+    "droppedCount": 1,
+    "errors": []
+  },
+  {
+    "name": "malformed-not-object",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": false,
+          "id": "evt-4",
+          "eventType": "Push Hook",
+          "payload": "not-an-object"
+        }
+      ]
+    },
+    "processorCalls": [],
+    "logs": [],
+    "droppedCount": 0,
+    "errors": []
+  },
+  {
+    "name": "malformed-no-kind",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": false,
+          "id": "evt-5",
+          "eventType": "Push Hook",
+          "payload": {
+            "foo": "bar"
+          }
+        }
+      ]
+    },
+    "processorCalls": [],
+    "logs": [],
+    "droppedCount": 0,
+    "errors": []
+  },
+  {
+    "name": "unsupported-unknown-kind",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": false,
+          "id": "evt-6",
+          "eventType": "Wiki Push Hook",
+          "payload": {
+            "object_kind": "wiki_push"
+          }
+        }
+      ]
+    },
+    "processorCalls": [],
+    "logs": [],
+    "droppedCount": 0,
+    "errors": []
+  },
+  {
+    "name": "valid-202",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": false,
+          "id": "evt-7",
+          "eventType": "Push Hook",
+          "payload": {
+            "object_kind": "push",
+            "project": {
+              "path_with_namespace": "acme/app"
+            },
+            "commits": [
+              {
+                "id": "abc123"
+              }
+            ]
+          }
+        }
+      ],
+      "processReturns": {
+        "status": 202,
+        "body": {
+          "ok": true
+        }
+      }
+    },
+    "processorCalls": [
+      {
+        "event": "Push Hook",
+        "deliveryId": "platform:conn-1:dedupe-1",
+        "payload": {
+          "object_kind": "push",
+          "project": {
+            "path_with_namespace": "acme/app"
+          },
+          "commits": [
+            {
+              "id": "abc123"
+            }
+          ]
+        },
+        "sourceConnectionId": "conn-1"
+      }
+    ],
+    "logs": [],
+    "droppedCount": 0,
+    "errors": []
+  },
+  {
+    "name": "non-202",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": false,
+          "id": "evt-8",
+          "eventType": "Push Hook",
+          "payload": {
+            "object_kind": "push",
+            "project": {
+              "path_with_namespace": "acme/app"
+            },
+            "commits": [
+              {
+                "id": "abc123"
+              }
+            ]
+          }
+        }
+      ],
+      "processReturns": {
+        "status": 500,
+        "body": {
+          "ok": false
+        }
+      }
+    },
+    "processorCalls": [
+      {
+        "event": "Push Hook",
+        "deliveryId": "platform:conn-1:dedupe-1",
+        "payload": {
+          "object_kind": "push",
+          "project": {
+            "path_with_namespace": "acme/app"
+          },
+          "commits": [
+            {
+              "id": "abc123"
+            }
+          ]
+        },
+        "sourceConnectionId": "conn-1"
+      }
+    ],
+    "logs": [
+      "[Mastra Factory] INFO Platform GitLab event was not accepted by the webhook processor {\"connectionId\":\"conn-1\",\"deliveryId\":\"platform:conn-1:dedupe-1\",\"status\":500}\n"
+    ],
+    "droppedCount": 0,
+    "errors": []
+  },
+  {
+    "name": "target-error-journal",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": false,
+          "id": "evt-9",
+          "eventType": "Push Hook",
+          "payload": {
+            "object_kind": "push",
+            "project": {
+              "path_with_namespace": "acme/app"
+            },
+            "commits": [
+              {
+                "id": "abc123"
+              }
+            ]
+          }
+        }
+      ],
+      "targetError": {
+        "subscription": {
+          "id": "sub-1",
+          "threadId": "thread-1"
+        },
+        "error": {
+          "message": "target boom"
+        }
+      },
+      "processReturns": {
+        "status": 202,
+        "body": {
+          "ok": true
+        }
+      }
+    },
+    "processorCalls": [
+      {
+        "event": "Push Hook",
+        "deliveryId": "platform:conn-1:dedupe-1",
+        "payload": {
+          "object_kind": "push",
+          "project": {
+            "path_with_namespace": "acme/app"
+          },
+          "commits": [
+            {
+              "id": "abc123"
+            }
+          ]
+        },
+        "sourceConnectionId": "conn-1"
+      }
+    ],
+    "logs": [
+      "[Mastra Factory] WARN Platform GitLab event delivery failed for a subscription {\"deliveryId\":\"platform:conn-1:dedupe-1\",\"subscriptionId\":\"sub-1\",\"threadId\":\"thread-1\",\"error\":\"target boom\"}\n"
+    ],
+    "droppedCount": 0,
+    "errors": []
+  },
+  {
+    "name": "processor-throws",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-1",
+          "dedupeKey": "dedupe-1",
+          "unverified": false,
+          "id": "evt-10",
+          "eventType": "Push Hook",
+          "payload": {
+            "object_kind": "push",
+            "project": {
+              "path_with_namespace": "acme/app"
+            },
+            "commits": [
+              {
+                "id": "abc123"
+              }
+            ]
+          }
+        }
+      ],
+      "throws": "processor blew up"
+    },
+    "processorCalls": [
+      {
+        "event": "Push Hook",
+        "deliveryId": "platform:conn-1:dedupe-1",
+        "payload": {
+          "object_kind": "push",
+          "project": {
+            "path_with_namespace": "acme/app"
+          },
+          "commits": [
+            {
+              "id": "abc123"
+            }
+          ]
+        },
+        "sourceConnectionId": "conn-1"
+      }
+    ],
+    "logs": [],
+    "droppedCount": 0,
+    "errors": [
+      "processor blew up"
+    ]
+  },
+  {
+    "name": "deterministic-id",
+    "input": {
+      "events": [
+        {
+          "connectionId": "conn-det",
+          "dedupeKey": "dedupe-det",
+          "unverified": false,
+          "id": "det-a",
+          "eventType": "Push Hook",
+          "payload": {
+            "object_kind": "push",
+            "project": {
+              "path_with_namespace": "acme/app"
+            },
+            "commits": [
+              {
+                "id": "abc123"
+              }
+            ]
+          }
+        },
+        {
+          "connectionId": "conn-det",
+          "dedupeKey": "dedupe-det",
+          "unverified": false,
+          "id": "det-b",
+          "eventType": "Merge Request Hook",
+          "payload": {
+            "object_kind": "merge_request",
+            "project": {
+              "path_with_namespace": "acme/app"
+            },
+            "attributes": {
+              "action": "open"
+            }
+          }
+        }
+      ],
+      "processReturns": {
+        "status": 202,
+        "body": {
+          "ok": true
+        }
+      }
+    },
+    "processorCalls": [
+      {
+        "event": "Push Hook",
+        "deliveryId": "platform:conn-det:dedupe-det",
+        "payload": {
+          "object_kind": "push",
+          "project": {
+            "path_with_namespace": "acme/app"
+          },
+          "commits": [
+            {
+              "id": "abc123"
+            }
+          ]
+        },
+        "sourceConnectionId": "conn-det"
+      },
+      {
+        "event": "Merge Request Hook",
+        "deliveryId": "platform:conn-det:dedupe-det",
+        "payload": {
+          "object_kind": "merge_request",
+          "project": {
+            "path_with_namespace": "acme/app"
+          },
+          "attributes": {
+            "action": "open"
+          }
+        },
+        "sourceConnectionId": "conn-det"
+      }
+    ],
+    "logs": [],
+    "droppedCount": 0,
+    "errors": []
+  }
+]

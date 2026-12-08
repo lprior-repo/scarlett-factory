@@ -83,7 +83,7 @@ fn phase_of(value: &Value) -> Res<StoredPhase> {
             .get("autoStart")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        auto_start_when: false,
+        auto_start_when: value.get("autoStartWhen").cloned(),
         exit_tool: value.get("exitTool").map(|tool| ExitToolDecl {
             id: opt_text(tool, "id").unwrap_or_default(),
             auto_approve: tool

@@ -111,6 +111,22 @@ pub async fn get_thread_by_id(
     row.as_ref().map(thread_from_row).transpose()
 }
 
+/// Reads a setting directly from thread metadata. An absent key (or thread)
+/// returns `None`; a key explicitly set to JSON null returns `Some(Value::Null)`.
+pub async fn get_thread_setting(
+    pool: &PgPool,
+    thread_id: &str,
+    key: &str,
+) -> Result<Option<Value>, MemoryThreadError> {
+    let Some(Value::Object(mut metadata)) = get_thread_by_id(pool, thread_id, None)
+        .await?
+        .and_then(|thread| thread.metadata)
+    else {
+        return Ok(None);
+    };
+    Ok(metadata.remove(key))
+}
+
 /// Updates title and/or shallow-merges metadata into the stored object.
 pub async fn update_thread(
     pool: &PgPool,

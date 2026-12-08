@@ -6,11 +6,11 @@
 //! effects are replayed from the original in `tests/session_resolve_replay.rs`.
 
 use mastra_memory::js::truthy;
-use mastra_memory::org_seed::{SessionState, has_resolved_org, seed_session_org_best_effort};
-use serde_json::Value;
+use mastra_memory::org_seed::{ORG_SEED_WARNING, SessionState, has_resolved_org, seed_session_org};
+use serde_json::{Map, Value};
 
 use crate::Failure;
-use crate::subscription_session::{RequestUser, SessionLookup, non_empty};
+use crate::subscription_session::{RequestUser, SessionLookup, SessionRow, non_empty};
 
 /// The thread fields the resolver reads (`queryThreadById` result).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -18,16 +18,28 @@ pub struct ThreadRecord {
     pub resource_id: Option<String>,
 }
 
-/// The `createSession` arguments `createSessionAsRowOwner` passes. The request
-/// user is the session row's owner, so `owner_id` is also the user's `workosId`.
+/// The exact `createSession` inputs passed by `createSessionAsRowOwner`.
+/// `organization_id` is the request-context user's tenant organization;
+/// `owner_id` is both the session owner and request-context user's workos ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSession<'a> {
     pub id: &'a str,
     pub owner_id: Option<&'a str>,
     pub resource_id: &'a str,
-    pub factory_project_id: &'a str,
-    pub project_repository_id: Option<&'a str>,
+    pub tags: &'a Map<String, Value>,
+    pub thread_id: Option<&'a str>,
     pub organization_id: Option<&'a str>,
+}
+
+/// Typed arguments for creating a session as the owner recorded on its row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowOwnedSessionCreateArgs<'a> {
+    pub session_id: &'a str,
+    pub owner_resource_id: &'a str,
+    pub row: &'a SessionRow,
+    pub tags: &'a Map<String, Value>,
+    /// Empty thread IDs are omitted just as JavaScript's falsy check omits them.
+    pub thread_id: Option<&'a str>,
 }
 
 /// The session controller (`controller.queryThreadById`, `getSession`, `createSession`).
@@ -119,7 +131,27 @@ pub fn resolve_subscription_session<C: SessionController>(
     Ok(Some(session))
 }
 
-/// The session created as the row owner when the live session is missing.
+/// Creates a session with its Factory row owner, tenant, caller-provided tags,
+/// and optional non-empty thread ID, then best-effort seeds its organization.
+pub fn create_session_as_row_owner<C: SessionController>(
+    controller: &C,
+    args: RowOwnedSessionCreateArgs<'_>,
+    warn: &dyn Fn(&str),
+) -> Result<C::Session, Failure> {
+    let mut created = controller.create_session(NewSession {
+        id: args.session_id,
+        owner_id: args.row.user_id.as_deref(),
+        resource_id: args.owner_resource_id,
+        tags: args.tags,
+        thread_id: non_empty(args.thread_id),
+        organization_id: args.row.org_id.as_deref(),
+    })?;
+    seed(&mut created, args.row.org_id.as_deref(), warn);
+    Ok(created)
+}
+
+/// Looks up the Factory row and constructs the resolver's standard tags before
+/// delegating row-owned creation to the reusable adapter.
 fn create_row_owned<C: SessionController>(
     controller: &C,
     sessions: Option<&dyn SessionLookup>,
@@ -138,16 +170,28 @@ fn create_row_owned<C: SessionController>(
             bound.session_id
         ))
     })?;
-    let mut created = controller.create_session(NewSession {
-        id: bound.session_id,
-        owner_id: row.user_id.as_deref(),
-        resource_id: owner_resource_id,
-        factory_project_id: bound.resource_id,
-        project_repository_id: non_empty(row.project_repository_id.as_deref()),
-        organization_id: row.org_id.as_deref(),
-    })?;
-    seed(&mut created, row.org_id.as_deref(), warn);
-    Ok(created)
+    let mut tags = Map::new();
+    tags.insert(
+        "factoryProjectId".to_owned(),
+        Value::String(bound.resource_id.to_owned()),
+    );
+    if let Some(repository) = non_empty(row.project_repository_id.as_deref()) {
+        tags.insert(
+            "projectRepositoryId".to_owned(),
+            Value::String(repository.to_owned()),
+        );
+    }
+    create_session_as_row_owner(
+        controller,
+        RowOwnedSessionCreateArgs {
+            session_id: bound.session_id,
+            owner_resource_id,
+            row: &row,
+            tags: &tags,
+            thread_id: None,
+        },
+        warn,
+    )
 }
 
 /// Switches the session to the bound thread when it is on another one, then
@@ -213,12 +257,12 @@ fn refresh_org<S: ControllerSession>(
     Ok(())
 }
 
-/// `seedSessionOrg`: best-effort, and a session without a state object is left alone.
+/// `seedSessionOrg` is best-effort, and a session without state is left alone.
 fn seed<S: ControllerSession>(session: &mut S, org_id: Option<&str>, warn: &dyn Fn(&str)) {
     let Some(state) = session.state() else {
         return;
     };
-    if let Some(message) = seed_session_org_best_effort(state, org_id) {
-        warn(message);
+    if let Err(error) = seed_session_org(state, org_id) {
+        warn(&format!("{ORG_SEED_WARNING} Error: {error}"));
     }
 }

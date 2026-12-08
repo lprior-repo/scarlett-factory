@@ -128,7 +128,7 @@ impl Engine<'_> {
         if !outcome_pending {
             return Ok(false);
         }
-        self.outcomes.apply(end)
+        self.outcomes.apply(end, self)
     }
 
     /// Tells the card's run that its session stopped for a person's answer.

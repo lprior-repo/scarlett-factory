@@ -252,16 +252,6 @@ fn replay_exchange(name: &str) {
     }
 }
 
-fn replay_scope(name: &str) {
-    let (input, _requests, expected) = load(name);
-    let scope = input["scope"].as_str();
-    assert_eq!(
-        json!(oauth::can_post_comments(scope)),
-        expected["value"],
-        "{name}"
-    );
-}
-
 #[test]
 fn authorize_url_matches_capture() {
     let (input, _requests, expected) = load("authorize_url");
@@ -274,36 +264,96 @@ fn authorize_url_matches_capture() {
 }
 
 #[test]
-fn can_post_comments_null_scope_is_read_only() {
-    replay_scope("can_post_comments null");
-}
-#[test]
-fn can_post_comments_empty_scope_is_read_only() {
-    replay_scope("can_post_comments \"\"");
-}
-#[test]
-fn can_post_comments_read_only_scope() {
-    replay_scope("can_post_comments \"read\"");
-}
-#[test]
-fn can_post_comments_create_scope_grants_posting() {
-    replay_scope("can_post_comments \"read,comments:create\"");
-}
-#[test]
-fn can_post_comments_space_separated_write_grants_posting() {
-    replay_scope("can_post_comments \"read write\"");
-}
-#[test]
-fn can_post_comments_admin_grants_posting() {
-    replay_scope("can_post_comments \"admin\"");
-}
-#[test]
-fn can_post_comments_extra_separators_still_grant() {
-    replay_scope("can_post_comments \"read  ,  comments:create\"");
-}
-#[test]
-fn can_post_comments_prefix_of_scope_does_not_grant() {
-    replay_scope("can_post_comments \"comments:create-ish\"");
+fn can_post_comments_replays_captured_scopes_generically() -> Result<(), String> {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/linear-oauth.json"))
+        .map_err(|error| error.to_string())?;
+    let scenarios = fixture
+        .get("scenarios")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "OAuth scenarios are not an array".to_owned())?;
+    let declared_count = fixture
+        .get("scenarioCount")
+        .and_then(Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(|| "OAuth scenarioCount is invalid".to_owned())?;
+    if declared_count != scenarios.len() || declared_count != 30 {
+        return Err(format!(
+            "OAuth fixture declares {declared_count} scenarios, contains {}, expected 30",
+            scenarios.len()
+        ));
+    }
+    let capture = fixture
+        .get("capturedFrom")
+        .and_then(|value| value.get("driver"))
+        .and_then(Value::as_str);
+    if capture != Some("tests/capture_linear.mjs") {
+        return Err("OAuth fixture does not name the capture driver".to_owned());
+    }
+    let scope_cases = scenarios
+        .iter()
+        .filter(|scenario| {
+            scenario
+                .get("input")
+                .and_then(|input| input.get("scope"))
+                .is_some()
+        })
+        .collect::<Vec<_>>();
+    let tab_cases = scope_cases
+        .iter()
+        .filter(|scenario| {
+            scenario
+                .get("input")
+                .and_then(|input| input.get("scope"))
+                .and_then(Value::as_str)
+                .is_some_and(|scope| scope.contains('\t'))
+        })
+        .count();
+    if scope_cases.len() != 14 || tab_cases != 6 {
+        return Err(format!(
+            "OAuth fixture has {} scope cases and {tab_cases} tab cases, expected 14 and 6",
+            scope_cases.len()
+        ));
+    }
+    scope_cases.iter().try_for_each(|scenario| {
+        let name = scenario
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "OAuth scope case has no name".to_owned())?;
+        let scope_value = scenario
+            .get("input")
+            .and_then(|input| input.get("scope"))
+            .ok_or_else(|| format!("{name}: scope input is missing"))?;
+        let scope = match scope_value {
+            Value::Null => None,
+            Value::String(value) => Some(value.as_str()),
+            _ => return Err(format!("{name}: scope input is not a string or null")),
+        };
+        let result = scenario
+            .get("result")
+            .ok_or_else(|| format!("{name}: result is missing"))?;
+        if result.get("ok").and_then(Value::as_bool) != Some(true) {
+            return Err(format!("{name}: captured scope result is not successful"));
+        }
+        let requests = scenario
+            .get("requests")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("{name}: captured requests are not an array"))?;
+        if !requests.is_empty() {
+            return Err(format!("{name}: scope check unexpectedly issued requests"));
+        }
+        let expected = result
+            .get("value")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| format!("{name}: expected result is not a boolean"))?;
+        let actual = oauth::can_post_comments(scope);
+        if actual == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "{name}: can_post_comments returned {actual}, expected {expected}"
+            ))
+        }
+    })
 }
 
 #[test]

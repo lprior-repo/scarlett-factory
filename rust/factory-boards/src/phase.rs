@@ -4,6 +4,7 @@
 use crate::board::{BoardResult, is_board_identifier, refuse};
 use crate::decl::{Flag, GoalDecl, OutcomeDecl, PhaseDecl};
 use crate::exit_tool::{ExitTool, resolve_exit_tool};
+use serde_json::{Map, Value};
 
 pub(crate) const MAX_NAME_LENGTH: usize = 128;
 pub(crate) const MAX_DESCRIPTION_LENGTH: usize = 2000;
@@ -15,6 +16,43 @@ const MAX_OUTCOMES: usize = 20;
 const DEFAULT_PHASE_CONTEXT: &str = "work";
 /// The Factory tools a working phase may list.
 const FACTORY_PHASE_TOOLS: [&str; 2] = ["factory_record_review_verdict", "factory_review_source"];
+
+const MAX_RULE_GROUP_DEPTH: usize = 3;
+const MAX_RULE_CONDITIONS: usize = 20;
+const MAX_RULE_STRING_LENGTH: usize = 500;
+const MAX_RULE_LIST_VALUES: usize = 100;
+const RULE_OPERATORS: [&str; 12] = [
+    "equals",
+    "not_equals",
+    "contains",
+    "not_contains",
+    "in",
+    "not_in",
+    "exists",
+    "not_exists",
+    "greater_than",
+    "less_than",
+    "greater_than_or_equal",
+    "less_than_or_equal",
+];
+const CARD_RULE_FIELDS: [&str; 16] = [
+    "item.labels",
+    "item.title",
+    "item.author",
+    "item.key",
+    "item.state",
+    "item.assignees",
+    "item.trusted",
+    "pullRequest.trusted",
+    "pullRequest.fromFactory",
+    "source.kind",
+    "source.integration",
+    "source.provider",
+    "source.repository",
+    "item.pullRequest",
+    "item.hasPullRequest",
+    "item.hasIssue",
+];
 
 /// The three phase kinds a board may declare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +99,7 @@ pub struct Phase {
     pub next_phases: Vec<String>,
     pub runner: Option<PhaseRunner>,
     pub auto_start: bool,
+    pub auto_start_when: Option<Value>,
     pub exit_tool: Option<ExitTool>,
     pub tools: Vec<String>,
     pub outcomes: Vec<Outcome>,
@@ -132,7 +171,7 @@ pub(crate) fn validate_semantics(key: &str, phase: &PhaseDecl) -> BoardResult<Ph
     let declared = [
         ("runner", phase.runner.is_some()),
         ("autoStart", phase.auto_start.is_some()),
-        ("autoStartWhen", phase.auto_start_when),
+        ("autoStartWhen", phase.auto_start_when.is_some()),
         ("exitTool", phase.exit_tool.is_some()),
         ("tools", phase.tools.is_some()),
     ];
@@ -159,7 +198,11 @@ pub(crate) fn resolve_phase(
         PhaseKind::Working => Some(resolve_runner(key, phase)?),
         _ => None,
     };
-    let auto_start = kind == PhaseKind::Working && resolve_auto_start(&label, phase)?;
+    let (auto_start, auto_start_when) = if kind == PhaseKind::Working {
+        resolve_auto_start(&label, phase)?
+    } else {
+        (false, None)
+    };
     let exit_tool = match &phase.exit_tool {
         Some(decl) if kind == PhaseKind::Working => Some(resolve_exit_tool(&label, decl)?),
         _ => None,
@@ -185,6 +228,7 @@ pub(crate) fn resolve_phase(
         next_phases,
         runner,
         auto_start,
+        auto_start_when,
         exit_tool,
         tools,
         outcomes,
@@ -275,23 +319,186 @@ fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     })
 }
 
-/// `autoStart` must be a boolean; `autoStartWhen` needs `autoStart: true`. Its rule group is not
-/// evaluated, so a declared `autoStartWhen` is refused (see rust/MAP.md).
-fn resolve_auto_start(label: &str, phase: &PhaseDecl) -> BoardResult<bool> {
+/// `autoStart` must be boolean; a declared `autoStartWhen` must be a valid group and needs `true`.
+fn resolve_auto_start(label: &str, phase: &PhaseDecl) -> BoardResult<(bool, Option<Value>)> {
     let auto_start = match phase.auto_start {
         None => false,
         Some(Flag::Bool(on)) => on,
         Some(Flag::Other) => return refuse(format!("{label} autoStart must be a boolean.")),
     };
-    if phase.auto_start_when && !auto_start {
+    let auto_start_when = match phase.auto_start_when.as_ref() {
+        None => None,
+        Some(group) => match normalize_rule_group(group, 1) {
+            Ok(group) => Some(group),
+            Err(message) => {
+                return refuse(format!(
+                    "{label} autoStartWhen is not a valid condition: {message}"
+                ));
+            }
+        },
+    };
+    if auto_start_when.is_some() && !auto_start {
         return refuse(format!("{label} autoStartWhen needs autoStart."));
     }
-    if phase.auto_start_when {
-        return refuse(format!(
-            "{label} autoStartWhen is not ported: its rule is not evaluated (see rust/MAP.md)."
-        ));
+    Ok((auto_start, auto_start_when))
+}
+
+fn normalize_rule_group(group: &Value, depth: usize) -> Result<Value, String> {
+    let Some(fields) = group.as_object() else {
+        return Err(invalid_type("object", Some(group)));
+    };
+    let Some(operator) = fields
+        .get("operator")
+        .and_then(Value::as_str)
+        .filter(|operator| matches!(*operator, "AND" | "OR"))
+    else {
+        return Err("Invalid option: expected one of \"AND\"|\"OR\"".to_owned());
+    };
+    let Some(conditions) = fields.get("conditions").and_then(Value::as_array) else {
+        return Err(invalid_type("array", fields.get("conditions")));
+    };
+    if conditions.is_empty() {
+        return Err("Too small: expected array to have >=1 items".to_owned());
     }
-    Ok(auto_start)
+    if conditions.len() > MAX_RULE_CONDITIONS {
+        return Err("Too big: expected array to have <=20 items".to_owned());
+    }
+    let normalized = conditions
+        .iter()
+        .map(|member| normalize_rule_member(member, depth))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(message) = unknown_rule_keys(fields, &["operator", "conditions"]) {
+        return Err(message);
+    }
+    let mut result = fields.clone();
+    result.insert("operator".to_owned(), Value::String(operator.to_owned()));
+    result.insert("conditions".to_owned(), Value::Array(normalized));
+    Ok(Value::Object(result))
+}
+
+fn normalize_rule_member(member: &Value, depth: usize) -> Result<Value, String> {
+    if member.get("conditions").is_some() {
+        if depth >= MAX_RULE_GROUP_DEPTH {
+            return Err("Invalid input".to_owned());
+        }
+        return normalize_rule_group(member, depth + 1);
+    }
+    normalize_rule_condition(member)
+}
+
+fn normalize_rule_condition(condition: &Value) -> Result<Value, String> {
+    let Some(fields) = condition.as_object() else {
+        return Err("Invalid input".to_owned());
+    };
+    let field = fields.get("field").and_then(Value::as_str).map(|field| {
+        if field == "author.trusted" {
+            "item.trusted"
+        } else {
+            field
+        }
+    });
+    let Some(field) = field.filter(|field| CARD_RULE_FIELDS.contains(field)) else {
+        return Err("Invalid input".to_owned());
+    };
+    let Some(operator) = fields
+        .get("operator")
+        .and_then(Value::as_str)
+        .filter(|operator| RULE_OPERATORS.contains(operator))
+    else {
+        return Err("Invalid input".to_owned());
+    };
+    if let Some(value) = fields.get("value") {
+        validate_rule_value(value)?;
+    }
+    if let Some(message) = unknown_rule_keys(fields, &["field", "operator", "value"]) {
+        return Err(message);
+    }
+    let value = fields.get("value");
+    if matches!(operator, "exists" | "not_exists") {
+        if value.is_some() {
+            return Err(format!("'{operator}' takes no value."));
+        }
+    } else if value.is_none() {
+        return Err(format!("'{operator}' needs a value."));
+    } else if matches!(operator, "in" | "not_in") != value.is_some_and(Value::is_array) {
+        let expectation = if matches!(operator, "in" | "not_in") {
+            "a list"
+        } else {
+            "a single"
+        };
+        return Err(format!("'{operator}' needs {expectation} value."));
+    } else if matches!(
+        operator,
+        "greater_than" | "less_than" | "greater_than_or_equal" | "less_than_or_equal"
+    ) && !value.is_some_and(Value::is_number)
+    {
+        return Err(format!("'{operator}' needs a number."));
+    }
+    let mut result = fields.clone();
+    result.insert("field".to_owned(), Value::String(field.to_owned()));
+    Ok(Value::Object(result))
+}
+
+fn validate_rule_value(value: &Value) -> Result<(), String> {
+    match value {
+        Value::String(text) if text.encode_utf16().count() > MAX_RULE_STRING_LENGTH => {
+            Err("Too big: expected string to have <=500 characters".to_owned())
+        }
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => Ok(()),
+        Value::Array(values) if values.len() > MAX_RULE_LIST_VALUES => {
+            Err("Too big: expected array to have <=100 items".to_owned())
+        }
+        Value::Array(values) => {
+            if values.iter().all(valid_rule_scalar) {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .find(|text| text.encode_utf16().count() > MAX_RULE_STRING_LENGTH)
+                    .map_or(Ok(()), |_| {
+                        Err("Too big: expected string to have <=500 characters".to_owned())
+                    })
+            } else {
+                Err("Invalid input".to_owned())
+            }
+        }
+        _ => Err("Invalid input".to_owned()),
+    }
+}
+
+fn valid_rule_scalar(value: &Value) -> bool {
+    matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_))
+}
+
+fn unknown_rule_keys(fields: &Map<String, Value>, allowed: &[&str]) -> Option<String> {
+    let keys: Vec<&str> = fields
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !allowed.contains(key))
+        .collect();
+    match keys.as_slice() {
+        [] => None,
+        [key] => Some(format!("Unrecognized key: \"{key}\"")),
+        _ => Some(format!(
+            "Unrecognized keys: {}",
+            keys.iter()
+                .map(|key| format!("\"{key}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+fn invalid_type(expected: &str, received: Option<&Value>) -> String {
+    let received = match received {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    };
+    format!("Invalid input: expected {expected}, received {received}")
 }
 
 /// Each listed tool must be a Factory phase tool; duplicates collapse, first occurrence kept.

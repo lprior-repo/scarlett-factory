@@ -5,8 +5,8 @@ use mastra_pg::memory_thread_list::{
     SortDirection, ThreadFilter, ThreadListArgs, ThreadOrder, ThreadOrderField, list_threads,
 };
 use mastra_pg::memory_threads::{
-    MemoryThread, MemoryThreadError, NewMemoryThread, delete_thread, get_thread_by_id, save_thread,
-    update_thread,
+    MemoryThread, MemoryThreadError, NewMemoryThread, delete_thread, get_thread_by_id,
+    get_thread_setting, save_thread, update_thread,
 };
 use mastra_pg::workflow_summary_list::PerPage;
 use mastra_pg::workflow_write_fence::RunWriteFence;
@@ -16,6 +16,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 const OPS: &str = include_str!("fixtures/memory_threads_ops.json");
 const EXPECTED: &str = include_str!("fixtures/memory_threads_out.json");
 const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
+const SETTINGS: &str = include_str!("fixtures/thread-settings-pg.jsonl");
 const RESET: &str = "DROP TABLE IF EXISTS public.mastra_threads, public.mastra_messages, \
     public.mastra_memory_run_fences, public.memory_messages_3 CASCADE";
 const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'"#;
@@ -51,6 +52,46 @@ async fn thread_operations_match_mastra_pg_returns_and_rows()
             "rows after step {step}"
         );
     }
+    assert_thread_settings(&pool).await?;
+    Ok(())
+}
+
+async fn assert_thread_settings(pool: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    sqlx::query(
+        r#"INSERT INTO public.mastra_threads
+           (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+           VALUES ('thread-1', 'r1', 't', $1, '2024-01-01', '2024-01-01'),
+                  ('thread-empty', 'r2', 'empty', NULL, '2024-01-01', '2024-01-01')"#,
+    )
+    .bind(json!({
+        "nested": {"a": 1},
+        "nothing": null,
+        "factoryOpenRuns": [{"kickoffId": "k1"}],
+    }))
+    .execute(pool)
+    .await?;
+    let mut records = SETTINGS.lines().map(serde_json::from_str::<Value>);
+    let settings = records.next().ok_or("missing settings capture")??;
+    let calls = settings["calls"]
+        .as_array()
+        .ok_or("missing settings calls")?;
+    assert_eq!(calls.len(), 6);
+    for call in calls {
+        let args = &call["args"];
+        let thread = args["threadId"].as_str().ok_or("missing thread id")?;
+        let key = args["key"].as_str().ok_or("missing setting key")?;
+        let value = get_thread_setting(pool, thread, key).await?;
+        assert_eq!(value.as_ref(), call.get("result"), "{thread}/{key}");
+    }
+    let rows = records.next().ok_or("missing settings rows capture")??;
+    let actual = json_rows(
+        pool,
+        r#"SELECT id, "resourceId", title, metadata FROM public.mastra_threads
+           WHERE id IN ('thread-1', 'thread-empty') ORDER BY id"#,
+    )
+    .await?;
+    assert_eq!(actual, rows["calls"][0]["result"]);
+    assert!(records.next().is_none());
     Ok(())
 }
 

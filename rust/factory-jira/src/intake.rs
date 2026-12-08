@@ -7,8 +7,10 @@
 use base64::Engine;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use icu_collator::{Collator, CollatorBorrowed};
+use icu_locale::locale;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::sync::LazyLock;
 use url::Url;
 
 use crate::error::JiraApiError;
@@ -286,31 +288,72 @@ pub struct ConnectionGroup {
     pub scopes: Vec<JqlScope>,
 }
 
+/// The en-US collation the original's `localeCompare` resolves to: ICU 78.2 /
+/// CLDR 48 defaults (tertiary strength, non-ignorable punctuation, numeric
+/// off, case-first off) — the same pins and locale `mastra-agent`'s
+/// `locale_order.rs` uses for the same JS comparator.
+static COLLATION: LazyLock<Result<CollatorBorrowed<'static>, String>> = LazyLock::new(|| {
+    Collator::try_new(locale!("en-US").into(), Default::default())
+        .map_err(|error| error.to_string())
+});
+
+fn collator() -> Result<&'static CollatorBorrowed<'static>, JiraApiError> {
+    COLLATION.as_ref().map_err(|error| JiraApiError {
+        message: format!("Jira collation data is unavailable: {error}"),
+        status: 502,
+        code: "jira_request_failed",
+    })
+}
+
 /// `groupSources`: group source scopes per connection. Scopes whose id doesn't
-/// decode are dropped; the first scope for a project wins. Ordering is bytewise;
-/// the original's `localeCompare` differs only for ids that mix letter case.
-pub fn group_sources(scopes: &[JqlScope]) -> Vec<ConnectionGroup> {
-    let mut groups: BTreeMap<String, BTreeMap<String, JqlScope>> = BTreeMap::new();
+/// decode are dropped; the first scope for a project wins. Connections sort by
+/// the original's `localeCompare` on the connection id, and the scopes of a
+/// connection by `localeCompare` on the decoded project id; collation ties keep
+/// first-appearance order, as the original's Map insertion order plus the
+/// stable `Array#sort` does.
+pub fn group_sources(scopes: &[JqlScope]) -> Result<Vec<ConnectionGroup>, JiraApiError> {
+    let collation = collator()?;
+    // First-appearance order and first-scope-wins, mirroring the JS Maps.
+    let mut groups: Vec<ConnectionGroup> = Vec::new();
     for scope in scopes {
         let Some(source) = decode_source_id(&scope.project_id) else {
             continue;
         };
-        let projects = groups.entry(source.connection_id).or_default();
-        projects
-            .entry(source.project_id.clone())
-            .or_insert_with(|| JqlScope {
-                project_id: source.project_id,
-                include: scope.include.clone(),
-                exclude: scope.exclude.clone(),
-            });
+        let index = match groups
+            .iter()
+            .position(|group| group.connection_id == source.connection_id)
+        {
+            Some(index) => index,
+            None => {
+                groups.push(ConnectionGroup {
+                    connection_id: source.connection_id.clone(),
+                    scopes: Vec::new(),
+                });
+                groups.len() - 1
+            }
+        };
+        let group = &mut groups[index];
+        if group
+            .scopes
+            .iter()
+            .any(|existing| existing.project_id == source.project_id)
+        {
+            continue;
+        }
+        group.scopes.push(JqlScope {
+            project_id: source.project_id,
+            include: scope.include.clone(),
+            exclude: scope.exclude.clone(),
+        });
     }
-    groups
-        .into_iter()
-        .map(|(connection_id, projects)| ConnectionGroup {
-            connection_id,
-            scopes: projects.into_values().collect(),
-        })
-        .collect()
+    // Stable locale sorts; ties keep insertion order, as `Array#sort` does.
+    groups.sort_by(|a, b| collation.compare(&a.connection_id, &b.connection_id));
+    for group in &mut groups {
+        group
+            .scopes
+            .sort_by(|a, b| collation.compare(&a.project_id, &b.project_id));
+    }
+    Ok(groups)
 }
 
 /// A normalized site: its origin (`https://acme.atlassian.net`) and host.

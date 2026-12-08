@@ -2,6 +2,7 @@
 //! Work-item storage, the transition service, board lookup, and run storage
 //! are owned elsewhere; this crate only states what it needs from them.
 
+use factory_board_engine::phase_outcome_move::BoardEngine as OutcomeBoardEngine;
 use mastra_contracts::factory_board_run::Actor;
 use serde_json::Value;
 
@@ -15,6 +16,18 @@ pub struct MoveRequest {
     pub stage: String,
     pub expected_revision: u64,
     pub actor: Actor,
+    pub actor_id: Option<String>,
+    pub actor_binding_id: Option<String>,
+    pub actor_role: Option<String>,
+    pub ingress: Option<MoveIngress>,
+    pub cause: Option<String>,
+}
+
+/// The ingress that makes a move retry-safe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveIngress {
+    pub kind: String,
+    pub identity: String,
 }
 
 /// A session run of a card ended (`runEnded` binding).
@@ -23,6 +36,8 @@ pub struct RunEnd {
     pub org_id: String,
     pub factory_project_id: String,
     pub work_item_id: String,
+    /// The binding whose session ended; absent only in older captured input.
+    pub binding_id: Option<String>,
     pub role: String,
     /// The ending run's id; an empty id counts as none, as the original's truthiness did.
     pub run_end: Option<String>,
@@ -58,10 +73,13 @@ pub trait RunStore {
 }
 
 /// Applies a card's pending phase outcome after its run ended (`applyPhaseOutcome`).
-/// Its body (review-phase and pull-request handling) is not ported here.
 pub trait PhaseOutcomes {
-    /// Whether a move was made.
-    fn apply(&self, run_end: &RunEnd) -> Result<bool, String>;
+    /// Whether a move was made, using the board engine to route outcome moves.
+    fn apply(
+        &self,
+        run_end: &RunEnd,
+        board_engine: &dyn OutcomeBoardEngine,
+    ) -> Result<bool, String>;
 }
 
 /// Whether a working phase starts on its own for this run (`startsInAutoPhase`).

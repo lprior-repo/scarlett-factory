@@ -1,7 +1,6 @@
-//! Replays `gitlabIntakeLookup` cases captured from the original JS
-//! (`dist/integrations/gitlab/intake-lookup.js`). The capture echoes `cardRuleFacts` as
-//! `{__cardFacts}` and `externalSourceForWorkItem` as `{__externalSource}`, and wires the ports
-//! to each case's connections, item and flags.
+//! Replays `gitlabIntakeLookup` against real behavior captured from the installed JavaScript.
+//! The card facts are produced by the public Rust `card_rule_facts` projection; the journal
+//! records the observable calls in order.
 
 use std::cell::RefCell;
 
@@ -96,14 +95,6 @@ impl GitLabIntakePorts for Fake<'_> {
         self.fail_if("memberThrows", "member down")?;
         Ok(self.case.get("memberLevel").and_then(Value::as_f64))
     }
-
-    fn card_rule_facts(&self, input: Value) -> Value {
-        json!({ "__cardFacts": input })
-    }
-
-    fn external_source(&self, source: &str, source_key: &str, url: &Value) -> Value {
-        json!({ "__externalSource": [source, source_key, url] })
-    }
 }
 
 fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {
@@ -126,8 +117,13 @@ fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {
 fn intake_lookup_matches_captured_cases() {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/intake_lookup.json")).unwrap_or_default();
+    assert_eq!(
+        fixture["source"],
+        "@mastra/factory/dist/integrations/gitlab/intake-lookup.js"
+    );
+    assert_eq!(fixture["runtime"], "Node v24.14.0");
     let cases = fixture["cases"].as_array().cloned().unwrap_or_default();
-    assert_eq!(cases.len(), 39);
+    assert_eq!(cases.len(), 42);
     for case in &cases {
         let name = case["name"].as_str().unwrap_or_default();
         let (got, calls) = replay(case);

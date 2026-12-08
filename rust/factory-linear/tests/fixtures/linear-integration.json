@@ -1,0 +1,1752 @@
+{
+ "capturedFrom": {
+  "file": "dist/integrations/linear/integration.js (LinearIntegration: getFreshAccessToken single-flight, intake.listSources/listItems, #resolveIntakeDispatch) with graphql.js",
+  "package": "@mastra/factory",
+  "version": "0.32.0-alpha.12",
+  "runtime": "node v24.14.0",
+  "driver": "tests/capture_linear.mjs"
+ },
+ "scenarioCount": 16,
+ "scenarios": [
+  {
+   "name": "concurrent_refresh_two_callers_share_one_exchange",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1799999999000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "A",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "start",
+     "id": "B",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "release",
+     "gate": "refresh"
+    },
+    {
+     "op": "settle",
+     "id": "A"
+    },
+    {
+     "op": "settle",
+     "id": "B"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.token",
+     "args": {
+      "url": "https://api.linear.app/oauth/token",
+      "form": {
+       "grant_type": "refresh_token",
+       "refresh_token": "rt-1",
+       "client_id": "cid",
+       "client_secret": "csec"
+      }
+     },
+     "gate": "refresh",
+     "ret": {
+      "status": 200,
+      "body": {
+       "access_token": "tok-new",
+       "refresh_token": "rt-2",
+       "expires_in": 3600,
+       "scope": "read,comments:create"
+      },
+      "retryAfter": null
+     }
+    },
+    {
+     "name": "storage.connections.update",
+     "args": [
+      "org1"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "A",
+     "ok": "tok-new"
+    },
+    {
+     "id": "B",
+     "ok": "tok-new"
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-new",
+     "refreshToken": "rt-2",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "concurrent_refresh_three_callers_share_one_exchange",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1799999999000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "A",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "start",
+     "id": "B",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "start",
+     "id": "C",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "release",
+     "gate": "refresh"
+    },
+    {
+     "op": "settle",
+     "id": "A"
+    },
+    {
+     "op": "settle",
+     "id": "B"
+    },
+    {
+     "op": "settle",
+     "id": "C"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.token",
+     "args": {
+      "url": "https://api.linear.app/oauth/token",
+      "form": {
+       "grant_type": "refresh_token",
+       "refresh_token": "rt-1",
+       "client_id": "cid",
+       "client_secret": "csec"
+      }
+     },
+     "gate": "refresh",
+     "ret": {
+      "status": 200,
+      "body": {
+       "access_token": "tok-new",
+       "refresh_token": "rt-2",
+       "expires_in": 3600,
+       "scope": "read,comments:create"
+      },
+      "retryAfter": null
+     }
+    },
+    {
+     "name": "storage.connections.update",
+     "args": [
+      "org1"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "A",
+     "ok": "tok-new"
+    },
+    {
+     "id": "B",
+     "ok": "tok-new"
+    },
+    {
+     "id": "C",
+     "ok": "tok-new"
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-new",
+     "refreshToken": "rt-2",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "concurrent_refresh_all_share_reauth_on_400",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1799999999000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "A",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "start",
+     "id": "B",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "release",
+     "gate": "refresh"
+    },
+    {
+     "op": "settle",
+     "id": "A"
+    },
+    {
+     "op": "settle",
+     "id": "B"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.token",
+     "args": {
+      "url": "https://api.linear.app/oauth/token",
+      "form": {
+       "grant_type": "refresh_token",
+       "refresh_token": "rt-1",
+       "client_id": "cid",
+       "client_secret": "csec"
+      }
+     },
+     "gate": "refresh",
+     "ret": {
+      "status": 400,
+      "body": {
+       "error": "invalid_grant"
+      },
+      "retryAfter": null
+     }
+    }
+   ],
+   "results": [
+    {
+     "id": "A",
+     "err": {
+      "name": "Error",
+      "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+      "code": null,
+      "status": null,
+      "retryAfterSeconds": null,
+      "path": null,
+      "isReauth": true
+     }
+    },
+    {
+     "id": "B",
+     "err": {
+      "name": "Error",
+      "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+      "code": null,
+      "status": null,
+      "retryAfterSeconds": null,
+      "path": null,
+      "isReauth": true
+     }
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-a",
+     "refreshToken": "rt-1",
+     "expiresAtMs": 1799999999000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "concurrent_refresh_distinct_orgs_refresh_independently",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1799999999000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     },
+     "org2": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1799999999000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "A",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "A"
+    },
+    {
+     "op": "start",
+     "id": "B",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org2",
+      "connection": {
+       "orgId": "org2",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "B"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.token",
+     "args": {
+      "url": "https://api.linear.app/oauth/token",
+      "form": {
+       "grant_type": "refresh_token",
+       "refresh_token": "rt-1",
+       "client_id": "cid",
+       "client_secret": "csec"
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "access_token": "tok-new-1",
+       "refresh_token": "rt-2",
+       "expires_in": 3600,
+       "scope": "read,comments:create"
+      },
+      "retryAfter": null
+     }
+    },
+    {
+     "name": "storage.connections.update",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org2"
+     ]
+    },
+    {
+     "name": "fetch.token",
+     "args": {
+      "url": "https://api.linear.app/oauth/token",
+      "form": {
+       "grant_type": "refresh_token",
+       "refresh_token": "rt-1",
+       "client_id": "cid",
+       "client_secret": "csec"
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "access_token": "tok-new-2",
+       "refresh_token": "rt-2",
+       "expires_in": 3600,
+       "scope": "read,comments:create"
+      },
+      "retryAfter": null
+     }
+    },
+    {
+     "name": "storage.connections.update",
+     "args": [
+      "org2"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "A",
+     "ok": "tok-new-1"
+    },
+    {
+     "id": "B",
+     "ok": "tok-new-2"
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-new-1",
+     "refreshToken": "rt-2",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    },
+    "org2": {
+     "accessToken": "tok-new-2",
+     "refreshToken": "rt-2",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "concurrent_refresh_later_caller_reuses_freshened_row",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1799999999000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "A",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "A"
+    },
+    {
+     "op": "start",
+     "id": "B",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "B"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.token",
+     "args": {
+      "url": "https://api.linear.app/oauth/token",
+      "form": {
+       "grant_type": "refresh_token",
+       "refresh_token": "rt-1",
+       "client_id": "cid",
+       "client_secret": "csec"
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "access_token": "tok-new",
+       "refresh_token": "rt-2",
+       "expires_in": 3600,
+       "scope": "read,comments:create"
+      },
+      "retryAfter": null
+     }
+    },
+    {
+     "name": "storage.connections.update",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "A",
+     "ok": "tok-new"
+    },
+    {
+     "id": "B",
+     "ok": "tok-new"
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-new",
+     "refreshToken": "rt-2",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "concurrent_refresh_missing_row_reauths_both",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {}
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "A",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "start",
+     "id": "B",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "A"
+    },
+    {
+     "op": "settle",
+     "id": "B"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "A",
+     "err": {
+      "name": "Error",
+      "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+      "code": null,
+      "status": null,
+      "retryAfterSeconds": null,
+      "path": null,
+      "isReauth": true
+     }
+    },
+    {
+     "id": "B",
+     "err": {
+      "name": "Error",
+      "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+      "code": null,
+      "status": null,
+      "retryAfterSeconds": null,
+      "path": null,
+      "isReauth": true
+     }
+    }
+   ],
+   "finalStore": {}
+  },
+  {
+   "name": "concurrent_refresh_no_refresh_token_reauths_both",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": null,
+      "expiresAtMs": 1799999999000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "A",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": null,
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "start",
+     "id": "B",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": null,
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "A"
+    },
+    {
+     "op": "settle",
+     "id": "B"
+    }
+   ],
+   "journal": [],
+   "results": [
+    {
+     "id": "A",
+     "err": {
+      "name": "Error",
+      "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+      "code": null,
+      "status": null,
+      "retryAfterSeconds": null,
+      "path": null,
+      "isReauth": true
+     }
+    },
+    {
+     "id": "B",
+     "err": {
+      "name": "Error",
+      "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+      "code": null,
+      "status": null,
+      "retryAfterSeconds": null,
+      "path": null,
+      "isReauth": true
+     }
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-a",
+     "refreshToken": null,
+     "expiresAtMs": 1799999999000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "concurrent_refresh_stored_row_already_fresh_returns_stored",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-other",
+      "refreshToken": "rt-9",
+      "expiresAtMs": 1800003600000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "A",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "start",
+     "id": "B",
+     "call": {
+      "fn": "getFreshAccessToken",
+      "orgId": "org1",
+      "connection": {
+       "orgId": "org1",
+       "accessToken": "tok-a",
+       "refreshToken": "rt-1",
+       "expiresAtMs": 1799999999000,
+       "scope": "read,comments:create"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "A"
+    },
+    {
+     "op": "settle",
+     "id": "B"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "A",
+     "ok": "tok-other"
+    },
+    {
+     "id": "B",
+     "ok": "tok-other"
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-other",
+     "refreshToken": "rt-9",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "intake_list_sources_fresh_connection",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1800003600000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "S",
+     "call": {
+      "fn": "intake.listSources",
+      "orgId": "org1"
+     }
+    },
+    {
+     "op": "settle",
+     "id": "S"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.graphql",
+     "args": {
+      "url": "https://api.linear.app/graphql",
+      "authorization": "Bearer tok-a",
+      "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+      "variables": {
+       "first": 100
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "data": {
+        "projects": {
+         "nodes": [
+          {
+           "id": "p1",
+           "name": "Proj p1",
+           "state": "started",
+           "teams": {
+            "nodes": [
+             {
+              "id": "t1",
+              "key": "ENG",
+              "name": "Eng"
+             }
+            ]
+           }
+          },
+          {
+           "id": "p2",
+           "name": "Proj p2",
+           "state": "started",
+           "teams": {
+            "nodes": [
+             {
+              "id": "t1",
+              "key": "ENG",
+              "name": "Eng"
+             }
+            ]
+           }
+          }
+         ],
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+         }
+        }
+       }
+      },
+      "retryAfter": null
+     }
+    },
+    {
+     "name": "fetch.graphql",
+     "args": {
+      "url": "https://api.linear.app/graphql",
+      "authorization": "Bearer tok-a",
+      "query": "query Teams($first: Int!, $after: String) {\n      teams(first: $first, after: $after) {\n        nodes { id key name }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+      "variables": {
+       "first": 100
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "data": {
+        "teams": {
+         "nodes": [
+          {
+           "id": "t1",
+           "key": "ENG",
+           "name": "Eng"
+          },
+          {
+           "id": "t2",
+           "key": "OPS",
+           "name": "Ops"
+          }
+         ],
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+         }
+        }
+       }
+      },
+      "retryAfter": null
+     }
+    }
+   ],
+   "results": [
+    {
+     "id": "S",
+     "ok": [
+      {
+       "id": "p1",
+       "name": "Proj p1",
+       "type": "project"
+      },
+      {
+       "id": "p2",
+       "name": "Proj p2",
+       "type": "project"
+      },
+      {
+       "id": "linear-team:t1",
+       "name": "Eng",
+       "type": "team",
+       "metadata": {
+        "teamKey": "ENG"
+       }
+      },
+      {
+       "id": "linear-team:t2",
+       "name": "Ops",
+       "type": "team",
+       "metadata": {
+        "teamKey": "OPS"
+       }
+      }
+     ]
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-a",
+     "refreshToken": "rt-1",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "intake_list_sources_refreshes_then_lists",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1799999999000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "S",
+     "call": {
+      "fn": "intake.listSources",
+      "orgId": "org1"
+     }
+    },
+    {
+     "op": "settle",
+     "id": "S"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.token",
+     "args": {
+      "url": "https://api.linear.app/oauth/token",
+      "form": {
+       "grant_type": "refresh_token",
+       "refresh_token": "rt-1",
+       "client_id": "cid",
+       "client_secret": "csec"
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "access_token": "tok-new",
+       "refresh_token": "rt-2",
+       "expires_in": 3600,
+       "scope": "read,comments:create"
+      },
+      "retryAfter": null
+     }
+    },
+    {
+     "name": "storage.connections.update",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.graphql",
+     "args": {
+      "url": "https://api.linear.app/graphql",
+      "authorization": "Bearer tok-new",
+      "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+      "variables": {
+       "first": 100
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "data": {
+        "projects": {
+         "nodes": [
+          {
+           "id": "p1",
+           "name": "Proj p1",
+           "state": "started",
+           "teams": {
+            "nodes": [
+             {
+              "id": "t1",
+              "key": "ENG",
+              "name": "Eng"
+             }
+            ]
+           }
+          },
+          {
+           "id": "p2",
+           "name": "Proj p2",
+           "state": "started",
+           "teams": {
+            "nodes": [
+             {
+              "id": "t1",
+              "key": "ENG",
+              "name": "Eng"
+             }
+            ]
+           }
+          }
+         ],
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+         }
+        }
+       }
+      },
+      "retryAfter": null
+     }
+    },
+    {
+     "name": "fetch.graphql",
+     "args": {
+      "url": "https://api.linear.app/graphql",
+      "authorization": "Bearer tok-new",
+      "query": "query Teams($first: Int!, $after: String) {\n      teams(first: $first, after: $after) {\n        nodes { id key name }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+      "variables": {
+       "first": 100
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "data": {
+        "teams": {
+         "nodes": [
+          {
+           "id": "t1",
+           "key": "ENG",
+           "name": "Eng"
+          },
+          {
+           "id": "t2",
+           "key": "OPS",
+           "name": "Ops"
+          }
+         ],
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+         }
+        }
+       }
+      },
+      "retryAfter": null
+     }
+    }
+   ],
+   "results": [
+    {
+     "id": "S",
+     "ok": [
+      {
+       "id": "p1",
+       "name": "Proj p1",
+       "type": "project"
+      },
+      {
+       "id": "p2",
+       "name": "Proj p2",
+       "type": "project"
+      },
+      {
+       "id": "linear-team:t1",
+       "name": "Eng",
+       "type": "team",
+       "metadata": {
+        "teamKey": "ENG"
+       }
+      },
+      {
+       "id": "linear-team:t2",
+       "name": "Ops",
+       "type": "team",
+       "metadata": {
+        "teamKey": "OPS"
+       }
+      }
+     ]
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-new",
+     "refreshToken": "rt-2",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "intake_list_sources_no_connection_returns_empty",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {}
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "S",
+     "call": {
+      "fn": "intake.listSources",
+      "orgId": "org1"
+     }
+    },
+    {
+     "op": "settle",
+     "id": "S"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "S",
+     "ok": []
+    }
+   ],
+   "finalStore": {}
+  },
+  {
+   "name": "intake_list_items_first_page",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1800003600000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "S",
+     "call": {
+      "fn": "intake.listItems",
+      "orgId": "org1",
+      "sourceIds": [
+       "linear-team:t1"
+      ]
+     }
+    },
+    {
+     "op": "settle",
+     "id": "S"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    },
+    {
+     "name": "fetch.graphql",
+     "args": {
+      "url": "https://api.linear.app/graphql",
+      "authorization": "Bearer tok-a",
+      "query": "query Intake($first: Int!, $after: String, $stateTypes: [String!], $teamIds: [ID!]) {\n      issues(first: $first, after: $after, orderBy: updatedAt, filter: { state: { type: { in: $stateTypes } }, team: { id: { in: $teamIds } } }) {\n        nodes { \n  id\n  identifier\n  number\n  title\n  description\n  url\n  priority\n  priorityLabel\n  labels { nodes { id name } }\n  state { id name type }\n  team { id key name }\n  project { id }\n  assignee { id name displayName email avatarUrl }\n  creator { id name displayName email avatarUrl }\n  createdAt\n  updatedAt\n  archivedAt }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+      "variables": {
+       "first": 30,
+       "after": null,
+       "stateTypes": [
+        "triage",
+        "backlog",
+        "unstarted",
+        "started"
+       ],
+       "teamIds": [
+        "t1"
+       ]
+      }
+     },
+     "ret": {
+      "status": 200,
+      "body": {
+       "data": {
+        "issues": {
+         "nodes": [
+          {
+           "id": "iY",
+           "identifier": "ENG-11",
+           "number": 1,
+           "title": "Title ENG-11",
+           "description": "d",
+           "url": "https://linear.app/x/ENG-11",
+           "priority": 2,
+           "priorityLabel": "High",
+           "labels": {
+            "nodes": [
+             {
+              "id": "l1",
+              "name": "bug"
+             }
+            ]
+           },
+           "state": {
+            "id": "s1",
+            "name": "In Progress",
+            "type": "started"
+           },
+           "team": {
+            "id": "t1",
+            "key": "ENG",
+            "name": "Eng"
+           },
+           "project": null,
+           "assignee": {
+            "id": "u9",
+            "name": "Ann",
+            "displayName": "ann",
+            "email": "a@x",
+            "avatarUrl": null
+           },
+           "creator": null,
+           "createdAt": "2026-01-01T00:00:00.000Z",
+           "updatedAt": "2026-01-02T00:00:00.000Z",
+           "archivedAt": null
+          }
+         ],
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+         }
+        }
+       }
+      },
+      "retryAfter": null
+     }
+    }
+   ],
+   "results": [
+    {
+     "id": "S",
+     "ok": {
+      "items": [
+       {
+        "source": {
+         "type": "issue",
+         "externalId": "iY",
+         "url": "https://linear.app/x/ENG-11"
+        },
+        "sourceId": "linear-team:t1",
+        "title": "ENG-11: Title ENG-11",
+        "status": "In Progress",
+        "labels": [
+         "bug"
+        ],
+        "assignee": "Ann",
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "metadata": {
+         "identifier": "ENG-11",
+         "stateType": "started",
+         "priority": "High",
+         "team": "ENG"
+        }
+       }
+      ],
+      "nextCursor": null
+     }
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-a",
+     "refreshToken": "rt-1",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "intake_list_items_empty_sources_returns_empty_page",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1800003600000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "S",
+     "call": {
+      "fn": "intake.listItems",
+      "orgId": "org1",
+      "sourceIds": []
+     }
+    },
+    {
+     "op": "settle",
+     "id": "S"
+    }
+   ],
+   "journal": [],
+   "results": [
+    {
+     "id": "S",
+     "ok": {
+      "items": [],
+      "nextCursor": null
+     }
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-a",
+     "refreshToken": "rt-1",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "intake_list_items_no_connection_returns_empty_page",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {}
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "S",
+     "call": {
+      "fn": "intake.listItems",
+      "orgId": "org1",
+      "sourceIds": [
+       "linear-team:t1"
+      ]
+     }
+    },
+    {
+     "op": "settle",
+     "id": "S"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "S",
+     "ok": {
+      "items": [],
+      "nextCursor": null
+     }
+    }
+   ],
+   "finalStore": {}
+  },
+  {
+   "name": "intake_resolve_dispatch_issue_returns_connection",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1800003600000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "S",
+     "call": {
+      "fn": "resolveIntakeDispatch",
+      "orgId": "org1",
+      "externalSource": {
+       "type": "issue",
+       "externalId": "i1"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "S"
+    }
+   ],
+   "journal": [
+    {
+     "name": "storage.connections.get",
+     "args": [
+      "org1"
+     ]
+    }
+   ],
+   "results": [
+    {
+     "id": "S",
+     "ok": {
+      "connection": {
+       "type": "oauth",
+       "accessToken": "tok-a"
+      },
+      "issueId": "i1"
+     }
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-a",
+     "refreshToken": "rt-1",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  },
+  {
+   "name": "intake_resolve_dispatch_non_issue_returns_null",
+   "setup": {
+    "nowMs": 1800000000000,
+    "rows": {
+     "org1": {
+      "accessToken": "tok-a",
+      "refreshToken": "rt-1",
+      "expiresAtMs": 1800003600000,
+      "scope": "read,comments:create",
+      "workspaceName": null,
+      "workspaceUrlKey": null
+     }
+    }
+   },
+   "steps": [
+    {
+     "op": "start",
+     "id": "S",
+     "call": {
+      "fn": "resolveIntakeDispatch",
+      "orgId": "org1",
+      "externalSource": {
+       "type": "pull-request",
+       "externalId": "2"
+      }
+     }
+    },
+    {
+     "op": "settle",
+     "id": "S"
+    }
+   ],
+   "journal": [],
+   "results": [
+    {
+     "id": "S",
+     "ok": null
+    }
+   ],
+   "finalStore": {
+    "org1": {
+     "accessToken": "tok-a",
+     "refreshToken": "rt-1",
+     "expiresAtMs": 1800003600000,
+     "scope": "read,comments:create",
+     "workspaceName": null,
+     "workspaceUrlKey": null
+    }
+   }
+  }
+ ]
+}

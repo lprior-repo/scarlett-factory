@@ -7,6 +7,7 @@ license = "Apache-2.0"
 
 [dependencies]
 mastra-contracts = { path = "../mastra-contracts" }
+factory-board-engine = { path = "../factory-board-engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 

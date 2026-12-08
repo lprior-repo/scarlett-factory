@@ -3,14 +3,15 @@
 //! `exchangeOAuthCode`, `refreshAccessToken`, `#requestTokens`,
 //! `getFreshAccessToken`, `canPostComments`).
 //!
-//! The JS single-flight map (one refresh per org across concurrent callers) is
-//! not ported: this module is synchronous and has no concurrent callers. The
-//! host runtime owns that coordination (see `rust/MAP.md`).
+//! The JS single-flight map (one refresh per org across concurrent callers) is ported
+//! in [`crate::refresh`]; this module is the synchronous single-caller projection of
+//! the same rules, and shares its form-building and response normalization (see
+//! `rust/MAP.md`).
 
 use serde_json::Value;
 
 use crate::error::LinearError;
-use crate::transport::{HttpBody, HttpRequest, LinearHttp};
+use crate::transport::{HttpBody, HttpRequest, HttpResponse, LinearHttp};
 
 pub const AUTHORIZE_URL: &str = "https://linear.app/oauth/authorize";
 pub const TOKEN_URL: &str = "https://api.linear.app/oauth/token";
@@ -59,8 +60,10 @@ pub trait ConnectionStore {
 /// `canPostComments`: scopes split on whitespace or commas; `comments:create`, `write`
 /// or `admin` grant posting. A missing scope counts as read-only.
 pub fn can_post_comments(scope: Option<&str>) -> bool {
+    let Some(scope) = scope else {
+        return false;
+    };
     scope
-        .unwrap_or("")
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|s| !s.is_empty())
         .any(|s| matches!(s, "comments:create" | "write" | "admin"))
@@ -137,12 +140,7 @@ impl OAuthApp<'_> {
         label: &'static str,
         now_ms: i64,
     ) -> Result<TokenSet, LinearError> {
-        let mut form: Vec<(String, String)> = params
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        form.push(("client_id".to_owned(), self.client_id.to_owned()));
-        form.push(("client_secret".to_owned(), self.client_secret.to_owned()));
+        let form = token_form(params, self.client_id, self.client_secret);
         let request = HttpRequest {
             url: TOKEN_URL,
             headers: vec![(
@@ -152,27 +150,55 @@ impl OAuthApp<'_> {
             body: HttpBody::Form(form),
         };
         let response = self.http.post(&request)?;
-        if !(200..300).contains(&response.status) {
-            return Err(LinearError::TokenRequest {
-                label,
-                status: response.status,
-            });
-        }
-        let body: Value = serde_json::from_str(&response.body)
-            .map_err(|e| LinearError::Transport(e.to_string()))?;
-        let access_token = body["access_token"]
-            .as_str()
-            .filter(|t| !t.is_empty())
-            .ok_or(LinearError::TokenNoAccessToken { label })?;
-        Ok(TokenSet {
-            access_token: access_token.to_owned(),
-            refresh_token: body["refresh_token"].as_str().map(str::to_owned),
-            expires_at_ms: body["expires_in"]
-                .as_f64()
-                .map(|secs| now_ms + (secs * 1000.0) as i64),
-            scope: body["scope"].as_str().map(str::to_owned),
-        })
+        normalize_token_response(&response, label, now_ms)
     }
+}
+
+/// The token request form: the grant parameters plus the client credentials, in the order
+/// `URLSearchParams({...params, client_id, client_secret})` serializes them.
+pub fn token_form(
+    params: &[(&str, &str)],
+    client_id: &str,
+    client_secret: &str,
+) -> Vec<(String, String)> {
+    let mut form: Vec<(String, String)> = params
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    form.push(("client_id".to_owned(), client_id.to_owned()));
+    form.push(("client_secret".to_owned(), client_secret.to_owned()));
+    form
+}
+
+/// `#requestTokens` after the `fetch`: a non-2xx status is a token request failure, a 2xx
+/// body without an access token is an error, and the normalized token set carries the expiry
+/// as `now + expires_in * 1000`. Shared by the synchronous [`OAuthApp`] and the asynchronous
+/// refresh coordinator ([`crate::refresh`]), which fetch through different seams.
+pub fn normalize_token_response(
+    response: &HttpResponse,
+    label: &'static str,
+    now_ms: i64,
+) -> Result<TokenSet, LinearError> {
+    if !(200..300).contains(&response.status) {
+        return Err(LinearError::TokenRequest {
+            label,
+            status: response.status,
+        });
+    }
+    let body: Value =
+        serde_json::from_str(&response.body).map_err(|e| LinearError::Transport(e.to_string()))?;
+    let access_token = body["access_token"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or(LinearError::TokenNoAccessToken { label })?;
+    Ok(TokenSet {
+        access_token: access_token.to_owned(),
+        refresh_token: body["refresh_token"].as_str().map(str::to_owned),
+        expires_at_ms: body["expires_in"]
+            .as_f64()
+            .map(|secs| now_ms + (secs * 1000.0) as i64),
+        scope: body["scope"].as_str().map(str::to_owned),
+    })
 }
 
 /// `#updateTokens`' row merge: the rotated tokens replace the row's tokens, and the
@@ -222,11 +248,11 @@ pub fn fresh_access_token(
 }
 
 /// A refresh token the JS would treat as present (`!connection.refreshToken` is false).
-fn usable(token: Option<&str>) -> Option<&str> {
+pub(crate) fn usable(token: Option<&str>) -> Option<&str> {
     token.filter(|t| !t.is_empty())
 }
 
 /// `expiresAt - skew <= now`. A missing expiry never expires.
-fn is_expiring(expires_at_ms: Option<i64>, now_ms: i64) -> bool {
+pub(crate) fn is_expiring(expires_at_ms: Option<i64>, now_ms: i64) -> bool {
     expires_at_ms.is_some_and(|expires| expires - TOKEN_REFRESH_SKEW_MS <= now_ms)
 }

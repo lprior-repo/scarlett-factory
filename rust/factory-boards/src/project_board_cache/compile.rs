@@ -84,7 +84,12 @@ impl Compiling<'_> {
     }
 
     fn skill_problems(&self, board: &Board) -> Vec<String> {
-        find_board_skill_problems(board, &self.inner.cfg.code_skills, self.project_skills)
+        find_board_skill_problems(
+            board,
+            &self.inner.cfg.code_skills,
+            self.inner.cfg.local_skills_root.as_deref(),
+            self.project_skills,
+        )
     }
 
     fn report(&mut self, row: &StoredBoard, messages: Vec<String>) {

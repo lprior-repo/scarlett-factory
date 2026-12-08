@@ -315,4 +315,32 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn matches_factory_closing_reference_separators() -> Result<(), Box<dyn std::error::Error>> {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../parity/closing_references_separators.json"))?;
+        assert_eq!(cases.len(), 26);
+        for case in cases {
+            let provider = match case["provider"].as_str() {
+                Some("github") => Provider::GitHub,
+                Some("gitlab") => Provider::GitLab,
+                _ => return Err("unknown provider in capture".into()),
+            };
+            let repository = case["repository"]
+                .as_str()
+                .ok_or("missing captured repository")?;
+            assert_eq!(
+                json!(closing_issue_numbers(
+                    case["text"].as_str(),
+                    provider,
+                    repository
+                )),
+                case["expected"],
+                "{}",
+                case["name"]
+            );
+        }
+        Ok(())
+    }
 }

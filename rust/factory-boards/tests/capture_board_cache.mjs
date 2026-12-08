@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const LAB = process.env.MASTRA_LAB ?? join(homedir(), ".cache/scarlett-VelvetIntegrate-lab/node_modules");
 const DIST = join(LAB, "@mastra/factory/dist");
@@ -403,6 +403,14 @@ scenario("compile-code-board-with-skill-problems-merges-them", {
     snapshot: [snapshot([row("work"), row("skilly", { phases: DEFINITIONS.skilly.phases.filter((p) => p.key !== "builtin") })])],
   },
   steps: [...describeOnce()],
+});
+scenario("local-skills-apply-to-code-fallback-and-project-compilation", {
+  setup: { boards: ["work", "app", "skilly"], localSkills: true },
+  ports: {
+    seededBoardKeys: [ok(["work", "app", "skilly"])],
+    snapshot: [snapshot([row("work"), row("app", { phases: [] }), row("skilly")])],
+  },
+  steps: run("describe", S1, "local-skills"),
 });
 scenario("compile-stored-only-row-that-cannot-load", {
   ports: {
@@ -1386,7 +1394,19 @@ if (process.env.FUZZ_COUNT) {
       process.stderr.write(`fuzz scenario ${entry.name} skipped: ${error.message}\n`);
     }
   }
-} else for (const entry of [...SCENARIOS, ...KEPT]) scenarios.push(await runScenario(entry));
+} else for (const entry of [...SCENARIOS, ...KEPT]) {
+  if (!entry.spec.setup?.localSkills) {
+    scenarios.push(await runScenario(entry));
+    continue;
+  }
+  const cwd = process.cwd();
+  process.chdir(fileURLToPath(new URL("./fixtures/cache-local-skills/", import.meta.url)));
+  try {
+    scenarios.push(await runScenario(entry));
+  } finally {
+    process.chdir(cwd);
+  }
+}
 if (new Set(scenarios.map((s) => s.name)).size !== scenarios.length) throw new Error("duplicate scenario names");
 
 const behaviours = Object.fromEntries(Object.entries(LIBRARY).map(([name, board]) => [name, { builtin: board === workBoard, behaviour: codeBehaviourOf(board) }]));
@@ -1397,7 +1417,7 @@ const header = {
     file: "dist/boards/project-boards.js (ProjectBoardCache) with boards/work-seeds.js, boards/stored-board.js, skills/app-skills.js",
     node: process.version,
     driver: "tests/capture_board_cache.mjs",
-    note: "cwd holds no factory-skills folder; every port call is journaled; each fake port answers one macrotask later",
+    note: "cwd holds no factory-skills folder except for the local-skills scenario; ports are journaled and answer one macrotask later",
   },
   scenarioCount: scenarios.length,
   codeBoards: Object.fromEntries(Object.entries(DEFINITIONS).filter(([n]) => n in LIBRARY).map(([name, definition]) => [name, { definition, ...behaviours[name] }])),

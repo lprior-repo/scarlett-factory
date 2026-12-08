@@ -1,0 +1,1481 @@
+{
+  "capturedFrom": {
+    "files": [
+      "dist/tools/side-sessions.js"
+    ],
+    "package": "@mastra/factory",
+    "version": "0.32.0-alpha.12",
+    "runtime": "node v24.14.0",
+    "driver": "tests/capture_side_sessions.mjs"
+  },
+  "caseCount": 13,
+  "cases": [
+    {
+      "name": "project-filter-and-default-fields",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "records": [],
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "title": "Side one",
+            "updatedAt": "2026-01-03T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-2",
+            "updatedAt": "2026-01-04T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-3",
+            "factoryProjectId": "proj-2",
+            "updatedAt": "2026-01-05T00:00:00.000Z"
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-2",
+            "title": "side-2",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-04T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-1",
+            "title": "Side one",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-03T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": []
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": "Side one",
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-03T00:00:00.000Z"
+            },
+            {
+              "sessionId": "side-2",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-04T00:00:00.000Z"
+            },
+            {
+              "sessionId": "side-3",
+              "title": null,
+              "factoryProjectId": "proj-2",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-05T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-2"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-2"
+          },
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "thread-window-and-from-session-filter",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "records": [
+          {
+            "kind": "progress",
+            "createdAt": "2026-01-02T00:00:00.000Z",
+            "fromSession": "side-1"
+          },
+          {
+            "kind": "blocked",
+            "createdAt": "2026-01-03T00:00:00.000Z",
+            "fromSession": "side-1"
+          },
+          {
+            "kind": "progress",
+            "createdAt": "2026-01-05T00:00:00.000Z",
+            "fromSession": "s-x"
+          }
+        ],
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-04T00:00:00.000Z"
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "parked",
+            "lastReport": {
+              "kind": "blocked",
+              "at": "2026-01-03T00:00:00.000Z"
+            },
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-03T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": [
+            {
+              "kind": "progress",
+              "createdAt": "2026-01-02T00:00:00.000Z",
+              "attributes": {
+                "from-session": "side-1"
+              }
+            },
+            {
+              "kind": "blocked",
+              "createdAt": "2026-01-03T00:00:00.000Z",
+              "attributes": {
+                "from-session": "side-1"
+              }
+            },
+            {
+              "kind": "progress",
+              "createdAt": "2026-01-05T00:00:00.000Z",
+              "attributes": {
+                "from-session": "s-x"
+              }
+            }
+          ]
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-04T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "pre-read-records-skip-window",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {
+        "records": [
+          {
+            "kind": "blocked",
+            "createdAt": "2026-01-02T00:00:00.000Z",
+            "attributes": {
+              "from-session": "side-1"
+            }
+          }
+        ]
+      },
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-04T00:00:00.000Z"
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "parked",
+            "lastReport": {
+              "kind": "blocked",
+              "at": "2026-01-02T00:00:00.000Z"
+            },
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-04T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "notifications-unwired-empty-records",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": false,
+          "parked": false,
+          "model": false
+        },
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-02T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "running-beats-blocked",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "records": [
+          {
+            "kind": "blocked",
+            "createdAt": "2026-01-03T00:00:00.000Z",
+            "fromSession": "side-1"
+          }
+        ],
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "running": {
+          "side-1": true
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "running",
+            "lastReport": {
+              "kind": "blocked",
+              "at": "2026-01-03T00:00:00.000Z"
+            },
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-03T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": [
+            {
+              "kind": "blocked",
+              "createdAt": "2026-01-03T00:00:00.000Z",
+              "attributes": {
+                "from-session": "side-1"
+              }
+            }
+          ]
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-02T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": true
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "parked-wired-wins",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": true,
+          "model": false
+        },
+        "records": [],
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-2",
+            "updatedAt": "2026-01-03T00:00:00.000Z"
+          }
+        ],
+        "running": {
+          "side-1": true,
+          "side-2": true
+        },
+        "parked": {
+          "side-1": true,
+          "side-2": false
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-2",
+            "title": "side-2",
+            "state": "running",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-03T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "parked",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": []
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-02T00:00:00.000Z"
+            },
+            {
+              "sessionId": "side-2",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-03T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": true
+        },
+        {
+          "call": "isParked",
+          "args": [
+            "side-1"
+          ],
+          "result": true
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-2"
+          ],
+          "result": true
+        },
+        {
+          "call": "isParked",
+          "args": [
+            "side-2"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-2"
+          },
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "active-binding-label-and-stage",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "bindings": {
+          "side-1": "wi-9"
+        },
+        "items": {
+          "wi-9": {
+            "id": "wi-9",
+            "stages": [
+              "running",
+              "review"
+            ],
+            "workItem": {
+              "metadata": {
+                "githubIssueNumber": 42
+              }
+            },
+            "metadata": {}
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": {
+              "id": "wi-9",
+              "label": "#42",
+              "stage": "running"
+            },
+            "model": null,
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": []
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-02T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": {
+            "workItemId": "wi-9"
+          }
+        },
+        {
+          "call": "workItems.getForProject",
+          "args": [
+            "org-1",
+            "proj-1",
+            "wi-9"
+          ],
+          "result": {
+            "id": "wi-9",
+            "stages": [
+              "running",
+              "review"
+            ],
+            "workItem": {
+              "metadata": {
+                "githubIssueNumber": 42
+              }
+            },
+            "metadata": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "binding-null-skips-item",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "bindings": {
+          "side-1": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": []
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-02T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "card-label-and-empty-stages",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "bindings": {
+          "side-1": "wi-11"
+        },
+        "items": {
+          "wi-11": {
+            "id": "wi-11",
+            "stages": [],
+            "workItem": {
+              "metadata": {}
+            },
+            "metadata": {
+              "cardNumber": 7
+            }
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": {
+              "id": "wi-11",
+              "label": "#7",
+              "stage": "unknown"
+            },
+            "model": null,
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": []
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-02T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": {
+            "workItemId": "wi-11"
+          }
+        },
+        {
+          "call": "workItems.getForProject",
+          "args": [
+            "org-1",
+            "proj-1",
+            "wi-11"
+          ],
+          "result": {
+            "id": "wi-11",
+            "stages": [],
+            "workItem": {
+              "metadata": {}
+            },
+            "metadata": {
+              "cardNumber": 7
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "label-falls-back-to-id",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "bindings": {
+          "side-1": "wi-12"
+        },
+        "items": {
+          "wi-12": {
+            "id": "wi-12",
+            "stages": [
+              "running"
+            ],
+            "workItem": {
+              "metadata": {}
+            },
+            "metadata": {}
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": {
+              "id": "wi-12",
+              "label": "wi-12",
+              "stage": "running"
+            },
+            "model": null,
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": []
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-02T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": {
+            "workItemId": "wi-12"
+          }
+        },
+        {
+          "call": "workItems.getForProject",
+          "args": [
+            "org-1",
+            "proj-1",
+            "wi-12"
+          ],
+          "result": {
+            "id": "wi-12",
+            "stages": [
+              "running"
+            ],
+            "workItem": {
+              "metadata": {}
+            },
+            "metadata": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "activity-sort-newest-first",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "records": [
+          {
+            "kind": "progress",
+            "createdAt": "2026-01-02T00:00:00.000Z",
+            "fromSession": "side-3"
+          }
+        ],
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-04T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-2",
+            "updatedAt": "2026-01-03T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-3",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-1",
+            "title": "side-1",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-04T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-2",
+            "title": "side-2",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-03T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-3",
+            "title": "side-3",
+            "state": "idle",
+            "lastReport": {
+              "kind": "progress",
+              "at": "2026-01-02T00:00:00.000Z"
+            },
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": [
+            {
+              "kind": "progress",
+              "createdAt": "2026-01-02T00:00:00.000Z",
+              "attributes": {
+                "from-session": "side-3"
+              }
+            }
+          ]
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-04T00:00:00.000Z"
+            },
+            {
+              "sessionId": "side-2",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-03T00:00:00.000Z"
+            },
+            {
+              "sessionId": "side-3",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-2"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-2"
+          },
+          "result": null
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-3"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-3"
+          },
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "model-resolver-value-and-null",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": true
+        },
+        "records": [],
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "title": "Side one",
+            "originMutedAt": "2026-01-01T12:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-2",
+            "updatedAt": "2026-01-03T00:00:00.000Z"
+          }
+        ],
+        "models": {
+          "side-1": "claude-sonnet-4-5"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "sessionId": "side-2",
+            "title": "side-2",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": null,
+            "workItem": null,
+            "model": null,
+            "lastActivityAt": "2026-01-03T00:00:00.000Z"
+          },
+          {
+            "sessionId": "side-1",
+            "title": "Side one",
+            "state": "idle",
+            "lastReport": null,
+            "mutedAt": "2026-01-01T12:00:00.000Z",
+            "workItem": null,
+            "model": "claude-sonnet-4-5",
+            "lastActivityAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": []
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": [
+            {
+              "sessionId": "side-1",
+              "title": "Side one",
+              "factoryProjectId": "proj-1",
+              "originMutedAt": "2026-01-01T12:00:00.000Z",
+              "updatedAt": "2026-01-02T00:00:00.000Z"
+            },
+            {
+              "sessionId": "side-2",
+              "title": null,
+              "factoryProjectId": "proj-1",
+              "originMutedAt": null,
+              "updatedAt": "2026-01-03T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-1"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-1"
+          },
+          "result": null
+        },
+        {
+          "call": "model",
+          "args": [
+            "side-1"
+          ],
+          "result": "claude-sonnet-4-5"
+        },
+        {
+          "call": "isRunning",
+          "args": [
+            "side-2"
+          ],
+          "result": false
+        },
+        {
+          "call": "workItems.findActiveRunBindingForSession",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sessionId": "side-2"
+          },
+          "result": null
+        },
+        {
+          "call": "model",
+          "args": [
+            "side-2"
+          ],
+          "result": null
+        }
+      ]
+    },
+    {
+      "name": "store-throws-propagate",
+      "scope": {
+        "orgId": "org-1",
+        "threadId": "thread-1",
+        "sessionId": "origin-1",
+        "factoryProjectId": "proj-1"
+      },
+      "options": {},
+      "world": {
+        "wiring": {
+          "notifications": true,
+          "parked": false,
+          "model": false
+        },
+        "rows": [
+          {
+            "sessionId": "side-1",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "thrown": "db unavailable"
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "name": "StoreError",
+          "message": "db unavailable"
+        }
+      },
+      "calls": [
+        {
+          "call": "notifications.listNotifications",
+          "args": {
+            "threadId": "thread-1",
+            "source": "factory-session",
+            "limit": 100
+          },
+          "result": []
+        },
+        {
+          "call": "sessions.listByOrigin",
+          "args": {
+            "orgId": "org-1",
+            "originSessionId": "origin-1"
+          },
+          "result": null,
+          "thrown": "db unavailable"
+        }
+      ]
+    }
+  ]
+}

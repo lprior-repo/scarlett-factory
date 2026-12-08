@@ -1,0 +1,700 @@
+[
+  {
+    "label": "rel-no-entry-stop",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": false,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-no-entry-destroy",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-stop-wrapped",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": false,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running",
+      "_stop": "ok",
+      "stop": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "_stop"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-stop-plain",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": false,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running",
+      "stop": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "stop"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-stop-none",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": false,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-stop-wrapped-fails",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": false,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running",
+      "_stop": {
+        "message": "provider exploded",
+        "status": 500,
+        "code": "server_error"
+      },
+      "stop": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": false,
+        "message": "provider exploded",
+        "status": 500,
+        "code": "server_error"
+      },
+      "calls": [
+        "_stop"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-destroy-pending-plain",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "pending",
+      "destroy": "ok",
+      "_destroy": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-destroy-pending-wrapped",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "pending",
+      "_destroy": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "_destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-destroy-pending-nothing",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "pending"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-destroy-running-wrapped",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running",
+      "_destroy": "ok",
+      "destroy": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "_destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-destroy-running-plain",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running",
+      "destroy": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-destroy-running-nothing",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-destroy-fails-after-evict",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running",
+      "_destroy": {
+        "message": "provider exploded",
+        "status": 500,
+        "code": "server_error"
+      },
+      "destroy": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": false,
+        "message": "provider exploded",
+        "status": 500,
+        "code": "server_error"
+      },
+      "calls": [
+        "_destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rel-destroy-404-after-evict",
+    "export": "release",
+    "sessionId": "s1",
+    "destroy": true,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running",
+      "_destroy": {
+        "message": "no such sandbox",
+        "status": 404,
+        "code": "not_found"
+      }
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": false,
+        "message": "no such sandbox",
+        "status": 404,
+        "code": "not_found"
+      },
+      "calls": [
+        "_destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "det-destroy",
+    "export": "destroyDetached",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": "sb-1"
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": {
+      "status": "running",
+      "destroy": "ok",
+      "stop": "ok"
+    },
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "create",
+        "destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": [
+        {
+          "sessionId": "s1",
+          "sandboxId": "sb-1",
+          "getRepositoryAccess": null,
+          "opts": {}
+        }
+      ]
+    }
+  },
+  {
+    "label": "det-destroy-no-sandbox-id",
+    "export": "destroyDetached",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": {
+      "status": "running",
+      "destroy": "ok"
+    },
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "create",
+        "destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": [
+        {
+          "sessionId": "s1",
+          "sandboxId": null,
+          "getRepositoryAccess": null,
+          "opts": {}
+        }
+      ]
+    }
+  },
+  {
+    "label": "det-destroy-fails",
+    "export": "destroyDetached",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": "sb-1"
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": {
+      "status": "running",
+      "destroy": {
+        "message": "provider exploded",
+        "status": 500,
+        "code": "server_error"
+      }
+    },
+    "expected": {
+      "result": {
+        "ok": false,
+        "message": "provider exploded",
+        "status": 500,
+        "code": "server_error"
+      },
+      "calls": [
+        "create",
+        "destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": [
+        {
+          "sessionId": "s1",
+          "sandboxId": "sb-1",
+          "getRepositoryAccess": null,
+          "opts": {}
+        }
+      ]
+    }
+  },
+  {
+    "label": "det-stop",
+    "export": "stopDetached",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": "sb-1"
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": {
+      "status": "running",
+      "stop": "ok",
+      "destroy": "ok"
+    },
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "create",
+        "stop"
+      ],
+      "memoAfter": false,
+      "createIdentities": [
+        {
+          "sessionId": "s1",
+          "sandboxId": "sb-1",
+          "getRepositoryAccess": null,
+          "opts": {}
+        }
+      ]
+    }
+  },
+  {
+    "label": "det-stop-fails",
+    "export": "stopDetached",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": null
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": {
+      "status": "running",
+      "stop": {
+        "message": "no such sandbox",
+        "status": 404,
+        "code": "not_found"
+      }
+    },
+    "expected": {
+      "result": {
+        "ok": false,
+        "message": "no such sandbox",
+        "status": 404,
+        "code": "not_found"
+      },
+      "calls": [
+        "create",
+        "stop"
+      ],
+      "memoAfter": false,
+      "createIdentities": [
+        {
+          "sessionId": "s1",
+          "sandboxId": null,
+          "getRepositoryAccess": null,
+          "opts": {}
+        }
+      ]
+    }
+  },
+  {
+    "label": "rec-deleted-running-wrapped",
+    "export": "reclaimDeleted",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": "sb-1"
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "running",
+      "_destroy": "ok",
+      "destroy": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "_destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rec-deleted-pending-plain",
+    "export": "reclaimDeleted",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": "sb-1"
+    },
+    "seedMemo": true,
+    "sandbox": {
+      "status": "pending",
+      "destroy": "ok",
+      "_destroy": "ok"
+    },
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [
+        "destroy"
+      ],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "rec-deleted-no-entry",
+    "export": "reclaimDeleted",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": "sb-1"
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": null,
+    "expected": {
+      "result": {
+        "ok": true
+      },
+      "calls": [],
+      "memoAfter": false,
+      "createIdentities": []
+    }
+  },
+  {
+    "label": "det-destroy-without-method",
+    "export": "destroyDetached",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": "sb-1"
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": {
+      "status": "running"
+    },
+    "expected": {
+      "result": {
+        "ok": false,
+        "message": "options.sandbox.create(...).destroy is not a function"
+      },
+      "calls": [
+        "create"
+      ],
+      "memoAfter": false,
+      "createIdentities": [
+        {
+          "sessionId": "s1",
+          "sandboxId": "sb-1",
+          "getRepositoryAccess": null,
+          "opts": {}
+        }
+      ]
+    }
+  },
+  {
+    "label": "det-stop-without-method",
+    "export": "stopDetached",
+    "sessionId": "s1",
+    "destroy": null,
+    "session": {
+      "id": "s1",
+      "sandboxId": "sb-1"
+    },
+    "seedMemo": false,
+    "sandbox": null,
+    "created": {
+      "status": "running"
+    },
+    "expected": {
+      "result": {
+        "ok": false,
+        "message": "options.sandbox.create(...).stop is not a function"
+      },
+      "calls": [
+        "create"
+      ],
+      "memoAfter": false,
+      "createIdentities": [
+        {
+          "sessionId": "s1",
+          "sandboxId": "sb-1",
+          "getRepositoryAccess": null,
+          "opts": {}
+        }
+      ]
+    }
+  }
+]

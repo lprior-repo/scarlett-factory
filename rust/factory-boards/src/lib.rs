@@ -35,6 +35,7 @@ pub use project_boards::{
     occupied_phases_of, own_review_board, to_board_source,
 };
 pub use registry::BoardRegistry;
+pub use skill_problems::{find_board_skill_problems, resolve_local_factory_skills_path};
 pub use stored_board::{
     MergedBoard, StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board,
     merge_code_behaviour, stored_board_config,

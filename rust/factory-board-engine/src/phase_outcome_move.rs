@@ -6,7 +6,8 @@ use mastra_contracts::factory_phase_outcomes::{PendingPhaseOutcome, pending_phas
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::board::Boards;
+use crate::board::{Board, Boards};
+use crate::factory_contract::work_item_branch_source;
 use crate::relocate::DEFAULT_BOARD;
 use crate::store::DependencyError;
 
@@ -57,7 +58,7 @@ pub trait PullRequestDiscovery {
 /// the factory-contract and board-semantics slices and are supplied by the caller.
 pub trait ReviewLinks {
     fn has_pull_request(&self, card: &Value) -> bool;
-    fn reviewed_on_linked_card(&self, card: &Value, linked: &[Value]) -> bool;
+    fn reviewed_on_linked_card(&self, boards: &Boards, card: &Value, linked: &[Value]) -> bool;
 }
 
 #[derive(Serialize)]
@@ -195,13 +196,13 @@ fn review_step(
         return Ok(ReviewStep::Pass);
     }
     let mut linked = deps.store.list_linked(card, LINKED_LIMIT)?;
-    if !deps.links.reviewed_on_linked_card(card, &linked)
+    if !deps.links.reviewed_on_linked_card(boards, card, &linked)
         && let Some(discover) = deps.discover
     {
         discover.discover(binding.org_id, binding.factory_project_id)?;
         linked = deps.store.list_linked(card, LINKED_LIMIT)?;
     }
-    if !deps.links.reviewed_on_linked_card(card, &linked) {
+    if !deps.links.reviewed_on_linked_card(boards, card, &linked) {
         return Ok(ReviewStep::Pass);
     }
     let cleared = deps.store.clear_phase_outcome(&ClearPhaseOutcome {
@@ -279,4 +280,62 @@ fn is_review_phase(boards: &Boards, board_id: &str, stage: &str) -> bool {
         .get(board_id)
         .and_then(|board| board.role_for_phase(stage))
         == Some("review")
+}
+
+/// `reviewedOnLinkedCard`: a linked card whose parent is this card, whose source is a pull
+/// request, and that has not been canceled on its board.
+pub fn reviewed_on_linked_card(boards: &Boards, card: &Value, linked: &[Value]) -> bool {
+    linked.iter().any(|linked| {
+        linked.get("parentWorkItemId") == card.get("id")
+            && is_pull_request_source(&work_item_branch_source(linked.get("externalSource")))
+            && !is_canceled_card(boards, linked)
+    })
+}
+
+/// `isPullRequestCard` of the source vocabulary (`github-pr`, `gitlab-pr`).
+fn is_pull_request_source(source: &str) -> bool {
+    matches!(source, "github-pr" | "gitlab-pr")
+}
+
+/// `isCanceledCard`: the card sits in its board's canceled terminal phase.
+fn is_canceled_card(boards: &Boards, card: &Value) -> bool {
+    let Some([stage]) = card
+        .get("stages")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return false;
+    };
+    let Some(stage) = stage.as_str() else {
+        return false;
+    };
+    let Some(board) = boards.get(board_id_of(card)) else {
+        return false;
+    };
+    match board.phase_kind(stage) {
+        None | Some("working") | Some("resting") => false,
+        _ => match board
+            .source_closed_completed()
+            .or_else(|| first_terminal_phase(board))
+        {
+            Some(completed) => stage != completed,
+            None => true,
+        },
+    }
+}
+
+/// The card's board (`boardForWorkItem`).
+fn board_id_of(card: &Value) -> &str {
+    card.get("board")
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_BOARD)
+}
+
+/// The board's first terminal phase (`Object.keys(board.phases).find(isTerminal)`).
+fn first_terminal_phase(board: &Board) -> Option<&str> {
+    board
+        .phases()
+        .iter()
+        .find(|(_, phase)| phase.get("kind").and_then(Value::as_str) == Some("terminal"))
+        .map(|(phase, _)| phase.as_str())
 }

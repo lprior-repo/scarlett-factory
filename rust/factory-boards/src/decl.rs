@@ -1,6 +1,8 @@
 //! Board declarations as written, before validation. A value the original refuses by type (a
 //! non-boolean flag, a non-function policy) is kept as `Other`, so the refusal can name it.
 
+use serde_json::Value;
+
 /// A declared boolean. `Other` is any non-boolean value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flag {
@@ -93,8 +95,8 @@ pub struct PhaseDecl {
     pub role: Option<String>,
     pub runner: Option<RunnerDecl>,
     pub auto_start: Option<Flag>,
-    /// `autoStartWhen` is declared. Its rule group is not validated (see rust/MAP.md).
-    pub auto_start_when: bool,
+    /// The card-facts rule group restricting this phase's automatic start.
+    pub auto_start_when: Option<Value>,
     pub exit_tool: Option<ExitToolDecl>,
     pub tools: Option<Vec<String>>,
     pub outcomes: Option<Vec<OutcomeDecl>>,

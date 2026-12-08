@@ -8,6 +8,7 @@ license = "Apache-2.0"
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 regex = "1"
+ryu-js = "=1.0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 icu_collator = "=2.4.0"

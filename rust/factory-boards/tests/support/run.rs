@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use factory_boards::decl::{Callable, EventRulesDecl, Handler, SourceClosedDecl, ToolRuleDecl};
@@ -10,7 +11,7 @@ use factory_boards::project_board_cache::{
     CodeBoard, Console, Fut, OccupiedPhases, ProjectBoardCache, ProjectBoardCacheOptions, Scope,
 };
 use factory_boards::stored_board::{Behaviour, stored_board_config_with};
-use factory_boards::{Board, StoredBoard};
+use factory_boards::{Board, StoredBoard, resolve_local_factory_skills_path};
 use serde_json::{Value, json};
 
 use super::exec::Loop;
@@ -153,6 +154,10 @@ fn options_of(
         }),
     );
     options.code_skills = strings(setup.get("codeSkills").ok_or("setup needs codeSkills")?)?;
+    if flag(setup, "localSkills") {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cache-local-skills");
+        options.local_skills_root = resolve_local_factory_skills_path(&base, None);
+    }
     options.recheck_ms = setup.get("recheckMs").and_then(Value::as_f64);
     let now = Rc::clone(clock);
     options.now = Some(Rc::new(move || now.get()));

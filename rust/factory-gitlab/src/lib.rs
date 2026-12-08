@@ -3,6 +3,7 @@
 //! Pinned source: `dist/integrations/gitlab/*.js`. See `rust/MAP.md`.
 
 pub mod api;
+pub mod connect_events;
 pub mod discovery;
 pub mod event_rules;
 pub mod event_rules_storage;

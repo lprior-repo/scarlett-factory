@@ -4,6 +4,9 @@
 use std::error::Error;
 use std::fmt;
 
+use factory_board_engine::board::{RuleEvaluator, group_matches};
+use serde_json::{Map, Value};
+
 use crate::decl::{BoardDecl, Callable, EventRulesDecl, SourceClosedDecl, ToolRuleDecl};
 use crate::notices::deprecation_notice;
 use crate::phase::{
@@ -217,11 +220,24 @@ impl Board {
             .map(|phase| phase.key.as_str())
     }
 
-    /// Whether a phase starts on its own. An `autoStartWhen` condition is refused at definition
-    /// (see rust/MAP.md), so this is the unconditional `autoStart` answer.
-    pub fn starts_automatically(&self, key: &str) -> bool {
-        self.phase(key)
-            .is_some_and(|phase| phase.kind == PhaseKind::Working && phase.auto_start)
+    /// Whether a working phase starts on its own for these facts. A declared rule group must match.
+    pub fn starts_automatically<R: RuleEvaluator>(
+        &self,
+        key: &str,
+        facts: Option<&Map<String, Value>>,
+        rules: &R,
+    ) -> bool {
+        let Some(phase) = self.phase(key) else {
+            return false;
+        };
+        if phase.kind != PhaseKind::Working || !phase.auto_start {
+            return false;
+        }
+        match (&phase.auto_start_when, facts) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(group), Some(facts)) => group_matches(Some(group), facts, rules),
+        }
     }
 }
 

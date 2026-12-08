@@ -4,10 +4,13 @@
 
 use std::error::Error;
 
+use factory_board_engine::rule_group::FactRules;
+use factory_boards::board_definition::board_definition_of;
 use factory_boards::decl::{
     BoardDecl, Callable, EventRulesDecl, ExitToolDecl, Flag, GoalDecl, Handler, OutcomeDecl,
     PhaseDecl, RunnerDecl, SourceClosedDecl, ToolRuleDecl,
 };
+use factory_boards::stored_board::compile_stored_board;
 use factory_boards::{Board, BoardFlow, Phase, board_flow};
 use serde_json::{Value, json};
 
@@ -222,8 +225,11 @@ fn phase_from_json(value: &Value) -> Result<PhaseDecl, Box<dyn Error>> {
                 max_runs: goal.get("maxRuns").and_then(Value::as_f64),
             }),
         }),
-        auto_start: flag_of(value, "autoStart"),
-        auto_start_when: present(value, "autoStartWhen").is_some(),
+        auto_start: value.get("autoStart").map(|found| match found {
+            Value::Bool(on) => Flag::Bool(*on),
+            _ => Flag::Other,
+        }),
+        auto_start_when: value.get("autoStartWhen").cloned(),
         exit_tool: exit_tool_of(value)?,
         tools: value
             .get("tools")
@@ -352,7 +358,12 @@ fn compare_starts_and_flow(label: &str, expected: &Value, board: &Board) -> Test
     let keys: Vec<String> = board.phases().iter().map(|p| p.key.clone()).collect();
     let starts: serde_json::Map<String, Value> = keys
         .iter()
-        .map(|key| (key.clone(), json!(board.starts_automatically(key))))
+        .map(|key| {
+            (
+                key.clone(),
+                json!(board.starts_automatically(key, None, &FactRules)),
+            )
+        })
         .collect();
     assert_eq!(
         Value::Object(starts),
@@ -413,15 +424,13 @@ fn captured_refusals_match_the_original_message() -> TestResult {
     Ok(())
 }
 
-/// Whether a declaration uses a rule group (`autoStartWhen`, `exitTool.autoApproveWhen`), which the
-/// port refuses as not ported.
+/// Whether a declaration uses the still-unported exit-tool approval rule.
 fn uses_rule_group(decl: &BoardDecl) -> bool {
     decl.phases.iter().any(|(_, phase)| {
-        phase.auto_start_when
-            || phase
-                .exit_tool
-                .as_ref()
-                .is_some_and(|tool| tool.auto_approve_when)
+        phase
+            .exit_tool
+            .as_ref()
+            .is_some_and(|tool| tool.auto_approve_when)
     })
 }
 
@@ -449,6 +458,9 @@ fn phase_summary(phase: &Phase) -> Value {
         }),
         &["kind", "name", "nextPhases", "role", "autoStart"],
     );
+    if let (Some(condition), Some(map)) = (&phase.auto_start_when, out.as_object_mut()) {
+        map.insert("autoStartWhen".to_owned(), condition.clone());
+    }
     if let (Some(tool), Some(map)) = (&phase.exit_tool, out.as_object_mut()) {
         map.insert(
             "exitTool".to_owned(),
@@ -482,13 +494,14 @@ fn compare_gap_success(
                 "nextPhases",
                 "role",
                 "autoStart",
+                "autoStartWhen",
                 "exitTool",
             ],
         );
         if let Some(exit) = want.get("exitTool").filter(|exit| !exit.is_null()) {
             expect["exitTool"] = pick(exit, &["id", "autoApprove"]);
         }
-        for field in ["role", "autoStart", "exitTool"] {
+        for field in ["role", "autoStart", "autoStartWhen", "exitTool"] {
             if expect[field].is_null() {
                 expect.as_object_mut().map(|map| map.remove(field));
                 got.as_object_mut().map(|map| map.remove(field));
@@ -546,13 +559,75 @@ fn gap_cases_match_the_original_or_refuse_the_unported_rule_groups() -> TestResu
             Err(error) => error,
         };
         let message = str_of(expected, "message")?;
-        if rule_group && message.contains("is not a valid condition") {
-            if !refusal.message().contains("is not ported") {
-                return Err(format!("{label}: {}", refusal.message()).into());
-            }
-        } else {
-            assert_eq!(refusal.message(), message, "{label}: refusal message");
-        }
+        assert_eq!(refusal.message(), message, "{label}: refusal message");
     }
+    Ok(())
+}
+
+fn conditional_board_capture() -> Result<(Board, Value), Box<dyn Error>> {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/board_gaps.json"))?;
+    let case = fixture
+        .get("cases")
+        .and_then(Value::as_array)
+        .and_then(|cases| {
+            cases
+                .iter()
+                .find(|case| case.get("label").and_then(Value::as_str) == Some("start_when_ok"))
+        })
+        .ok_or("missing start_when_ok capture")?;
+    let decl = decl_from_json(case.get("input").ok_or("missing input")?)?;
+    let condition = case
+        .get("result")
+        .and_then(|result| result.get("phases"))
+        .and_then(|phases| phases.get("work"))
+        .and_then(|phase| phase.get("autoStartWhen"))
+        .cloned()
+        .ok_or("missing captured condition")?;
+    Ok((Board::define(&decl)?, condition))
+}
+
+#[test]
+fn conditioned_auto_start_matches_facts_and_survives_storage_round_trip() -> TestResult {
+    let (board, condition) = conditional_board_capture()?;
+    assert_eq!(
+        board
+            .phase("work")
+            .and_then(|phase| phase.auto_start_when.as_ref()),
+        Some(&condition),
+        "definition retains the normalized condition"
+    );
+    let matching = json!({ "item.labels": ["ready"] });
+    let non_matching = json!({ "item.labels": ["other"] });
+    let matching_facts = matching
+        .as_object()
+        .ok_or("matching facts must be an object")?;
+    let non_matching_facts = non_matching
+        .as_object()
+        .ok_or("non-matching facts must be an object")?;
+    assert!(board.starts_automatically("work", Some(matching_facts), &FactRules));
+    assert!(!board.starts_automatically("work", Some(non_matching_facts), &FactRules));
+    assert!(!board.starts_automatically("work", None, &FactRules));
+
+    let stored = board_definition_of(&board);
+    let stored_condition = stored
+        .phases
+        .iter()
+        .find(|phase| phase.key == "work")
+        .and_then(|phase| phase.auto_start_when.as_ref())
+        .ok_or("stored phase lost the condition")?;
+    assert_eq!(
+        stored_condition, &condition,
+        "stored definition retains condition"
+    );
+    let restored = compile_stored_board(&stored, None)?;
+    assert_eq!(
+        restored
+            .phase("work")
+            .and_then(|phase| phase.auto_start_when.as_ref()),
+        Some(&condition),
+        "restored definition retains the condition"
+    );
+    assert!(restored.starts_automatically("work", Some(matching_facts), &FactRules));
+    assert!(!restored.starts_automatically("work", Some(non_matching_facts), &FactRules));
     Ok(())
 }

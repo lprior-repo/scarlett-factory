@@ -49,7 +49,7 @@ fn stored_phase(position: usize, phase: &Phase) -> StoredPhase {
         next_phases: Some(phase.next_phases.clone()),
         runner: phase.runner.as_ref().map(runner_decl),
         auto_start: phase.auto_start,
-        auto_start_when: false,
+        auto_start_when: phase.auto_start_when.clone(),
         exit_tool: phase.exit_tool.as_ref().map(|tool| ExitToolDecl {
             id: tool.id.clone(),
             auto_approve: Some(Flag::Bool(tool.auto_approve)),

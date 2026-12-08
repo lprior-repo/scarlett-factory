@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use serde_json::Value;
+
 use crate::board::{Board, BoardResult, refuse};
 use crate::decl::{
     BoardDecl, Callable, EventRulesDecl, ExitToolDecl, Flag, OutcomeDecl, PhaseDecl, RunnerDecl,
@@ -26,7 +28,7 @@ pub struct StoredPhase {
     pub next_phases: Option<Vec<String>>,
     pub runner: Option<RunnerDecl>,
     pub auto_start: bool,
-    pub auto_start_when: bool,
+    pub auto_start_when: Option<Value>,
     pub exit_tool: Option<ExitToolDecl>,
     pub tools: Vec<String>,
     pub outcomes: Vec<OutcomeDecl>,
@@ -117,7 +119,10 @@ pub fn stored_board_config_with(
             next_phases: stored_next_phases(phase, &board.phases),
             runner: phase.runner.clone(),
             auto_start: phase.auto_start.then_some(Flag::Bool(true)),
-            auto_start_when: phase.auto_start_when,
+            auto_start_when: phase
+                .auto_start_when
+                .clone()
+                .filter(|condition| !condition.is_null()),
             exit_tool: phase.exit_tool.clone(),
             tools: (!phase.tools.is_empty()).then(|| phase.tools.clone()),
             outcomes: (!phase.outcomes.is_empty()).then(|| phase.outcomes.clone()),

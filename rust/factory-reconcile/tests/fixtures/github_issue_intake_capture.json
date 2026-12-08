@@ -1,0 +1,1471 @@
+[
+  {
+    "name": "selected_exact_match",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true,
+              "sourceIds": [
+                "acme/api"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": true,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_source_case_folded",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true,
+              "sourceIds": [
+                "Acme/API"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": true,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_repository_case_folded",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "ACME/API",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true,
+              "sourceIds": [
+                "acme/api"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": true,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_disabled",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": false,
+              "sourceIds": [
+                "acme/api"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_missing_row",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {}
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_missing_github_key_raw",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "raw",
+        "saved": {
+          "org-a": {}
+        }
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_null_source_ids",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true,
+              "sourceIds": null
+            }
+          }
+        }
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_empty_source_ids",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true,
+              "sourceIds": []
+            }
+          }
+        }
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_absent_source_ids_raw",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "raw",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true
+            }
+          }
+        }
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_later_match",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true,
+              "sourceIds": [
+                "x/y",
+                "acme/api"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": true,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_no_match",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true,
+              "sourceIds": [
+                "other/repo"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_other_org_not_selected",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-b": {
+            "github": {
+              "enabled": true,
+              "sourceIds": [
+                "acme/api"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_github_only_read",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": {
+              "enabled": true,
+              "sourceIds": [
+                "acme/api"
+              ]
+            },
+            "gitlab": {
+              "enabled": true,
+              "sourceIds": [
+                "acme/api"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "result": true,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_github_null_storage",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {
+          "org-a": {
+            "github": null
+          }
+        }
+      }
+    },
+    "result": false,
+    "error": null,
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selected_get_config_error",
+    "kind": "selected",
+    "input": {
+      "orgId": "org-a",
+      "repositoryName": "acme/api",
+      "intake": {
+        "mode": "storage",
+        "saved": {},
+        "error": "config read failed"
+      }
+    },
+    "result": null,
+    "error": "config read failed",
+    "calls": [
+      {
+        "op": "getConfig",
+        "orgId": "org-a",
+        "integrationIds": [
+          "github"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "slugs_by_org_two_orgs",
+    "kind": "slugs_by_org",
+    "input": {
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        },
+        {
+          "installationExternalId": "inst-b",
+          "repositoryExternalId": "repo-b"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          }
+        ],
+        [
+          {
+            "orgId": "org-b",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-2",
+              "repositoryId": "r-2"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-1",
+          "slug": "acme/api"
+        },
+        {
+          "orgId": "org-b",
+          "id": "r-2",
+          "slug": "other/repo"
+        }
+      ]
+    },
+    "result": [
+      [
+        "org-a",
+        [
+          "acme/api"
+        ]
+      ],
+      [
+        "org-b",
+        [
+          "other/repo"
+        ]
+      ]
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-b",
+          "repositoryExternalId": "repo-b"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-b",
+        "id": "r-2"
+      }
+    ]
+  },
+  {
+    "name": "slugs_by_org_dedup_and_order",
+    "kind": "slugs_by_org",
+    "input": {
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          },
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-2",
+              "repositoryId": "r-1"
+            }
+          },
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-3",
+              "repositoryId": "r-2"
+            }
+          },
+          {
+            "orgId": "org-b",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-4",
+              "repositoryId": "r-3"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-1",
+          "slug": "a/x"
+        },
+        {
+          "orgId": "org-a",
+          "id": "r-2",
+          "slug": "a/y"
+        },
+        {
+          "orgId": "org-b",
+          "id": "r-3",
+          "slug": "b/z"
+        }
+      ]
+    },
+    "result": [
+      [
+        "org-a",
+        [
+          "a/x",
+          "a/y"
+        ]
+      ],
+      [
+        "org-b",
+        [
+          "b/z"
+        ]
+      ]
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-2"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-b",
+        "id": "r-3"
+      }
+    ]
+  },
+  {
+    "name": "slugs_by_org_missing_repo_skipped",
+    "kind": "slugs_by_org",
+    "input": {
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          },
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-2",
+              "repositoryId": "r-2"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-2",
+          "slug": "a/y"
+        }
+      ]
+    },
+    "result": [
+      [
+        "org-a",
+        [
+          "a/y"
+        ]
+      ]
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-2"
+      }
+    ]
+  },
+  {
+    "name": "slugs_by_org_empty",
+    "kind": "slugs_by_org",
+    "input": {
+      "keys": [],
+      "targets": [],
+      "repositories": []
+    },
+    "result": [],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      }
+    ]
+  },
+  {
+    "name": "slugs_by_org_duplicate_key",
+    "kind": "slugs_by_org",
+    "input": {
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        },
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          }
+        ],
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-1",
+          "slug": "a/x"
+        }
+      ]
+    },
+    "result": [
+      [
+        "org-a",
+        [
+          "a/x"
+        ]
+      ]
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      }
+    ]
+  },
+  {
+    "name": "slugs_by_org_keys_error",
+    "kind": "slugs_by_org",
+    "input": {
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        []
+      ],
+      "repositories": [],
+      "keysError": "keys read failed"
+    },
+    "result": null,
+    "error": "keys read failed",
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      }
+    ]
+  },
+  {
+    "name": "slugs_by_org_targets_error",
+    "kind": "slugs_by_org",
+    "input": {
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        []
+      ],
+      "repositories": [],
+      "targetsError": "targets read failed"
+    },
+    "result": null,
+    "error": "targets read failed",
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_first_link_per_slug",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [
+        "a/x",
+        "a/y"
+      ],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        },
+        {
+          "installationExternalId": "inst-b",
+          "repositoryExternalId": "repo-b"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          },
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-2",
+              "repositoryId": "r-1"
+            }
+          }
+        ],
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-3",
+              "repositoryId": "r-2"
+            }
+          },
+          {
+            "orgId": "org-b",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-4",
+              "repositoryId": "r-3"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-1",
+          "slug": "a/x"
+        },
+        {
+          "orgId": "org-a",
+          "id": "r-2",
+          "slug": "a/y"
+        },
+        {
+          "orgId": "org-b",
+          "id": "r-3",
+          "slug": "a/x"
+        }
+      ]
+    },
+    "result": [
+      "pr-1",
+      "pr-3"
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-b",
+          "repositoryExternalId": "repo-b"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-2"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-b",
+        "id": "r-3"
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_case_folded_selection",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [
+        "Acme/API",
+        "acme/api"
+      ],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-1",
+          "slug": "acme/api"
+        }
+      ]
+    },
+    "result": [
+      "pr-1"
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_other_org_ignored",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [
+        "a/x"
+      ],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-b",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-4",
+              "repositoryId": "r-3"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-b",
+          "id": "r-3",
+          "slug": "a/x"
+        }
+      ]
+    },
+    "result": [],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-b",
+        "id": "r-3"
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_unselected_link_ignored",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [
+        "a/x"
+      ],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          },
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-9",
+              "repositoryId": "r-9"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-1",
+          "slug": "a/x"
+        },
+        {
+          "orgId": "org-a",
+          "id": "r-9",
+          "slug": "a/z"
+        }
+      ]
+    },
+    "result": [
+      "pr-1"
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-9"
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_empty_selection",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-1",
+          "slug": "a/x"
+        }
+      ]
+    },
+    "result": [],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_empty_id_retry",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [
+        "a/x"
+      ],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "",
+              "repositoryId": "r-1"
+            }
+          },
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-1",
+          "slug": "a/x"
+        }
+      ]
+    },
+    "result": [
+      "pr-1"
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_missing_repo_skipped",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [
+        "a/x"
+      ],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          },
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-2",
+              "repositoryId": "r-2"
+            }
+          }
+        ]
+      ],
+      "repositories": [
+        {
+          "orgId": "org-a",
+          "id": "r-2",
+          "slug": "a/x"
+        }
+      ]
+    },
+    "result": [
+      "pr-2"
+    ],
+    "error": null,
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-2"
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_targets_error",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [
+        "a/x"
+      ],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        []
+      ],
+      "repositories": [],
+      "targetsError": "targets read failed"
+    },
+    "result": null,
+    "error": "targets read failed",
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      }
+    ]
+  },
+  {
+    "name": "project_repo_ids_repos_error",
+    "kind": "project_repo_ids",
+    "input": {
+      "orgId": "org-a",
+      "slugs": [
+        "a/x"
+      ],
+      "keys": [
+        {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      ],
+      "targets": [
+        [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1",
+            "projectRepository": {
+              "id": "pr-1",
+              "repositoryId": "r-1"
+            }
+          }
+        ]
+      ],
+      "repositories": [],
+      "reposError": "repo read failed"
+    },
+    "result": null,
+    "error": "repo read failed",
+    "calls": [
+      {
+        "op": "listConfiguredExternalKeys"
+      },
+      {
+        "op": "listByExternalRepository",
+        "key": {
+          "installationExternalId": "inst-a",
+          "repositoryExternalId": "repo-a"
+        }
+      },
+      {
+        "op": "repositoriesGet",
+        "orgId": "org-a",
+        "id": "r-1"
+      }
+    ]
+  },
+  {
+    "name": "constant_seed_migration",
+    "kind": "constant",
+    "input": {},
+    "result": "seed_github_issue_sources_from_linked_repositories",
+    "error": null,
+    "calls": []
+  }
+]

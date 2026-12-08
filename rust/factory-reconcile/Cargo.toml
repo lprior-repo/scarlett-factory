@@ -7,7 +7,9 @@ license = "Apache-2.0"
 
 [dependencies]
 async-trait = "0.1.92"
+factory-github = { path = "../factory-github" }
 futures-util = "0.3.34"
+indexmap = "2"
 regex = "1.13.2"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 

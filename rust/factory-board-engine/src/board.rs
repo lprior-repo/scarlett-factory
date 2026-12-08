@@ -27,6 +27,8 @@ pub fn group_matches<R: RuleEvaluator>(
 pub struct Board {
     phases: Map<String, Value>,
     initial_phase: Option<String>,
+    /// The board's `sourceClosed.completed` phase: where a closed source completes.
+    source_closed_completed: Option<String>,
 }
 
 /// Boards by id, as `boards.get(...)` reads them.
@@ -37,6 +39,7 @@ impl Board {
         Self {
             phases,
             initial_phase: None,
+            source_closed_completed: None,
         }
     }
 
@@ -48,6 +51,17 @@ impl Board {
 
     pub fn initial_phase(&self) -> Option<&str> {
         self.initial_phase.as_deref()
+    }
+
+    /// The board's `sourceClosed.completed` phase (`sourceClosed` declares it).
+    pub fn with_source_closed_completed(mut self, phase: &str) -> Self {
+        self.source_closed_completed = Some(phase.to_owned());
+        self
+    }
+
+    /// Where a card's source closes as completed (`sourceClosed.completed`).
+    pub fn source_closed_completed(&self) -> Option<&str> {
+        self.source_closed_completed.as_deref()
     }
 
     pub fn phases(&self) -> &Map<String, Value> {

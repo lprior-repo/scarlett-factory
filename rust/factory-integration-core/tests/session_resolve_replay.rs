@@ -12,14 +12,15 @@ use std::rc::Rc;
 
 use factory_integration_core::Failure;
 use factory_integration_core::session_resolve::{
-    ControllerSession, NewSession, SessionController, SubscriptionBinding, ThreadRecord,
-    resolve_subscription_session,
+    ControllerSession, NewSession, RowOwnedSessionCreateArgs, SessionController,
+    SubscriptionBinding, ThreadRecord, create_session_as_row_owner, resolve_subscription_session,
 };
 use factory_integration_core::subscription_session::{RequestUser, SessionLookup, SessionRow};
 use mastra_memory::org_seed::SessionState;
 use serde_json::{Map, Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/session_resolve.jsonl");
+const ROW_OWNER_FIXTURE: &str = include_str!("fixtures/row_owned_session_create.jsonl");
 
 /// Ordered calls made against the fakes, shared by every fake in one case.
 type Log = Rc<RefCell<Vec<Value>>>;
@@ -27,12 +28,17 @@ type Log = Rc<RefCell<Vec<Value>>>;
 struct FakeState {
     data: Map<String, Value>,
     log: Log,
+    log_snapshot: bool,
+    fail_set: bool,
 }
 
 impl SessionState for FakeState {
     type Error = Failure;
 
     fn snapshot(&self) -> Map<String, Value> {
+        if self.log_snapshot {
+            self.log.borrow_mut().push(json!({ "op": "stateGet" }));
+        }
         self.data.clone()
     }
 
@@ -40,6 +46,9 @@ impl SessionState for FakeState {
         self.log
             .borrow_mut()
             .push(json!({ "op": "stateSet", "updates": Value::Object(updates.clone()) }));
+        if self.fail_set {
+            return Err(Failure("seed write failed".to_owned()));
+        }
         self.data.extend(updates);
         Ok(())
     }
@@ -50,6 +59,7 @@ struct FakeSession {
     thread_id: String,
     switch_noop: bool,
     state: Option<FakeState>,
+    created_by_controller: bool,
 }
 
 impl ControllerSession for FakeSession {
@@ -95,7 +105,10 @@ fn live_session(log: &Log, live: &Value) -> FakeSession {
         state: (live["stateless"] != json!(true)).then(|| FakeState {
             data,
             log: Rc::clone(log),
+            log_snapshot: false,
+            fail_set: false,
         }),
+        created_by_controller: false,
     }
 }
 
@@ -103,6 +116,9 @@ struct FakeController {
     log: Log,
     thread: Option<ThreadRecord>,
     live: Value,
+    state_exists: bool,
+    log_state_snapshot: bool,
+    fail_state_set: bool,
 }
 
 impl SessionController for FakeController {
@@ -123,30 +139,40 @@ impl SessionController for FakeController {
     }
 
     fn create_session(&self, session: NewSession<'_>) -> Result<FakeSession, Failure> {
-        let mut tags = Map::new();
-        tags.insert(
-            "factoryProjectId".to_owned(),
-            json!(session.factory_project_id),
+        let mut call = Map::new();
+        call.insert("op".to_owned(), json!("createSession"));
+        call.insert("id".to_owned(), json!(session.id));
+        call.insert("ownerId".to_owned(), json!(session.owner_id));
+        call.insert("resourceId".to_owned(), json!(session.resource_id));
+        call.insert(
+            "tags".to_owned(),
+            json!(Value::Object(session.tags.clone())),
         );
-        if let Some(repository) = session.project_repository_id {
-            tags.insert("projectRepositoryId".to_owned(), json!(repository));
+        if let Some(thread_id) = session.thread_id {
+            call.insert("threadId".to_owned(), json!(thread_id));
         }
-        self.log.borrow_mut().push(json!({
-            "op": "createSession",
-            "id": session.id,
-            "ownerId": session.owner_id,
-            "resourceId": session.resource_id,
-            "tags": tags,
-            "user": { "workosId": session.owner_id, "organizationId": session.organization_id },
-        }));
+        call.insert(
+            "user".to_owned(),
+            json!({
+                "workosId": session.owner_id,
+                "organizationId": session.organization_id
+            }),
+        );
+        self.log.borrow_mut().push(Value::Object(call));
         Ok(FakeSession {
             log: Rc::clone(&self.log),
-            thread_id: "thread_default".to_owned(),
+            thread_id: session
+                .thread_id
+                .map(str::to_owned)
+                .unwrap_or_else(|| "thread_default".to_owned()),
             switch_noop: false,
-            state: Some(FakeState {
+            state: self.state_exists.then(|| FakeState {
                 data: Map::new(),
                 log: Rc::clone(&self.log),
+                log_snapshot: self.log_state_snapshot,
+                fail_set: self.fail_state_set,
             }),
+            created_by_controller: true,
         })
     }
 }
@@ -209,6 +235,9 @@ fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
         log: Rc::clone(&log),
         thread: thread_record(&input["thread"]),
         live: input["live"].clone(),
+        state_exists: true,
+        log_state_snapshot: false,
+        fail_state_set: false,
     };
     let lookup = match input["sourceControl"].as_str() {
         Some("absent") => None,
@@ -285,6 +314,64 @@ fn expected_warnings(case: &Value) -> Result<Value, Box<dyn Error>> {
 fn resolve_matches_original_capture() -> Result<(), Box<dyn Error>> {
     for line in FIXTURE.lines() {
         replay_case(&serde_json::from_str(line)?)?;
+    }
+    Ok(())
+}
+
+fn replay_row_owned_case(case: &Value) -> Result<(), Box<dyn Error>> {
+    let name = case["name"].as_str().ok_or("case without a name")?;
+    let input = &case["input"];
+    let row = session_row(&input["row"]).ok_or("case without a session row")?;
+    let tags = input["tags"].as_object().ok_or("case without tags")?;
+    let state_mode = input["state"].as_str().ok_or("case without state mode")?;
+    let log: Log = Rc::default();
+    let controller = FakeController {
+        log: Rc::clone(&log),
+        thread: None,
+        live: Value::Null,
+        state_exists: state_mode != "absent",
+        log_state_snapshot: true,
+        fail_state_set: state_mode == "fail",
+    };
+    let warnings = RefCell::new(Vec::<String>::new());
+    let actual = match create_session_as_row_owner(
+        &controller,
+        RowOwnedSessionCreateArgs {
+            session_id: input["sessionId"]
+                .as_str()
+                .ok_or("case without session ID")?,
+            owner_resource_id: input["ownerResourceId"]
+                .as_str()
+                .ok_or("case without owner resource ID")?,
+            row: &row,
+            tags,
+            thread_id: input.get("threadId").and_then(Value::as_str),
+        },
+        &|message: &str| warnings.borrow_mut().push(message.to_owned()),
+    ) {
+        Ok(session) => json!({
+            "kind": "session",
+            "same": session.created_by_controller
+        }),
+        Err(error) => json!({ "kind": "throw", "message": error.0 }),
+    };
+    let actual_log = Value::Array(log.borrow().clone());
+    let actual_warnings = json!(warnings.into_inner());
+    check_field(name, "log", &actual_log, &case["log"])?;
+    check_field(name, "result", &actual, &case["result"])?;
+    check_field(
+        name,
+        "warnings",
+        &actual_warnings,
+        &expected_warnings(case)?,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn row_owned_create_matches_original_capture() -> Result<(), Box<dyn Error>> {
+    for line in ROW_OWNER_FIXTURE.lines() {
+        replay_row_owned_case(&serde_json::from_str(line)?)?;
     }
     Ok(())
 }

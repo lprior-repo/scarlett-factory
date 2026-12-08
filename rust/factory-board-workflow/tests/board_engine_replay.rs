@@ -5,9 +5,10 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use factory_board_engine::phase_outcome_move::BoardEngine as OutcomeBoardEngine;
 use factory_board_workflow::{
-    AutoStart, Board, Boards, Engine, MoveRequest, PhaseOutcomes, RunEnd, RunPause, RunStore,
-    Transitions, WorkItems,
+    AutoStart, Board, Boards, Engine, MoveIngress, MoveRequest, PhaseOutcomes, RunEnd, RunPause,
+    RunStore, Transitions, WorkItems,
 };
 use mastra_contracts::factory_board_run::Actor;
 use serde_json::{Map, Value};
@@ -55,7 +56,7 @@ impl RunStore for Store {
 /// No captured scenario applies a phase outcome, so any call here is a failure.
 struct NoOutcomes;
 impl PhaseOutcomes for NoOutcomes {
-    fn apply(&self, _: &RunEnd) -> Result<bool, String> {
+    fn apply(&self, _: &RunEnd, _: &dyn OutcomeBoardEngine) -> Result<bool, String> {
         Err("phase outcome was not expected in captured scenarios".to_owned())
     }
 }
@@ -103,6 +104,7 @@ fn run_end_of(call: &Value) -> Result<RunEnd, String> {
         org_id: text("orgId")?,
         factory_project_id: text("factoryProjectId")?,
         work_item_id: text("workItemId")?,
+        binding_id: arg.get("id").and_then(Value::as_str).map(str::to_owned),
         role: text("role")?,
         run_end: arg.get("runEnd").and_then(Value::as_str).map(str::to_owned),
         runs_again: arg.get("runsAgain").and_then(Value::as_bool),
@@ -133,6 +135,13 @@ fn request_of(call: &Value) -> Result<MoveRequest, String> {
             .map(str::to_owned)
             .ok_or_else(|| format!("missing {key}"))
     };
+    let actor = call.pointer("/args/0/actor").ok_or("requestMove actor")?;
+    let ingress = call.pointer("/args/0/ingress").and_then(|value| {
+        Some(MoveIngress {
+            kind: value.get("type")?.as_str()?.to_owned(),
+            identity: value.get("identity")?.as_str()?.to_owned(),
+        })
+    });
     Ok(MoveRequest {
         org_id: text("orgId")?,
         factory_project_id: text("factoryProjectId")?,
@@ -144,9 +153,16 @@ fn request_of(call: &Value) -> Result<MoveRequest, String> {
             .and_then(Value::as_u64)
             .ok_or("expectedRevision")?,
         actor: actor_of(call)?,
+        actor_id: actor.get("id").and_then(Value::as_str).map(str::to_owned),
+        actor_binding_id: actor
+            .get("bindingId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        actor_role: actor.get("role").and_then(Value::as_str).map(str::to_owned),
+        ingress,
+        cause: arg.get("cause").and_then(Value::as_str).map(str::to_owned),
     })
 }
-
 /// Applies a journal entry's change to the card's stored work item.
 fn apply_entry(items: &Items, card_id: &str, entry: &Value) {
     let stages = entry.get("stages").cloned();

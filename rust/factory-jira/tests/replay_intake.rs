@@ -2,10 +2,12 @@
 //! `integrations/platform/jira/intake.js`) against the pure intake helpers.
 
 use factory_jira::intake::{
-    IssueRef, SourceId, StateType, TransitionTarget, current_status_matches,
-    decode_issue_reference, decode_source_id, encode_issue_reference, encode_source_id,
-    listed_issue, normalize_site_url, poll_item, resolve_intake_dispatch, resolve_transition,
+    IssueRef, PageCursor, SourceId, StateType, TransitionTarget, current_status_matches,
+    decode_issue_reference, decode_source_id, encode_issue_reference, encode_page_cursor,
+    encode_source_id, group_sources, listed_issue, normalize_site_url, poll_item,
+    resolve_intake_dispatch, resolve_transition,
 };
+use factory_jira::jql::{JqlScope, build_intake_jql};
 use serde_json::{Value, json};
 
 fn fixture_case(name: &str) -> Value {
@@ -152,4 +154,87 @@ fn transitions_resolve_the_completed_state() {
         )
         .is_none()
     );
+}
+
+#[test]
+fn group_sources_locale_order_matches_js_capture() {
+    let case = fixture_case("list_active_locale_grouping_order");
+    let pages = case["outcome"]["value"]["pages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !pages.is_empty(),
+        "the capture must record at least one page"
+    );
+
+    // The scopes exactly as the real `listActiveIssues` receives them.
+    let mut scopes = Vec::new();
+    for scope in case["setup"]["scopes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+    {
+        let labels = |key: &str| {
+            scope[key]
+                .as_array()
+                .map(|values| values.iter().map(text).collect())
+        };
+        scopes.push(JqlScope {
+            project_id: text(&scope["projectId"]),
+            include: labels("include"),
+            exclude: labels("exclude").unwrap_or_default(),
+        });
+    }
+
+    let grouped = group_sources(&scopes);
+    assert!(grouped.is_ok(), "collation data must be available");
+    let Some(groups) = grouped.ok() else {
+        return;
+    };
+    assert_eq!(groups.len(), pages.len(), "one group per captured page");
+
+    for (index, page) in pages.iter().enumerate() {
+        // The page order is the locale group order the real run served.
+        assert_eq!(
+            groups[index].connection_id,
+            text(&page["connection_id"]),
+            "group order is locale order"
+        );
+
+        // The real run's JQL for the group is exactly the port's JQL over the
+        // grouped scopes: this pins scope order, dedup and first-scope-wins.
+        assert_eq!(
+            build_intake_jql(Some(&groups[index].scopes), None),
+            Some(text(&page["jql"])),
+            "the captured JQL pins the grouped scope order"
+        );
+
+        // An issue without `fields.project` falls back to the group's first
+        // scope, so the captured fallback source id pins the first project.
+        let fallback = decode_source_id(&text(&page["fallback_source_id"]));
+        assert_eq!(
+            fallback.as_ref().map(|source| source.project_id.as_str()),
+            groups[index]
+                .scopes
+                .first()
+                .map(|scope| scope.project_id.as_str()),
+            "the fallback project is the group's first scope"
+        );
+
+        // The cursor chain resumes group k+1 until the last page.
+        let next = &page["next_cursor"];
+        if next.is_null() {
+            assert_eq!(index + 1, groups.len(), "the last page ends the chain");
+        } else {
+            assert_eq!(
+                encode_page_cursor(&PageCursor {
+                    group: index as u64 + 1,
+                    jira: None,
+                }),
+                text(next),
+                "the cursor resumes the next group"
+            );
+        }
+    }
 }

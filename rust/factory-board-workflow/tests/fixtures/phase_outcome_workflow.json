@@ -1,0 +1,338 @@
+{
+  "capturedWith": {
+    "node": "v24.14.0",
+    "oracle": "@mastra/factory/dist/board-engine/workflow-engine.js + phase-outcome-move.js",
+    "adapters": "local in-memory workflow/storage/transitions; no network"
+  },
+  "phases": {
+    "planning": {
+      "kind": "working",
+      "role": "work",
+      "runner": {
+        "context": "work"
+      },
+      "outcomes": [
+        {
+          "key": "advance",
+          "label": "Plan approved",
+          "to": "execute"
+        },
+        {
+          "key": "rest",
+          "label": "Needs a person before planning can go on",
+          "to": "intake"
+        },
+        {
+          "key": "done",
+          "label": "Already done; nothing to build",
+          "to": "done"
+        },
+        {
+          "key": "cancel",
+          "label": "Not worth doing",
+          "to": "canceled"
+        }
+      ]
+    },
+    "execute": {
+      "kind": "working",
+      "role": "work",
+      "runner": {
+        "context": "work"
+      },
+      "outcomes": [
+        {
+          "key": "review",
+          "label": "Change request opened for review",
+          "to": "pr-review"
+        },
+        {
+          "key": "replan",
+          "label": "The plan proved wrong",
+          "to": "planning"
+        },
+        {
+          "key": "done",
+          "label": "Nothing left to change",
+          "to": "done"
+        },
+        {
+          "key": "cancel",
+          "label": "Not worth doing",
+          "to": "canceled"
+        }
+      ]
+    }
+  },
+  "rows": [
+    {
+      "name": "accepted",
+      "binding": {
+        "id": "binding-1",
+        "orgId": "org-1",
+        "factoryProjectId": "project-1",
+        "workItemId": "card-1",
+        "role": "work",
+        "runEnd": "session-run-1",
+        "runsAgain": false
+      },
+      "initialCard": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "project-1",
+        "revision": 3,
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "stageHistory": [
+          {
+            "stage": "planning",
+            "enteredAt": "2026-12-07T10:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "phaseOutcome": {
+            "phase": "planning",
+            "outcome": "advance",
+            "to": "execute",
+            "reason": "Plan is ready",
+            "source": "agent",
+            "at": "2026-12-07T10:01:00.000Z",
+            "bindingId": "binding-1"
+          }
+        },
+        "title": "Capture card"
+      },
+      "initialRunPayload": {
+        "state": "running",
+        "phase": "planning",
+        "board": "work",
+        "probes": 0
+      },
+      "transitionResult": {
+        "status": "accepted",
+        "transitionId": "transition-1",
+        "itemId": "card-1",
+        "revision": 4,
+        "decisions": [
+          {
+            "type": "invokeSkill",
+            "role": "work",
+            "workItemId": "card-1",
+            "stage": "execute"
+          }
+        ]
+      },
+      "result": {
+        "returned": true
+      },
+      "transition": {
+        "orgId": "org-1",
+        "factoryProjectId": "project-1",
+        "workItemId": "card-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 3,
+        "actor": {
+          "type": "agent",
+          "bindingId": "binding-1",
+          "role": "work"
+        },
+        "ingress": {
+          "type": "agent",
+          "identity": "binding-1:outcome:planning:2026-12-07T10:01:00.000Z"
+        },
+        "cause": "Plan approved: Plan is ready"
+      },
+      "runBeforeTransition": {
+        "state": "running",
+        "phase": "planning",
+        "board": "work",
+        "probes": 0,
+        "lastOutcome": "advance",
+        "countedRunEnds": [
+          "session-run-1"
+        ]
+      },
+      "card": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "project-1",
+        "revision": 4,
+        "board": "work",
+        "stages": [
+          "execute"
+        ],
+        "stageHistory": [
+          {
+            "stage": "planning",
+            "enteredAt": "2026-12-07T10:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "phaseOutcome": {
+            "phase": "planning",
+            "outcome": "advance",
+            "to": "execute",
+            "reason": "Plan is ready",
+            "source": "agent",
+            "at": "2026-12-07T10:01:00.000Z",
+            "bindingId": "binding-1"
+          }
+        },
+        "title": "Capture card"
+      },
+      "runPayload": {
+        "state": "running",
+        "phase": "execute",
+        "board": "work",
+        "probes": 0,
+        "lastOutcome": "advance",
+        "countedRunEnds": [
+          "session-run-1"
+        ],
+        "appliedMoves": [
+          "transition-1"
+        ]
+      },
+      "describe": {
+        "state": "running",
+        "phase": "execute",
+        "probes": 0,
+        "lastOutcome": "advance"
+      }
+    },
+    {
+      "name": "refused",
+      "binding": {
+        "id": "binding-1",
+        "orgId": "org-1",
+        "factoryProjectId": "project-1",
+        "workItemId": "card-1",
+        "role": "work",
+        "runEnd": "session-run-1",
+        "runsAgain": false
+      },
+      "initialCard": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "project-1",
+        "revision": 3,
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "stageHistory": [
+          {
+            "stage": "planning",
+            "enteredAt": "2026-12-07T10:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "phaseOutcome": {
+            "phase": "planning",
+            "outcome": "advance",
+            "to": "execute",
+            "reason": "Plan is ready",
+            "source": "agent",
+            "at": "2026-12-07T10:01:00.000Z",
+            "bindingId": "binding-1"
+          }
+        },
+        "title": "Capture card"
+      },
+      "initialRunPayload": {
+        "state": "running",
+        "phase": "planning",
+        "board": "work",
+        "probes": 0
+      },
+      "transitionResult": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "no route"
+      },
+      "result": {
+        "threw": {
+          "name": "FactoryRuleRejectedError",
+          "code": "invalid_transition",
+          "settled": true,
+          "message": "invalid_transition: The board engine refused outcome advance (Plan approved): no route"
+        }
+      },
+      "transition": {
+        "orgId": "org-1",
+        "factoryProjectId": "project-1",
+        "workItemId": "card-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 3,
+        "actor": {
+          "type": "agent",
+          "bindingId": "binding-1",
+          "role": "work"
+        },
+        "ingress": {
+          "type": "agent",
+          "identity": "binding-1:outcome:planning:2026-12-07T10:01:00.000Z"
+        },
+        "cause": "Plan approved: Plan is ready"
+      },
+      "runBeforeTransition": {
+        "state": "running",
+        "phase": "planning",
+        "board": "work",
+        "probes": 0,
+        "lastOutcome": "advance",
+        "countedRunEnds": [
+          "session-run-1"
+        ]
+      },
+      "card": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "project-1",
+        "revision": 3,
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "stageHistory": [
+          {
+            "stage": "planning",
+            "enteredAt": "2026-12-07T10:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "phaseOutcome": {
+            "phase": "planning",
+            "outcome": "advance",
+            "to": "execute",
+            "reason": "Plan is ready",
+            "source": "agent",
+            "at": "2026-12-07T10:01:00.000Z",
+            "bindingId": "binding-1"
+          }
+        },
+        "title": "Capture card"
+      },
+      "runPayload": {
+        "state": "running",
+        "phase": "planning",
+        "board": "work",
+        "probes": 0,
+        "lastOutcome": "advance",
+        "countedRunEnds": [
+          "session-run-1"
+        ]
+      },
+      "describe": {
+        "state": "running",
+        "phase": "planning",
+        "probes": 0,
+        "lastOutcome": "advance"
+      }
+    }
+  ]
+}

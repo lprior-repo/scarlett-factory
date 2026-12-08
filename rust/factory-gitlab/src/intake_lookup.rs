@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use factory_board_engine::card_facts::card_rule_facts;
 use factory_integration_core::Failure;
 use factory_reconcile::config::js_trim;
 use mastra_contracts::gitlab_reference::{encode_issue_reference, normalize_gitlab_host};
@@ -42,29 +43,19 @@ pub trait GitLabIntakePorts {
         project_id: &Value,
         username: &Value,
     ) -> Result<Option<f64>, Failure>;
-    fn card_rule_facts(&self, input: Value) -> Value;
-    fn external_source(&self, source: &str, source_key: &str, url: &Value) -> Value;
 }
 
 /// `GITLAB_ITEM_URL` from the original. The path and tail exclude the JS line terminators, and
 /// digits are ASCII as `\d` is without the `u` flag.
-static ITEM_URL: LazyLock<Regex> = LazyLock::new(|| {
-    compile(concat!(
+static ITEM_URL: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+    Regex::new(concat!(
         r"^(?i-u:https?)://([^/]+)/([^\n\r\x{2028}\x{2029}]+?)/-/(?i-u:(issues|work_items|merge_requests))/([0-9]+)",
         r"(?:[/?#][^\n\r\x{2028}\x{2029}]*)?$",
     ))
 });
 
-static DECIMAL: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"));
-
-#[expect(
-    clippy::expect_used,
-    reason = "constant patterns, exercised by the replay tests"
-)]
-fn compile(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("constant pattern compiles")
-}
+static DECIMAL: LazyLock<Result<Regex, regex::Error>> =
+    LazyLock::new(|| Regex::new(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"));
 
 /// A parsed GitLab item URL.
 struct ItemUrl {
@@ -88,7 +79,7 @@ pub fn lookup_gitlab_intake(
     factory_project_id: &str,
     url: &str,
 ) -> Result<Option<Value>, Failure> {
-    let Some(item) = parse_item_url(url) else {
+    let Some(item) = parse_item_url(url)? else {
         return Ok(None);
     };
     let Some(link) = find_link(ports, org_id, factory_project_id, &item)? else {
@@ -100,26 +91,31 @@ pub fn lookup_gitlab_intake(
         "issue"
     };
     let connection_id = ports.resolve_connection(&link.installation_id, &item.host)?;
-    let work_item = ports
-        .read_work_item(&connection_id, &link.project_id, kind, item.iid)
-        .ok()
-        .flatten()
-        .filter(js_truthy);
+    let work_item = match ports.read_work_item(&connection_id, &link.project_id, kind, item.iid) {
+        Ok(work_item) => work_item.filter(js_truthy),
+        // The JS lookup catches a read refusal and treats it as a missing item.
+        Err(_) => None,
+    };
     let Some(work_item) = work_item else {
         return Ok(Some(json!({ "status": "not_found" })));
     };
     found(ports, &connection_id, &item, &link, &work_item).map(Some)
 }
 
-fn parse_item_url(url: &str) -> Option<ItemUrl> {
-    let caps = ITEM_URL.captures(js_trim(url))?;
+fn parse_item_url(url: &str) -> Result<Option<ItemUrl>, Failure> {
+    let matcher = ITEM_URL
+        .as_ref()
+        .map_err(|error| Failure(error.to_string()))?;
+    let Some(caps) = matcher.captures(js_trim(url)) else {
+        return Ok(None);
+    };
     let group = |index| caps.get(index).map_or("", |m| m.as_str());
-    Some(ItemUrl {
+    Ok(Some(ItemUrl {
         host: normalize_gitlab_host(group(1)),
         path: group(2).to_lowercase(),
         merge_request: group(3).eq_ignore_ascii_case("merge_requests"),
-        iid: string_to_number(group(4)),
-    })
+        iid: string_to_number(group(4))?,
+    }))
 }
 
 /// The first linked repository on `item`'s host whose slug equals its path (case-insensitively).
@@ -130,21 +126,29 @@ fn find_link(
     item: &ItemUrl,
 ) -> Result<Option<Link>, Failure> {
     let connections = ports.connections_with_repositories(org_id, factory_project_id)?;
-    for connection in connections.iter().filter(|c| host_matches(c, &item.host)) {
-        let installation_id = path_get(connection, &["installation", "externalId"]);
-        for repository in repositories(connection) {
-            let slug = repository.get("slug").and_then(Value::as_str);
-            if slug.map(str::to_lowercase).as_deref() != Some(item.path.as_str()) {
-                continue;
-            }
-            return Ok(Some(Link {
-                installation_id: installation_id.cloned().unwrap_or(Value::Null),
-                project_id: repository.get("externalId").cloned().unwrap_or(Value::Null),
-                slug: slug.unwrap_or_default().to_owned(),
-            }));
-        }
-    }
-    Ok(None)
+    Ok(connections
+        .iter()
+        .filter(|connection| host_matches(connection, &item.host))
+        .find_map(|connection| {
+            let installation_id = path_get(connection, &["installation", "externalId"]).cloned();
+            repositories(connection).find_map(|repository| {
+                let slug = repository.get("slug").and_then(Value::as_str)?;
+                if slug.to_lowercase() != item.path {
+                    return None;
+                }
+                Some(Link {
+                    installation_id: match installation_id.as_ref() {
+                        Some(id) => id.clone(),
+                        None => Value::Null,
+                    },
+                    project_id: match repository.get("externalId") {
+                        Some(id) => id.clone(),
+                        None => Value::Null,
+                    },
+                    slug: slug.to_owned(),
+                })
+            })
+        }))
 }
 
 /// `typeof installation.providerMetadata.host === "string"` and normalizes to `host`.
@@ -172,23 +176,19 @@ fn found(
     link: &Link,
     work_item: &Value,
 ) -> Result<Value, Failure> {
-    let metadata = metadata(ports, connection_id, item, link, work_item)?;
-    let source_key = source_key(item, link)?;
-    let source = if item.merge_request {
-        "gitlab-pr"
-    } else {
-        "gitlab-issue"
-    };
+    let merge_request = is_merge_request(work_item);
+    let metadata = metadata(ports, connection_id, item, link, work_item, merge_request)?;
+    let source_key = source_key(item, link, merge_request)?;
     let url = work_item.get("web_url").cloned();
-    let external_source =
-        ports.external_source(source, &source_key, url.as_ref().unwrap_or(&Value::Null));
+    let external_source = external_source_value(merge_request, &source_key, url.as_ref());
     let mut input = Map::new();
     if let Some(title) = work_item.get("title") {
         input.insert("title".to_owned(), title.clone());
     }
     input.insert("metadata".to_owned(), Value::Object(metadata));
     input.insert("externalSource".to_owned(), external_source);
-    let facts = ports.card_rule_facts(Value::Object(input));
+    let facts = Value::Object(card_rule_facts(&input));
+
     let mut result = Map::new();
     result.insert("status".to_owned(), json!("found"));
     if let Some(title) = work_item.get("title") {
@@ -201,15 +201,34 @@ fn found(
     Ok(Value::Object(result))
 }
 
+fn external_source_value(merge_request: bool, source_key: &str, url: Option<&Value>) -> Value {
+    let mut source = Map::new();
+    source.insert("integrationId".to_owned(), json!("gitlab"));
+    source.insert(
+        "type".to_owned(),
+        json!(if merge_request {
+            "pull-request"
+        } else {
+            "issue"
+        }),
+    );
+    source.insert("externalId".to_owned(), json!(source_key));
+    if let Some(url) = url.filter(|value| js_truthy(value)) {
+        source.insert("url".to_owned(), url.clone());
+    }
+    Value::Object(source)
+}
+
 fn metadata(
     ports: &impl GitLabIntakePorts,
     connection_id: &str,
     item: &ItemUrl,
     link: &Link,
     work_item: &Value,
+    merge_request: bool,
 ) -> Result<Map<String, Value>, Failure> {
     let mut metadata = shared_metadata(ports, connection_id, item, link, work_item)?;
-    if is_merge_request(work_item) {
+    if merge_request {
         merge_request_metadata(&mut metadata, item, work_item)?;
     } else {
         metadata.insert("gitlabIssueIid".to_owned(), js_number_value(item.iid));
@@ -242,15 +261,15 @@ fn shared_metadata(
 ) -> Result<Map<String, Value>, Failure> {
     let author = work_item
         .get("author")
-        .and_then(|a| a.get("username"))
-        .filter(|v| js_truthy(v));
+        .and_then(|author| author.get("username"))
+        .filter(|value| js_truthy(value));
     let trusted = match author {
         Some(name) => {
-            let level = ports
-                .member_access_level(connection_id, &link.project_id, name)
-                .ok()
-                .flatten()
-                .unwrap_or(0.0);
+            let level = match ports.member_access_level(connection_id, &link.project_id, name) {
+                Ok(Some(level)) => level,
+                // The JS lookup catches a membership refusal and treats the author as untrusted.
+                Ok(None) | Err(_) => 0.0,
+            };
             level >= TRUST_LEVEL
         }
         None => false,
@@ -259,7 +278,7 @@ fn shared_metadata(
     metadata.insert("gitlabHost".to_owned(), json!(item.host));
     metadata.insert(
         "gitlabProjectId".to_owned(),
-        js_number_value(js_number_of(&link.project_id)),
+        js_number_value(js_number_of(&link.project_id)?),
     );
     if let Some(name) = author {
         metadata.insert("author".to_owned(), name.clone());
@@ -269,8 +288,11 @@ fn shared_metadata(
         "assignees".to_owned(),
         Value::Array(usernames(work_item.get("assignees"))?),
     );
-    let labels = work_item.get("labels").filter(|v| !v.is_null()).cloned();
-    metadata.insert("labels".to_owned(), labels.unwrap_or_else(|| json!([])));
+    let labels = match work_item.get("labels") {
+        Some(Value::Null) | None => json!([]),
+        Some(labels) => labels.clone(),
+    };
+    metadata.insert("labels".to_owned(), labels);
     Ok(metadata)
 }
 
@@ -280,10 +302,13 @@ fn merge_request_metadata(
     merge_request: &Value,
 ) -> Result<(), Failure> {
     let state = merge_request.get("state").and_then(Value::as_str);
-    let draft = non_null(merge_request.get("draft"))
-        .or_else(|| non_null(merge_request.get("work_in_progress")))
-        .cloned()
-        .unwrap_or(json!(false));
+    let draft = match non_null(merge_request.get("draft")) {
+        Some(value) => value.clone(),
+        None => match non_null(merge_request.get("work_in_progress")) {
+            Some(value) => value.clone(),
+            None => json!(false),
+        },
+    };
     metadata.insert(
         "gitlabMergeRequestIid".to_owned(),
         js_number_value(item.iid),
@@ -302,13 +327,9 @@ fn merge_request_metadata(
         "requestedReviewers".to_owned(),
         Value::Array(usernames(merge_request.get("reviewers"))?),
     );
-    metadata.insert(
-        "headBranch".to_owned(),
-        merge_request
-            .get("source_branch")
-            .cloned()
-            .unwrap_or(Value::Null),
-    );
+    if let Some(branch) = merge_request.get("source_branch") {
+        metadata.insert("headBranch".to_owned(), branch.clone());
+    }
     if let Some(target) = merge_request.get("target_branch") {
         metadata.insert("baseBranch".to_owned(), target.clone());
     }
@@ -317,12 +338,12 @@ fn merge_request_metadata(
 
 /// The source key the webhook path would store for this item: `mergeRequestSourceKey` for merge
 /// requests (projectId already `Number(...)`), `encodeIssueReference` otherwise (raw projectId).
-fn source_key(item: &ItemUrl, link: &Link) -> Result<String, Failure> {
-    if item.merge_request {
+fn source_key(item: &ItemUrl, link: &Link, merge_request: bool) -> Result<String, Failure> {
+    if merge_request {
         let payload = json!({
             "version": 1,
             "host": item.host,
-            "projectId": js_number_value(js_number_of(&link.project_id)),
+            "projectId": js_number_value(js_number_of(&link.project_id)?),
             "mergeRequestIid": js_number_value(item.iid),
         });
         return Ok(format!(
@@ -345,21 +366,22 @@ fn usernames(users: Option<&Value>) -> Result<Vec<Value>, Failure> {
         Some(Value::Array(items)) => items,
         Some(_) => return Err(Failure(NOT_A_LIST.to_owned())),
     };
-    let mut names = Vec::new();
-    for user in items {
-        if user.is_null() {
-            return Err(Failure(NULL_ELEMENT_READ.to_owned()));
-        }
-        if let Some(name) = user.get("username").filter(|v| js_truthy(v)) {
-            names.push(name.clone());
-        }
-    }
-    Ok(names)
+    items
+        .iter()
+        .map(|user| match user {
+            Value::Null => Err(Failure(NULL_ELEMENT_READ.to_owned())),
+            _ => Ok(user
+                .get("username")
+                .filter(|value| js_truthy(value))
+                .cloned()),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(|names| names.into_iter().flatten().collect())
 }
 
 /// JS `??`: the value unless it is absent or `null`.
 fn non_null(value: Option<&Value>) -> Option<&Value> {
-    value.filter(|v| !v.is_null())
+    value.filter(|value| !value.is_null())
 }
 
 /// Walks object keys; `None` when any step is absent.
@@ -373,7 +395,9 @@ fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
+        Value::Number(number) => number
+            .as_f64()
+            .is_some_and(|number| number != 0.0 && !number.is_nan()),
         Value::String(text) => !text.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     }
@@ -389,14 +413,14 @@ fn identifier_number(value: f64) -> String {
 }
 
 /// JS `Number(value)` for a JSON value that came from the store.
-fn js_number_of(value: &Value) -> f64 {
+fn js_number_of(value: &Value) -> Result<f64, Failure> {
     match value {
-        Value::Null => 0.0,
-        Value::Bool(flag) => f64::from(u8::from(*flag)),
-        Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
+        Value::Null => Ok(0.0),
+        Value::Bool(flag) => Ok(f64::from(u8::from(*flag))),
+        Value::Number(number) => Ok(number.as_f64().map_or(f64::NAN, |number| number)),
         Value::String(text) => string_to_number(text),
         Value::Array(items) => string_to_number(&array_text(items)),
-        Value::Object(_) => f64::NAN,
+        Value::Object(_) => Ok(f64::NAN),
     }
 }
 
@@ -407,7 +431,7 @@ fn array_text(items: &[Value]) -> String {
         .map(|item| match item {
             Value::Null => String::new(),
             Value::Bool(flag) => flag.to_string(),
-            Value::Number(number) => js_text(number.as_f64().unwrap_or(f64::NAN)),
+            Value::Number(number) => js_text(number.as_f64().map_or(f64::NAN, |number| number)),
             Value::String(text) => text.clone(),
             Value::Array(inner) => array_text(inner),
             Value::Object(_) => "[object Object]".to_owned(),
@@ -418,10 +442,10 @@ fn array_text(items: &[Value]) -> String {
 
 /// JS `Number(text)` for a string: whitespace-trimmed, `0x`/`0o`/`0b` radix forms, decimal and
 /// `Infinity`; anything else is NaN and the empty string is 0.
-fn string_to_number(text: &str) -> f64 {
+fn string_to_number(text: &str) -> Result<f64, Failure> {
     let trimmed = js_trim(text);
     if trimmed.is_empty() {
-        return 0.0;
+        return Ok(0.0);
     }
     let radix_forms = [
         ("0x", 16),
@@ -431,16 +455,26 @@ fn string_to_number(text: &str) -> f64 {
         ("0b", 2),
         ("0B", 2),
     ];
-    for (prefix, radix) in radix_forms {
-        if let Some(digits) = trimmed.strip_prefix(prefix) {
-            return radix_number(digits, radix);
-        }
+    if let Some(value) = radix_forms.iter().find_map(|(prefix, radix)| {
+        trimmed
+            .strip_prefix(prefix)
+            .map(|digits| radix_number(digits, *radix))
+    }) {
+        return Ok(value);
     }
     match trimmed {
-        "Infinity" | "+Infinity" => f64::INFINITY,
-        "-Infinity" => f64::NEG_INFINITY,
-        _ if DECIMAL.is_match(trimmed) => trimmed.parse().unwrap_or(f64::NAN),
-        _ => f64::NAN,
+        "Infinity" | "+Infinity" => Ok(f64::INFINITY),
+        "-Infinity" => Ok(f64::NEG_INFINITY),
+        _ => {
+            let decimal = DECIMAL
+                .as_ref()
+                .map_err(|error| Failure(error.to_string()))?;
+            Ok(if decimal.is_match(trimmed) {
+                trimmed.parse().map_or(f64::NAN, |number| number)
+            } else {
+                f64::NAN
+            })
+        }
     }
 }
 
@@ -450,9 +484,10 @@ fn radix_number(digits: &str, radix: u32) -> f64 {
     }
     digits
         .chars()
-        .try_fold(0.0_f64, |acc, c| {
-            c.to_digit(radix)
-                .map(|d| acc * f64::from(radix) + f64::from(d))
+        .try_fold(0.0_f64, |acc, character| {
+            character
+                .to_digit(radix)
+                .map(|digit| acc * f64::from(radix) + f64::from(digit))
         })
-        .unwrap_or(f64::NAN)
+        .map_or(f64::NAN, |number| number)
 }

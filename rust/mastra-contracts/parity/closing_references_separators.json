@@ -1,0 +1,248 @@
+[
+  {
+    "name": "assignment-glued-and",
+    "text": "Fixes #1, and#2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "fixture-optional-and-no-space",
+    "text": "Closes #1, and#2.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "comma-and-spaced-target",
+    "text": "Closes #1, and #2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "comma-and-same-repo-path",
+    "text": "Closes #1, and acme/widget#2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "comma-and-other-repo-path",
+    "text": "Closes #1, and other/repo#2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "comma-joined-and-path",
+    "text": "Closes #1, andacme/widget#2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "joined-and-then-same-repo",
+    "text": "Closes #1, andacme/widget#2, acme/widget#3",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      3
+    ]
+  },
+  {
+    "name": "comma-and-comma-target",
+    "text": "Closes #1, and, acme/widget#2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "comma-two-joined-ands",
+    "text": "Closes #1, and#2, and#3",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "joined-and-then-joined-and",
+    "text": "Closes #1, and#2 and#3",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "joined-and-then-same-repo-4",
+    "text": "Closes #1, and#2, and#3, acme/widget#4",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      4
+    ]
+  },
+  {
+    "name": "no-comma-joined-and",
+    "text": "Closes #1 and#2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "no-comma-spaced-and",
+    "text": "Closes #1 and #2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "spaced-list-then-joined-and",
+    "text": "Closes #1, #2 and#3",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "spaced-and-chain",
+    "text": "Closes #1, and #2 and #3",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2,
+      3
+    ]
+  },
+  {
+    "name": "mixed-and-list",
+    "text": "Closes #1, and acme/widget#2, and#3",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "and-as-path-repo-match",
+    "text": "Closes #1, and/repo#2",
+    "provider": "gitlab",
+    "repository": "and/repo",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "and-path-segment-list",
+    "text": "Closes #1, and/repo#2, and #3.",
+    "provider": "gitlab",
+    "repository": "and/repo",
+    "expected": [
+      1,
+      2,
+      3
+    ]
+  },
+  {
+    "name": "joined-and-repo-is-and",
+    "text": "Closes #1, and#2",
+    "provider": "gitlab",
+    "repository": "and",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "nested-path-backtrack",
+    "text": "Closes #1, #2 and #3/bad; Closes #4.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2,
+      4
+    ]
+  },
+  {
+    "name": "nested-path-joined-and",
+    "text": "Closes owner/repo/sub#1, and#2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": []
+  },
+  {
+    "name": "nested-path-comma-backtrack",
+    "text": "Closes #1, owner/repo/sub#2, and#3",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "unicode-spaces-and",
+    "text": "Closes　#1, and #2",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "joined-and-zero",
+    "text": "Fixes #0, and#0",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": []
+  },
+  {
+    "name": "github-glued-and",
+    "text": "Closes #1, and#2",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "github-spaced-and",
+    "text": "Closes #1, and #2",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  }
+]

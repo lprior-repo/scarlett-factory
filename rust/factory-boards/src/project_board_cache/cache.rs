@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::flight::{Flight, LoadResult, Sched, YieldNow};
@@ -34,6 +35,8 @@ pub struct ProjectBoardCacheOptions {
     pub storage: Rc<dyn BoardStorage>,
     pub projects: Option<Rc<dyn Projects>>,
     pub code_skills: Vec<String>,
+    /// The resolved local `factory-skills` directory, if the app has one.
+    pub local_skills_root: Option<PathBuf>,
     pub project_skills: Option<Rc<dyn ProjectSkills>>,
     /// Milliseconds between version rechecks; one second when `None`.
     pub recheck_ms: Option<f64>,
@@ -55,6 +58,7 @@ impl ProjectBoardCacheOptions {
             storage,
             projects: None,
             code_skills: Vec::new(),
+            local_skills_root: None,
             project_skills: None,
             recheck_ms: None,
             now: None,
@@ -75,6 +79,7 @@ pub(super) struct Config {
     pub release_review_cards: Option<ReleaseReviewCards>,
     pub occupied_phases: Option<OccupiedPhasesFn>,
     pub code_skills: Vec<String>,
+    pub local_skills_root: Option<PathBuf>,
     pub recheck_ms: f64,
     pub now: Clock,
     pub warn: Warn,
@@ -134,7 +139,11 @@ impl Inner {
             let console = Rc::clone(&console);
             Rc::new(move |message: &str| console.warn(&format!("[factory] {message}")))
         });
-        let code_details = details_of(&options.code_boards, &options.code_skills);
+        let code_details = details_of(
+            &options.code_boards,
+            &options.code_skills,
+            options.local_skills_root.as_deref(),
+        );
         let seeds = options
             .code_boards
             .iter()
@@ -149,6 +158,7 @@ impl Inner {
                 release_review_cards: options.release_review_cards,
                 occupied_phases: options.occupied_phases,
                 code_skills: options.code_skills,
+                local_skills_root: options.local_skills_root,
                 recheck_ms: options.recheck_ms.unwrap_or(DEFAULT_RECHECK_MS),
                 now: options.now.unwrap_or_else(|| Rc::new(system_now_ms)),
                 warn,
@@ -452,7 +462,11 @@ impl Inner {
 }
 
 /// The details of each code board: Factory's own is `builtin`, the app's is `app`.
-fn details_of(code_boards: &[CodeBoard], code_skills: &[String]) -> Vec<(String, BoardDetails)> {
+fn details_of(
+    code_boards: &[CodeBoard],
+    code_skills: &[String],
+    local_skills_root: Option<&Path>,
+) -> Vec<(String, BoardDetails)> {
     let none = HashSet::new();
     code_boards
         .iter()
@@ -462,7 +476,8 @@ fn details_of(code_boards: &[CodeBoard], code_skills: &[String]) -> Vec<(String,
             } else {
                 DetailsSource::App
             };
-            let problems = find_board_skill_problems(&code.board, code_skills, &none);
+            let problems =
+                find_board_skill_problems(&code.board, code_skills, local_skills_root, &none);
             let details = BoardDetails {
                 source,
                 editable: true,
