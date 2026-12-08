@@ -7,14 +7,19 @@
 //! Not in this crate (see `rust/MAP.md`): JWT signature verification and JWKS fetching
 //! (`token.js`), WorkOS caller resolution (`caller.js`), the Streamable HTTP MCP server
 //! (`@mastra/mcp`), `search`/`fetch` tool bodies and the work-item/session/tool slices they
-//! depend on, `events.js`, and the connector-session creation path.
+//! depend on, `events.js`, and live source-session creation and transport wiring.
 
 mod config;
+mod connector_session;
 mod gate;
 mod session;
 mod surface;
 
 pub use config::{PLATFORM_MCP_AUTHORIZATION_SERVER, js_trim, resolve_authorization_servers};
+pub use connector_session::{
+    ConnectorSessionPorts, ConnectorSessionResult, SessionVisibility, SourceSessionFailure,
+    SourceSessionRequest, ensure_connector_session,
+};
 pub use gate::{Refusal, Tenant, bearer_token, check_tenant, select_project};
 pub use session::connector_session_id;
 pub use surface::{

@@ -392,12 +392,14 @@ Ported from `@mastra/factory/dist/mcp/{routes,config}.js`: authorization-server 
 
 Oracle: `factory-mcp/tests/fixtures/mcp_replay.json`, captured from the installed JS by a throwaway script (not committed). The script loads the `dist/mcp` modules, feeds each gate case's authorization header, tenant map and project list through the handler with a stub verifier and stub project/session stores, and records verifier calls, project and session lookups, and the reply. The handler stops at the session lookup (sentinel) because the rest of the path is not in this slice. `cargo test -p factory-mcp` replays the file.
 
+The connector-session replay adds seven installed-JS cases covering reuse, ordered fallback on typed resolution errors, and propagation of other errors.
+
 Open dependencies (not ported, no behavior stubbed):
 - JWT signature verification and JWKS fetching (`token.js`): the crate takes the verified `Tenant` (`user_id`, optional `org_id`) as input; the verifier is an external dependency.
 - WorkOS caller resolution (`caller.js`): owned by the auth slice.
 - Streamable HTTP MCP server (`@mastra/mcp`): the crate provides decisions and replies, not the transport.
 - `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
-- `events.js` (`factoryActivityEvent`) and the connector-session creation path (`ensureConnectorSession`, source session): owned by the sessions and events slices.
+- `events.js` (`factoryActivityEvent`), the live source-session adapter for `ensureConnectorSession`, and the MCP handler wiring.
 - Tool annotations table (18 names): owned by the tool-definition slice.
 
 
