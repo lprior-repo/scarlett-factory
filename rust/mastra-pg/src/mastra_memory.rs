@@ -211,18 +211,46 @@ pub async fn list_messages(
     limit: i64,
     order: Order,
 ) -> Result<Vec<Value>, MemoryError> {
+    list_rows(pool, thread_id, Some(resource_id), offset, limit, order).await
+}
+
+/// Lists one page of a thread's messages regardless of `resourceId`, with the same projection
+/// and ordering as [`list_messages`]. Callers must have validated the thread's owner first.
+pub async fn list_thread_messages(
+    pool: &PgPool,
+    thread_id: &str,
+    offset: i64,
+    limit: i64,
+    order: Order,
+) -> Result<Vec<Value>, MemoryError> {
+    list_rows(pool, thread_id, None, offset, limit, order).await
+}
+
+async fn list_rows(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: Option<&str>,
+    offset: i64,
+    limit: i64,
+    order: Order,
+) -> Result<Vec<Value>, MemoryError> {
     let direction = order.sql();
     // Keep the original content's property order for serialized part fingerprints.
-    let statement = format!(
-        r#"SELECT json_build_object('id', id, 'content', content::json, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
-    );
-    let mut messages = sqlx::query_scalar::<_, Value>(&statement)
-        .bind(thread_id)
-        .bind(resource_id)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(pool)
-        .await?;
+    let projection = r#"SELECT json_build_object('id', id, 'content', content::json, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM mastra_messages"#;
+    let statement = match resource_id {
+        Some(_) => format!(
+            r#"{projection} WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
+        ),
+        None => format!(
+            r#"{projection} WHERE thread_id = $1 ORDER BY "createdAt" {direction}, id {direction} LIMIT $2 OFFSET $3"#
+        ),
+    };
+    let query = sqlx::query_scalar::<_, Value>(&statement).bind(thread_id);
+    let query = match resource_id {
+        Some(resource_id) => query.bind(resource_id),
+        None => query,
+    };
+    let mut messages = query.bind(limit).bind(offset).fetch_all(pool).await?;
     for message in &mut messages {
         if matches!(message["type"].as_str(), None | Some("v2"))
             && let Some(message) = message.as_object_mut()

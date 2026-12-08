@@ -235,10 +235,9 @@ async fn unavailable(
 pub(super) async fn title_transcript(
     pool: &PgPool,
     thread_id: &str,
-    resource_id: &str,
 ) -> Result<String, TitleError> {
     let mut messages =
-        mastra_memory::list_messages(pool, thread_id, resource_id, 0, TITLE_WINDOW, Order::Desc)
+        mastra_memory::list_thread_messages(pool, thread_id, 0, TITLE_WINDOW, Order::Desc)
             .await
             .map_err(TitleError::Memory)?;
     messages.reverse();
