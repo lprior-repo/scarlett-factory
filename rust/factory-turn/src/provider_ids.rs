@@ -5,12 +5,56 @@
 //! `routes/provider-credentials.js`, and `providerDisplayName` from
 //! `@mastra/factory-contract`.
 
+use std::collections::BTreeSet;
+
 /// The credential id Kimi Coding keys its stored credential under.
 pub const KIMI_CODING_CREDENTIAL_ID: &str = "kimi-for-coding";
 /// The catalog provider id of Kimi Coding.
 pub const KIMI_CODING_PROVIDER_ID: &str = "kimi-code-plan-cn";
 /// The stored credential id of Mastra Gateway.
 pub const MASTRA_GATEWAY_PROVIDER: &str = "mastra-gateway";
+
+/// The catalog id of Amazon Bedrock, a deployment model provider.
+pub const AMAZON_BEDROCK_GATEWAY_ID: &str = "amazon-bedrock";
+/// The catalog id of Google Vertex, a deployment model provider.
+pub const GOOGLE_VERTEX_GATEWAY_ID: &str = "google-vertex";
+
+/// Normalizes the operator's `deploymentModelProviders`, as `resolveDeploymentModelProviders`
+/// does: trims, drops blanks and duplicates, and ignores ids outside the deployment allowlist.
+/// An absent list resolves to the empty set, which fails closed.
+pub fn resolve_deployment_model_providers(providers: &[&str]) -> BTreeSet<String> {
+    providers
+        .iter()
+        .map(|raw| raw.trim())
+        .filter(|id| *id == AMAZON_BEDROCK_GATEWAY_ID || *id == GOOGLE_VERTEX_GATEWAY_ID)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod deployment_provider_tests {
+    use super::*;
+
+    #[test]
+    fn absent_config_fails_closed() {
+        assert!(resolve_deployment_model_providers(&[]).is_empty());
+    }
+
+    #[test]
+    fn trims_dedups_and_drops_unknown_ids() {
+        let resolved = resolve_deployment_model_providers(&[
+            " google-vertex ",
+            "amazon-bedrock",
+            "openai",
+            "",
+            "google-vertex",
+        ]);
+        assert_eq!(
+            resolved.into_iter().collect::<Vec<_>>(),
+            ["amazon-bedrock", "google-vertex"]
+        );
+    }
+}
 
 /// Map a provider id saved by an older Mastra Code version to its current id.
 pub fn normalize_legacy_provider_id(provider_id: &str) -> &str {

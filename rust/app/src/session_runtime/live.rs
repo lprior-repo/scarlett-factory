@@ -72,6 +72,11 @@ impl LiveSession {
         &self.resource_id
     }
 
+    /// `isThreadActive`: the session is still bound to `thread_id` under `resource_id`.
+    pub fn is_thread_active(&self, resource_id: &str, thread_id: &str) -> bool {
+        resource_id == self.resource_id && self.current_thread().as_deref() == Some(thread_id)
+    }
+
     pub fn state(&self) -> &LiveSessionState {
         &self.state
     }
