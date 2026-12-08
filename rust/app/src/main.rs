@@ -411,7 +411,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = units::router(
         units::ProjectReads {
             pool,
-            sessions: Arc::new(dev::session_runtime::SessionRegistry::new()),
+            sessions: Arc::clone(&sessions),
             split_window,
             integrations,
             session_repository_registered: session_repository_registered(&source_control_config),
@@ -424,7 +424,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             cold_run_queue: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
-            sessions: Arc::new(dev::session_runtime::SessionRegistry::new()),
             cold_model_catalog: native_features
                 && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
                 && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()

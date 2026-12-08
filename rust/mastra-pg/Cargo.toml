@@ -7,6 +7,7 @@ license = "Apache-2.0"
 
 [dependencies]
 log = "0.4"
+factory-turn = { path = "../factory-turn" }
 mastra-contracts = { path = "../mastra-contracts" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -1470,6 +1470,7 @@ dependencies = [
 name = "mastra-pg"
 version = "0.1.0"
 dependencies = [
+ "factory-turn",
  "log",
  "mastra-contracts",
  "serde",
