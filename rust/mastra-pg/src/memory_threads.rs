@@ -49,6 +49,8 @@ pub enum MemoryThreadError {
     NotFound { thread_id: String },
     #[error("{0}")]
     InvalidArgument(String),
+    #[error("collation unavailable: {0}")]
+    Collation(String),
 }
 
 /// Upserts a thread. Same id under another resource is a mismatch, never a move.
