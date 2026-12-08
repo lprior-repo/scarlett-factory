@@ -141,7 +141,9 @@ pub(super) async fn handle(
             headers,
         );
     }
-    if split_requires_original() {
+    // Custom-key writes never reach the work-item store (takeReviewKey is review-only,
+    // board-writes.js:240-242), so only review keeps the dry-run fallback.
+    if split_requires_original() && board.key == "review" {
         return fallback(parts, bytes).await;
     }
     match registry_snapshot(pool, LOCAL, &project).await {

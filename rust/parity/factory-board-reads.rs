@@ -146,7 +146,7 @@ async fn custom_detail(
             json!({"error": "board_not_found"}),
         ));
     }
-    if split_requires_original() {
+    if split_requires_original() && board_key == REVIEW_BOARD_KEY {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org_id, project_id).await?;
