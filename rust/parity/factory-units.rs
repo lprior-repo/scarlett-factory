@@ -215,6 +215,8 @@ mod factory_mastra_api_workflows;
 mod factory_mastra_api_workspaces;
 #[path = "factory-mastra-model-dispatch.rs"]
 mod factory_mastra_model_dispatch;
+#[path = "factory-mastra-task-turn.rs"]
+mod factory_mastra_task_turn;
 #[path = "factory-mastra-task-tools.rs"]
 mod factory_mastra_task_tools;
 #[path = "factory-mastra-task-ids.rs"]

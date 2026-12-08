@@ -135,6 +135,12 @@ impl TaskTool {
         }
     }
 
+    /// The original's validation error for `data`, if `data` fails the input schema. Runs
+    /// before the tool body, as `tools-*.js` does.
+    pub(super) fn invalid_input(self, data: &JsValue) -> Option<String> {
+        validation_error(self.id(), self.schema(), data)
+    }
+
     /// The tool's response for `data`: the original's validation error when `data` fails the
     /// input schema, otherwise its no-memory result.
     pub(super) fn answer(self, data: &JsValue) -> String {
