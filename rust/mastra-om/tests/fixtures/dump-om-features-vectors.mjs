@@ -27,6 +27,7 @@ for (const node of ast.body) {
 const ROOTS = [
   "formatTemporalGap", "shouldIncludeObserverAttachment", "resolveObserverAttachmentMimeType",
   "resolveThreadTitleUpdate", "parseObserverOutput", "parseMultiThreadObserverOutput", "OBSERVER_IMAGE_FILE_EXTENSIONS",
+  "describeDegenerateOutput", "detectDegenerateRepetition", "sanitizeObservationLines", "withoutRequiredSections",
   "insertTemporalGapMarkers", "getTemporalGapReminderText", "getTemporalGapReminderMetadata",
   "getTemporalGapReminderAttributes", "isTemporalGapMarkerForMessage",
   "buildObserverSystemPrompt", "OBSERVER_EXTRACTION_INSTRUCTIONS", "OBSERVER_GUIDELINES",
@@ -219,6 +220,78 @@ for (const [multiThread, multiName] of [[false, "single"], [true, "multi"]])
           extractors: extractors?.map(({ slug, mode, required, instructions }) => ({ slug, mode, required, instructions })) ?? null,
           prompt: f.buildObserverSystemPrompt(multiThread, instruction, includeThreadTitle, extractors),
         });
+// parseObserverOutput / parseMultiThreadObserverOutput over extracted-values blocks, inline tags,
+// structured extractors, degenerate repetition and batched multi-thread calls (withoutRequiredSections).
+// Extractors carry the built-in z.string() schema the dist reads via extractor.schema.safeParse.
+const { z } = require("zod");
+const withSchema = (list) => list.map((e) => ({ ...e, schema: z.string() }));
+const PARSE_SETS = {
+  none: withSchema([]),
+  builtIns: withSchema(BUILT_INS),
+  requiredCurrentTask: withSchema(EXTRACTOR_SETS.requiredCurrentTask),
+  withStructured: withSchema(EXTRACTOR_SETS.withStructured),
+};
+PARSE_SETS.batchRequired = f.withoutRequiredSections(PARSE_SETS.requiredCurrentTask);
+const toParsed = (r) => ({
+  observations: r.observations,
+  currentTask: r.currentTask ?? null,
+  suggestedContinuation: r.suggestedContinuation ?? null,
+  threadTitle: r.threadTitle ?? null,
+  extractedValues: Object.entries(r.extractedValues ?? {}),
+  extractionFailures: (r.extractionFailures ?? []).map(({ slug, error }) => ({ slug, error })),
+  degenerate: r.degenerate === true,
+});
+const REPEAT = `<observations>\n${Array.from({ length: 30 }, () => ["* 🔴 (14:30) the same observation one", "* 🔴 (14:31) the same observation two", "* 🔴 (14:32) the same observation three", "* 🔴 (14:33) the same observation four", "* 🔴 (14:34) the same observation five"].join("\n")).join("\n")}\n</observations>`;
+const PARSE_OUTPUTS = [
+  "<observations>\n* a\n</observations>\n<current-task>Fix bug</current-task>\n<suggested-response>Run tests</suggested-response>\n<thread-title>Auth</thread-title>",
+  "<observations>\n* 🔴 (14:30) first\n* 🟡 (14:31) second\n</observations>\n<extracted-values>\n{\"current-task\": \"Ship it\", \"suggested-response\": \"UNCHANGED\"}\n</extracted-values>",
+  "<observations>* a</observations>\n<extracted-values>Write only the extracted values JSON object here.</extracted-values>\n<current-task>From tag</current-task>",
+  "<observations>* a</observations>\n<extracted-values>{\"current-task\": \"UNCHANGED\", \"thread-title\": \"Unchanged title\"}</extracted-values>",
+  "<observations>* a</observations>\n<extracted-values>{\"current-task\": 5, \"suggested-response\": \"\"}</extracted-values>",
+  "<observations>* a</observations>\n<extracted-values>{bad json</extracted-values>",
+  "<observations>* a</observations>\n<extracted-values>[1, 2]</extracted-values>",
+  "<observations>* a</observations>\n<current-task>\"Quoted task\"</current-task>\n<current-task>  \n</current-task>",
+  "<observations>* a</observations>\n<current-task>   </current-task>",
+  "<observations>* a</observations>",
+  "* item one\n  * nested item\n* item two",
+  "<observations>* a</observations>\n<extracted-values>{\"current-task\": \"x\"}</extracted-values>\n<extracted-values>{\"current-task\": \"y\", \"suggested-response\": \"second\"}</extracted-values>",
+  "<observations>* a</observations>\n<suggested-response>Use <b>tags</b> here</suggested-response>",
+  REPEAT,
+];
+const observerParse = [];
+for (const output of PARSE_OUTPUTS)
+  for (const [setName, extractors] of Object.entries(PARSE_SETS))
+    observerParse.push({ output, extractorSet: setName, result: toParsed(f.parseObserverOutput(output, extractors)) });
+const MULTI_PARSE_OUTPUTS = [
+  "<observations>\n<thread id=\"t1\">\n<observations>* a</observations>\n<current-task>Task A</current-task>\n<thread-title>Title A</thread-title>\n<extracted-values>{\"suggested-response\": \"Reply A\"}</extracted-values>\n</thread>\n<thread id=\"t2\">\n* b\n</thread>\n</observations>",
+  "<thread id=\"t1\">* a</thread>\n<thread id=\"t1\">* replaced</thread>\n<thread id=\"t2\">  </thread>\n<thread id=\"t3\"><current-task>  </current-task>* c</thread>",
+  "<THREAD ID=\"t9\">* upper\n<current-task>Upper task</current-task></THREAD>\n<thread id=\"t8\"></thread>",
+  "<thread id=\"t4\"><extracted-values>{\"current-task\": \"JSON task\", \"thread-title\": 7}</extracted-values>* d</thread>",
+  "<thread id=\"t5\">* e\n<current-task>Required missing?</current-task></thread>\n<thread id=\"t6\">* f</thread>",
+  REPEAT,
+];
+const observerParseMulti = [];
+for (const output of MULTI_PARSE_OUTPUTS)
+  for (const [setName, extractors] of Object.entries(PARSE_SETS)) {
+    const r = f.parseMultiThreadObserverOutput(output, extractors);
+    observerParseMulti.push({
+      output,
+      extractorSet: setName,
+      degenerate: r.degenerate === true,
+      threads: [...r.threads.entries()].map(([id, t]) => [id, toParsed(t)]),
+    });
+  }
+// describeDegenerateOutput over degenerate and non-degenerate text (dist 24xxx: strategy, ratios, head/tail).
+const DEGENERATE_TEXTS = [
+  REPEAT,
+  `<observations>\n${Array.from({ length: 80 }, (_, i) => `* 🟡 (09:${String(i % 60).padStart(2, "0")}) distinct observation number ${i}`).join("\n")}\n</observations>`,
+  Array.from({ length: 300 }, () => "* short loop alpha beta\n* short loop gamma delt").join("\n"),
+];
+const degenerateDescriptions = DEGENERATE_TEXTS.map((text) => ({
+  text,
+  degenerate: f.detectDegenerateRepetition(f.sanitizeObservationLines(text)),
+  description: f.describeDegenerateOutput(text),
+}));
 const out = {
   source: "@mastra/memory dist src-CHDmfrJu.js (functions extracted verbatim via acorn; see dump-om-features-vectors.mjs)",
   timezone: process.env.TZ ?? "",
@@ -233,6 +306,9 @@ const out = {
   titleUpdates,
   temporalGaps,
   observerPrompts,
+  observerParse,
+  observerParseMulti,
+  degenerateDescriptions,
 };
 const here = new URL(".", import.meta.url).pathname;
 writeFileSync(join(here, "om-features-dist-vectors.json"), JSON.stringify(out, null, 2) + "\n");
