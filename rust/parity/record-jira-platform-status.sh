@@ -105,7 +105,7 @@ for profile in "${profiles[@]}"; do
   "${clean[@]}" "HOME=$recording/$name-home" "MASTRA_PLATFORM_ACCESS_TOKEN=$token" \
     "MASTRA_INTEGRATIONS_API_URL=$base_url" "${project_env[@]}" \
     "$recorder" app record "$recording/$name" --name "$name" --http --no-traps \
-      --port 4208 --inputs "$input" --ready 'GET /health' --json \
+      --port 4208 --inputs "$input" --ready 'GET /health' --ready-timeout 240 --json \
       -- npm --prefix "$lab" run dev >"$recording/$name.record.json" || {
         cat "$recording/$name.record.json" >&2
         exit 1

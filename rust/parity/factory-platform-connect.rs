@@ -39,7 +39,7 @@ const CONNECT_TOOLS_TOOLS_PATH: &str = "/web/integrations/platform/connect-tools
 const INTEGRATIONS_PATH: &str = "/v2/integrations";
 
 /// One client for the Platform calls: no proxy, no redirects, no retries, 15s timeout.
-static PLATFORM_CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
+pub(super) static PLATFORM_CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
     Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -95,12 +95,12 @@ fn missing_setup() -> Option<(&'static str, &'static str)> {
 }
 
 /// `process.env.NAME?.trim()` is non-empty (`factory.js:177-178`).
-fn is_set(name: &str) -> bool {
+pub(super) fn is_set(name: &str) -> bool {
     launch_environment::var(name).is_some_and(|value| !value.trim().is_empty())
 }
 
 /// `process.env.NAME?.trim()`, JS whitespace included; `None` when unset or blank.
-fn trimmed_env(name: &str) -> Option<String> {
+pub(super) fn trimmed_env(name: &str) -> Option<String> {
     launch_environment::var(name)
         .map(|value| {
             value
@@ -112,7 +112,7 @@ fn trimmed_env(name: &str) -> Option<String> {
 
 /// The Platform client's configuration as `createPlatformConnectClient()` resolves it from env
 /// (`@mastra/connect` `resolveClient`, `resolveIntegrationsUrl`).
-struct PlatformConfig {
+pub(super) struct PlatformConfig {
     base_url: String,
     access_token: String,
     authorization: HeaderValue,
@@ -123,7 +123,7 @@ struct PlatformConfig {
 impl PlatformConfig {
     /// `None` when the configuration needs the original's exact handling (an unencodable project id,
     /// or a token that cannot be a header value).
-    fn from_env() -> Option<Self> {
+    pub(super) fn from_env() -> Option<Self> {
         let access_token = trimmed_env("MASTRA_PLATFORM_ACCESS_TOKEN")
             .or_else(|| trimmed_env("MASTRA_PLATFORM_SECRET_KEY"))?;
         let mut authorization = HeaderValue::from_str(&format!("Bearer {access_token}")).ok()?;
@@ -147,7 +147,7 @@ impl PlatformConfig {
         })
     }
 
-    fn connections_path(&self) -> String {
+    pub(super) fn connections_path(&self) -> String {
         format!("/v2/projects/{}/connections", self.project_id)
     }
 }
@@ -165,11 +165,11 @@ fn region_integrations_url() -> &'static str {
 }
 
 /// A failed Platform call, as the original's `MastraConnectError` (or raw transport error) reads.
-struct PlatformError {
+pub(super) struct PlatformError {
     /// `error.status`: set only once the Platform answered with a non-2xx status.
     status: Option<u16>,
     /// `error.message`.
-    message: String,
+    pub(super) message: String,
     /// `error.detail`: the redacted, truncated problem detail, when the Platform gave one.
     detail: Option<String>,
     /// The client's own timeout fired (a transport error, not a Platform answer).
@@ -177,7 +177,7 @@ struct PlatformError {
 }
 
 /// The outcome of one Platform GET, classified the way the original's `request()` sees it.
-enum Fetched {
+pub(super) enum Fetched {
     /// A 2xx with a JSON body.
     Json(Value),
     /// The original resolves differently here (redirect, empty body): answered by the original.
@@ -188,7 +188,7 @@ enum Fetched {
 
 /// `GET path` through the Platform client (`@mastra/connect` `request()` and `platformFetch`). `context`
 /// is the original's description of the call, used in its error messages.
-async fn platform_get(
+pub(super) async fn platform_get(
     client: &Client,
     config: &PlatformConfig,
     path: &str,
