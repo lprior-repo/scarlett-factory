@@ -28,8 +28,8 @@ use crate::messages::{provider_error_row, user_row, user_signal_event};
 use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
 use crate::request::{Model, Wire, turn_body};
 use crate::resume::DECLINED_OUTPUT;
-use crate::suspend_tools::suspend_tools;
 use crate::stream::Recorder;
+use crate::suspend_tools::suspend_tools;
 
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]

@@ -101,6 +101,8 @@ impl ToolHandler for SubmitPlan {
             .get("path")
             .and_then(Value::as_str)
             .ok_or_else(|| FactoryError::new("path must be a string"))?;
-        Ok(json!(format!("[Plan submitted for review]\n\nPath: {path}")))
+        Ok(json!(format!(
+            "[Plan submitted for review]\n\nPath: {path}"
+        )))
     }
 }

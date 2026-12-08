@@ -252,8 +252,8 @@ mod tests {
     /// Recorded decline (`park-decline-resume.json`): the route answers ok:true and the model
     /// receives one `function_call_output` for the parked call with the original's refusal text.
     #[test]
-    fn recorded_decline_posts_the_original_refusal_output()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn recorded_decline_posts_the_original_refusal_output() -> Result<(), Box<dyn std::error::Error>>
+    {
         let recorded: Value = serde_json::from_str(include_str!(
             "../../parity/harness-recorder/fixtures/park-decline-resume.json"
         ))?;

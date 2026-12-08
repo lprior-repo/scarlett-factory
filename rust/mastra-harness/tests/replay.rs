@@ -12,9 +12,7 @@ use std::thread;
 
 use factory_turn::turn_model::build_turn_model;
 use mastra_harness::request::{Model, Wire, anthropic, responses};
-use mastra_harness::{
-    Env, Provider, ProviderResponse, RunGuard, RunLifecycle, Runtime, Turn,
-};
+use mastra_harness::{Env, Provider, ProviderResponse, RunGuard, RunLifecycle, Runtime, Turn};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -449,7 +447,11 @@ fn parked_call_declined_replays_through_continuation() -> TestResult {
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(PARK_FIXTURE)?)?;
     let case = fixture["cases"]
         .as_array()
-        .and_then(|cases| cases.iter().find(|c| c["name"] == "park-submit-plan-decline"))
+        .and_then(|cases| {
+            cases
+                .iter()
+                .find(|c| c["name"] == "park-submit-plan-decline")
+        })
         .ok_or("park-submit-plan-decline case")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
     let prompt = case["prompt"].as_str().ok_or("prompt")?;
@@ -466,7 +468,10 @@ fn parked_call_declined_replays_through_continuation() -> TestResult {
 
     let seen = declining.provider.seen.borrow();
     assert_eq!(seen.len(), 1, "continuation provider call count");
-    assert_eq!(seen[0], exchanges[1]["body"], "continuation provider request");
+    assert_eq!(
+        seen[0], exchanges[1]["body"],
+        "continuation provider request"
+    );
     let text = continued
         .messages
         .iter()
