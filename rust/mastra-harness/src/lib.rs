@@ -8,6 +8,7 @@ pub mod kickoff;
 pub mod messages;
 pub mod provider;
 pub mod request;
+pub mod resume;
 pub mod rig;
 pub mod run;
 
