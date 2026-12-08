@@ -91,9 +91,10 @@ SELECT to_jsonb(r) FROM factory_run_bindings r
 WHERE r.id BETWEEN '76600000-0000-4000-8000-000000000001' AND '76600000-0000-4000-8000-000000000004' ORDER BY r.id;
 SQL
 }
-# Owner-transfer effects, without per-run ids and clocks.
+# Owner-transfer effects, without per-run ids and clocks: the signal message's id and createdAt are
+# generated at transfer time by both the original and the candidate.
 transfer_state() {
-  pg <<'SQL'
+  pg <<'SQL' | sed -E 's/"signal":\{"id":"[0-9a-f-]{36}"/"signal":{"id":"ID"/; s/"createdAt":"[^"]*"/"createdAt":"TS"/'
 SELECT 'session', s.session_id, s.user_id, s.visibility FROM source_control_sessions s
 WHERE s.session_id LIKE 'parity-title-transfer%' ORDER BY s.session_id;
 SELECT 'audit', a.org_id, a.actor_id, a.actor_type, a.action, a.targets, a.metadata,
@@ -186,16 +187,19 @@ jq -e --argjson count "$(wc -l <"$root/inputs.jsonl")" \
   '.passed == $count and .total == $count and .fallback.names == []' "$report" >/dev/null
 snapshot >"$root/native-after.tsv"
 cmp -- "$root/before.tsv" "$root/native-after.tsv"
-# Successful transfers: the original runs them for real, so record on fresh fixtures.
+# Successful transfers: the original runs them for real, so record on fresh fixtures in their own
+# root (a second record replaces the saved cases of its root).
 load_fixtures
-transfer_state >"$root/transfer-before.tsv"
-PORT=$original_port "$recorder" app record "$root" --name session-transfer --http --no-traps \
+troot=$(mktemp -d "$lab/session-transfer.XXXXXX")
+mkdir -p "$troot/home"
+thttp="$troot/rust/app-cases/http"
+PORT=$original_port "$recorder" app record "$troot" --name session-transfer --http --no-traps \
   --inputs "$root/transfer-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 transfer_state >"$root/original-transfer-after.tsv"
-grep -Fxq "status = 200" "$http/owner-transfer-bare.toml"
-grep -Fxq "status = 200" "$http/owner-transfer.toml"
-jq -e '.session.userId == "local"' "$http/owner-transfer-bare.body" >/dev/null
+grep -Fxq "status = 200" "$thttp/owner-transfer-bare.toml"
+grep -Fxq "status = 200" "$thttp/owner-transfer.toml"
+jq -e '.session.userId == "local"' "$thttp/owner-transfer-bare.body" >/dev/null
 # The original audits each transfer and signals the threaded session (markOwnerChange).
 [[ $(grep -c '^audit|' "$root/original-transfer-after.tsv") == 2 ]]
 grep -q '^message|parity-title-transfer|' "$root/original-transfer-after.tsv"
@@ -205,19 +209,13 @@ signal_status=$(native_owner transfer transfer peer-user)
 bare_status=$(native_owner transfer-bare transfer-bare peer-user)
 stop_native
 transfer_state >"$root/native-transfer-after.tsv"
+[[ $signal_status == 200 ]]
 [[ $bare_status == 200 ]]
-cmp -- <(normalize_session <"$http/owner-transfer-bare.body") <(normalize_session <"$root/native-transfer-bare.body")
-# Native transcript signals are not ported: the threaded session must be refused untouched.
-[[ $signal_status == 501 ]]
-[[ $(<"$root/native-transfer.body") == '{"error":"native_route_unavailable","blocker":"owner_change_signal"}' ]]
-# Expected native end state: the bare transfer exactly as the original left it, the
-# threaded session exactly as before.
-{
-  grep '^session|parity-title-transfer-bare|' "$root/original-transfer-after.tsv"
-  grep '^session|parity-title-transfer|' "$root/transfer-before.tsv"
-  grep '^audit|' "$root/original-transfer-after.tsv" | grep -F '"Transfer bare fixture title"'
-} | sort >"$root/native-transfer-expected.tsv"
-sort "$root/native-transfer-after.tsv" | diff -u "$root/native-transfer-expected.tsv" -
+cmp -- <(normalize_session <"$thttp/owner-transfer.body") <(normalize_session <"$root/native-transfer.body")
+cmp -- <(normalize_session <"$thttp/owner-transfer-bare.body") <(normalize_session <"$root/native-transfer-bare.body")
+# Native end state is the original's after-state: both owner rows, both audits, and the threaded
+# session's signal message.
+sort "$root/native-transfer-after.tsv" | diff -u <(sort "$root/original-transfer-after.tsv") -
 # The recorder runs each case twice and a removed session cannot answer the second DELETE, so each
 # original DELETE is run directly here, against the same lab dev server the recorder uses.
 original_delete() {
@@ -285,4 +283,4 @@ stop_native
 [[ $delete_status == 200 ]]
 cmp -- "$root/original-delete-sandbox.body" "$root/native-delete-sandbox.body"
 mention_state | cmp -- - "$root/original-delete-sandbox-after.tsv"
-printf 'PASS: exact original/native-only responses for user-session mutation validation, not-found, wrong-method, malformed-path, and non-local requests (state unchanged; a non-loopback DELETE, with or without the state-secret bearer, is refused with the original body by both); a loopback DELETE of a session with a sandbox id returns 200 and the same row and board-reference effects natively; owner transfer of a thread-less session matches the original response, owner row, and audit event; a threaded session is refused natively (owner_change_signal) without changes. Replay directory: %s\n' "$root"
+printf 'PASS: exact original/native-only responses for user-session mutation validation, not-found, wrong-method, malformed-path, and non-local requests (state unchanged; a non-loopback DELETE, with or without the state-secret bearer, is refused with the original body by both); a loopback DELETE of a session with a sandbox id returns 200 and the same row and board-reference effects natively; owner transfers, thread-less and threaded, match the original responses, owner rows, audit events, and the threaded session signal message. Replay directory: %s\n' "$root"
