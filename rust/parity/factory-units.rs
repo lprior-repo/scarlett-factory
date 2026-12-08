@@ -62,7 +62,6 @@ mod factory_catalog_routes;
 #[path = "factory-controller-catalog-runtime.rs"]
 mod factory_controller_catalog_runtime;
 pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
-#[cfg(test)]
 #[path = "factory-credential-writer.rs"]
 mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
@@ -258,9 +257,12 @@ mod factory_project_delete;
 mod factory_project_patch;
 #[path = "factory-projects.rs"]
 mod factory_projects;
-#[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
+#[path = "factory-provider-key.rs"]
+mod factory_provider_key;
+#[path = "factory-provider-listing.rs"]
+mod factory_provider_listing;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-request-auth.rs"]
