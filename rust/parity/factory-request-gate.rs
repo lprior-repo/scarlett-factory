@@ -425,11 +425,13 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
             Some(AuthMode::AuthRequired)
         }
         "/web/user-sessions/{session_id}" => None,
+        // config.js:1257-1262 serves GET/POST on this path without auth; other methods fall
+        // through to the global auth gate (`@mastra/factory/dist/auth.js:657-699`).
+        "/web/config/custom-providers" if matches!(method, "GET" | "HEAD" | "POST") => None,
         "/health"
         | "/web/config/features"
         | "/web/config/default-model"
         | "/web/config/model-packs"
-        | "/web/config/custom-providers"
         // config.js:1257-1262 registers it with requiresAuth: false; without a tenant the
         // credential lookup yields no keys (provider-credentials.js:130-137).
         | "/web/config/models"
