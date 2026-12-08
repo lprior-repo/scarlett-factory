@@ -741,9 +741,8 @@ fn js_truthy(value: Option<&Value>) -> bool {
 }
 
 // Per-step hook output. A step whose phase does not match returns `{}`. A matching phase
-// with `messageList` falsy fails PROCESSOR_MISSING_MESSAGE_LIST (run-registry-CCh16a_c.js:7879-7884,
-// :8124-8129); `messages` plays no part in that gate. With `messageList` truthy, `messages.map`
-// runs before `makeMessageSourceChecker` (:7885-7888, :8131-8132).
+// fails PROCESSOR_MISSING_MESSAGE_LIST when `processorMessageList` is falsy (run-registry-CCh16a_c.js:7879-7884,
+// :8124-8129). `messages.map` runs after that gate and before `makeMessageSourceChecker` (:7881, :8131).
 // A missing input fails destructuring before any hook runs.
 pub(super) fn processor_output(
     workflow_id: &str,
@@ -759,8 +758,13 @@ pub(super) fn processor_output(
     if !processor_phase_matches(workflow_id, input) {
         return Ok(json!({}));
     }
-    let message_list = js_truthy(input.get("messageList"));
     let messages = input.get("messages");
+    // `processorMessageList = messageList ?? (Array.isArray(messages) ? MessageList : undefined)`
+    // (run-registry-CCh16a_c.js:7779); the hook gate tests its truthiness.
+    let message_list = match input.get("messageList") {
+        Some(Value::Null) | None => matches!(messages, Some(Value::Array(_))),
+        supplied => js_truthy(supplied),
+    };
     if !message_list {
         let processor = step_id.strip_prefix("processor:").unwrap_or(step_id);
         let phase = if workflow_id == "code-agent-input-processor" {
