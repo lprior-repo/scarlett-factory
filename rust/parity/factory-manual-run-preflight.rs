@@ -144,7 +144,7 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    match check_run(&storage.pool, &project, start, storage.integrations).await {
+    match check_run(&storage, &project, start).await {
         Ok(Some((status, rejection))) => {
             return native_json(
                 status,
@@ -174,17 +174,16 @@ pub(super) async fn handle(
 }
 
 async fn check_run(
-    pool: &PgPool,
+    storage: &ProjectReads,
     project: &str,
     mut start: Start<'_>,
-    integrations: &[&str],
 ) -> Result<Option<(StatusCode, RunRejection)>, PreflightError> {
-    let mut conn = pool.acquire().await?;
+    let mut conn = storage.pool.acquire().await?;
     let source = sqlx::query_as::<_, SourceCheck>(SOURCE_CHECK)
         .bind(LOCAL)
         .bind(project)
         .bind(start.session)
-        .bind(integrations)
+        .bind(storage.integrations)
         .fetch_one(&mut *conn)
         .await?;
     if let Some(message) = source.refusal {
@@ -197,7 +196,17 @@ async fn check_run(
     let source = source.as_ref();
     let metadata = start.input.remove("metadata");
     let draft_is_external = externally_authored(source, metadata.as_ref());
-    let card = match run_target(&mut conn, project, &provider, &link, start.card, metadata).await? {
+    let card = match run_target(
+        &mut conn,
+        &storage.split_window,
+        project,
+        &provider,
+        &link,
+        start.card,
+        metadata,
+    )
+    .await?
+    {
         RunTarget::Ready(card) => card,
         RunTarget::Conflict(error) => return Ok(Some((StatusCode::CONFLICT, error))),
         RunTarget::BoundRepositoryMissing => {
