@@ -887,3 +887,61 @@ fn detach_scoped_to_thread_leaves_other_threads_parked() -> TestResult {
     assert_eq!(registry.decision_for("c2", "t2", "r2"), None);
     Ok(())
 }
+
+#[test]
+fn response_after_close_is_not_pending_and_never_reaches_a_turn() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    hub.close()?;
+    let answer = hub.respond_to_approval(Response {
+        decision: Some("approve"),
+        call: Some("call-1"),
+        ..Response::default()
+    })?;
+    if answer != json!({ "accepted": false, "reason": "not_pending" }) {
+        return Err(format!("late response answered {answer}").into());
+    }
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), THREAD, "run-1");
+    if gate.decide("call-1", TOOL, &json!({})).is_ok() {
+        return Err("a closed hub let a turn decide".into());
+    }
+    if hub.with_state(|state| state.gate_count())? != 0 {
+        return Err("a closed hub parked a gate".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn decision_queued_before_close_is_not_consumed_after_close() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    hub.with_state(|state| {
+        state.arm("call-1", TOOL, THREAD, "run-1", &json!({}));
+        state.respond(Response {
+            decision: Some("approve"),
+            call: Some("call-1"),
+            ..Response::default()
+        })
+    })?;
+    hub.close()?;
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), THREAD, "run-1");
+    match gate.decide("call-1", TOOL, &json!({})) {
+        Ok(decision) => Err(format!("a cancelled turn consumed {decision:?}").into()),
+        Err(_) => Ok(()),
+    }
+}
+
+#[test]
+fn suspension_resume_after_close_is_rejected() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    hub.with_state(|state| state.register_suspension("call-1", THREAD, "run-1"))?;
+    hub.close()?;
+    if hub
+        .respond_to_suspension(json!({ "x": 1 }), Some("call-1"), Some("run-1"))?
+        .is_some()
+    {
+        return Err("a closed hub delivered a resume".into());
+    }
+    if hub.await_resume("call-1", THREAD, "run-1").is_ok() {
+        return Err("a closed hub let a turn await a resume".into());
+    }
+    Ok(())
+}

@@ -238,6 +238,9 @@ impl ApprovalRegistry {
     /// Applies a UI response. The response must match exactly one parked gate;
     /// a missing or ambiguous match is rejected and changes nothing.
     pub fn respond(&mut self, response: Response<'_>) -> Value {
+        if self.closed {
+            return json!({ "accepted": false, "reason": "not_pending" });
+        }
         let scope = response.scope();
         let matched: Vec<usize> = self
             .gates
@@ -385,6 +388,9 @@ impl ApprovalRegistry {
         call: Option<&str>,
         run: Option<&str>,
     ) -> Option<Resume> {
+        if self.closed {
+            return None;
+        }
         let index = self.resolve_suspension(call, run)?;
         let suspension = self.suspensions.remove(index);
         let resume = Resume {
@@ -565,16 +571,21 @@ impl ApprovalHub {
         run: &str,
     ) -> Result<Resume, FactoryError> {
         let mut state = self.lock()?;
+        if state.closed {
+            return Err(FactoryError::new(
+                "approval hub closed before a resume arrived",
+            ));
+        }
         state.register_suspension(call, thread, run);
         self.changed.notify_all();
         loop {
-            if let Some(resume) = state.take_resume(call, run) {
-                return Ok(resume);
-            }
             if state.closed {
                 return Err(FactoryError::new(
                     "approval hub closed before a resume arrived",
                 ));
+            }
+            if let Some(resume) = state.take_resume(call, run) {
+                return Ok(resume);
             }
             state = self.wait(state)?;
         }
@@ -609,18 +620,23 @@ impl ApprovalGate for ParkingApprovalGate {
         args: &Value,
     ) -> Result<ApprovalDecision, FactoryError> {
         let mut state = self.hub.lock()?;
+        if state.closed {
+            return Err(FactoryError::new(
+                "approval hub closed before a decision arrived",
+            ));
+        }
         state.arm(call_id, name, &self.thread, &self.run, args);
         self.hub.changed.notify_all();
         loop {
-            if let Some(decision) =
-                state.take_decision(call_id, Some(&self.thread), Some(&self.run))
-            {
-                return Ok(decision);
-            }
             if state.closed {
                 return Err(FactoryError::new(
                     "approval hub closed before a decision arrived",
                 ));
+            }
+            if let Some(decision) =
+                state.take_decision(call_id, Some(&self.thread), Some(&self.run))
+            {
+                return Ok(decision);
             }
             state = self.hub.wait(state)?;
         }
