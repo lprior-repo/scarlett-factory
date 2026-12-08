@@ -15,6 +15,29 @@ use super::plugin_transform::strip_types;
 use super::plugin_url::{FILE_PREFIX, file_href, module_path};
 
 const PATH_SPECIFIER: &str = "node:path";
+/// Built-in modules Node 24.14.0 resolves without a scheme: `module.builtinModules` minus its
+/// literal `node:` entries. Each is also importable as `node:<name>`.
+const BUILTIN_MODULES: [&str; 68] = [
+    "_http_agent", "_http_client", "_http_common", "_http_incoming",
+    "_http_outgoing", "_http_server", "_stream_duplex", "_stream_passthrough",
+    "_stream_readable", "_stream_transform", "_stream_wrap", "_stream_writable",
+    "_tls_common", "_tls_wrap", "assert", "assert/strict",
+    "async_hooks", "buffer", "child_process", "cluster",
+    "console", "constants", "crypto", "dgram",
+    "diagnostics_channel", "dns", "dns/promises", "domain",
+    "events", "fs", "fs/promises", "http",
+    "http2", "https", "inspector", "inspector/promises",
+    "module", "net", "os", "path",
+    "path/posix", "path/win32", "perf_hooks", "process",
+    "punycode", "querystring", "readline", "readline/promises",
+    "repl", "stream", "stream/consumers", "stream/promises",
+    "stream/web", "string_decoder", "sys", "timers",
+    "timers/promises", "tls", "trace_events", "tty",
+    "url", "util", "util/types", "v8",
+    "vm", "wasi", "worker_threads", "zlib",
+];
+/// Built-ins Node 24.14.0 resolves only with the `node:` scheme.
+const SCHEME_ONLY_BUILTINS: [&str; 4] = ["sea", "sqlite", "test", "test/reporters"];
 const PATH_SOURCE: &str = include_str!("plugin_path.js");
 const LOADER_SOURCE: &str = include_str!("plugin_loader.js");
 /// Conditions a package `exports` or `imports` target may match, in object key order.
@@ -48,6 +71,13 @@ impl Loader for NodeLoader {
     ) -> rquickjs::Result<Module<'js, Declared>> {
         if name == PATH_SPECIFIER {
             return Module::declare(ctx.clone(), name, PATH_SOURCE);
+        }
+        if name.starts_with("node:") {
+            // Node loads this built-in; the native runtime has no implementation for it.
+            return Err(Exception::throw_message(
+                ctx,
+                &format!("Built-in module {name} is not provided by the native plugin runtime"),
+            ));
         }
         let path = module_path(name);
         let source = fs::read_to_string(&path)
@@ -87,11 +117,15 @@ fn path_text(path: &Path) -> String {
 /// Node's ESM resolution for the specifier forms plugins use. `base` is the importing module's
 /// file path. Returns the module name the loader receives: `node:path` or a `file:` href.
 pub fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
-    if name == "path" || name == "node:path" {
-        return Ok(PATH_SPECIFIER.to_owned());
+    if let Some(builtin) = name.strip_prefix("node:") {
+        return if is_builtin(builtin, true) {
+            Ok(name.to_owned())
+        } else {
+            Err(format!("No such built-in module: {name}"))
+        };
     }
-    if name.starts_with("node:") {
-        return Err(format!("No such built-in module: {name}"));
+    if is_builtin(name, false) {
+        return Ok(format!("node:{name}"));
     }
     if name.starts_with(FILE_PREFIX) {
         return resolve_file(base, &module_path(name));
@@ -106,6 +140,12 @@ pub fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
         return resolve_imports(base, name);
     }
     resolve_package(base, name)
+}
+
+/// Whether Node 24.14.0 resolves `name` as a built-in. `scheme` is true for the `node:`-prefixed form,
+/// which also covers the scheme-only built-ins.
+fn is_builtin(name: &str, scheme: bool) -> bool {
+    BUILTIN_MODULES.contains(&name) || (scheme && SCHEME_ONLY_BUILTINS.contains(&name))
 }
 
 /// An existing file, as its `file:` href. Directories and missing paths are errors.
