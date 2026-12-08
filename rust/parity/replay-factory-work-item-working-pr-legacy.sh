@@ -79,7 +79,10 @@ fi
 expected=$(wc -l < "$ROOT/work-item-legacy-working-pr-input.jsonl")
 jq -e --argjson total "$expected" '.total == $total and .passed == .total and .fallback.cases == 0' \
   "$LAB/replay.json" >/dev/null
-# Selection never writes: every legacy card keeps its fixture revision.
+# Selection never writes, except a custom-integration open PR, which stores its working PR on the card.
 psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c \
   "SELECT bool_and(revision = 1) FROM work_items WHERE id IN ('d5000000-0000-4000-8000-000000000031', 'd5000000-0000-4000-8000-000000000041', 'd5000000-0000-4000-8000-000000000051')" | grep -qx t
-printf 'Legacy working pull request selection matched; native dry-run made no writes.\n'
+# The custom open PR's revision advances by one; the closed PR keeps its fixture revision.
+psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c \
+  "SELECT (SELECT revision FROM work_items WHERE id = 'd5000000-0000-4000-8000-000000000061') = 2 AND (SELECT revision FROM work_items WHERE id = 'd5000000-0000-4000-8000-000000000071') = 1" | grep -qx t
+printf 'Legacy working pull request selection matched; native dry-run wrote only the custom-integration open PR.\n'

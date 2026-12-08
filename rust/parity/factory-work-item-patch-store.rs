@@ -575,7 +575,7 @@ async fn validate_project_relation(
     Ok(None)
 }
 
-async fn legacy_review_in_use(
+pub(super) async fn legacy_review_in_use(
     conn: &mut PgConnection,
     org: &str,
     project: &str,
@@ -682,7 +682,7 @@ fn legacy_split_wire(
     Ok(wire)
 }
 
-fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value, CardWireError> {
+pub(super) fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value, CardWireError> {
     let show_review = review_in_use && row["board"].as_str() == Some("review");
     let boardless_pull_request =
         row["board"].is_null() && row["external_source"]["type"] == "pull-request";

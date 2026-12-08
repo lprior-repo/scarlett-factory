@@ -7,6 +7,7 @@ use axum::body::to_bytes;
 use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgConnection, PgPool, types::Json};
 
@@ -16,7 +17,9 @@ use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_registry::{RegistryError, review_placements_kept};
 use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
+use super::factory_work_item_parent;
 use super::factory_work_item_patch_source::json_changed;
+use super::factory_work_item_patch_store::{legacy_card_wire, legacy_review_in_use};
 use super::factory_work_item_split_migration::copy_legacy_card;
 use super::factory_work_item_wire::{CardWireError, card_wire, retained_review_card_wire};
 use super::{ProjectReads, native_json};
@@ -35,8 +38,6 @@ enum WriteError {
     Wire(#[from] CardWireError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
-    #[error("custom-integration pull request selection is not ported")]
-    Unported,
 }
 
 #[derive(sqlx::FromRow)]
@@ -211,6 +212,7 @@ async fn select_legacy(
     pool: &PgPool,
     project: &str,
     work_item: &str,
+    selection: Selection,
 ) -> Result<Option<Decision>, WriteError> {
     let table_exists: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
         .fetch_one(pool)
@@ -234,18 +236,105 @@ async fn select_legacy(
     if row["factory_project_id"].as_str() != Some(project) {
         return Ok(Some(Decision::NotFound));
     }
-    // workItemSource (factory-contract index.js:229) names github/gitlab PRs `github-pr`/`gitlab-pr`,
-    // which isPullRequestCard rejects before any open-state check (routes/work-items.js:289-297).
-    let Some(source) = row["external_source"].as_object() else {
-        return Ok(Some(Decision::NotLinked));
-    };
+    match legacy_pull_request(&row, selection.number) {
+        None => Ok(Some(Decision::NotLinked)),
+        Some(false) => Ok(Some(Decision::NotOpen)),
+        Some(true) => update_legacy(pool, project, work_item, selection)
+            .await
+            .map(Some),
+    }
+}
+
+/// Whether a legacy card's source is this pull request: Some(open) for a card whose own source is a
+/// pull request and whose metadata names this number. Split from a legacy row by
+/// splitLegacyWorkItem; the state is the provider state from base.js mergedState. None otherwise,
+/// which the original refuses as not linked (routes/work-items.js:289-297 rejects github-pr/gitlab-pr).
+fn legacy_pull_request(row: &Value, number: i64) -> Option<bool> {
+    let source = row["external_source"].as_object()?;
     if source.get("type").and_then(Value::as_str) != Some("pull-request") {
-        return Ok(Some(Decision::NotLinked));
+        return None;
     }
-    match source.get("integrationId").and_then(Value::as_str) {
-        Some("github" | "gitlab") => Ok(Some(Decision::NotLinked)),
-        _ => Err(WriteError::Unported),
+    if matches!(
+        source.get("integrationId").and_then(Value::as_str),
+        Some("github" | "gitlab")
+    ) {
+        return None;
     }
+    let metadata = &row["metadata"];
+    if metadata["number"].as_i64() != Some(number) {
+        return None;
+    }
+    Some(!matches!(
+        metadata["state"].as_str(),
+        Some("closed" | "merged")
+    ))
+}
+
+/// Legacy update stores the working PR on the card row itself: applyUpdate always writes the metadata
+/// keys and bumps revision and the board version, so the write never reports unchanged.
+async fn update_legacy(
+    pool: &PgPool,
+    project: &str,
+    work_item: &str,
+    selection: Selection,
+) -> Result<Decision, WriteError> {
+    let (_guard, mut tx) = factory_work_item_parent::begin(pool, LOCAL, project).await?;
+    let Some(row): Option<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(w) FROM work_items w \
+         WHERE w.org_id = $1 AND w.factory_project_id = $2 AND w.id = $3::uuid \
+           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id) \
+           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id) \
+         FOR UPDATE OF w",
+    )
+    .bind(LOCAL)
+    .bind(project)
+    .bind(work_item)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(Decision::NotFound);
+    };
+    if row["revision"].as_i64() != Some(selection.expected_revision) {
+        return Ok(Decision::Stale);
+    }
+    match legacy_pull_request(&row, selection.number) {
+        None => return Ok(Decision::NotLinked),
+        Some(false) => return Ok(Decision::NotOpen),
+        Some(true) => {}
+    }
+    let review_in_use = legacy_review_in_use(&mut tx, LOCAL, project).await?;
+    let metadata = with_working_pr(&row["metadata"], selection.number);
+    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+    let updated: Value = sqlx::query_scalar(
+        "UPDATE work_items SET metadata = $4::jsonb, revision = revision + 1, \
+           updated_at = $5::timestamptz \
+         WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid \
+         RETURNING to_jsonb(work_items)",
+    )
+    .bind(LOCAL)
+    .bind(project)
+    .bind(work_item)
+    .bind(metadata)
+    .bind(&now)
+    .fetch_one(&mut *tx)
+    .await?;
+    let item = legacy_card_wire(&updated, review_in_use)?;
+    tx.commit().await?;
+    bump_board_version(pool, LOCAL, project).await?;
+    Ok(Decision::Updated {
+        item,
+        changed: true,
+    })
+}
+
+/// Mirrors routes/work-items.js:299-324. These keys belong to the card, not its provider source.
+fn with_working_pr(metadata: &Value, number: i64) -> Value {
+    let mut metadata = metadata.as_object().cloned().unwrap_or_default();
+    metadata.insert("openPullRequestNumber".into(), json!(number));
+    metadata.insert("pullRequestHeadSha".into(), Value::Null);
+    metadata.insert("pullRequestHeadAt".into(), Value::Null);
+    metadata.insert("pullRequestHeadDeliveryId".into(), Value::Null);
+    Value::Object(metadata)
 }
 
 async fn select_working_pr(
@@ -258,7 +347,7 @@ async fn select_working_pr(
     // base.js:1020-1025 copies a missed card on lookup while split is pending; a card that is
     // already split is a no-op there, so this runs before every select, as factory-work-item-patch-store.rs does.
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        if let Some(decision) = select_legacy(pool, project, work_item).await? {
+        if let Some(decision) = select_legacy(pool, project, work_item, selection).await? {
             return Ok(decision);
         }
     } else {
@@ -314,19 +403,8 @@ async fn select_working_pr(
     else {
         return Ok(Decision::NotFound);
     };
-    let patch = json!({
-        "openPullRequestNumber": selection.number,
-        "pullRequestHeadSha": null,
-        "pullRequestHeadAt": null,
-        "pullRequestHeadDeliveryId": null
-    });
     // Mirrors routes/work-items.js:299-324. These keys belong to the card, not its provider source.
-    let mut metadata = current.board["metadata"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    metadata.extend(patch.as_object().cloned().unwrap_or_default());
-    let metadata = Value::Object(metadata);
+    let metadata = with_working_pr(&current.board["metadata"], selection.number);
     let changed = json_changed(current.board.get("metadata"), Some(&metadata));
     if changed {
         let board_kind = current.board["board"].as_str().map(str::to_owned);
