@@ -33,7 +33,11 @@ const version = JSON.parse(readFileSync(`${PKG}/package.json`, "utf8")).version;
 const NOW_MS = 1_800_000_000_000;
 Date.now = () => NOW_MS;
 
+// One error object thrown more than once is recorded with the same `identity`: the code under test
+// compares caught errors with `!==`.
+const identities = new WeakMap();
 const errorView = (e) => ({ name: e.name, message: e.message });
+const thrownView = (e) => (identities.has(e) ? { ...errorView(e), identity: identities.get(e) } : errorView(e));
 const snap = (x) =>
   x === undefined || typeof x === "function"
     ? undefined
@@ -133,24 +137,34 @@ function makeFakes(world, config, cur) {
   }
   function port(name, impl, view = (a) => a, retView = (r) => r) {
     return (...args) => {
-      const entry = { name, args: shape(view(args)) };
+      const shown = shape(view(args));
+      // a lone `undefined` argument has no JSON form: record it as such
+      const entry = shown === undefined ? { name, argsUndefined: true } : { name, args: shown };
       cur.journal.push(entry);
       const n = (cur.counts.get(name) ?? 0) + 1;
       cur.counts.set(name, n);
       const spec = world.fail[name];
       try {
         if (spec && (spec.on === undefined || spec.on.includes(n))) {
+          if (spec.shared && spec.thrown) throw spec.thrown;
           const e = spec.error.name === "SourceControlConnectionNotFoundError"
             ? new SourceControlConnectionNotFoundError()
             : Object.assign(new Error(spec.error.message), { name: spec.error.name ?? "Error" });
+          if (spec.shared) {
+            spec.thrown = e;
+            identities.set(e, spec.shared);
+          }
           throw e;
         }
         const ret = impl(...args);
-        if (ret !== undefined) entry.ret = snap(retView(ret));
+        const seen = ret === undefined ? undefined : snap(retView(ret));
+        if (seen === undefined) entry.void = true;
+        else entry.ret = seen;
         return ret;
       } catch (e) {
-        entry.throw = errorView(e);
+        entry.throw = thrownView(e);
         delete entry.ret;
+        delete entry.void;
         throw e;
       }
     };
@@ -253,8 +267,8 @@ async function runCall(coordinator, cur, input, nowMs) {
   Date.now = () => nowMs;
   const realWarn = console.warn;
   const realError = console.error;
-  console.warn = (...a) => journal.push({ name: "console.warn", args: snap(a) });
-  console.error = (...a) => journal.push({ name: "console.error", args: snap(a) });
+  console.warn = (...a) => journal.push({ name: "console.warn", args: snap(a), void: true });
+  console.error = (...a) => journal.push({ name: "console.error", args: snap(a), void: true });
   const recorded = clone(input);
   const request = clone(input);
   request.requestContext = input.requestContext ? new RequestContext(Object.entries(input.requestContext)) : input.requestContext;

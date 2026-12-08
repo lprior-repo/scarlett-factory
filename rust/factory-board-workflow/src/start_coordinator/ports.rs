@@ -6,12 +6,15 @@
 use serde_json::{Map, Value};
 
 /// A thrown JavaScript error: its `name`, `message`, and own enumerable
-/// properties (`code`, `sessionId`, `result`).
+/// properties (`code`, `sessionId`, `result`). `identity` names the thrown
+/// object itself when one object is thrown more than once: the original
+/// compares caught errors with `!==`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Failure {
     pub name: String,
     pub message: String,
     pub extra: Map<String, Value>,
+    pub identity: Option<String>,
 }
 
 impl Failure {
@@ -20,7 +23,14 @@ impl Failure {
             name: name.to_string(),
             message: message.into(),
             extra: Map::new(),
+            identity: None,
         }
+    }
+
+    /// The same thrown object as every other failure carrying `identity`.
+    pub fn with_identity(mut self, identity: &str) -> Self {
+        self.identity = Some(identity.to_string());
+        self
     }
 
     /// A plain `Error`.

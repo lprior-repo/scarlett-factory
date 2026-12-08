@@ -4,7 +4,7 @@
 //! [`SNAPSHOT_TTL_MS`], and the provider default model read off it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::Value;
 
@@ -13,6 +13,8 @@ use super::ports::{Failure, StartConfig, StartPorts, call_array, warn};
 
 /// How long a hydrated snapshot is considered fresh.
 const SNAPSHOT_TTL_MS: i64 = 15_000;
+/// Cap on cached tenant stores; the oldest-inserted is evicted beyond this.
+const MAX_CACHED_TENANTS: usize = 1_000;
 /// A failed storage init is not retried before this long has passed.
 const INIT_RETRY_MS: i64 = 15_000;
 /// The providers' default models, in the order the first connected one wins.
@@ -62,7 +64,11 @@ struct Snapshot {
 #[derive(Default)]
 pub struct TenantStores {
     snapshots: RefCell<HashMap<String, Snapshot>>,
+    /// Keys of `snapshots`, oldest-inserted first (a `Map`'s iteration order).
+    inserted: RefCell<VecDeque<String>>,
     failed_init_at: Cell<Option<i64>>,
+    /// The init error last written to the log, by identity.
+    last_reported: RefCell<Option<String>>,
 }
 
 /// One tenant's view of the shared credential state during a call.
@@ -123,6 +129,9 @@ impl<'a> TenantStore<'a> {
             }
             Err(error) => {
                 self.stores.failed_init_at.set(Some(self.now_ms));
+                if self.already_reported(&error) {
+                    return Ok(false);
+                }
                 call_array(
                     ports,
                     "console.error",
@@ -134,6 +143,33 @@ impl<'a> TenantStore<'a> {
                 Ok(false)
             }
         }
+    }
+
+    /// `error === lastReportedInitError`; remembers `error` as the last reported.
+    fn already_reported(&self, error: &Failure) -> bool {
+        let mut last = self.stores.last_reported.borrow_mut();
+        let same = error.identity.is_some() && *last == error.identity;
+        if !same {
+            last.clone_from(&error.identity);
+        }
+        same
+    }
+
+    /// `storeFor`: the tenant's store, created (evicting the oldest-inserted
+    /// one at the cap) on first use.
+    fn open(&self) {
+        let mut snapshots = self.stores.snapshots.borrow_mut();
+        if snapshots.contains_key(&self.key) {
+            return;
+        }
+        let mut inserted = self.stores.inserted.borrow_mut();
+        if snapshots.len() >= MAX_CACHED_TENANTS
+            && let Some(oldest) = inserted.pop_front()
+        {
+            snapshots.remove(&oldest);
+        }
+        snapshots.insert(self.key.clone(), Snapshot::default());
+        inserted.push_back(self.key.clone());
     }
 
     fn hydrate(&self, ports: &dyn StartPorts) -> Result<(), Failure> {
@@ -210,6 +246,7 @@ impl<'a> TenantStore<'a> {
         if !self.registered {
             return Ok(());
         }
+        self.open();
         match self.ensure_fresh(ports) {
             Ok(()) => Ok(()),
             Err(error) => warn(
@@ -241,6 +278,7 @@ impl<'a> TenantStore<'a> {
         if !self.registered {
             return Ok(None);
         }
+        self.open();
         self.ensure_fresh(ports)?;
         if truthy(current) {
             let model = current.as_str().ok_or_else(|| {

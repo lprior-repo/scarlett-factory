@@ -28,27 +28,49 @@ impl Scripted {
     }
 }
 
+impl Scripted {
+    fn text(&self, entry: &Value, key: &str) -> Result<String, Failure> {
+        entry
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| self.fault(format!("journal entry without {key}: {entry}")))
+    }
+
+    fn thrown(&self, thrown: &Value) -> Result<Failure, Failure> {
+        let failure = Failure::named(
+            &self.text(thrown, "name")?,
+            self.text(thrown, "message")?,
+        );
+        Ok(match thrown.get("identity") {
+            Some(_) => failure.with_identity(&self.text(thrown, "identity")?),
+            None => failure,
+        })
+    }
+}
+
 impl StartPorts for Scripted {
     fn call(&self, port: &str, args: Value) -> Result<Value, Failure> {
         let Some(entry) = self.journal.borrow_mut().pop_front() else {
             return Err(self.fault(format!("unexpected call {port} {args}")));
         };
-        let name = entry.get("name").and_then(Value::as_str).unwrap_or("");
-        let recorded = entry.get("args").cloned().unwrap_or(Value::Null);
-        if name != port || recorded != args {
+        let name = self.text(&entry, "name")?;
+        // A lone `undefined` argument is `Null` here, as an `undefined` answer is.
+        let recorded = match (entry.get("args"), entry.get("argsUndefined")) {
+            (Some(args), None) => args,
+            (None, Some(Value::Bool(true))) => &Value::Null,
+            _ => return Err(self.fault(format!("journal entry without args: {entry}"))),
+        };
+        if name != port || recorded != &args {
             return Err(self.fault(format!("expected {name} {recorded}, got {port} {args}")));
         }
-        if let Some(thrown) = entry.get("throw") {
-            let text = |key: &str| {
-                thrown
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string()
-            };
-            return Err(Failure::named(&text("name"), text("message")));
+        match (entry.get("throw"), entry.get("ret"), entry.get("void")) {
+            (Some(thrown), None, None) => Err(self.thrown(thrown)?),
+            (None, Some(ret), None) => Ok(ret.clone()),
+            // The answer was `undefined`; a port answers `Null` for none.
+            (None, None, Some(Value::Bool(true))) => Ok(Value::Null),
+            _ => Err(self.fault(format!("journal entry without one outcome: {entry}"))),
         }
-        Ok(entry.get("ret").cloned().unwrap_or(Value::Null))
     }
 }
 
