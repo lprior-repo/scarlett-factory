@@ -6,9 +6,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use factory_live_sessions::org_seed::seed_session_org;
 use factory_live_sessions::session_sandbox_start::HostError;
 use mastra_sandbox::local_sandbox::LocalFactorySandbox;
+#[cfg(test)]
+use mastra_sandbox::local_sandbox::SandboxEnv;
 use serde_json::{Map, Value};
 
 use super::live::LiveSession;
+use super::start_hook::RepoPlan;
 
 /// Creation inputs. The caller resolves defaults first: `id` falls back to the resource id,
 /// `owner_id` to the controller id, and `resource_id` to the controller's resource or id.
@@ -23,6 +26,8 @@ pub struct SessionSpec {
     pub thread_id: Option<String>,
     pub project_id: Option<String>,
     pub initial_state: Map<String, Value>,
+    /// The repository plan the session workspace materializes on start; `None` runs no repo setup.
+    pub repo: Option<RepoPlan>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -72,7 +77,7 @@ impl SessionRegistry {
             spec.project_id.clone(),
             spec.initial_state.clone(),
         );
-        session.attach_workspace(&self.sandboxes.create(&spec.id));
+        session.attach_workspace(&self.sandboxes.create(&spec.id), spec.repo.clone());
         seed_session_org(&mut session, spec.org_id.as_deref()).map_err(SessionError::Host)?;
         let mut sessions = self.lock();
         if let Some(existing) = sessions.get(&spec.id).cloned() {
@@ -117,12 +122,21 @@ fn check_resource(
 }
 
 #[cfg(test)]
+pub(crate) fn test_registry() -> SessionRegistry {
+    let sandboxes = LocalFactorySandbox::new(
+        "/unused/sandboxes",
+        SandboxEnv::Fixed(std::collections::BTreeMap::new()),
+    );
+    SessionRegistry::new(sandboxes)
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use serde_json::{Map, Value, json};
 
-    use super::{SessionError, SessionRegistry, SessionSpec};
+    use super::{SessionError, SessionSpec, test_registry};
 
     fn spec(id: &str, resource_id: &str, org_id: Option<&str>) -> SessionSpec {
         SessionSpec {
@@ -134,12 +148,13 @@ mod tests {
             thread_id: None,
             project_id: None,
             initial_state: Map::new(),
+            repo: None,
         }
     }
 
     #[test]
     fn recreating_a_live_session_returns_the_same_session() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let first = registry
             .create_session(spec("s1", "r1", None))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -155,7 +170,7 @@ mod tests {
 
     #[test]
     fn recreating_under_another_explicit_resource_is_rejected() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         registry
             .create_session(spec("s1", "r1", None))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -165,7 +180,7 @@ mod tests {
 
     #[test]
     fn recreating_without_a_resource_returns_the_live_session() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let first = registry
             .create_session(spec("s1", "r1", None))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -182,7 +197,7 @@ mod tests {
 
     #[test]
     fn org_seed_is_written_before_the_session_is_published() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let session = registry
             .create_session(spec("s1", "r1", Some("org-1")))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -192,11 +207,12 @@ mod tests {
 
     #[test]
     fn resolved_org_clears_a_truthy_unresolved_marker() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let initial_state = Map::from_iter([("factoryOrgUnresolved".to_owned(), json!("yes"))]);
         let session = registry
             .create_session(SessionSpec {
                 initial_state,
+                repo: None,
                 ..spec("s1", "r1", Some("org-1"))
             })
             .unwrap_or_else(|e| panic!("{e}"));
@@ -208,11 +224,12 @@ mod tests {
 
     #[test]
     fn falsy_unresolved_marker_is_left_alone() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let initial_state = Map::from_iter([("factoryOrgUnresolved".to_owned(), json!(0))]);
         let session = registry
             .create_session(SessionSpec {
                 initial_state,
+                repo: None,
                 ..spec("s1", "r1", Some("org-1"))
             })
             .unwrap_or_else(|e| panic!("{e}"));
@@ -232,7 +249,7 @@ mod tests {
         ))
         .unwrap_or_else(|e| panic!("{e}"));
         let case = &fixture["cases"][0];
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let first = registry
             .create_session(spec("s1", "r1", None))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -263,7 +280,7 @@ mod tests {
     /// with a different thread id switches the live session to that thread.
     #[test]
     fn a_repeated_create_switches_to_the_requested_thread() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         registry
             .create_session(SessionSpec {
                 thread_id: Some("t1".to_owned()),
@@ -282,7 +299,7 @@ mod tests {
     /// The shipped truthiness test (`if (threadId && ...)`) ignores an empty thread id.
     #[test]
     fn an_empty_thread_id_on_a_repeated_create_keeps_the_current_thread() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         registry
             .create_session(SessionSpec {
                 thread_id: Some("t1".to_owned()),

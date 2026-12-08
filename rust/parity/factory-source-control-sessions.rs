@@ -433,6 +433,7 @@ async fn start_conversation(
         thread_id: None,
         project_id: None,
         initial_state: Map::new(),
+        repo: None,
     })?;
     if let Some(factory) = factory {
         let mut updates = Map::new();

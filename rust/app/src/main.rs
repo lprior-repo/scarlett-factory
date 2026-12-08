@@ -32,6 +32,7 @@ use axum::{
 use dev::environment;
 use factory_spa::UiDist;
 use launch_root::shutdown_signal;
+use mastra_sandbox::local_sandbox::{LocalFactorySandbox, SandboxEnv};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
@@ -263,6 +264,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(1);
         }
     };
+    let sandboxes = sandbox_factory()?;
     let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
         eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
         std::process::exit(1);
@@ -419,7 +421,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             cold_run_queue: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
-            sessions: Arc::new(dev::session_runtime::SessionRegistry::new()),
+            sessions: Arc::new(dev::session_runtime::SessionRegistry::new(sandboxes)),
             cold_model_catalog: native_features
                 && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
                 && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
@@ -542,4 +544,20 @@ async fn drain_dispatch_worker(
             ))
         }
     }
+}
+
+/// The local sandbox factory: the original `src/mastra/index.ts` environment, with the
+/// sandbox root from `MASTRACODE_LOCAL_SANDBOX_ROOT` (else `<home>/.mastracode/web/sandboxes`).
+fn sandbox_factory() -> Result<LocalFactorySandbox, Box<dyn Error>> {
+    let host = mastra_sandbox::local_sandbox::host_env(launch_environment::var);
+    let home = host.get("HOME").cloned().unwrap_or_default();
+    let env_root = launch_environment::var(mastra_sandbox::local_sandbox::ROOT_ENV_KEY);
+    let root = mastra_sandbox::local_sandbox::resolve_root(None, env_root.as_deref(), &home);
+    let session_root = root.clone();
+    Ok(LocalFactorySandbox::new(
+        root,
+        SandboxEnv::PerSession(Box::new(move |session_id| {
+            mastra_sandbox::local_sandbox::scarlett_session_env(&host, &session_root, session_id).1
+        })),
+    ))
 }

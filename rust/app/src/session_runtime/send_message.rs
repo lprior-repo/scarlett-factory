@@ -56,6 +56,7 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use super::{TurnRunner, send_message};
+    use crate::session_runtime::test_registry;
     use crate::session_runtime::{SessionRegistry, SessionSpec};
 
     /// The real-dist recorded events of the `tool-then-text` case, where `ask_user` parks.
@@ -111,13 +112,14 @@ mod tests {
                 thread_id: Some(thread.to_owned()),
                 project_id: None,
                 initial_state: Map::new(),
+                repo: None,
             })
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
     #[tokio::test]
     async fn a_parked_tool_call_is_listed_as_a_pending_suspension() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let session = session_on(&registry, "t1");
         let runner = Scripted {
             threads: Mutex::new(Vec::new()),
@@ -136,7 +138,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_tool_end_clears_its_pending_suspension() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let session = session_on(&registry, "t1");
         let mut events = recorded_events("tool-then-text");
         events.push(json!({"type": "tool_end", "toolCallId": "call_fe4a8a9465319b665901"}));
@@ -157,7 +159,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_turn_runs_on_the_session_thread_after_a_switch() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let session = session_on(&registry, "t1");
         let switched = registry
             .create_session(SessionSpec {
@@ -169,6 +171,7 @@ mod tests {
                 thread_id: Some("t2".to_owned()),
                 project_id: None,
                 initial_state: Map::new(),
+                repo: None,
             })
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(std::sync::Arc::ptr_eq(&session, &switched));
@@ -188,7 +191,7 @@ mod tests {
 
     #[test]
     fn an_earlier_turn_ending_does_not_clear_running_during_a_later_turn() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let session = session_on(&registry, "t1");
         session.begin_turn();
         session.begin_turn();

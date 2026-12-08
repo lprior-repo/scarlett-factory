@@ -10,6 +10,7 @@ use factory_live_sessions::session_sandbox_start::{HostError, StartLive};
 use mastra_sandbox::local_sandbox::LocalSandboxSpec;
 use serde_json::{Map, Value};
 
+use super::start_hook::{RepoPlan, RepoStartHooks};
 use super::state::LiveSessionState;
 use super::workspace::{LocalWorkspace, NoStartHooks};
 
@@ -25,7 +26,15 @@ pub struct LiveSession {
     active_turns: AtomicUsize,
     pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
-    workspace: Mutex<Option<LocalWorkspace>>,
+    workspace: Mutex<Option<Attached>>,
+}
+
+/// The attached workspace and the hooks its start runs: the repository hooks when the session has a
+/// repository plan, else none.
+#[derive(Debug)]
+struct Attached {
+    workspace: LocalWorkspace,
+    repo: Option<RepoStartHooks>,
 }
 
 impl LiveSession {
@@ -81,15 +90,18 @@ impl LiveSession {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn workspace_slot(&self) -> MutexGuard<'_, Option<LocalWorkspace>> {
+    fn workspace_slot(&self) -> MutexGuard<'_, Option<Attached>> {
         self.workspace
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Attach the session's workspace host, built from the sandbox spec the session runs in.
-    pub fn attach_workspace(&self, spec: &LocalSandboxSpec) {
-        *self.workspace_slot() = Some(LocalWorkspace::new(spec));
+    pub fn attach_workspace(&self, spec: &LocalSandboxSpec, repo: Option<RepoPlan>) {
+        *self.workspace_slot() = Some(Attached {
+            workspace: LocalWorkspace::new(spec),
+            repo: repo.map(|plan| RepoStartHooks::new(spec.clone(), plan)),
+        });
     }
 
     /// Bind the session to `thread_id`, as `session.thread.switch` does.
@@ -225,11 +237,14 @@ impl StartLive for LiveSession {
 
     fn start_sandbox(&self) -> Result<(), HostError> {
         let mut slot = self.workspace_slot();
-        let workspace = slot
+        let attached = slot
             .as_mut()
             .ok_or_else(|| HostError("This session has no sandbox to start.".to_owned()))?;
-        workspace
-            .start(&mut NoStartHooks)
+        let started = match attached.repo.as_mut() {
+            Some(hooks) => attached.workspace.start(hooks),
+            None => attached.workspace.start(&mut NoStartHooks),
+        };
+        started
             .map(|_| ())
             .map_err(|error| HostError(error.to_string()))
     }
