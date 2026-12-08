@@ -79,6 +79,7 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
 }
 
 /// Exact `GET /api` body from the deployer's `rootHandler`; only `${baseUrl}` varies.
+/// `baseUrl` is `new URL(req.url).origin` in the original: lowercased host, default port dropped.
 /// Source: node_modules/@mastra/deployer/dist/server/index.js:4326-4449.
 fn api_root_html(request_headers: &HeaderMap) -> Response {
     let host = request_headers
@@ -86,7 +87,7 @@ fn api_root_html(request_headers: &HeaderMap) -> Response {
         .and_then(|value| value.to_str().ok())
         .unwrap_or("localhost");
     let html = include_str!("factory-api-root-template.html")
-        .replace("${baseUrl}", &format!("http://{host}"));
+        .replace("${baseUrl}", &http_origin(host));
     let mut response = (
         StatusCode::OK,
         [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
@@ -95,6 +96,14 @@ fn api_root_html(request_headers: &HeaderMap) -> Response {
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());
     response
+}
+
+/// `http://<host>` normalized exactly as WHATWG origin serialization: lowercase host, default `:80` dropped.
+fn http_origin(host: &str) -> String {
+    match url::Url::parse(&format!("http://{host}")) {
+        Ok(parsed) => parsed.origin().ascii_serialization(),
+        Err(_) => format!("http://{host}"),
+    }
 }
 
 /// Exact `GET /swagger-ui` body from the shipped lab's deployer docs route (`isDev` enabled;
@@ -173,7 +182,7 @@ fn vite_html_fallback(
             matches!(prefix, "api" | "web" | "auth" | "connect" | "health")
                 || (mcp_routes && prefix == "mcp")
         });
-    // The recorded original (docs disabled) serves the studio shell for `GET /swagger-ui`.
+    // The shipped lab runs `isDev: true` (docs enabled), so `GET /swagger-ui` is the SwaggerUI page.
     let swagger_ui = path == "/swagger-ui";
     let is_registered = is_registered(method, path)
         || (*method == Method::HEAD && is_registered(&Method::GET, path));
