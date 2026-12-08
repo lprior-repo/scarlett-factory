@@ -6,6 +6,7 @@
 use std::error::Error;
 
 use factory_turn::FactoryError;
+use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
 use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet};
 use factory_turn::turn_wire::{ModelConfig, build_request};
 use serde_json::{Value, json};
@@ -69,5 +70,88 @@ fn replays_every_captured_anthropic_request() -> TestResult {
         case["name"] = json!(name);
         replay_case(&case)?;
     }
+    Ok(())
+}
+
+/// One assistant step that calls `id`, then a tool message answering it.
+fn tool_step(id: &str, output: ToolOutput) -> [Message; 2] {
+    [
+        Message {
+            role: Role::Assistant,
+            parts: vec![Part::ToolCall {
+                id: id.to_owned(),
+                name: "lookup".to_owned(),
+                input: json!({}),
+            }],
+        },
+        Message {
+            role: Role::Tool,
+            parts: vec![Part::ToolResult {
+                id: id.to_owned(),
+                name: "lookup".to_owned(),
+                input: json!({}),
+                output,
+            }],
+        },
+    ]
+}
+
+fn tool_result_blocks(request: &factory_turn::provider::WireRequest) -> Vec<Value> {
+    request.body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|message| message["content"].as_array())
+        .flatten()
+        .filter(|block| block["type"] == "tool_result")
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn reused_tool_use_id_keeps_each_result_in_order() -> TestResult {
+    let config = ModelConfig {
+        model: "claude-sonnet-4-5".to_owned(),
+        max_tokens: CAPTURED_MAX_TOKENS,
+        instructions: None,
+        api_key: Some(CAPTURED_KEY.to_owned()),
+    };
+    let mut history = Vec::new();
+    history.extend(tool_step("toolu_same", ToolOutput::Json(json!({"n": 1}))));
+    history.extend(tool_step(
+        "toolu_same",
+        ToolOutput::ErrorText("boom".to_owned()),
+    ));
+    let tools = ToolSet::new(Vec::new());
+    let request = build_request(&config, CAPTURED_KEY, "go", &history, &tools)?;
+    assert_eq!(
+        tool_result_blocks(&request),
+        vec![
+            json!({"type": "tool_result", "tool_use_id": "toolu_same", "content": "{\"n\":1}"}),
+            json!({
+                "type": "tool_result",
+                "tool_use_id": "toolu_same",
+                "content": "boom",
+                "is_error": true,
+            }),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn whitespace_only_prompt_is_sent_byte_exact() -> TestResult {
+    let config = ModelConfig {
+        model: "claude-sonnet-4-5".to_owned(),
+        max_tokens: CAPTURED_MAX_TOKENS,
+        instructions: None,
+        api_key: Some(CAPTURED_KEY.to_owned()),
+    };
+    let tools = ToolSet::new(Vec::new());
+    let request = build_request(&config, CAPTURED_KEY, "  \n", &[], &tools)?;
+    assert_eq!(
+        request.body["messages"][0],
+        json!({"role": "user", "content": [{"type": "text", "text": "  \n"}]}),
+    );
     Ok(())
 }

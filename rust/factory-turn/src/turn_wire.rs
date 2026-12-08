@@ -5,7 +5,7 @@
 //! blocks (rig wraps the content in an array and rewrites empty error text),
 //! and the top-level key order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use rig_core::completion::message::{
@@ -179,14 +179,14 @@ fn output_text(output: &ToolOutput) -> String {
 /// `content` (rig wraps it in an array), `is_error` only on errors. Rig encodes
 /// each block from the history, so every `tool_use_id` names one of its results.
 fn restore_tool_results(body: &mut Value, history: &[Message]) {
-    let outputs: HashMap<&str, &ToolOutput> = history
-        .iter()
-        .flat_map(|message| message.parts.iter())
-        .filter_map(|part| match part {
-            Part::ToolResult { id, output, .. } => Some((id.as_str(), output)),
-            Part::Text(_) | Part::ToolCall { .. } => None,
-        })
-        .collect();
+    // A provider may reuse a tool-use id across steps, so each id queues its
+    // outputs in history order and every block takes the next one.
+    let mut outputs: HashMap<&str, VecDeque<&ToolOutput>> = HashMap::new();
+    for part in history.iter().flat_map(|message| message.parts.iter()) {
+        if let Part::ToolResult { id, output, .. } = part {
+            outputs.entry(id.as_str()).or_default().push_back(output);
+        }
+    }
     let Some(messages) = body["messages"].as_array_mut() else {
         return;
     };
@@ -199,7 +199,7 @@ fn restore_tool_results(body: &mut Value, history: &[Message]) {
         let Some(id) = block["tool_use_id"].as_str() else {
             continue;
         };
-        let Some(output) = outputs.get(id) else {
+        let Some(output) = outputs.get_mut(id).and_then(VecDeque::pop_front) else {
             continue;
         };
         *block = match output {
@@ -218,16 +218,17 @@ fn restore_tool_results(body: &mut Value, history: &[Message]) {
     }
 }
 
-/// Rig drops a user message whose text is empty; the original sends it with
-/// the empty text block, first, ahead of the history.
+/// Rig drops a user text block whose `trim()` is empty, so a whitespace-only
+/// prompt is missing. The original sends the prompt byte-exact, first, ahead
+/// of the history.
 fn restore_blank_prompt(body: &mut Value, prompt: &str) {
-    if !prompt.is_empty() {
+    if !prompt.trim().is_empty() {
         return;
     }
     if let Some(messages) = body["messages"].as_array_mut() {
         messages.insert(
             0,
-            json!({"role": "user", "content": [{"type": "text", "text": ""}]}),
+            json!({"role": "user", "content": [{"type": "text", "text": prompt}]}),
         );
     }
 }
