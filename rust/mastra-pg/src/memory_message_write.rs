@@ -130,26 +130,37 @@ async fn apply_update(
         next.content = merge_content(std::mem::take(&mut next.content), patch);
     }
     touched.push(next.thread_id.clone());
-    write_row(tx, &next).await?;
+    write_row(tx, &next, update.content.is_some()).await?;
     Ok(Some(next))
 }
 
 async fn write_row(
     tx: &mut Transaction<'_, Postgres>,
     row: &MemoryMessage,
+    write_content: bool,
 ) -> Result<(), MemoryThreadError> {
-    let sql = format!(
-        r#"UPDATE {MESSAGES} SET thread_id = $2, "resourceId" = $3, role = $4, content = $5
+    let sql = if write_content {
+        format!(
+            r#"UPDATE {MESSAGES} SET thread_id = $2, "resourceId" = $3, role = $4, content = $5
            WHERE id = $1"#
-    );
-    sqlx::query(&sql)
+        )
+    } else {
+        format!(
+            r#"UPDATE {MESSAGES} SET thread_id = $2, "resourceId" = $3, role = $4
+           WHERE id = $1"#
+        )
+    };
+    let query = sqlx::query(&sql)
         .bind(&row.id)
         .bind(&row.thread_id)
         .bind(&row.resource_id)
-        .bind(&row.role)
-        .bind(content_text(&row.content))
-        .execute(&mut **tx)
-        .await?;
+        .bind(&row.role);
+    let query = if write_content {
+        query.bind(content_text(&row.content))
+    } else {
+        query
+    };
+    query.execute(&mut **tx).await?;
     Ok(())
 }
 

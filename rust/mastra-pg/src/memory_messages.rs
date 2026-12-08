@@ -14,7 +14,8 @@ pub(crate) const ORDER_KEY: &str = r#"COALESCE("createdAtZ" AT TIME ZONE 'UTC', 
 /// Ordering key of list and include windows: Mastra orders by the raw `createdAt` column.
 pub(crate) const RAW_CREATED_AT: &str = r#""createdAt""#;
 
-/// A stored message; `content` is the parsed JSON document.
+/// A stored message; `content` is the parsed stored document (the base for merges).
+/// List outputs go through [`listed`], which applies Mastra's message-list view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryMessage {
     pub id: String,
@@ -22,21 +23,31 @@ pub struct MemoryMessage {
     pub resource_id: Option<String>,
     pub role: String,
     pub content: Value,
-    pub msg_type: String,
+    pub msg_type: Option<String>,
     pub created_at: String,
 }
 
 pub(crate) fn message_from_row(row: &PgRow) -> Result<MemoryMessage, MemoryThreadError> {
-    let content: String = row.try_get("content")?;
+    let raw: String = row.try_get("content")?;
     Ok(MemoryMessage {
         id: row.try_get("id")?,
         thread_id: row.try_get("thread_id")?,
         resource_id: row.try_get("resourceId")?,
         role: row.try_get("role")?,
-        content: parse_content(&content),
-        msg_type: row.try_get("type")?,
+        content: parse_content(&raw),
+        msg_type: Some(row.try_get("type")?),
         created_at: row.try_get("created_at")?,
     })
+}
+
+/// Mastra's message-list view: string content (legacy plaintext or a JSON string) becomes the
+/// v2 document and drops `type`; object content keeps its stored `type`.
+pub(crate) fn listed(mut message: MemoryMessage) -> MemoryMessage {
+    if let Value::String(_) = message.content {
+        message.content = v2_view(message.content);
+        message.msg_type = None;
+    }
+    message
 }
 
 /// Stored content is JSON text; a string input is kept as its own text, as Mastra does.
@@ -53,11 +64,23 @@ pub(crate) fn parse_content(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }
 
-/// Echo form of an input content: string content is parsed, objects pass through.
+/// Echo form of an input content: string content is parsed and viewed as v2, objects pass through.
 pub(crate) fn content_value(content: &Value) -> Value {
     match content {
-        Value::String(text) => parse_content(text),
+        Value::String(text) => v2_view(parse_content(text)),
         other => other.clone(),
+    }
+}
+
+/// Mastra's message-list view of string content: the v2 document wrapping the text.
+pub(crate) fn v2_view(value: Value) -> Value {
+    match value {
+        Value::String(text) => serde_json::json!({
+            "format": 2,
+            "parts": [{ "type": "text", "text": text }],
+            "content": text,
+        }),
+        other => other,
     }
 }
 

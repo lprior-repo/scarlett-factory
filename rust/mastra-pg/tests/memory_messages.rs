@@ -263,10 +263,10 @@ fn saved_json(saved: &SavedMessage) -> Value {
     out
 }
 
-/// Listing omits the default `v2` type; any other stored type is reported.
+/// Listing omits the type when absent (string content) or the default `v2`; others are reported.
 fn list_message_json(m: &MemoryMessage) -> Value {
     let mut out = row_json(m);
-    if m.msg_type == "v2" {
+    if matches!(m.msg_type.as_deref(), None | Some("v2")) {
         out.as_object_mut().map(|o| o.remove("type"));
     }
     out
