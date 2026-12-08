@@ -1662,6 +1662,7 @@ name = "mastra-harness"
 version = "0.1.0"
 dependencies = [
  "factory-turn",
+ "mastra-sessions",
  "serde",
  "serde_json",
  "tokio",

@@ -6,7 +6,7 @@
 //! `getSnapshotMemoryInfo` (stream-DuYKlc4x.js:1785) and `#getSnapshotAgentId` (:93028).
 //! The storage row is the caller's; every function here takes the parsed snapshot.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// A tool call parked in a suspended run, as `#getSuspendedToolCalls` lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub fn suspended_tool_calls(snapshot: &Value) -> Vec<SuspendedToolCall> {
     let Some(context) = snapshot.get("context").and_then(Value::as_object) else {
         return calls;
     };
-    for (step_key, step) in context {
+    for (step_key, step) in js_ordered(context) {
         if step.get("status").and_then(Value::as_str) != Some("suspended") {
             continue;
         }
@@ -68,6 +68,36 @@ pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
             _ => None,
         })
         .collect()
+}
+
+/// The entries of a JSON object in JavaScript's own-property order: array-index keys ascending,
+/// then the other keys in insertion order. Step keys are read in this order.
+fn js_ordered(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
+    let mut named: Vec<(&String, &Value)> = Vec::new();
+    for (key, value) in map {
+        match array_index(key) {
+            Some(index) => indexed.push((index, key, value)),
+            None => named.push((key, value)),
+        }
+    }
+    indexed.sort_by_key(|(index, _, _)| *index);
+    indexed
+        .into_iter()
+        .map(|(_, key, value)| (key, value))
+        .chain(named)
+        .collect()
+}
+
+/// An array index: a canonical decimal string below 2^32 - 1.
+fn array_index(key: &str) -> Option<u32> {
+    let canonical = key == "0"
+        || (key.starts_with(|c: char| ('1'..='9').contains(&c))
+            && key.bytes().all(|byte| byte.is_ascii_digit()));
+    if !canonical {
+        return None;
+    }
+    key.parse::<u32>().ok().filter(|index| *index < u32::MAX)
 }
 
 fn suspended_foreach_payloads(payload: &Value) -> Vec<&Value> {
@@ -147,7 +177,7 @@ fn resume_label_for_step(snapshot: &Value, step_key: &str) -> Option<String> {
 /// workflow input's `agentId`.
 pub fn agent_id(snapshot: &Value) -> Option<&str> {
     let context = snapshot.get("context")?;
-    let suspended_marker = context.as_object()?.values().find_map(|step| {
+    let suspended_marker = js_ordered(context.as_object()?).into_iter().find_map(|(_, step)| {
         if step.get("status").and_then(Value::as_str) != Some("suspended") {
             return None;
         }
@@ -169,7 +199,7 @@ pub fn agent_id(snapshot: &Value) -> Option<&str> {
 /// info yields none, without falling back to the input.
 pub fn memory_info(snapshot: &Value) -> Option<&Value> {
     let context = snapshot.get("context")?.as_object()?;
-    let stream_state = context.values().find_map(|step| {
+    let stream_state = js_ordered(context).into_iter().find_map(|(_, step)| {
         if step.get("status").and_then(Value::as_str) != Some("suspended") {
             return None;
         }
