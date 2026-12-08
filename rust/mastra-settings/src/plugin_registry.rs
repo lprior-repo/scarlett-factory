@@ -1,6 +1,8 @@
 //! Plugin registry (`plugins.json`) parsing and global/project merge, mirroring
 //! `@mastra/code-sdk/dist/plugins/registry.js` (`validatePluginRegistry`, `mergePluginRegistries`).
 
+use icu_collator::{Collator, CollatorBorrowed};
+use icu_provider::DataError;
 use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,9 +41,10 @@ pub struct PluginRecord {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PluginRegistry {
-    /// Insertion order of the JSON object is kept, as `Object.entries` does.
+    /// Same order as `Object.entries` on the validated object: array-index keys ascending, then
+    /// the rest in insertion order.
     pub plugins: Vec<(String, PluginRecord)>,
-    /// Sorted, de-duplicated string ids.
+    /// Sorted, de-duplicated string ids (membership only is observable).
     pub disabled_plugins: Vec<String>,
 }
 
@@ -78,20 +81,60 @@ pub fn validate_registry(raw: &Value) -> PluginRegistry {
     disabled_plugins.sort();
     disabled_plugins.dedup();
 
-    let mut out = Vec::new();
-    for (id, value) in plugins {
-        if id.trim().is_empty() {
-            continue;
-        }
-        let Some(record) = value.as_object().and_then(validate_record) else {
-            continue;
-        };
-        out.push((id.clone(), record));
-    }
+    let plugins = js_entry_order(plugins)
+        .into_iter()
+        .filter(|(id, _)| !is_js_blank(id) && id.as_str() != "__proto__")
+        .filter_map(|(id, value)| {
+            let record = value.as_object().and_then(validate_record)?;
+            Some((id.clone(), record))
+        })
+        .collect();
     PluginRegistry {
-        plugins: out,
+        plugins,
         disabled_plugins,
     }
+}
+
+/// `Object.entries` order: canonical array-index keys (integers below 2^32 - 1) ascending, then
+/// every other key in insertion order.
+fn js_entry_order(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
+    let mut named: Vec<(&String, &Value)> = Vec::new();
+    for (key, value) in map {
+        match canonical_index(key) {
+            Some(index) => indexed.push((index, key, value)),
+            None => named.push((key, value)),
+        }
+    }
+    indexed.sort_by_key(|(index, _, _)| *index);
+    indexed
+        .into_iter()
+        .map(|(_, key, value)| (key, value))
+        .chain(named)
+        .collect()
+}
+
+fn canonical_index(key: &str) -> Option<u32> {
+    let index: u32 = key.parse().ok()?;
+    (index != u32::MAX && index.to_string() == key).then_some(index)
+}
+
+/// `s.trim().length === 0` in JavaScript: the string holds only ECMAScript WhiteSpace and
+/// LineTerminator code points. Rust's `char::is_whitespace` differs (it has U+0085 and not U+FEFF).
+fn is_js_blank(s: &str) -> bool {
+    s.chars().all(|c| {
+        matches!(
+            c,
+            '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200A}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{202F}'
+                    | '\u{205F}'
+                    | '\u{3000}'
+                    | '\u{FEFF}'
+        )
+    })
 }
 
 fn validate_record(record: &Map<String, Value>) -> Option<PluginRecord> {
@@ -111,9 +154,7 @@ fn validate_record(record: &Map<String, Value>) -> Option<PluginRecord> {
         .map(str::to_owned);
     let config = record.get("config").and_then(Value::as_object).map(|raw| {
         raw.iter()
-            .filter(|(key, value)| {
-                !key.trim().is_empty() && (value.is_string() || value.is_boolean())
-            })
+            .filter(|(key, value)| !is_js_blank(key) && (value.is_string() || value.is_boolean()))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect()
     });
@@ -129,9 +170,19 @@ fn validate_record(record: &Map<String, Value>) -> Option<PluginRecord> {
     })
 }
 
+/// The ICU root collator that `String.prototype.localeCompare` uses under Node 24 (ICU 78.2,
+/// CLDR 48) with default options. Pinned against Node in `rust/parity/collation-vectors.jsonl`.
+pub fn id_collator() -> Result<CollatorBorrowed<'static>, DataError> {
+    Collator::try_new(Default::default(), Default::default())
+}
+
 /// `mergePluginRegistries`: a project record replaces a global record with the same id, every
-/// id in either disabled list is blocked, and the result sorts project first, then by id.
-pub fn merge_registries(global: &PluginRegistry, project: &PluginRegistry) -> Vec<MergedPlugin> {
+/// id in either disabled list is blocked, and the result sorts project first, then by id under
+/// `localeCompare` (stable, so canonically equal ids keep merge order).
+pub fn merge_registries(
+    global: &PluginRegistry,
+    project: &PluginRegistry,
+) -> Result<Vec<MergedPlugin>, DataError> {
     let mut merged: Vec<MergedPlugin> = Vec::new();
     for (scope, registry) in [(Scope::Global, global), (Scope::Project, project)] {
         for (id, record) in &registry.plugins {
@@ -154,9 +205,10 @@ pub fn merge_registries(global: &PluginRegistry, project: &PluginRegistry) -> Ve
             .chain(project.disabled_plugins.iter())
             .any(|disabled| *disabled == plugin.id);
     }
+    let collator = id_collator()?;
     merged.sort_by(|a, b| {
         let scope_order = (a.scope != Scope::Project).cmp(&(b.scope != Scope::Project));
-        scope_order.then_with(|| a.id.cmp(&b.id))
+        scope_order.then_with(|| collator.compare(&a.id, &b.id))
     });
-    merged
+    Ok(merged)
 }

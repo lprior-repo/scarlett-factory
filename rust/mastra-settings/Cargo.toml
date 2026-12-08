@@ -6,6 +6,8 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+icu_collator = "2.4.0"
+icu_provider = "2.4.0"
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
