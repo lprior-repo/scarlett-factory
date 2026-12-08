@@ -33,14 +33,21 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
 chmod +x "$native"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
 server=
-url=http://127.0.0.1:44313
+port=${SCARLETT_PARITY_HTTP_PORT:?}
+url=http://127.0.0.1:$port
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 stop() {
-    if [[ -n $server ]]; then
-        kill -TERM -- "-$server" 2>/dev/null || true
-        wait "$server" 2>/dev/null || true
-        server=
-    fi
+    local group=${server:-}
+    [[ -n $group ]] || return 0
+    kill -TERM -- "-$group" 2>/dev/null || true
+    wait "$group" 2>/dev/null || true
+    local i
+    for ((i = 0; i < 100; i++)); do
+        kill -0 -- "-$group" 2>/dev/null || break
+        sleep 0.1
+    done
+    kill -KILL -- "-$group" 2>/dev/null || true
+    server=
 }
 cleanup() {
     stop
@@ -98,16 +105,18 @@ run_flow() {
     local previous=$output/before.json
     mkdir "$output"
     sql -f "$fixture"
-    PORT=44313 setsid "$@" > "$output/server.log" 2>&1 &
+    PORT=$port setsid "$@" > "$output/server.log" 2>&1 &
     server=$!
     if ! curl -fsS --retry 20 --retry-connrefused --retry-delay 1 --retry-max-time 20 \
         --max-time 2 "$url/health" >/dev/null 2>"$output/readiness.log"; then
+        printf 'attention-receipts %s: server on %s not ready (%s)\n' "$label" "$url" "$(cat "$output/readiness.log")" >&2
         cat "$output/server.log" >&2
         return 1
     fi
     snapshot > "$previous"
     while IFS=$'\t' read -r name method path; do
-        status=$(curl -sS --max-time 4 -X "$method" -o "$output/$name.body" -w '%{http_code}' "$url$path")
+        status=$(curl -sS --max-time 4 -X "$method" -o "$output/$name.body" -w '%{http_code}' "$url$path") ||
+            { printf 'attention-receipts %s %s: request to %s failed\n' "$label" "$name" "$url$path" >&2; return 1; }
         printf '%s\n' "$status" > "$output/$name.status"
         snapshot > "$output/$name.rows.json"
         case $name in
@@ -117,10 +126,12 @@ run_flow() {
             *-delegated)
                 if [[ $label == original ]]; then
                     expected=409
-                    jq -e '. == {"error":"attention_item_not_current"}' "$output/$name.body" >/dev/null
+                    jq -e '. == {"error":"attention_item_not_current"}' "$output/$name.body" >/dev/null ||
+                        { printf 'attention-receipts %s %s: refusal body is not attention_item_not_current\n' "$label" "$name" >&2; return 1; }
                 else
                     expected=$(<"$root/original/$name.status")
-                    cmp "$root/original/$name.body" "$output/$name.body"
+                    cmp "$root/original/$name.body" "$output/$name.body" ||
+                        { printf 'attention-receipts %s %s: refusal body differs from original\n' "$label" "$name" >&2; return 1; }
                 fi
                 ;;
             *) expected=200 ;;
@@ -131,12 +142,14 @@ run_flow() {
             return 1
         fi
         if [[ $status == 200 ]]; then
-            verify_write "$path" "$previous" "$output/$name.rows.json" "$output/$name.body"
+            verify_write "$path" "$previous" "$output/$name.rows.json" "$output/$name.body" ||
+                { printf 'attention-receipts %s %s: receipt write does not match the contract\n' "$label" "$name" >&2; return 1; }
             jq -cS '
                 def clock: if . == null or startswith("2026-01-06T") then . else "<requested-at>" end;
                 .receipt |= (.readAt |= clock | .archivedAt |= clock)' "$output/$name.body" >> "$output/normalized.jsonl"
         else
-            cmp "$previous" "$output/$name.rows.json"
+            cmp "$previous" "$output/$name.rows.json" ||
+                { printf 'attention-receipts %s %s: refused request changed rows\n' "$label" "$name" >&2; return 1; }
             if [[ $name != *-delegated ]]; then
                 jq -cS . "$output/$name.body" >> "$output/normalized.jsonl"
             fi
@@ -151,7 +164,8 @@ run_flow() {
 
 run_flow original env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 run_flow native "$native"
-cmp "$root/original/normalized.jsonl" "$root/native/normalized.jsonl"
+cmp "$root/original/normalized.jsonl" "$root/native/normalized.jsonl" ||
+    { printf 'attention-receipts: original and native normalized responses differ (%s)\n' "$root" >&2; exit 1; }
 
 # Refusals and reads of seeded timestamps are byte-stable and use the regular
 # Rust Anything HTTP recorder; the lifecycle above separately proves effects.
