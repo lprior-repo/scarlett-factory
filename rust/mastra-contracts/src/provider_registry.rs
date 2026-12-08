@@ -4,6 +4,7 @@
 
 mod api_key_env;
 pub mod js;
+pub mod mastra;
 mod model_fields;
 pub mod models_dev;
 pub mod netlify;

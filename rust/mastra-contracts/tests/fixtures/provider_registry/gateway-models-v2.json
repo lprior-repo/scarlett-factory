@@ -1,0 +1,15 @@
+{
+  "object": "list",
+  "data": [
+    { "id": "openai/gpt-4o-mini", "endpoints": ["chat", "responses"] },
+    { "id": "zeta/last-model", "endpoints": ["chat"] },
+    { "id": "embed/only", "endpoints": ["embeddings"] },
+    { "id": "anthropic/claude-sonnet", "endpoints": ["chat"] },
+    { "id": "dup/one", "endpoints": ["chat"] },
+    { "id": "dup/one", "endpoints": ["chat"] },
+    { "id": 5, "endpoints": ["chat"] },
+    { "id": "no-endpoints" },
+    null,
+    { "id": "Alpha/Upper", "endpoints": ["chat"] }
+  ]
+}
