@@ -35,18 +35,26 @@ async fn native_route_registry_guard(
     next.run(request).await
 }
 
+// The pinned Hono server sends no Content-Length for HEAD. An empty buffer body makes hyper write
+// `content-length: 0`; an empty stream body does not.
+fn head_body() -> Body {
+    Body::from_stream(futures_util::stream::empty::<
+        Result<axum::body::Bytes, std::convert::Infallible>,
+    >())
+}
+
 async fn request_gate(mut request: Request, next: Next) -> Response {
     let is_head = request.method() == Method::HEAD;
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         let mut response = super::factory_mastra_api_gate::handle(request, next).await;
         if is_head {
-            *response.body_mut() = Body::empty();
+            *response.body_mut() = head_body();
         }
         return response;
     }
     if let Some(mut response) = native_request_gate(&request) {
         if is_head {
-            *response.body_mut() = Body::empty();
+            *response.body_mut() = head_body();
         }
         return response;
     }
@@ -55,7 +63,7 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     }
     let mut response = next.run(request).await;
     if is_head {
-        *response.body_mut() = Body::empty();
+        *response.body_mut() = head_body();
     }
     response
 }

@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
+PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
 set -euo pipefail
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  local server='' database_url=postgres://factory@127.0.0.1:$PG_PORT/scarlett_rust_parity
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $PGSOCK" -l "$LAB/pg.log" start >/dev/null
   cleanup() { [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true; pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true; }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only PORT=4129 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$PG_PORT PGUSER=factory DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only PORT=4129 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
-      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4129 "$BINARY" >"$log" 2>&1 &
+      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4129 "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     while (( SECONDS < deadline )); do
@@ -27,7 +28,9 @@ run_inner() {
       [[ -n $line ]] || continue
       local name method path body status
       name=$(jq -r '.name' <<<"$line"); method=$(jq -r '.method' <<<"$line"); path=$(jq -r '.path' <<<"$line"); body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      : >"$LAB/body"
+      local -a args=(-sS --max-time 10 -D "$LAB/headers" -w '%{http_code}')
+      if [[ $method == HEAD ]]; then args+=(--head -o /dev/null); else args+=(-X "$method" -o "$LAB/body"); fi
       while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
       status=$(curl "${args[@]}" "http://127.0.0.1:4129$path")
@@ -37,8 +40,8 @@ run_inner() {
   start_app original
   replay >"$LAB/original.jsonl"
   stop_app
-  dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  dropdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
   start_app native
   replay >"$LAB/native.jsonl"
   stop_app
@@ -50,6 +53,8 @@ if [[ ${1:-} == --inner ]]; then APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} RO
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P); [[ -x $binary ]] || exit 2
   for file in "$app"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || exit 2; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do command -v "$tool" >/dev/null || exit 2; done
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-gate.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$app/.mastra" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$app" --setenv BINARY "$binary" --setenv LAB "$LAB" --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-mastra-api-gate-http-oracle.sh" --inner
+  # Postgres rejects Unix socket paths over 107 bytes; the lab path under the replay HOME is too long.
+  PGSOCK=$(mktemp -d /tmp/pgs.XXXXXX); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-gate.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/mastra"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" --bind "$PGSOCK" "$PGSOCK" --bind "$LAB/mastra" "$app/.mastra" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv PG_PORT "$PG_PORT" --setenv PGSOCK "$PGSOCK" --setenv HOME "$LAB/home" --setenv APP "$app" --setenv BINARY "$binary" --setenv LAB "$LAB" --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-mastra-api-gate-http-oracle.sh" --inner
 fi
