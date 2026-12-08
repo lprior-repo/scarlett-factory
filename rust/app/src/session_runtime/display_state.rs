@@ -182,6 +182,17 @@ impl DisplayState {
         *self = Self::default();
     }
 
+    /// The display state of a thread restored from its persisted metadata: the tally it saved
+    /// (merged over the empty tally, as the shipped `{...createEmptyTokenUsage(), ...saved}` does)
+    /// and no observational-memory progress.
+    pub fn restored(saved_usage: Option<&Value>) -> Self {
+        let mut state = Self::default();
+        if let Some(saved) = saved_usage.and_then(Value::as_object) {
+            state.token_usage.values.extend(saved.clone());
+        }
+        state
+    }
+
     fn apply_status(&mut self, event: &Value) {
         let Some(windows) = event.get("windows") else {
             return;
@@ -320,5 +331,23 @@ mod tests {
         state.apply(&json!({"type":"text_delta","text":"hi"}));
         state.apply(&json!({"noType":true}));
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn a_restored_thread_continues_from_its_saved_tally() {
+        let saved = json!({"promptTokens":40,"totalTokens":52,"raw":{"a":1}});
+        let mut state = DisplayState::restored(Some(&saved));
+        assert_eq!(
+            state.token_usage(),
+            json!({"promptTokens":40,"completionTokens":0,"totalTokens":52,"cachedInputTokens":0,"cacheCreationInputTokens":0,"raw":{"a":1}})
+        );
+        state.apply(&json!({"type":"usage_update","usage":{"promptTokens":1,"completionTokens":1,"totalTokens":2}}));
+        assert_eq!(state.token_usage()["promptTokens"], json!(41));
+    }
+
+    #[test]
+    fn a_thread_without_saved_usage_restores_the_empty_state() {
+        assert_eq!(DisplayState::restored(None), DisplayState::default());
+        assert_eq!(DisplayState::restored(Some(&json!(null))), DisplayState::default());
     }
 }

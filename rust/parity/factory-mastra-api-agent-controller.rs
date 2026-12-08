@@ -615,18 +615,25 @@ async fn session_state_response(
         }
     }
     let thread_id = requested_thread.map(str::to_owned).or_else(|| own_thread.clone());
+    let serves_live = live
+        .as_ref()
+        .is_some_and(|live| serves_live_thread(live.current_thread().as_deref(), requested_thread));
     let (state, display, running) = match &live {
-        Some(live) => (live.state().get(), live.display_state(), live.turn_running()),
-        None => {
-            let metadata = match &own_thread {
+        Some(live) if serves_live => (live.state().get(), live.display_state(), live.turn_running()),
+        _ => {
+            let metadata = match &thread_id {
                 Some(thread) => match thread_metadata(pool, thread).await {
                     Ok(metadata) => metadata,
                     Err(error) => return session_state_failure(&error, headers),
                 },
                 None => None,
             };
-            let state = metadata.and_then(|m| m.as_object().cloned()).unwrap_or_default();
-            (state, DisplayState::default(), false)
+            let display = DisplayState::restored(metadata.as_ref().and_then(|m| m.get("tokenUsage")));
+            let state = match &live {
+                Some(live) => live.state().get(),
+                None => metadata.and_then(|m| m.as_object().cloned()).unwrap_or_default(),
+            };
+            (state, display, false)
         }
     };
     let stored_tasks = match &thread_id {
@@ -678,6 +685,12 @@ async fn session_state_response(
         }),
         headers,
     )
+}
+
+/// Whether a live session answers a read for `requested`: only for the thread it is on. Any other
+/// requested thread reads its stored projection, so a live tally never shows under another thread.
+fn serves_live_thread(current: Option<&str>, requested: Option<&str>) -> bool {
+    requested.is_none_or(|requested| current == Some(requested))
 }
 
 /// `GET .../sessions/:id/threads`: the session's resource's threads, newest first, narrowed by a
@@ -1330,6 +1343,16 @@ mod session_state_tests {
             {"id": "2", "content": "b", "status": "blocked", "activeForm": "B"}
         ]);
         assert_eq!(session_tasks(Some(stored)), json!([]));
+    }
+
+    #[test]
+    fn a_live_session_answers_only_the_thread_it_is_on() {
+        use super::serves_live_thread;
+        assert!(serves_live_thread(Some("t1"), Some("t1")));
+        assert!(!serves_live_thread(Some("t1"), Some("t2")));
+        assert!(!serves_live_thread(None, Some("t2")));
+        assert!(serves_live_thread(Some("t1"), None));
+        assert!(serves_live_thread(None, None));
     }
 
     #[test]
