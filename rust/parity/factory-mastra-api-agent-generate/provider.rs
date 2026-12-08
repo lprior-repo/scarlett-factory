@@ -57,12 +57,13 @@ impl Provider {
         std::env::var(key_var).unwrap_or_default()
     }
 
-    fn configured_base(self) -> Option<String> {
-        match std::env::var(self.base_var()) {
+    pub(super) fn configured_base(self) -> Result<String, FactoryError> {
+        let base = match std::env::var(self.base_var()) {
             Ok(base) => self.normalize_override(base),
-            Err(std::env::VarError::NotPresent) => Some(self.default_base().to_owned()),
+            Err(std::env::VarError::NotPresent) => return Ok(self.default_base().to_owned()),
             Err(std::env::VarError::NotUnicode(_)) => None,
-        }
+        };
+        base.ok_or_else(|| FactoryError::new(format!("Invalid or unsafe {}", self.base_var())))
     }
 
     fn normalize_override(self, mut base: String) -> Option<String> {
@@ -87,10 +88,6 @@ impl Provider {
             base.push_str("/v1");
         }
         Some(base)
-    }
-
-    pub(super) fn reachable(self) -> bool {
-        self.configured_base().is_some()
     }
 }
 
@@ -121,11 +118,15 @@ pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
 }
 
 /// Makes the wire path relative to the SDK's API root and prepares the Rig HTTP client.
-/// Unusable deployment settings and missing model credentials remain on the original route.
+/// Missing credentials may use the original route; unsafe base URLs never do.
 pub(super) fn provider_http(
     provider: Provider,
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {
+    let base = match provider.configured_base() {
+        Ok(base) => base,
+        Err(error) => return Some(Err(error)),
+    };
     let has_key = match provider {
         Provider::OpenAi => wire
             .headers
@@ -140,7 +141,6 @@ pub(super) fn provider_http(
     if !has_key {
         return None;
     }
-    let base = provider.configured_base()?;
     wire.headers
         .insert("user-agent".to_owned(), provider.user_agent());
     // Rig paths carry `/v1`, which is already part of the default SDK roots.

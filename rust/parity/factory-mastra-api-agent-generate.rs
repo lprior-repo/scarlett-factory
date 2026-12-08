@@ -411,5 +411,12 @@ async fn proxy_with_body(
     parts: axum::http::request::Parts,
     body: axum::body::Body,
 ) -> Response {
+    // Delegate feature gaps, not unsafe deployment settings: the original SDK's
+    // less restrictive transport would otherwise send model credentials over HTTP.
+    for provider in [Provider::OpenAi, Provider::Anthropic] {
+        if let Err(error) = provider.configured_base() {
+            return provider_transport_error(&error, &parts.headers);
+        }
+    }
     original::proxy(State(original), Request::from_parts(parts, body)).await
 }

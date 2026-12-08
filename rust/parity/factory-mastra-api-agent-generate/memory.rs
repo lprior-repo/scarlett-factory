@@ -93,7 +93,7 @@ pub(super) async fn prepare(
     let [turn] = turns else {
         return Ok(None);
     };
-    if turn.role != "user" || !call.provider.reachable() {
+    if turn.role != "user" {
         return Ok(None);
     }
     if matches!(call.provider, Provider::Anthropic) && call.agent_id != "code-agent" {
