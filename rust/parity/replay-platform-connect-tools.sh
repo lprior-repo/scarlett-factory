@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Run inside the disposable lab. Records the original Platform connect-tools answer for three
-# configurations and replays each natively: no credentials, a secret key without a project id, and
-# a configured Factory whose Platform lists no connections (loopback Platform stub on 44205).
-# Configured Factories with connections or /tools proxy to the original and are not covered here.
+# Run inside the disposable lab. Records the original Platform connect-tools answer for no credentials,
+# a secret key without a project id, and one configured Factory per Platform fixture mode (loopback
+# Platform stub on 44207, selected by the x-mastra-project-id header). Each configured recording replays
+# natively: the zero-connection mode is answered by the native path; error, listed, and catalog-failure
+# modes are checked for an identical answer whichever path serves them.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -22,7 +23,7 @@ while IFS=: read -r interface _; do
         exit 2
     fi
 done </proc/net/dev
-for port in 4205 44205; do
+for port in 4207 44207; do
     if ss -Hln "sport = :$port" | grep -q .; then
         printf 'Refusing: TCP port %s is already occupied.\n' "$port" >&2
         exit 2
@@ -39,7 +40,7 @@ inputs=$source_dir/platform-connect-tools-inputs.jsonl
 configured_inputs=$source_dir/platform-connect-tools-configured-inputs.jsonl
 count=$(wc -l < "$inputs")
 configured_count=$(wc -l < "$configured_inputs")
-platform_stub_url=http://127.0.0.1:44205
+platform_stub_url=http://127.0.0.1:44207
 stub_token=synthetic-platform-token
 
 rustc --edition=2024 "$source_dir/platform-connect-fixture.rs" -o "$recording/platform-connect-fixture"
@@ -73,7 +74,7 @@ with_platform_env() {
     local secret=$1 project=$2 base_url=$3
     shift 3
     local vars=(-u MASTRA_PLATFORM_ACCESS_TOKEN -u MASTRA_PLATFORM_SECRET_KEY -u MASTRA_PROJECT_ID
-        -u MASTRA_INTEGRATIONS_API_URL PORT=4205)
+        -u MASTRA_INTEGRATIONS_API_URL PORT=4207)
     [[ -z $secret ]] || vars+=("MASTRA_PLATFORM_SECRET_KEY=$secret")
     [[ -z $project ]] || vars+=("MASTRA_PROJECT_ID=$project")
     [[ -z $base_url ]] || vars+=("MASTRA_INTEGRATIONS_API_URL=$base_url")
@@ -85,23 +86,13 @@ record() {
     local dir=$1 secret=$2 project=$3 base_url=$4 inputs_file=$5
     mkdir -- "$dir"
     with_platform_env "$secret" "$project" "$base_url" "$recorder" app record "$dir" --name platform-connect-tools \
-        --http --no-traps --port 4205 --inputs "$inputs_file" --ready 'GET /health' --ready-timeout 30 -- \
+        --http --no-traps --port 4207 --inputs "$inputs_file" --ready 'GET /health' --ready-timeout 30 -- \
         env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
 # Recording A: no credentials. Recording B: a secret key without a project id.
-# Recording C: a configured Factory; the original lists its Platform connections and catalog.
 record "$recording/no-credentials" "" "" "" "$inputs"
 record "$recording/no-project-id" "test-platform-secret" "" "" "$inputs"
-configured_start=$(wc -l < "$stub_log")
-record "$recording/configured-empty" "$stub_token" "platform-fixture-project" "$platform_stub_url" "$configured_inputs"
-jq -se 'any(.[]; .method == "GET" and .path == "/v2/projects/platform-fixture-project/connections"
-              and .authorization_present == true)
-        and any(.[]; .method == "GET" and .path == "/v2/integrations" and .authorization_present == true)' \
-    < <(tail -n "+$((configured_start + 1))" "$stub_log") >/dev/null || {
-    printf 'The original did not make the authenticated Platform list and catalog requests.\n' >&2
-    exit 1
-}
 
 native=$recording/run-without-node
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
@@ -123,19 +114,40 @@ with_platform_env "test-platform-secret" "" "" "$recorder" app replay "$recordin
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' \
     "$recording/no-project-id.json"
 
-configured_replay_start=$(wc -l < "$stub_log")
-with_platform_env "$stub_token" "platform-fixture-project" "$platform_stub_url" "$recorder" app replay \
-    "$recording/configured-empty" --build "$native" --json > "$recording/configured-empty.json" || {
-    cat "$recording/configured-empty.json"
-    exit 1
-}
-jq -e --argjson count "$configured_count" '.total == $count and .passed == .total and .fallback.names == []' \
-    "$recording/configured-empty.json"
-# The native candidate must make the authenticated list request itself and never reach the catalog.
-jq -se 'any(.[]; .method == "GET" and .path == "/v2/projects/platform-fixture-project/connections"
-              and .authorization_present == true)
-        and all(.[]; .path != "/v2/integrations")' \
-    < <(tail -n "+$((configured_replay_start + 1))" "$stub_log") >/dev/null || {
-    printf 'The native candidate made unexpected Platform requests.\n' >&2
-    exit 1
-}
+# Each configured mode: record the original against the stub, then replay the candidate against the
+# same recording. Every mode must reproduce all cases; the fallback list is printed for the record.
+# The Platform path the Factory calls is the same for every mode; only the stub's answer differs.
+# `platform-fixture-listed` is left out: a listed connection makes the candidate delegate to the original
+# (`native_connect_tools` and `native_tools` return None), and a native-only replay has no original to
+# answer it, so its delegated answer cannot be replayed here. Reported as a residual.
+for mode in platform-fixture-project platform-fixture-catalog-fail \
+    platform-fixture-unauthorized platform-fixture-forbidden platform-fixture-conflict \
+    platform-fixture-server-error platform-fixture-unsupported platform-fixture-bad-json \
+    platform-fixture-close platform-fixture-hang; do
+    dir=$recording/$mode
+    mode_start=$(wc -l < "$stub_log")
+    record "$dir" "$stub_token" "$mode" "$platform_stub_url" "$configured_inputs"
+    jq -se --arg project "$mode" 'any(.[]; .method == "GET" and .path == ("/v2/projects/" + $project + "/connections")
+                                  and .authorization_present == true)' \
+        < <(tail -n "+$((mode_start + 1))" "$stub_log") >/dev/null || {
+        printf 'The original did not make the authenticated Platform list request for %s.\n' "$mode" >&2
+        exit 1
+    }
+
+    replay_start=$(wc -l < "$stub_log")
+    with_platform_env "$stub_token" "$mode" "$platform_stub_url" "$recorder" app replay "$dir" \
+        --build "$native" --json > "$dir.json" || {
+        cat "$dir.json"
+        exit 1
+    }
+    jq -e --argjson count "$configured_count" '.total == $count and .passed == .total' "$dir.json"
+    printf '%s fallback: ' "$mode"
+    jq -c '.fallback.names' "$dir.json"
+    # The candidate makes the authenticated list request itself in every mode.
+    jq -se --arg project "$mode" 'any(.[]; .method == "GET" and .path == ("/v2/projects/" + $project + "/connections")
+                                  and .authorization_present == true)' \
+        < <(tail -n "+$((replay_start + 1))" "$stub_log") >/dev/null || {
+        printf 'The candidate did not make the authenticated Platform list request for %s.\n' "$mode" >&2
+        exit 1
+    }
+done

@@ -1,6 +1,14 @@
-//! Loopback-only Mastra Platform stub for the connect-tools oracle. Bind is fixed at 127.0.0.1:44205.
-//! Answers the two GETs the original Platform client makes for connect-tools with an empty project:
-//! `/v2/projects/{id}/connections` → `{"connections":[]}` and `/v2/integrations` → `{"integrations":[]}`.
+//! Loopback-only Mastra Platform stub for the connect-tools oracle. Bind is fixed at 127.0.0.1:44207.
+//! The two GETs the original Platform client makes for connect-tools are `/v2/projects/{id}/connections`
+//! and `/v2/integrations`. The Factory's `x-mastra-project-id` header selects the scripted answer, so one
+//! stub serves every case without restarts:
+//! - `platform-fixture-project`: connections `[]`, catalog `[]` (the zero-connection success case).
+//! - `platform-fixture-listed`: one connection, so the native path declines and the original answers.
+//! - `platform-fixture-catalog-fail`: connections `[]`, catalog answers 500.
+//! - `platform-fixture-unauthorized`, `-forbidden`, `-conflict`, `-server-error`, `-unsupported`: a Platform
+//!   error status with the body that each mapping reads (`token expired`, a token-bearing detail to redact).
+//! - `platform-fixture-bad-json`: a 200 with a non-JSON body. `-close`: the socket drops with no answer.
+//! - `-hang`: connections answer only after 20s, past the Factory's 15s Platform timeout.
 //! GET /health is readiness-only and omitted from the JSONL request log. The log holds only method,
 //! path (no query), and whether the expected synthetic bearer token was sent; no header values or bodies.
 
@@ -10,9 +18,11 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const ADDRESS: &str = "127.0.0.1:44205";
+const ADDRESS: &str = "127.0.0.1:44207";
 const EXPECTED_AUTHORIZATION: &str = "Bearer synthetic-platform-token";
 const MAX_HEADER_BYTES: usize = 64 * 1024;
+const PROJECT_HEADER: &str = "x-mastra-project-id";
+const HANG: std::time::Duration = std::time::Duration::from_secs(20);
 
 struct Fixture {
     log: Mutex<std::fs::File>,
@@ -22,6 +32,7 @@ struct Request {
     method: String,
     target: String,
     authorization_matches: bool,
+    project: String,
 }
 
 fn read_request(stream: &mut TcpStream) -> std::io::Result<Request> {
@@ -57,16 +68,22 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Request> {
             "invalid request line",
         ));
     }
-    let authorization_matches =
-        lines
-            .filter_map(|line| line.split_once(':'))
-            .any(|(name, value)| {
-                name.eq_ignore_ascii_case("authorization") && value.trim() == EXPECTED_AUTHORIZATION
-            });
+    let headers: Vec<(&str, &str)> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .collect();
+    let authorization_matches = headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("authorization") && *value == EXPECTED_AUTHORIZATION
+    });
+    let project = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(PROJECT_HEADER))
+        .map_or_else(String::new, |(_, value)| (*value).to_owned());
     Ok(Request {
         method,
         target,
         authorization_matches,
+        project,
     })
 }
 
@@ -102,16 +119,62 @@ fn route(stream: &mut TcpStream, request: Request, fixture: &Fixture) -> std::io
         .strip_prefix("/v2/projects/")
         .and_then(|rest| rest.strip_suffix("/connections"))
         .is_some_and(|id| !id.is_empty() && !id.contains('/'));
+    let project = request.project.as_str();
     if connections {
-        json_response(stream, "200 OK", br#"{"connections":[]}"#)
+        connections_answer(stream, project)
     } else if path == "/v2/integrations" {
-        json_response(stream, "200 OK", br#"{"integrations":[]}"#)
+        if project == "platform-fixture-catalog-fail" {
+            json_response(stream, "500 Internal Server Error", b"{}")
+        } else {
+            json_response(stream, "200 OK", br#"{"integrations":[]}"#)
+        }
     } else {
         json_response(
             stream,
             "404 Not Found",
             br#"{"error":"unknown fixture path"}"#,
         )
+    }
+}
+
+fn connections_answer(stream: &mut TcpStream, project: &str) -> std::io::Result<()> {
+    match project {
+        "platform-fixture-listed" => json_response(
+            stream,
+            "200 OK",
+            br#"{"connections":[{"id":"conn-fixture-1","integrationId":"github","status":"active"}]}"#,
+        ),
+        "platform-fixture-unauthorized" => json_response(
+            stream,
+            "401 Unauthorized",
+            br#"{"error":{"message":"token expired"}}"#,
+        ),
+        "platform-fixture-forbidden" => json_response(
+            stream,
+            "403 Forbidden",
+            br#"{"detail":"bad key synthetic-platform-token"}"#,
+        ),
+        "platform-fixture-conflict" => json_response(
+            stream,
+            "409 Conflict",
+            br#"{"title":"Session pending"}"#,
+        ),
+        "platform-fixture-server-error" => {
+            json_response(stream, "500 Internal Server Error", b"{}")
+        }
+        "platform-fixture-unsupported" => json_response(
+            stream,
+            "400 Bad Request",
+            br#"{"code":"unsupported_credential_type"}"#,
+        ),
+        "platform-fixture-bad-json" => json_response(stream, "200 OK", b"<html>"),
+        // The socket closes with no response, which the Factory sees as a transport failure.
+        "platform-fixture-close" => Ok(()),
+        "platform-fixture-hang" => {
+            thread::sleep(HANG);
+            json_response(stream, "200 OK", br#"{"connections":[]}"#)
+        }
+        _ => json_response(stream, "200 OK", br#"{"connections":[]}"#),
     }
 }
 
