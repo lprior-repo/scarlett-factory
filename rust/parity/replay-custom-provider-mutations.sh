@@ -36,9 +36,11 @@ port=4153
 base=http://127.0.0.1:$port
 origin=http://127.0.0.1:$port
 key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+readonly startup_timeout=60
 common=("PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC
     HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory
-    SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_STATE_SECRET=scarlett-provider-mutations)
+    SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=true
+    FACTORY_STATE_SECRET=scarlett-provider-mutations)
 # Scenario environments. The original entry requires FACTORY_CREDENTIAL_ENCRYPTION_KEY at startup.
 keyed_env=("${common[@]}" "FACTORY_CREDENTIAL_ENCRYPTION_KEY=$key")
 hosted_env=("${keyed_env[@]}" MASTRA_DEPLOYMENT_ID=dep-mutation-replay)
@@ -54,19 +56,24 @@ start_original() {
     setsid env -i "${scenario_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev \
         > "$root/original-$2.log" 2>&1 &
     server=$!
-    local ready=false
-    for ((attempt=0; attempt<150; attempt++)); do
-        if curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then ready=true; break; fi
+    local deadline=$((SECONDS + startup_timeout))
+    while ((SECONDS < deadline)); do
+        if curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return 0; fi
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
-    if [[ $ready != true ]]; then tail -n 60 "$root/original-$2.log" >&2; exit 1; fi
+    printf 'Original seed server did not become ready within %ss: %s\n' \
+        "$startup_timeout" "$root/original-$2.log" >&2
+    tail -n 60 "$root/original-$2.log" >&2
+    return 1
 }
 stop_original() {
+    [[ -n $server ]] || return 0
     kill -TERM -- "-$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
     server=''
 }
+trap stop_original EXIT
 save() {
     curl -q --noproxy '*' -fsS --max-time 5 -H 'Content-Type: application/json' -H "Origin: $origin" \
         --data-binary "$1" "$base/web/config/custom-providers" | jq -e '.ok == true' >/dev/null
@@ -78,7 +85,7 @@ record() {
     mkdir -p "$dir"
     env -i "${scenario_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false "$recorder" app record "$dir" \
         --name "custom-provider-$2" --http --no-traps --port "$port" --inputs "$root/$2.jsonl" \
-        --ready 'GET /health' --ready-timeout 32 --json -- npm --prefix "$lab" run dev > "$dir/record.json"
+        --ready 'GET /health' --ready-timeout "$startup_timeout" --json -- npm --prefix "$lab" run dev > "$dir/record.json"
     printf '#!/bin/bash\nexport PATH=/no-node SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$dir/run-native"
     chmod +x "$dir/run-native"
     env -i "${scenario_env[@]}" "$recorder" app replay "$dir" --build "$dir/run-native" --json > "$dir/replay.json" || {
