@@ -32,9 +32,13 @@ form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 icu_collator = "=2.4.0"
 icu_locale = "=2.4.0"
+iana-time-zone = "0.1"
 indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
+mastra-memory = { path = "../mastra-memory" }
+mastra-pg = { path = "../mastra-pg" }
 mastra-harness = { path = "../mastra-harness" }
+rig-core = { version = "=0.47.1", default-features = false }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }
 ring = "0.17"
 rustix = { version = "1", features = ["fs"] }
@@ -53,6 +57,7 @@ url = "2.5.9"
 tokio-util = { version = "0.7", features = ["io"] }
 scarlett-health-rs = { path = "../scarlett-health-rs" }
 tracing = { version = "0.1", features = ["attributes"] }
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"

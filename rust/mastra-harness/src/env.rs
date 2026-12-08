@@ -5,12 +5,12 @@ use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub trait Env {
+pub trait Env: Sync {
     /// Current time as an ISO-8601 UTC string with milliseconds.
     fn now_iso(&self) -> String;
     /// A fresh UUID-shaped identifier.
     fn new_id(&self) -> String;
-    fn sleep_ms(&self, ms: u64);
+    fn sleep_ms(&self, ms: u64) -> impl Future<Output = ()> + Send;
 }
 
 /// Real clock, random ids, and thread sleep.
@@ -37,8 +37,8 @@ impl Env for SystemEnv {
         uuid_v4_shape(u128::from(hi) << 64 | u128::from(lo))
     }
 
-    fn sleep_ms(&self, ms: u64) {
-        std::thread::sleep(Duration::from_millis(ms));
+    fn sleep_ms(&self, ms: u64) -> impl Future<Output = ()> + Send {
+        tokio::time::sleep(Duration::from_millis(ms))
     }
 }
 

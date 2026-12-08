@@ -2,17 +2,17 @@
 //! events, stored rows and provider requests with the recorder fixture. The same cases also run
 //! through the async kickoff, which must emit the same events and rows.
 
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use mastra_harness::{
-    Env, Provider, ProviderResponse, RigResponses, RunGuard, RunLifecycle, Runtime, Turn,
-};
+use mastra_harness::request::{Model, Wire, anthropic, responses};
+use mastra_harness::rig::turn_model;
+use mastra_harness::{Env, Provider, ProviderResponse, RunGuard, RunLifecycle, Runtime, Turn};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -24,10 +24,10 @@ const FIXTURE: &str = concat!(
 const THREAD: &str = "00000000-0000-4000-8000-0000000000aa";
 const TS: &str = "2024-01-01T00:00:00.000Z";
 const HTTP_DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
-const PROVIDER_URL: &str = "http://127.0.0.1:4010/v1/responses";
+const PROVIDER_BASE: &str = "http://127.0.0.1:4010";
 
 struct FakeEnv {
-    ids: Cell<u64>,
+    ids: AtomicU64,
 }
 
 impl Env for FakeEnv {
@@ -36,24 +36,31 @@ impl Env for FakeEnv {
     }
 
     fn new_id(&self) -> String {
-        let n = self.ids.get() + 1;
-        self.ids.set(n);
+        let n = self.ids.fetch_add(1, Ordering::Relaxed) + 1;
         format!("00000000-0000-4000-8000-{n:012x}")
     }
 
-    fn sleep_ms(&self, _ms: u64) {}
+    async fn sleep_ms(&self, _ms: u64) {}
 }
 
 /// Serves the recorded exchanges in order and keeps the request bodies it received.
 struct FakeProvider {
-    script: RefCell<VecDeque<Value>>,
-    seen: RefCell<Vec<Value>>,
+    script: Mutex<VecDeque<Value>>,
+    seen: Mutex<Vec<Value>>,
 }
 
 impl Provider for FakeProvider {
-    fn post_responses(&self, body: &Value) -> ProviderResponse {
-        self.seen.borrow_mut().push(body.clone());
-        let exchange = self.script.borrow_mut().pop_front().unwrap_or(Value::Null);
+    async fn post(&self, wire: Wire, body: &Value) -> ProviderResponse {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(body.clone());
+        let exchange = self
+            .script
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or(Value::Null);
         let response = &exchange["response"];
         let status = u16::try_from(response["status"].as_u64().unwrap_or(0)).unwrap_or(0);
         let text = response["body"].as_str().unwrap_or_default().to_owned();
@@ -71,7 +78,7 @@ impl Provider for FakeProvider {
         headers.insert("content-length".to_owned(), text.len().to_string());
         headers.insert("date".to_owned(), HTTP_DATE.to_owned());
         ProviderResponse::Http {
-            url: PROVIDER_URL.to_owned(),
+            url: format!("{PROVIDER_BASE}{}", wire.path()),
             status,
             headers,
             body: text,
@@ -165,17 +172,29 @@ fn normalize(value: &Value, ids: &mut Vec<String>) -> Value {
     }
 }
 
+/// The model a recorded case calls, from the wire its first request used.
+fn model_of(case: &Value) -> Model {
+    match case["exchanges"][0]["path"].as_str() {
+        Some("/v1/messages") => anthropic(),
+        _ => responses(),
+    }
+}
+
 fn runtime(
     exchanges: &[Value],
+    model: Model,
     ends: &Arc<Mutex<Vec<bool>>>,
     begun: &Arc<Mutex<Vec<String>>>,
 ) -> Runtime<FakeProvider, FakeEnv, Lifecycle> {
     Runtime {
+        model,
         provider: FakeProvider {
-            script: RefCell::new(exchanges.iter().cloned().collect()),
-            seen: RefCell::new(Vec::new()),
+            script: Mutex::new(exchanges.iter().cloned().collect()),
+            seen: Mutex::new(Vec::new()),
         },
-        env: FakeEnv { ids: Cell::new(0) },
+        env: FakeEnv {
+            ids: AtomicU64::new(0),
+        },
         lifecycle: Lifecycle {
             ends: Arc::clone(ends),
             begun: Arc::clone(begun),
@@ -197,18 +216,22 @@ fn check_turn(name: &str, case: &Value, turn: &Turn) -> TestResult {
     Ok(())
 }
 
-fn run_case(case: &Value) -> TestResult {
+async fn run_case(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("case name")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
     let prompt = case["prompt"].as_str().ok_or("prompt")?;
 
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
-    let runtime = runtime(exchanges, &ends, &begun);
-    let turn = runtime.run_turn(THREAD, "r1", prompt)?;
+    let runtime = runtime(exchanges, model_of(case), &ends, &begun);
+    let turn = runtime.run_turn(THREAD, "r1", prompt).await?;
     check_turn(name, case, &turn)?;
 
-    let seen = runtime.provider.seen.borrow();
+    let seen = runtime
+        .provider
+        .seen
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     assert_eq!(seen.len(), exchanges.len(), "{name}: provider call count");
     for (request, exchange) in seen.iter().zip(exchanges) {
         assert_eq!(request, &exchange["body"], "{name}: provider request");
@@ -222,27 +245,24 @@ fn run_case(case: &Value) -> TestResult {
 
 /// Runs the case through the async kickoff: the run id is known before the turn completes, and
 /// the finished turn matches the recorded case.
-fn run_case_through_kickoff(case: &Value) -> TestResult {
+async fn run_case_through_kickoff(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("case name")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
     let prompt = case["prompt"].as_str().ok_or("prompt")?;
 
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
-    let started = runtime(exchanges, &ends, &begun).start_turn(
-        THREAD.to_owned(),
-        "r1".to_owned(),
-        prompt.to_owned(),
-    )?;
+    let started = runtime(exchanges, model_of(case), &ends, &begun)
+        .start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned())
+        .await?;
     assert!(is_uuid(started.run_id()), "{name}: run id");
-    let registered = begun.lock().unwrap_or_else(PoisonError::into_inner);
+    let registered = begun.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert_eq!(
-        *registered,
+        registered,
         vec![started.run_id().to_owned()],
         "{name}: registered before kickoff returns"
     );
-    drop(registered);
-    let turn = started.finish()?;
+    let turn = started.finish().await?;
     check_turn(name, case, &turn)?;
 
     let parked = !turn.events.iter().any(|e| e["type"] == "agent_end");
@@ -251,20 +271,20 @@ fn run_case_through_kickoff(case: &Value) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn recorded_sessions_replay_exactly() -> TestResult {
+#[tokio::test]
+async fn recorded_sessions_replay_exactly() -> TestResult {
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(FIXTURE)?)?;
     for case in fixture["cases"].as_array().ok_or("cases")? {
-        run_case(case)?;
+        run_case(case).await?;
     }
     Ok(())
 }
 
-#[test]
-fn recorded_sessions_replay_through_kickoff() -> TestResult {
+#[tokio::test]
+async fn recorded_sessions_replay_through_kickoff() -> TestResult {
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(FIXTURE)?)?;
     for case in fixture["cases"].as_array().ok_or("cases")? {
-        run_case_through_kickoff(case)?;
+        run_case_through_kickoff(case).await?;
     }
     Ok(())
 }
@@ -337,9 +357,9 @@ fn http_reply(response: &Value) -> String {
     out
 }
 
-/// Runs the case with the real `RigResponses` client against loopback, through kickoff. The
+/// Runs the case with the real `build_turn_model` client against loopback, through kickoff. The
 /// requests on the wire must equal the recorded bodies, and the turn must match the case.
-fn run_case_over_rig(case: &Value) -> TestResult {
+async fn run_case_over_rig(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("case name")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
     let prompt = case["prompt"].as_str().ok_or("prompt")?;
@@ -347,16 +367,21 @@ fn run_case_over_rig(case: &Value) -> TestResult {
     let (base, server) = serve_exchanges(exchanges)?;
     let ends = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
-        provider: RigResponses::new(base, "test-key")?,
-        env: FakeEnv { ids: Cell::new(0) },
+        model: model_of(case),
+        provider: turn_model("test-model", base, "test-key")?,
+        env: FakeEnv {
+            ids: AtomicU64::new(0),
+        },
         lifecycle: Lifecycle {
             ends: Arc::clone(&ends),
             begun: Arc::new(Mutex::new(Vec::new())),
         },
     };
     let turn = runtime
-        .start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned())?
-        .finish()?;
+        .start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned())
+        .await?
+        .finish()
+        .await?;
     check_turn(name, case, &turn)?;
 
     let sent = server.join().map_err(|_| "server thread panicked")?;
@@ -370,11 +395,11 @@ fn run_case_over_rig(case: &Value) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn recorded_sessions_replay_over_rig_kickoff() -> TestResult {
+#[tokio::test]
+async fn recorded_sessions_replay_over_rig_kickoff() -> TestResult {
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(FIXTURE)?)?;
     for case in fixture["cases"].as_array().ok_or("cases")? {
-        run_case_over_rig(case)?;
+        run_case_over_rig(case).await?;
     }
     Ok(())
 }
@@ -383,7 +408,7 @@ fn recorded_sessions_replay_over_rig_kickoff() -> TestResult {
 struct Unreachable;
 
 impl Provider for Unreachable {
-    fn post_responses(&self, _body: &Value) -> ProviderResponse {
+    async fn post(&self, _wire: Wire, _body: &Value) -> ProviderResponse {
         ProviderResponse::Transport {
             message: "connection reset".to_owned(),
         }
@@ -392,22 +417,27 @@ impl Provider for Unreachable {
 
 /// A transport failure ends the registered run as a non-suspended error through kickoff: the run
 /// is registered before its id is returned, and the failure surfaces from `finish`.
-#[test]
-fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
+#[tokio::test]
+async fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
+        model: responses(),
         provider: Unreachable,
-        env: FakeEnv { ids: Cell::new(0) },
+        env: FakeEnv {
+            ids: AtomicU64::new(0),
+        },
         lifecycle: Lifecycle {
             ends: Arc::clone(&ends),
             begun: Arc::clone(&begun),
         },
     };
-    let started = runtime.start_turn(THREAD.to_owned(), "r1".to_owned(), "hi".to_owned())?;
+    let started = runtime
+        .start_turn(THREAD.to_owned(), "r1".to_owned(), "hi".to_owned())
+        .await?;
     let run_id = started.run_id().to_owned();
     assert!(
-        started.finish().is_err(),
+        started.finish().await.is_err(),
         "transport failure surfaces as an error"
     );
     assert_eq!(
@@ -420,5 +450,60 @@ fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
         vec![false],
         "run ended on transport failure"
     );
+    Ok(())
+}
+
+const PARK_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../parity/harness-recorder/fixtures/park-decline-resume.json"
+);
+
+/// Parks a `submit_plan` call, declines it, and checks that the continuation's provider request
+/// and stored rows match the recorded decline.
+#[tokio::test]
+async fn parked_call_declined_replays_through_continuation() -> TestResult {
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(PARK_FIXTURE)?)?;
+    let case = fixture["cases"]
+        .as_array()
+        .and_then(|cases| {
+            cases
+                .iter()
+                .find(|c| c["name"] == "park-submit-plan-decline")
+        })
+        .ok_or("park-submit-plan-decline case")?;
+    let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
+    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let begun = Arc::new(Mutex::new(Vec::new()));
+    let parking = runtime(&exchanges[..1], model_of(case), &ends, &begun);
+    let parked_turn = parking.run_turn(THREAD, "r1", prompt).await?;
+    let parked = parked_turn.parked.clone().ok_or("turn did not park")?;
+    assert_eq!(parked.name, "submit_plan");
+
+    let declining = runtime(&exchanges[1..], model_of(case), &ends, &begun);
+    let continued = declining
+        .decline_parked("r1", THREAD, "r1", prompt, &parked)
+        .await?;
+
+    let seen = declining
+        .provider
+        .seen
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(seen.len(), 1, "continuation provider call count");
+    assert_eq!(
+        seen[0], exchanges[1]["body"],
+        "continuation provider request"
+    );
+    let text = continued
+        .messages
+        .iter()
+        .filter_map(|m| m["content"]["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("");
+    assert_eq!(text, "Done.", "continuation reply");
+    let recorded = ends.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(*recorded, vec![true, false], "run ends: park then complete");
     Ok(())
 }

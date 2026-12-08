@@ -1,12 +1,12 @@
-//! Async kickoff: a turn starts on its own thread and the caller gets its run id once the turn
+//! Async kickoff: a turn starts as a Tokio task and the caller gets its run id once the turn
 //! is registered with the lifecycle, as the dist's `sendMessage` returns a handle while the turn
 //! streams events.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::thread::{self, JoinHandle};
 
 use factory_turn::FactoryError;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 use crate::{Env, Provider, RunLifecycle, Runtime, Turn};
 
@@ -48,10 +48,10 @@ impl StartedTurn {
     }
 
     /// Waits for the turn and returns what it emitted and stored.
-    pub fn finish(self) -> Result<Turn, FactoryError> {
+    pub async fn finish(self) -> Result<Turn, FactoryError> {
         self.handle
-            .join()
-            .unwrap_or_else(|_| Err(FactoryError::new("turn thread panicked")))
+            .await
+            .unwrap_or_else(|_| Err(FactoryError::new("turn task panicked")))
     }
 }
 
@@ -62,9 +62,9 @@ where
     L: RunLifecycle + Send + 'static,
 {
     /// Starts a turn and returns once it is registered with the lifecycle. The run id is minted
-    /// here; the turn itself runs on a background thread. Refused when `MAX_LIVE_TURNS` turns
+    /// here; the turn itself runs as a Tokio task. Refused when `MAX_LIVE_TURNS` turns
     /// are already live.
-    pub fn start_turn(
+    pub async fn start_turn(
         self,
         thread: String,
         resource: String,
@@ -73,17 +73,16 @@ where
         let slot = Slot::admit().ok_or_else(|| FactoryError::new("too many live turns"))?;
         let run_id = self.env.new_id();
         let id = run_id.clone();
-        let (registered_tx, registered_rx) = mpsc::sync_channel::<()>(1);
-        let handle = thread::Builder::new()
-            .spawn(move || {
-                let _slot = slot;
-                self.run_turn_as(&id, &thread, &resource, &prompt, move || {
-                    let _ = registered_tx.send(());
-                })
+        let (registered_tx, registered_rx) = oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            let _slot = slot;
+            self.run_turn_as(&id, &thread, &resource, &prompt, move || {
+                let _ = registered_tx.send(());
             })
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+            .await
+        });
         registered_rx
-            .recv()
+            .await
             .map_err(|_| FactoryError::new("turn failed before it registered"))?;
         Ok(StartedTurn { run_id, handle })
     }

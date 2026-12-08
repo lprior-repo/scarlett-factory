@@ -1,7 +1,7 @@
 //!
 //! Key order follows the recorded fixture; `serde_json` keeps insertion order.
 
-use crate::request::{MODEL, PROVIDER};
+use crate::request::Model;
 use serde_json::{Value, json};
 
 pub const APPROVAL_RESUME_SCHEMA: &str = r#"{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"approved":{"type":"boolean","description":"Controls if the tool call is approved or not, should be true when approved and false when declined"},"reason":{"description":"Optional explanation for the decision, surfaced to the model when the tool call is declined","type":"string"}},"required":["approved"],"additionalProperties":false}"#;
@@ -44,7 +44,7 @@ pub fn user_row(id: &str, thread_id: &str, resource_id: &str, text: &str, ts: &s
 }
 
 /// Assistant message opened for a streamed text item; text arrives as deltas.
-pub fn text_start_event(id: &str, thread_id: &str, ts: &str) -> Value {
+pub fn text_start_event(model: &Model, id: &str, thread_id: &str, ts: &str) -> Value {
     json!({
         "id": id,
         "threadId": thread_id,
@@ -52,7 +52,7 @@ pub fn text_start_event(id: &str, thread_id: &str, ts: &str) -> Value {
         "content": {
             "format": 2,
             "parts": [{ "type": "text", "text": "" }],
-            "metadata": { "modelId": MODEL, "provider": PROVIDER }
+            "metadata": { "modelId": model.id, "provider": model.provider }
         },
         "createdAt": ts
     })
@@ -60,6 +60,7 @@ pub fn text_start_event(id: &str, thread_id: &str, ts: &str) -> Value {
 
 /// Assistant message announcing a completed function call.
 pub fn tool_call_start_event(
+    model: &Model,
     id: &str,
     thread_id: &str,
     call_id: &str,
@@ -75,7 +76,7 @@ pub fn tool_call_start_event(
             "format": 2,
             "parts": [{ "type": "tool-invocation", "toolInvocation": {
                 "state": "call", "toolCallId": call_id, "toolName": name, "args": args } }],
-            "metadata": { "modelId": MODEL, "provider": PROVIDER }
+            "metadata": { "modelId": model.id, "provider": model.provider }
         },
         "createdAt": ts
     })
@@ -83,15 +84,28 @@ pub fn tool_call_start_event(
 
 /// Stored assistant text row. `item_id` is recorded only when the reply completed; `error`,
 /// when set, is stored after the text.
-pub fn text_row(
-    id: &str,
-    thread_id: &str,
-    resource_id: &str,
-    text: &str,
-    item_id: Option<&str>,
-    error: Option<Value>,
-    ts: &str,
-) -> Value {
+pub struct TextRow<'a> {
+    pub model: &'a Model,
+    pub id: &'a str,
+    pub thread_id: &'a str,
+    pub resource_id: &'a str,
+    pub text: &'a str,
+    pub item_id: Option<&'a str>,
+    pub error: Option<Value>,
+    pub ts: &'a str,
+}
+
+pub fn text_row(row: TextRow<'_>) -> Value {
+    let TextRow {
+        model,
+        id,
+        thread_id,
+        resource_id,
+        text,
+        item_id,
+        error,
+        ts,
+    } = row;
     let mut text_part = json!({ "type": "text", "text": text });
     if let Some(item_id) = item_id {
         text_part["providerMetadata"] = json!({ "openai": { "itemId": item_id } });
@@ -111,7 +125,7 @@ pub fn text_row(
             "format": 2,
             "parts": parts,
             "content": text,
-            "metadata": { "modelId": MODEL, "provider": PROVIDER }
+            "metadata": { "modelId": model.id, "provider": model.provider }
         },
         "role": "assistant"
     })
@@ -119,6 +133,7 @@ pub fn text_row(
 
 /// Stored assistant row for a function call that waits on approval.
 pub fn tool_approval_row(
+    model: &Model,
     id: &str,
     thread_id: &str,
     resource_id: &str,
@@ -139,8 +154,8 @@ pub fn tool_approval_row(
                 "args": call.args },
                 "providerMetadata": { "openai": { "itemId": call.item_id } }, "createdAt": ts }],
             "metadata": {
-                "modelId": MODEL,
-                "provider": PROVIDER,
+                "modelId": model.id,
+                "provider": model.provider,
                 "pendingToolApprovals": { (call.call_id): {
                     "toolCallId": call.call_id,
                     "toolName": call.name,
@@ -164,6 +179,7 @@ pub struct ToolCallRecord<'a> {
 
 /// Stored row for a failed provider call.
 pub fn provider_error_row(
+    model: &Model,
     id: &str,
     thread_id: &str,
     resource_id: &str,
@@ -187,7 +203,7 @@ pub fn provider_error_row(
                 "message": status_text(status),
                 "statusCode": status,
                 "responseBody": response_body,
-                "modelId": MODEL,
+                "modelId": model.id,
                 "reason": reason },
                 "createdAt": ts }]
         },

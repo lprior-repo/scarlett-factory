@@ -33,6 +33,10 @@ pub struct RigHttp {
 }
 
 impl RigHttp {
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let http = reqwest::Client::builder()
             .no_proxy()
@@ -126,15 +130,23 @@ pub struct RigProvider {
 }
 
 impl RigProvider {
-    pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
+    /// The base URL every request is posted under.
+    pub fn base_url(&self) -> &str {
+        self.http.base_url()
+    }
+
+    /// Wraps an async transport in a runtime for a synchronous caller. Must not be called inside
+    /// async code.
+    pub fn from_http(http: RigHttp) -> Result<Self, FactoryError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|error| FactoryError::new(error.to_string()))?;
-        Ok(Self {
-            http: RigHttp::new(base_url)?,
-            runtime,
-        })
+        Ok(Self { http, runtime })
+    }
+
+    pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
+        Self::from_http(RigHttp::new(base_url)?)
     }
 
     /// Sends `request` and waits for the whole reply, driving the owned runtime.

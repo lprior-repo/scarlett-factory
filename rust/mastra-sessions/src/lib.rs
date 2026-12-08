@@ -6,7 +6,9 @@
 
 pub mod memory_resource;
 pub mod session_create;
+pub mod session_recovery;
 pub mod session_title;
+pub mod suspended_runs;
 pub mod thread_stamp;
 pub mod thread_title_mirror;
 pub mod unloader;
