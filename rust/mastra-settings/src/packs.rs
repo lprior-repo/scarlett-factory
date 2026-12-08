@@ -231,7 +231,7 @@ pub fn get_available_mode_packs(
     Ok(packs)
 }
 
-fn saved_custom_pack(cp: &Value) -> Result<ModePack, SettingsError> {
+pub(crate) fn saved_custom_pack(cp: &Value) -> Result<ModePack, SettingsError> {
     if matches!(cp, Value::Null) {
         return Err(SettingsError::TypeError(
             "cannot read properties of null (reading 'name')",
