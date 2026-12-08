@@ -128,3 +128,11 @@
 {"name":"session-create-session-private-unreachable","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"reach-private-session\"}","headers":{"content-type":"application/json"}}
 {"name":"session-create-session-visible-addressed","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"reach-visible-session\"}","headers":{"content-type":"application/json"}}
 {"name":"session-create-resource-with-thread","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"local\",\"threadId\":\"missing-thread\"}","headers":{"content-type":"application/json"}}
+{"name":"owner-same-local","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-same/owner"}
+{"name":"owner-other-local","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-other/owner"}
+{"name":"owner-malformed-local","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-malformed/owner"}
+{"name":"owner-nometa-local","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-nometa/owner"}
+{"name":"owner-wrong-resource","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-wrong/owner"}
+{"name":"owner-missing-thread","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-absent/owner"}
+{"name":"owner-db-fault","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-fault/owner"}
+{"name":"owner-session-is-thread","method":"POST","path":"/api/agent-controller/code/sessions/owner-t-same/threads/owner-t-other/owner"}

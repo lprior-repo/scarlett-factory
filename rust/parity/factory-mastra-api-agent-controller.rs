@@ -401,42 +401,33 @@ fn session_integrations(
         .or_else(|| matches!(original, Original::Disabled).then_some(storage.integrations))
 }
 
-/// Mastra's `transferOwnership` for a thread, `None` when Mastra must answer. The new owner is
-/// the viewer; a thread the viewer already owns is left untouched.
+/// Mastra's `transferOwnership` for a thread. Without a viewer the auth middleware answers first; the
+/// session resolves to its thread's resource or to `sessionId`; the owner is the viewer. A stored owner that
+/// is not a string falls back to the controller identity (`mastra-code`); a thread the viewer already owns
+/// is left untouched. A failed owner write answers Mastra's `Failed to persist owner` 500.
 async fn owner_transfer(
     storage: &ProjectReads,
-    original: &Original,
     author: Option<&str>,
     session_id: &str,
     thread_id: &str,
 ) -> Option<(StatusCode, Value)> {
-    let author = author?;
-    let integrations = session_integrations(storage, original)?;
+    let Some(author) = author else {
+        return Some((
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"Authentication required"}),
+        ));
+    };
     let resource_id = match load_thread(&storage.pool, session_id).await {
-        Ok(Some(thread)) => thread.resource_id.filter(|id| !id.is_empty())?,
-        Ok(None) => return None,
+        Ok(Some(thread)) => thread
+            .resource_id
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| session_id.to_owned()),
+        Ok(None) => session_id.to_owned(),
         Err(error) => {
             eprintln!("Native controller owner fallback: {error}");
             return None;
         }
     };
-    match factory_session_reads::create_reachable(
-        &storage.pool,
-        Some(session_id),
-        Some(&resource_id),
-        integrations,
-    )
-    .await
-    {
-        Ok(true) => {}
-        Ok(false) => {
-            return Some((StatusCode::NOT_FOUND, json!({"error":"Session not found"})));
-        }
-        Err(error) => {
-            eprintln!("Native controller owner fallback: {error}");
-            return None;
-        }
-    }
     match load_thread(&storage.pool, thread_id).await {
         Ok(Some(thread)) if thread.resource_id.as_deref() == Some(resource_id.as_str()) => {}
         Ok(_) => return Some((StatusCode::NOT_FOUND, json!({"error":"Thread not found"}))),
@@ -453,18 +444,17 @@ async fn owner_transfer(
     .await;
     let (kind, owner) = match row {
         Ok(Some(row)) => row,
-        Ok(None) => return None,
+        Ok(None) => return Some((StatusCode::NOT_FOUND, json!({"error":"Thread not found"}))),
         Err(error) => {
             eprintln!("Native controller owner fallback: {error}");
             return None;
         }
     };
     let current = match kind.as_deref() {
-        None | Some("null") => None,
-        Some("string") => owner,
-        Some(_) => return None,
+        Some("string") => owner.unwrap_or_else(|| CONTROLLER_OWNER_ID.to_owned()),
+        _ => CONTROLLER_OWNER_ID.to_owned(),
     };
-    if current.as_deref() != Some(author) {
+    if current != author {
         let updated = sqlx::query(
             r#"UPDATE mastra_threads SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{ownerId}', to_jsonb($2::text)), "updatedAt" = NOW(), "updatedAtZ" = NOW() WHERE id = $1"#,
         )
@@ -472,17 +462,25 @@ async fn owner_transfer(
         .bind(author)
         .execute(&storage.pool)
         .await;
-        match updated {
-            Ok(result) if result.rows_affected() == 1 => {}
-            Ok(_) => return None,
+        let persisted = match updated {
+            Ok(result) => result.rows_affected() == 1,
             Err(error) => {
                 eprintln!("Native controller owner fallback: {error}");
-                return None;
+                false
             }
+        };
+        if !persisted {
+            return Some((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!("Failed to persist owner for thread: {thread_id}")}),
+            ));
         }
     }
     Some((StatusCode::OK, json!({"ok":true,"ownerId":author})))
 }
+
+/// The controller identity's owner (`identity.getOwnerId()`), the `ownerId` a thread is created with.
+const CONTROLLER_OWNER_ID: &str = "mastra-code";
 
 fn json_kind(value: &Value) -> &'static str {
     match value {
@@ -765,7 +763,7 @@ pub(super) async fn handle(
         let thread_id = segments.get(7).copied().map_or("", |value| value);
         let author = viewer.as_ref().ok().map(|auth| auth.user_id.as_str());
         if let Some((status, response)) =
-            owner_transfer(&storage, &original_state, author, session_id, thread_id).await
+            owner_transfer(&storage, author, session_id, thread_id).await
         {
             return native_json(status, response, &parts.headers);
         }
