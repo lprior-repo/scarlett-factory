@@ -830,6 +830,754 @@
         "inProgress": false,
         "pending": false
       }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:fifo",
+      "name": "F1",
+      "hold": true,
+      "value": "f1",
+      "result": {
+        "events": [
+          [
+            "start",
+            "F1"
+          ]
+        ],
+        "settled": {}
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:fifo",
+      "name": "F2",
+      "value": "f2",
+      "result": {
+        "events": [],
+        "settled": {}
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:fifo",
+      "name": "F3",
+      "value": "f3",
+      "priority": "reflection",
+      "result": {
+        "events": [],
+        "settled": {}
+      }
+    },
+    {
+      "op": "commitRelease",
+      "name": "F1",
+      "result": {
+        "events": [
+          [
+            "end",
+            "F1"
+          ],
+          [
+            "start",
+            "F3"
+          ],
+          [
+            "end",
+            "F3"
+          ],
+          [
+            "start",
+            "F2"
+          ],
+          [
+            "end",
+            "F2"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:fifo",
+      "name": "F4",
+      "hold": true,
+      "value": "f4",
+      "result": {
+        "events": [
+          [
+            "start",
+            "F4"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:fifo",
+      "name": "F5",
+      "value": "f5",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitRelease",
+      "name": "F4",
+      "result": {
+        "events": [
+          [
+            "end",
+            "F4"
+          ],
+          [
+            "start",
+            "F5"
+          ],
+          [
+            "end",
+            "F5"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:thr",
+      "name": "T1",
+      "hold": true,
+      "throws": true,
+      "result": {
+        "events": [
+          [
+            "start",
+            "T1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:thr",
+      "name": "T2",
+      "value": "after",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitRelease",
+      "name": "T1",
+      "result": {
+        "events": [
+          [
+            "throw",
+            "T1"
+          ],
+          [
+            "start",
+            "T2"
+          ],
+          [
+            "end",
+            "T2"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:thr",
+      "name": "T3",
+      "throws": true,
+      "result": {
+        "events": [
+          [
+            "start",
+            "T3"
+          ],
+          [
+            "throw",
+            "T3"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:thr",
+      "name": "T4",
+      "value": "after4",
+      "result": {
+        "events": [
+          [
+            "start",
+            "T4"
+          ],
+          [
+            "end",
+            "T4"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:htrig",
+      "name": "H1",
+      "hold": true,
+      "value": "h1",
+      "result": {
+        "events": [
+          [
+            "start",
+            "H1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          }
+        }
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": 2500,
+      "lockKey": "thread:htrig",
+      "record": {
+        "id": "rh1",
+        "isBufferingObservation": true
+      },
+      "storage": true,
+      "result": {
+        "trigger": true,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "commitRelease",
+      "name": "H1",
+      "result": {
+        "events": [
+          [
+            "end",
+            "H1"
+          ],
+          [
+            "flag",
+            "rh1",
+            false
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:tag",
+      "name": "V1",
+      "value": {
+        "$num": "NaN"
+      },
+      "result": {
+        "events": [
+          [
+            "start",
+            "V1"
+          ],
+          [
+            "end",
+            "V1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:tag",
+      "name": "V2",
+      "value": {
+        "$num": "Infinity"
+      },
+      "result": {
+        "events": [
+          [
+            "start",
+            "V2"
+          ],
+          [
+            "end",
+            "V2"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:tag",
+      "name": "V3",
+      "value": {
+        "$num": "-Infinity"
+      },
+      "result": {
+        "events": [
+          [
+            "start",
+            "V3"
+          ],
+          [
+            "end",
+            "V3"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:tag",
+      "name": "V4",
+      "result": {
+        "events": [
+          [
+            "start",
+            "V4"
+          ],
+          [
+            "end",
+            "V4"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": {
+        "$num": "NaN"
+      },
+      "lockKey": "thread:tag",
+      "record": {
+        "id": "vn",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 0
+      },
+      "result": {
+        "trigger": false,
+        "flagCleared": []
+      }
+    },
+    {
+      "op": "trigger",
+      "bufferTokens": 1000,
+      "currentTokens": {
+        "$num": "Infinity"
+      },
+      "lockKey": "thread:tag",
+      "record": {
+        "id": "vi",
+        "isBufferingObservation": false,
+        "lastBufferedAtTokens": 0
+      },
+      "result": {
+        "trigger": true,
+        "flagCleared": []
+      }
     }
   ]
 }

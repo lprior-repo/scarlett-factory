@@ -1,13 +1,21 @@
-// Records BufferingCoordinator (the shipped @mastra/memory dist, src-CHDmfrJu.js) as it runs.
+// Records BufferingCoordinator and runOMCommit (the shipped @mastra/memory dist, src-CHDmfrJu.js) as they run.
 //
 // Usage: node generate.mjs <out replay.json>
 // Env:   MASTRA_MEMORY_DIST  path to @mastra/memory dist (default: the lab install)
 //
-// The class is not exported by the dist, so the script copies the dist into a scratch directory,
-// appends one export line to the copy (the shipped code is otherwise byte-identical), and imports
-// the copy. Every step runs against the real static maps and writes its result into replay.json.
-// The Rust replay (tests/om_buffering.rs) runs the same steps in the same order and compares each
-// result. Static state is process-wide in both, so keys are unique per scenario.
+// The classes and functions are not all exported by the dist, so the script copies the dist into a
+// scratch directory, appends one export line to the copy (the shipped code is otherwise
+// byte-identical), and imports the copy. Every step runs against the real static maps and writes its
+// result into replay.json. The Rust replay (tests/om_buffering_replay.rs) runs the same steps in the
+// same order and compares each result. Static state is process-wide in both, so keys are unique per
+// scenario.
+//
+// Tagged values: results are JSON-safe. undefined is {"$undef":true}; NaN, Infinity and -Infinity are
+// {"$num":"NaN"|"Infinity"|"-Infinity"}. Inputs use the same tags (`dec`).
+//
+// Commit events: an op on runOMCommit records ["start", name] when it runs, then ["end", name] or
+// ["throw", name]; the storage flag write records ["flag", recordId, flag]. A commit step returns the
+// events it produced and the settle value of every op settled so far.
 
 import { cpSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -29,11 +37,15 @@ const moduleFile = path.join(work, "dist", "src-CHDmfrJu.js");
 writeFileSync(
   moduleFile,
   readFileSync(moduleFile, "utf8") +
-    "\nexport { BufferingCoordinator, getOMLockKey, registerOp, unregisterOp };\n",
+    "\nexport { BufferingCoordinator, getOMLockKey, registerOp, unregisterOp, runOMCommit };\n",
 );
-const { BufferingCoordinator: BC, getOMLockKey, registerOp, unregisterOp } = await import(
-  pathToFileURL(moduleFile).href
-);
+const {
+  BufferingCoordinator: BC,
+  getOMLockKey,
+  registerOp,
+  unregisterOp,
+  runOMCommit,
+} = await import(pathToFileURL(moduleFile).href);
 
 const u = (v) => (v === null || v === undefined ? undefined : v);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,6 +53,35 @@ const ops = new Map(); // name -> { promise, resolve }
 const names = new Map(); // op promise -> name
 const owners = new Map(); // name -> reflection owner object
 const releases = new Map(); // name -> release function
+const gates = new Map(); // held commit op name -> resolve
+const events = []; // commit op and flag events, in the order they ran
+const settled = {}; // commit op name -> { ok } | { err }, set when the op settles
+const flagStorage = {
+  setBufferingObservationFlag: async (id, flag) => {
+    events.push(["flag", id, flag]);
+  },
+};
+
+// JSON-safe encoding of a result (see header).
+const enc = (v) => {
+  if (v === undefined) return { $undef: true };
+  if (typeof v === "number" && !Number.isFinite(v)) {
+    return { $num: Number.isNaN(v) ? "NaN" : v > 0 ? "Infinity" : "-Infinity" };
+  }
+  if (Array.isArray(v)) return v.map(enc);
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)]));
+  }
+  return v;
+};
+// Decoding of a tagged input (see header).
+const dec = (v) => {
+  if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+    if ("$undef" in v) return undefined;
+    if ("$num" in v) return Number(v.$num);
+  }
+  return v;
+};
 
 function snapshot(key) {
   const owner = BC.observationBoundaryOwners.get(key);
@@ -57,6 +98,7 @@ function snapshot(key) {
 }
 
 async function run(step) {
+  const mark = events.length;
   switch (step.op) {
     case "lockKey":
       return getOMLockKey(step.scope, u(step.threadId), u(step.resourceId));
@@ -150,35 +192,64 @@ async function run(step) {
       bc.cleanupStaticMaps(u(step.threadId), u(step.resourceId), step.activated);
       return null;
     }
+    case "commitStart": {
+      const { name, key } = step;
+      runOMCommit(
+        key,
+        async () => {
+          events.push(["start", name]);
+          if (step.hold) await new Promise((resolve) => gates.set(name, resolve));
+          if (step.throws) {
+            events.push(["throw", name]);
+            throw new Error(`boom ${name}`);
+          }
+          events.push(["end", name]);
+          return dec(step.value);
+        },
+        { priority: step.priority ?? "normal" },
+      ).then(
+        (value) => {
+          settled[name] = { ok: enc(value) };
+        },
+        (error) => {
+          settled[name] = { err: error.message };
+        },
+      );
+      await sleep(20);
+      return { events: events.slice(mark), settled: { ...settled } };
+    }
+    case "commitRelease": {
+      const resume = gates.get(step.name);
+      gates.delete(step.name);
+      resume();
+      await sleep(20);
+      return { events: events.slice(mark), settled: { ...settled } };
+    }
     case "trigger": {
       const bc = new BC({
         observationConfig: { bufferTokens: u(step.bufferTokens) },
         reflectionConfig: {},
         scope: "thread",
       });
-      const flagCalls = [];
-      const storage = step.storage
-        ? {
-            setBufferingObservationFlag: async (id, flag) => {
-              flagCalls.push({ id, flag });
-            },
-          }
-        : undefined;
       if (step.activeOp) registerOp(step.record.id, "bufferingObservation");
       const trigger = bc.shouldTriggerAsyncObservation(
-        step.currentTokens,
+        dec(step.currentTokens),
         step.lockKey,
         {
           id: step.record.id,
           isBufferingObservation: step.record.isBufferingObservation,
           lastBufferedAtTokens: u(step.record.lastBufferedAtTokens),
         },
-        storage,
+        step.storage ? flagStorage : undefined,
         u(step.messageTokensThreshold),
       );
       if (step.activeOp) unregisterOp(step.record.id, "bufferingObservation");
       await sleep(20);
-      return { trigger, flagCleared: flagCalls };
+      const flagCleared = events
+        .slice(mark)
+        .filter((e) => e[0] === "flag")
+        .map(([, id, flag]) => ({ id, flag }));
+      return { trigger, flagCleared };
     }
     default:
       throw new Error(`unknown step ${step.op}`);
@@ -189,7 +260,7 @@ const plan = JSON.parse(readFileSync(new URL("./plan.json", import.meta.url), "u
 const steps = [];
 for (const step of plan) {
   const result = await run(step);
-  steps.push({ ...step, result });
+  steps.push({ ...step, result: enc(result) });
 }
 writeFileSync(outFile, JSON.stringify({ steps }, null, 2) + "\n");
 console.log(`recorded ${steps.length} steps -> ${outFile}`);

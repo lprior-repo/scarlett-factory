@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mastra_om::buffering_state::{
-    BUFFERING_OBSERVATION_OP, BufferState, ObservationRecord, OpId, ReflectionHandle,
+    BUFFERING_OBSERVATION_OP, BufferState, CommitWork, ObservationRecord, OpId, ReflectionHandle,
     await_buffering, decide_observation_trigger, is_async_observation_enabled,
     is_async_reflection_enabled, lock_state, om_lock_key, reconcile_reflection_buffer_head,
 };
+use mastra_om::commit_queue::{Priority, Started};
 use serde_json::{Map, Value, json};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -25,6 +26,24 @@ struct Names {
     op_names: HashMap<OpId, String>,
     owners: HashMap<String, ReflectionHandle>,
     releases: HashMap<String, (String, u64)>,
+    commit_specs: HashMap<String, CommitSpec>,
+    held: HashMap<String, (String, u64)>,
+    events: Vec<Value>,
+    settled: Map<String, Value>,
+}
+
+/// A commit op's step: `hold` keeps it running until its `commitRelease`; `throws` fails it.
+struct CommitSpec {
+    hold: bool,
+    throws: bool,
+    value: Tagged,
+}
+
+/// A value as `generate.mjs` encodes it: `undefined`, a number (maybe NaN or infinite), or JSON.
+enum Tagged {
+    Undef,
+    Num(f64),
+    Json(Value),
 }
 
 fn text<'a>(step: &'a Value, field: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
@@ -70,12 +89,110 @@ fn canon(value: &Value) -> Value {
     }
 }
 
+fn tagged(value: Option<&Value>) -> Tagged {
+    match value {
+        None => Tagged::Undef,
+        Some(v) if v.get("$undef").is_some() => Tagged::Undef,
+        Some(v) => match v.get("$num").and_then(Value::as_str) {
+            Some("NaN") => Tagged::Num(f64::NAN),
+            Some("Infinity") => Tagged::Num(f64::INFINITY),
+            Some("-Infinity") => Tagged::Num(f64::NEG_INFINITY),
+            _ => Tagged::Json(v.clone()),
+        },
+    }
+}
+
+fn tagged_json(value: &Tagged) -> Value {
+    match value {
+        Tagged::Undef => json!({"$undef": true}),
+        Tagged::Num(n) if n.is_nan() => json!({"$num": "NaN"}),
+        Tagged::Num(n) if n.is_infinite() => {
+            let label = if n.is_sign_negative() {
+                "-Infinity"
+            } else {
+                "Infinity"
+            };
+            json!({"$num": label})
+        }
+        Tagged::Num(n) => json!(*n),
+        Tagged::Json(v) => v.clone(),
+    }
+}
+
+fn number_input(step: &Value, field: &str) -> Result<f64, Box<dyn std::error::Error>> {
+    match tagged(step.get(field)) {
+        Tagged::Num(n) => Ok(n),
+        Tagged::Json(v) => v
+            .as_f64()
+            .ok_or_else(|| format!("step field {field} is not a number").into()),
+        Tagged::Undef => Err(format!("step field {field} missing").into()),
+    }
+}
+
+fn commit_result(names: &Names, mark: usize) -> Value {
+    json!({"events": names.events[mark..].to_vec(), "settled": names.settled})
+}
+
+/// The op's settle, as `runOMCommit` reports it: its value, or the error it threw.
+fn settle_op(names: &mut Names, name: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let spec = names
+        .commit_specs
+        .get(name)
+        .ok_or("commit spec recorded before its op")?;
+    let settled = if spec.throws {
+        names.events.push(json!(["throw", name]));
+        json!({"err": format!("boom {name}")})
+    } else {
+        names.events.push(json!(["end", name]));
+        json!({"ok": tagged_json(&spec.value)})
+    };
+    names.settled.insert(name.to_owned(), settled);
+    Ok(())
+}
+
+/// Runs the commit that now holds its key, then each commit it hands the key to, as the dist's
+/// `runOMCommit` does. A held op stops here until its `commitRelease`.
+fn drive(
+    state: &Arc<Mutex<BufferState>>,
+    names: &mut Names,
+    first: Option<Started<CommitWork>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut next = first;
+    while let Some(Started {
+        key,
+        token,
+        payload,
+    }) = next
+    {
+        match payload {
+            CommitWork::SetBufferingObservationFlag { record_id, flag } => {
+                names.events.push(json!(["flag", record_id, flag]));
+            }
+            CommitWork::Op(name) => {
+                names.events.push(json!(["start", name]));
+                let spec = names
+                    .commit_specs
+                    .get(&name)
+                    .ok_or("commit spec recorded before its op")?;
+                if spec.hold {
+                    names.held.insert(name, (key, token));
+                    return Ok(());
+                }
+                settle_op(names, &name)?;
+            }
+        }
+        next = lock_state(state).finish_commit(&key, token);
+    }
+    Ok(())
+}
+
 async fn run_step(
     step: &Value,
     state: &Arc<Mutex<BufferState>>,
     names: &mut Names,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     let op = text(step, "op")?;
+    let mark = names.events.len();
     let result = match op {
         "lockKey" => json!(om_lock_key(
             text(step, "scope")?,
@@ -217,21 +334,56 @@ async fn run_step(
             lock_state(state).cleanup_static_maps(&lock_key, activated);
             Value::Null
         }
+        "commitStart" => {
+            let name = text(step, "name")?.to_owned();
+            let priority = match step["priority"].as_str() {
+                Some("reflection") => Priority::Reflection,
+                _ => Priority::Normal,
+            };
+            names.commit_specs.insert(
+                name.clone(),
+                CommitSpec {
+                    hold: step["hold"].as_bool().unwrap_or(false),
+                    throws: step["throws"].as_bool().unwrap_or(false),
+                    value: tagged(step.get("value")),
+                },
+            );
+            let enqueued = lock_state(state).enqueue_commit(
+                text(step, "key")?,
+                priority,
+                CommitWork::Op(name),
+            );
+            drive(state, names, enqueued.started)?;
+            commit_result(names, mark)
+        }
+        "commitRelease" => {
+            let name = text(step, "name")?;
+            let (key, token) = names
+                .held
+                .remove(name)
+                .ok_or("releasing an op that is not held")?;
+            settle_op(names, name)?;
+            let next = lock_state(state).finish_commit(&key, token);
+            drive(state, names, next)?;
+            commit_result(names, mark)
+        }
         "trigger" => {
             let record = &step["record"];
             let id = text(record, "id")?;
             let active = step["activeOp"].as_bool().unwrap_or(false);
+            let storage = step["storage"].as_bool().unwrap_or(false);
             if active {
                 lock_state(state).register_op(id, BUFFERING_OBSERVATION_OP);
             }
-            let outcome = {
-                let s = lock_state(state);
-                decide_observation_trigger(
-                    &s,
+            let (trigger, flag_write) = {
+                let mut s = lock_state(state);
+                let outcome = decide_observation_trigger(
+                    &mut s,
                     text(step, "lockKey")?,
+                    storage,
                     step["bufferTokens"].as_f64(),
                     step["messageTokensThreshold"].as_f64(),
-                    step["currentTokens"].as_f64().ok_or("currentTokens")?,
+                    number_input(step, "currentTokens")?,
                     ObservationRecord {
                         id,
                         is_buffering_observation: record["isBufferingObservation"]
@@ -239,18 +391,19 @@ async fn run_step(
                             .unwrap_or(false),
                         last_buffered_at_tokens: record["lastBufferedAtTokens"].as_f64(),
                     },
-                )
+                );
+                (outcome.trigger, outcome.flag_write)
             };
             if active {
                 lock_state(state).unregister_op(id, BUFFERING_OBSERVATION_OP);
             }
-            let storage = step["storage"].as_bool().unwrap_or(false);
-            let flag_cleared = if storage && outcome.clear_stale_flag {
-                json!([{"id": id, "flag": false}])
-            } else {
-                json!([])
-            };
-            json!({"trigger": outcome.trigger, "flagCleared": flag_cleared})
+            drive(state, names, flag_write.and_then(|enq| enq.started))?;
+            let flag_cleared: Vec<Value> = names.events[mark..]
+                .iter()
+                .filter(|e| e[0] == "flag")
+                .map(|e| json!({"id": e[1], "flag": e[2]}))
+                .collect();
+            json!({"trigger": trigger, "flagCleared": flag_cleared})
         }
         other => return Err(format!("unknown replay op {other}").into()),
     };
@@ -261,7 +414,7 @@ async fn run_step(
 async fn buffering_coordinator_matches_the_shipped_replay() -> TestResult {
     let replay: Value = serde_json::from_str(REPLAY)?;
     let steps = replay["steps"].as_array().ok_or("replay has no steps")?;
-    assert_eq!(steps.len(), 84);
+    assert_eq!(steps.len(), 105);
     let state = Arc::new(Mutex::new(BufferState::default()));
     let mut names = Names::default();
     for (index, step) in steps.iter().enumerate() {

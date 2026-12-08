@@ -10,6 +10,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
 
+use crate::commit_queue::{CommitQueue, Enqueued, Priority, Started};
+
 /// The operation kind `shouldTriggerAsyncObservation` checks for an in-process observation.
 pub const BUFFERING_OBSERVATION_OP: &str = "bufferingObservation";
 
@@ -20,6 +22,15 @@ pub struct OpId(pub(crate) u64);
 /// Identity of the buffered-reflection op that owns a reflection boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReflectionHandle(pub(crate) u64);
+
+/// A `runOMCommit` op: a flag write this state can run, or an op the caller runs (`Op`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommitWork {
+    /// `setBufferingObservationFlag(record_id, flag)`.
+    SetBufferingObservationFlag { record_id: String, flag: bool },
+    /// An op the caller runs for `runOMCommit`; the state only orders it.
+    Op(String),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReflectionOwner {
@@ -60,6 +71,8 @@ pub struct BufferState {
     pub(crate) reflection_owners: HashMap<String, ReflectionOwner>,
     /// `activeOps`: `(recordId, op)` → in-process registration count.
     pub(crate) active_ops: HashMap<(String, String), usize>,
+    /// `runOMCommit`'s per-key queues (`queues` in the dist's registry).
+    pub(crate) commits: CommitQueue<CommitWork>,
 }
 
 /// `lockKey` helper `getOMLockKey` (dist 32999-33003).
@@ -114,6 +127,21 @@ impl BufferState {
 
     pub fn has_op(&self, key: &str) -> bool {
         self.in_flight.contains_key(key)
+    }
+
+    /// `runOMCommit(key, op, { priority })`: queues `work` behind the ops on `key`.
+    pub fn enqueue_commit(
+        &mut self,
+        key: &str,
+        priority: Priority,
+        work: CommitWork,
+    ) -> Enqueued<CommitWork> {
+        self.commits.enqueue(key, priority, work)
+    }
+
+    /// Op `token` on `key` settled: the next queued op on `key`, if any, is returned to run.
+    pub fn finish_commit(&mut self, key: &str, token: u64) -> Option<Started<CommitWork>> {
+        self.commits.finish(key, token)
     }
 
     /// The completion signal for the op registered under `key`, if any (`awaitBuffering` reads it).
@@ -380,37 +408,52 @@ pub struct ObservationRecord<'a> {
     pub last_buffered_at_tokens: Option<f64>,
 }
 
-/// Result of `shouldTriggerAsyncObservation`. `clear_stale_flag` is the dist's fire-and-forget
-/// `setBufferingObservationFlag(id, false)`; the caller owns that storage write.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Result of `shouldTriggerAsyncObservation`. `flag_write` is the fire-and-forget
+/// `setBufferingObservationFlag(id, false)` that the dist queues on `runOMCommit` when it is
+/// called with storage. The caller runs it once `started` is set and finishes it with
+/// `finish_commit`.
+#[derive(Debug, PartialEq, Eq)]
 pub struct TriggerOutcome {
     pub trigger: bool,
-    pub clear_stale_flag: bool,
+    pub flag_write: Option<Enqueued<CommitWork>>,
 }
 
-/// `shouldTriggerAsyncObservation` (dist `src-CHDmfrJu.js` 33280-33330) over the coordinator state
-/// and the pure trigger decision in `mastra_memory`.
+/// `shouldTriggerAsyncObservation` (dist `src-CHDmfrJu.js` 33318-33338) over the coordinator state
+/// and the pure trigger decision in `mastra_memory`. The stale-flag write is queued before the
+/// in-progress check, as in the dist.
 pub fn decide_observation_trigger(
-    state: &BufferState,
+    state: &mut BufferState,
     lock_key: &str,
+    storage: bool,
     buffer_tokens: Option<f64>,
     message_tokens_threshold: Option<f64>,
     current_tokens: f64,
     record: ObservationRecord<'_>,
 ) -> TriggerOutcome {
-    const NO: TriggerOutcome = TriggerOutcome {
-        trigger: false,
-        clear_stale_flag: false,
-    };
     if !is_async_observation_enabled(buffer_tokens) {
-        return NO;
+        return TriggerOutcome {
+            trigger: false,
+            flag_write: None,
+        };
     }
-    let mut clear_stale_flag = false;
+    let mut flag_write = None;
     if record.is_buffering_observation {
         if state.is_op_active(record.id, BUFFERING_OBSERVATION_OP) {
-            return NO;
+            return TriggerOutcome {
+                trigger: false,
+                flag_write: None,
+            };
         }
-        clear_stale_flag = true;
+        if storage {
+            flag_write = Some(state.enqueue_commit(
+                lock_key,
+                Priority::Normal,
+                CommitWork::SetBufferingObservationFlag {
+                    record_id: record.id.to_owned(),
+                    flag: false,
+                },
+            ));
+        }
     }
     let key = observation_buffer_key(lock_key);
     let input = mastra_memory::om::buffering::TriggerInput {
@@ -423,6 +466,6 @@ pub fn decide_observation_trigger(
     };
     TriggerOutcome {
         trigger: mastra_memory::om::buffering::should_trigger_async_observation(input),
-        clear_stale_flag,
+        flag_write,
     }
 }
