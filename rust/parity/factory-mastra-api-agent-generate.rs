@@ -145,9 +145,6 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let Some(instructions) = instructions else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
-    if action == "stream" && (turns.len() > 1 || turns.iter().any(|turn| turn.role != "user")) {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-    }
     if agent_id == "code-agent" {
         if action == "stream" || input.get("threadId").is_some() || input.get("memory").is_some() {
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
@@ -273,7 +270,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         (Provider::OpenAi, true) => stream_result(
             agent_id,
             model_id,
-            &provider_body,
+            &turns,
             &provider_response,
             &provider_headers,
             &headers,
@@ -781,31 +778,20 @@ fn anthropic_generate_result(
     });
     native_json(StatusCode::OK, body, headers)
 }
-fn has_user_input(request: &Value) -> bool {
-    request["input"]
-        .as_array()
-        .is_some_and(|input| input.iter().any(|message| message["role"] == "user"))
-}
-
-fn last_user_text<'a>(request: &'a Value, key: &str) -> &'a str {
-    request[key]
-        .as_array()
-        .and_then(|messages| {
-            messages
-                .iter()
-                .rev()
-                .find(|message| message["role"] == "user")
+fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
+    turns
+        .iter()
+        .filter(|turn| turn.role != "system")
+        .map(|turn| {
+            json!({"role":turn.role,"content":[{"type":"text","text":turn.text,"providerOptions":{"mastra":{"createdAt":created_at}}}]})
         })
-        .and_then(|message| message["content"].as_array())
-        .and_then(|content| content.first())
-        .and_then(|part| part["text"].as_str())
-        .unwrap_or_default()
+        .collect()
 }
 
 fn stream_result(
     agent_id: &str,
     model_id: &str,
-    request: &Value,
+    turns: &[Turn<'_>],
     provider_response: &Value,
     response_headers: &HeaderMap,
     headers: &HeaderMap,
@@ -815,7 +801,6 @@ fn stream_result(
     let item_id = provider_response["output"][0]["id"]
         .as_str()
         .unwrap_or_default();
-    let user_text = last_user_text(request, "input");
     let message_id = STABLE_UUID;
     let run_id = STABLE_UUID;
     let timestamp = chrono::Utc::now().timestamp_millis();
@@ -850,25 +835,16 @@ fn stream_result(
         "usage":usage,
         "steps":[output_step]
     });
-    let user_message = json!({
-        "role":"user",
-        "content":[{"type":"text","text":user_text,"providerOptions":{"mastra":{"createdAt":timestamp}}}]
-    });
+    let input_messages = turn_messages(turns, timestamp);
     let assistant_message = json!({
         "role":"assistant",
         "content":[content.clone()]
     });
-    let (all_messages, user_messages) = if has_user_input(request) {
-        (
-            json!([user_message, assistant_message.clone()]),
-            json!([user_message]),
-        )
-    } else {
-        (json!([assistant_message.clone()]), json!([]))
-    };
+    let mut all_messages = input_messages.clone();
+    all_messages.push(assistant_message.clone());
     let messages = json!({
         "all":all_messages,
-        "user":user_messages,
+        "user":input_messages,
         "nonUser":[assistant_message]
     });
     let metadata = json!({
@@ -922,11 +898,6 @@ fn anthropic_stream_result(
 ) -> Response {
     let text = anthropic_text(provider_response);
     let response_id = provider_response["id"].as_str().unwrap_or(STABLE_UUID);
-    let user_text = turns
-        .iter()
-        .rev()
-        .find(|turn| turn.role == "user")
-        .map_or("", |turn| turn.text);
     let message_id = STABLE_UUID;
     let run_id = STABLE_UUID;
     let timestamp = chrono::Utc::now().timestamp_millis();
@@ -968,23 +939,15 @@ fn anthropic_stream_result(
         "usage":usage,
         "steps":[output_step]
     });
-    let user_message = json!({
-        "role":"user",
-        "content":[{"type":"text","text":user_text,"providerOptions":{"mastra":{"createdAt":timestamp}}}]
-    });
-    let user_messages: Vec<Value> = if turns.iter().any(|turn| turn.role == "user") {
-        vec![user_message]
-    } else {
-        Vec::new()
-    };
-    let all_messages: Vec<Value> = user_messages
+    let input_messages = turn_messages(turns, timestamp);
+    let all_messages: Vec<Value> = input_messages
         .iter()
         .cloned()
         .chain(assistant_messages.iter().cloned())
         .collect();
     let messages = json!({
         "all":all_messages,
-        "user":user_messages,
+        "user":input_messages,
         "nonUser":assistant_messages
     });
     let metadata = json!({
