@@ -90,9 +90,6 @@ pub struct KickoffSignal {
 pub trait RunHost: Send {
     fn now_ms(&self) -> i64;
 
-    /// The live session fields `factoryRequestContext` reads (`getState`, `identity`, `model`, `getWorkspace`).
-    fn session_context(&self) -> SessionContext;
-
     fn next_event(&mut self, within_ms: u64) -> impl Future<Output = Option<WatchEvent>> + Send;
 
     /// `listActiveThreadRuns().some(thread)`.
@@ -126,16 +123,6 @@ pub trait RunHost: Send {
     fn abort(&mut self);
 
     fn sleep_ms(&mut self, ms: u64) -> impl Future<Output = ()> + Send;
-}
-
-/// The live session fields `factoryRequestContext` reads.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct SessionContext {
-    pub state: Value,
-    pub identity_id: String,
-    pub owner_id: String,
-    pub model_id: Option<String>,
-    pub workspace: Value,
 }
 
 /// The owner a binding's session is started under (`startedBy`, `record.orgId`).

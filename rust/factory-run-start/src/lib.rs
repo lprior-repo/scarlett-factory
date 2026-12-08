@@ -2,7 +2,6 @@
 //! (`@mastra/factory` dist `rules/dispatcher.js:2566-2656`, `watchRun` 127-256).
 
 pub mod kickoff;
-pub mod pending_start;
 pub mod request_context;
 pub mod run_watch;
 pub mod session;
