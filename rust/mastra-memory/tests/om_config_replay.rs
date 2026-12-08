@@ -12,6 +12,7 @@ use mastra_memory::om::config_routes::{
 use mastra_memory::om::config_writes::{
     JsonBody, put_model, put_observe_attachments, put_thresholds,
 };
+use mastra_memory::om::local_credentials::AuthEntries;
 use serde_json::{Map, Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/om-config-vectors.json");
@@ -99,6 +100,8 @@ fn run_case(case: &Value) -> Result<Run, String> {
         .collect();
     // The dump's `getSession` returns the case's session model for any session id.
     let session: Option<String> = input["session"].as_str().map(str::to_owned);
+    let auth_map: Map<String, Value> = input["auth"].as_object().cloned().unwrap_or_default();
+    let auth = AuthEntries::new(&auth_map);
     let session_model = |_: &str| session.clone();
     // `listModes().find((mode) => mode.defaultModelId)?.defaultModelId`: the first truthy default.
     let mode_default = input["modes"]
@@ -108,6 +111,7 @@ fn run_case(case: &Value) -> Result<Run, String> {
         .find_map(|mode| mode["defaultModelId"].as_str())
         .map(str::to_owned);
     let ports = OmConfigPorts {
+        local: &auth,
         store,
         auth: AuthState::Disabled,
         catalog: &catalog,

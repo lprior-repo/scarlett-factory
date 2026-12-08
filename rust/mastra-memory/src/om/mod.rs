@@ -5,6 +5,7 @@ pub mod config_routes;
 pub mod config_writes;
 pub mod degenerate;
 pub mod error;
+pub mod local_credentials;
 pub mod message;
 pub mod observation_groups;
 pub mod prompts;
