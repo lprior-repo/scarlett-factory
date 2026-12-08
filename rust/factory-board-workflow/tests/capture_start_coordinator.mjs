@@ -144,15 +144,19 @@ function makeFakes(world, config, cur) {
       const n = (cur.counts.get(name) ?? 0) + 1;
       cur.counts.set(name, n);
       const spec = world.fail[name];
+      // `total` counts the port's calls across the whole scenario, not per prepare call
+      const at = spec?.total ? (spec.seen = (spec.seen ?? 0) + 1) : n;
       try {
-        if (spec && (spec.on === undefined || spec.on.includes(n))) {
-          if (spec.shared && spec.thrown) throw spec.thrown;
+        if (spec && (spec.on === undefined || spec.on.includes(at))) {
+          const id = spec.ids ? spec.ids[at - 1] : spec.shared;
+          spec.cache ??= {};
+          if (id && spec.cache[id]) throw spec.cache[id];
           const e = spec.error.name === "SourceControlConnectionNotFoundError"
             ? new SourceControlConnectionNotFoundError()
             : Object.assign(new Error(spec.error.message), { name: spec.error.name ?? "Error" });
-          if (spec.shared) {
-            spec.thrown = e;
-            identities.set(e, spec.shared);
+          if (id) {
+            spec.cache[id] = e;
+            identities.set(e, id);
           }
           throw e;
         }
@@ -340,6 +344,12 @@ const withPolicy = (c) => {
 };
 const failOn = (w, name, message, on, errName = "Error") => {
   w.fail[name] = { on, error: { name: errName, message } };
+};
+const failShared = (w, name, message, ids) => {
+  w.fail[name] = { ids, total: true, error: { name: "Error", message } };
+};
+const failNth = (w, name, message, on) => {
+  w.fail[name] = { on, total: true, error: { name: "Error", message } };
 };
 const storedItem = (extra = {}) => ({
   id: "item-9",
@@ -821,28 +831,54 @@ const MULTI = [
   ["multi_ttl_boundary_refetches", () => {}, [{}, { at: 15_000 }]],
   ["multi_ttl_just_inside_reuses", () => {}, [{}, { at: 14_999 }]],
   ["multi_refetch_restarts_ttl", () => {}, [{}, { at: 15_000 }, { at: 29_999 }, { at: 30_000 }]],
-  ["multi_failed_init_within_backoff_skips_ensure_ready", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 5_000 }]],
-  ["multi_failed_init_backoff_boundary_retries", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 15_000 }]],
-  ["multi_failed_init_just_inside_skips", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 14_999 }]],
+  ["multi_failed_init_within_backoff_skips_ensure_ready", ({ w }) => failNth(w, KEY, "db down", [1]), [{}, { at: 5_000 }]],
+  ["multi_failed_init_backoff_boundary_retries", ({ w }) => failNth(w, KEY, "db down", [1]), [{}, { at: 15_000 }]],
+  ["multi_failed_init_just_inside_skips", ({ w }) => failNth(w, KEY, "db down", [1]), [{}, { at: 14_999 }]],
   ["multi_failed_init_every_attempt", ({ w }) => failOn(w, KEY, "db down"), [{}, { at: 15_000 }, { at: 20_000 }, { at: 30_000 }]],
-  ["multi_failed_init_then_recovers_then_ttl", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 15_000 }, { at: 20_000 }, { at: 30_000 }]],
-  ["multi_failed_init_blocks_other_tenant", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 1_000, change: tenant("org-2", "user-2") }]],
-  ["multi_failed_init_other_tenant_after_backoff", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 16_000, change: tenant("org-2", "user-2") }]],
-  ["multi_list_credentials_fails_then_retried", ({ w }) => failOn(w, "credentials.listCredentials", "scan failed", [1]), [{}, { at: 1_000 }]],
+  ["multi_failed_init_then_recovers_then_ttl", ({ w }) => failNth(w, KEY, "db down", [1]), [{}, { at: 15_000 }, { at: 20_000 }, { at: 30_000 }]],
+  ["multi_failed_init_blocks_other_tenant", ({ w }) => failNth(w, KEY, "db down", [1]), [{}, { at: 1_000, change: tenant("org-2", "user-2") }]],
+  ["multi_failed_init_other_tenant_after_backoff", ({ w }) => failNth(w, KEY, "db down", [1]), [{}, { at: 16_000, change: tenant("org-2", "user-2") }]],
+  ["multi_list_credentials_fails_then_retried", ({ w }) => failNth(w, "credentials.listCredentials", "scan failed", [1]), [{}, { at: 1_000 }]],
   ["multi_different_org_own_snapshot", () => {}, [{}, { at: 1_000, change: tenant("org-2", "user-1") }]],
   ["multi_different_user_own_snapshot", () => {}, [{}, { at: 1_000, change: tenant("org-1", "user-2") }]],
   ["multi_different_scope_own_snapshot", () => {}, [{}, { at: 1_000, change: ({ i }) => { i.modelScope = "factory"; } }]],
   ["multi_same_tenant_returns_after_other", () => {}, [{}, { at: 1_000, change: tenant("org-2", "user-2") }, { at: 2_000, change: tenant("org-1", "user-1") }]],
   ["multi_stale_snapshot_keeps_old_provider_default", noDefault, [{ change: ({ w }) => { w.credentials = [CRED("anthropic")]; } }, { at: 5_000, change: ({ w }) => { w.credentials = [CRED("xai")]; } }]],
   ["multi_expired_snapshot_picks_up_new_provider", noDefault, [{ change: ({ w }) => { w.credentials = [CRED("anthropic")]; } }, { at: 15_000, change: ({ w }) => { w.credentials = [CRED("xai")]; } }]],
-  ["multi_failed_init_keeps_previous_snapshot", noDefault, [{ change: ({ w }) => { w.credentials = [CRED("anthropic")]; } }, { at: 20_000, change: ({ w }) => { failOn(w, KEY, "db down", [1]); w.credentials = [CRED("xai")]; } }, { at: 21_000 }]],
+  ["multi_failed_init_keeps_previous_snapshot", noDefault, [{ change: ({ w }) => { w.credentials = [CRED("anthropic")]; } }, { at: 20_000, change: ({ w }) => { failNth(w, KEY, "db down", [1]); w.credentials = [CRED("xai")]; } }, { at: 21_000 }]],
   ["multi_unregistered_resolver_never_touches_credentials", ({ c }) => { c.credentials.registered = false; }, [{}, { at: 20_000 }]],
 ];
 
+const wide = (from) => Array.from({ length: 1000 }, (_v, n) => ({ at: 2_000, change: tenant(`org-x${n + from}`, `user-x${n + from}`) }));
+const stageDest = (stages, destination = "review") => ({ i, w }) => { i.destinationStage = destination; w.prepared.item.stages = stages; };
+const toolBoard = (tools) => brokenBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, (p) => { p.z.tools = tools; }, "m");
+const MULTI2 = [
+  ["multi_init_error_same_object_logged_once", ({ w }) => failShared(w, KEY, "db down", ["a", "a", "a"]), [{}, { at: 15_000 }, { at: 30_000 }]],
+  ["multi_init_error_alternating_objects_logged", ({ w }) => failShared(w, KEY, "db down", ["a", "b", "a", "a"]), [{}, { at: 15_000 }, { at: 30_000 }, { at: 45_000 }]],
+  ["multi_init_error_fresh_object_between_same_logged_again", ({ w }) => failShared(w, KEY, "db down", ["a", null, "a", "a"]), [{}, { at: 15_000 }, { at: 30_000 }, { at: 45_000 }]],
+  ["multi_init_error_same_object_other_tenant_logged_once", ({ w }) => failShared(w, KEY, "db down", ["a", "a"]), [{}, { at: 15_000, change: tenant("org-2", "user-2") }]],
+  ["multi_init_success_clears_failure_when_clock_moves_back", ({ w }) => failNth(w, KEY, "db down", [1]), [{}, { at: 15_000, change: tenant("org-2", "user-2") }, { at: 5_000, change: tenant("org-3", "user-3") }]],
+  ["multi_org_and_user_swapped_do_not_share_snapshot", () => {}, [{ change: tenant("org-a", "user-b") }, { at: 1_000, change: tenant("user-b", "org-a") }]],
+  ["multi_store_cap_evicts_oldest_inserted", () => {}, [{}, { at: 1_000 }, ...wide(1), { at: 3_000, change: tenant("org-1", "user-1") }, { at: 3_500, change: tenant("org-x500", "user-x500") }, { at: 3_600, change: tenant("org-x1", "user-x1") }, { at: 3_700, change: tenant("org-x2", "user-x2") }]],
+];
+const EXTRA2 = [
+  ["checkout_type_read_only_from_external_source", ({ i }) => { i.type = "pull-request"; }],
+  ["destination_stages_null", stageDest(null)],
+  ["destination_stages_absent", ({ i, w }) => { i.destinationStage = "review"; delete w.prepared.item.stages; }],
+  ["destination_stages_string_nonascii_matches", stageDest("é", "é")],
+  ["destination_stages_string_astral_destination", stageDest("𝒜", "𝒜")],
+  ["destination_stages_string_other_length", stageDest("ab", "a")],
+  ["destination_stages_object_length_property", stageDest({ length: 1, 0: "review" })],
+  ["sources_pull_request_then_null_throws", (ctx) => review(ctx, { workItem: { metadata: {}, sources: [{ sourceType: "pull-request", metadata: {} }, null] } })],
+  ["sources_pull_request_then_string_source", (ctx) => review(ctx, { workItem: { metadata: {}, sources: [{ sourceType: "pull-request", metadata: {} }, "x"] } })],
+  ["boards_tool_longer_than_review_tool_does_not_grant", toolBoard(["factory_review_source_extra"])],
+  ["boards_tool_prefix_of_review_tool_does_not_grant", toolBoard(["factory_review"])],
+];
 const results = [];
 for (const [name, mutate] of SCENARIOS) results.push(await runScenario(name, mutate));
 for (const [name, mutate, sequence] of MULTI) results.push(await runScenario(name, mutate, sequence));
-for (const [name, mutate] of [...ABSENT, ...THROWS, ...PROTO, ...KEYS, ...MODEL, ...BOARDS, ...BROKEN, ...EXTRA]) results.push(await runScenario(name, mutate));
+for (const [name, mutate] of [...ABSENT, ...THROWS, ...PROTO, ...KEYS, ...MODEL, ...BOARDS, ...BROKEN, ...EXTRA, ...EXTRA2]) results.push(await runScenario(name, mutate));
+for (const [name, mutate, sequence] of MULTI2) results.push(await runScenario(name, mutate, sequence));
 
 const out = process.argv[2] ?? new URL("./fixtures/start_coordinator_capture.json", import.meta.url).pathname;
 writeFileSync(

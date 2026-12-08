@@ -22,7 +22,7 @@ mkdir -p "$work"
 rsync -a --delete --exclude target "$crate/../mastra-contracts/" "$root/mastra-contracts/"
 caught=0 survived=0 broken=0 total=0
 while IFS= read -r line; do
-  [[ -z "$line" ]] && continue
+  [[ -z "$line" || "$line" == \#* ]] && continue
   name=$(awk -F' @@@ ' '{print $1}' <<<"$line")
   file=$(awk -F' @@@ ' '{print $2}' <<<"$line")
   from=$(awk -F' @@@ ' '{print $3}' <<<"$line")
