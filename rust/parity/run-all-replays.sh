@@ -218,6 +218,9 @@ run_case() {
     replay-gitlab-project-identities.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$RUN_ROOT/output/gitlab-projects-fixture" "$@"
       ;;
+    replay-gitlab-project-identities-cold.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$RUN_ROOT/output/gitlab-projects-fixture" "$@"
+      ;;
     replay-gitlab-projects.sh)
       replay_gitlab_recording record-gitlab-projects.sh "$script" gitlab-projects-oracle \
         "$RUN_ROOT/output/gitlab-projects-fixture" "$RUN_ROOT/logs/$key.record.log"

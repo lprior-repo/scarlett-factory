@@ -43,15 +43,16 @@ pub(in crate::units) async fn handle(
     };
     let ids = projects.ids().collect::<Vec<_>>();
     let receipt = match factory_gitlab_identity_store::reconcile(&storage.pool, LOCAL, &ids).await {
-        Ok(factory_gitlab_identity_store::Outcome::Ready(receipt)) => receipt,
-        Ok(factory_gitlab_identity_store::Outcome::UseOriginal) => {
-            return original::proxy(State(original), request).await;
-        }
-        Err(error) => {
+        Ok(receipt) => receipt,
+        Err(factory_gitlab_identity_store::Failure::Database(error)) => {
             let message = error
                 .as_database_error()
                 .map_or_else(|| error.to_string(), |error| error.message().to_owned());
             let failure = fetch_failure(message);
+            return native_json(failure.status, failure.body, request.headers());
+        }
+        Err(factory_gitlab_identity_store::Failure::Js(message)) => {
+            let failure = fetch_failure(message.to_owned());
             return native_json(failure.status, failure.body, request.headers());
         }
     };
