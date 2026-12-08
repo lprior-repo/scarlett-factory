@@ -1,7 +1,7 @@
 //! The tools a turn may call: their wire definitions for the provider, and the
 //! name lookup the tool loop dispatches through.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::FactoryError;
 
@@ -42,17 +42,8 @@ impl ToolSet {
         self.tools.iter().map(|tool| tool.name.as_str()).collect()
     }
 
-    pub fn wire_definitions(&self) -> Vec<Value> {
-        self.tools
-            .iter()
-            .map(|tool| {
-                json!({
-                    "name": tool.name,
-                    "description": tool.description,
-                    "input_schema": tool.input_schema,
-                })
-            })
-            .collect()
+    pub fn iter(&self) -> impl Iterator<Item = &Tool> {
+        self.tools.iter()
     }
 }
 
