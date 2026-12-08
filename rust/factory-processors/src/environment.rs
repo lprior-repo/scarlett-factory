@@ -3,28 +3,24 @@
 //!
 //! The state is a JSON object, and its digest is `sha256(JSON.stringify(state))`, so the record keeps
 //! the JSON value and edits it with JavaScript spread semantics: an existing key keeps its position,
-//! a new key is appended.
+//! a new key is appended. Fields are read with the dist's JavaScript semantics, so a missing or
+//! wrong-typed field renders as the dist renders it, or makes the call throw where the dist throws.
 
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+use crate::js::{self, Thrown};
 use crate::signal::{StateSnapshot, digest16, escape_text};
 
 pub const STATE_ID: &str = "factory-environment";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EnvironmentError {
-    /// A field the original reads is missing or has the wrong type. The app builds these states
-    /// from typed data, so the original's `undefined` rendering is not reachable here.
-    Malformed(&'static str),
-}
-
-/// `patch.branch` / `patch.changeRequestUrl`. `None` leaves the field alone; `Some(None)` writes `null`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct RepositoryPatch<'a> {
-    pub branch: Option<Option<&'a str>>,
-    pub change_request_url: Option<Option<&'a str>>,
+/// `patch.branch` / `patch.changeRequestUrl`. `None` is `undefined` (leave the field alone); any
+/// other JSON value is written as is, so `Some(Value::Null)` writes `null`.
+#[derive(Debug, Clone, Default)]
+pub struct RepositoryPatch {
+    pub branch: Option<Value>,
+    pub change_request_url: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,27 +59,28 @@ impl SessionEnvironments {
             .insert(session_id.to_owned(), Entry { state, teardown });
     }
 
-    /// `updateSessionEnvironmentRepository`: no-op when the session is not recorded; a slug that
-    /// matches no repository leaves every repository equal. Slug matching is case-insensitive.
+    /// `updateSessionEnvironmentRepository`: no-op when the session is not recorded. Every repository's
+    /// `slug` is lowercased, so a repository without a string slug throws, and nothing is written.
     pub fn update_repository(
         &mut self,
         session_id: &str,
         slug: &str,
-        patch: RepositoryPatch<'_>,
-    ) -> Result<(), EnvironmentError> {
+        patch: RepositoryPatch,
+    ) -> Result<(), Thrown> {
         let Some(entry) = self.entries.get_mut(session_id) else {
             return Ok(());
         };
         let wanted = slug.to_lowercase();
         let mut updated = Vec::new();
-        for repo in repositories_of(&entry.state)? {
-            let mut next = repo.clone();
-            if str_field(repo, "slug")?.to_lowercase() == wanted {
-                if let Some(branch) = patch.branch {
-                    next.insert("branch".to_owned(), nullable(branch));
+        for repo in js::array_arg(entry.state.get("repositories"))? {
+            let object = js::object_arg(repo)?;
+            let mut next = object.clone();
+            if js::string_arg(object.get("slug"))?.to_lowercase() == wanted {
+                if let Some(branch) = &patch.branch {
+                    next.insert("branch".to_owned(), branch.clone());
                 }
-                if let Some(url) = patch.change_request_url {
-                    next.insert("changeRequestUrl".to_owned(), nullable(url));
+                if let Some(url) = &patch.change_request_url {
+                    next.insert("changeRequestUrl".to_owned(), url.clone());
                 }
             }
             updated.push(Value::Object(next));
@@ -94,16 +91,15 @@ impl SessionEnvironments {
         Ok(())
     }
 
-    /// `setSessionEnvironmentNote`: drops the note, then appends it when non-empty.
-    pub fn set_note(&mut self, session_id: &str, note: Option<&str>) {
+    /// `setSessionEnvironmentNote`: drops the note, then appends it when truthy. The value is kept as
+    /// given, so a non-string note throws when the snapshot renders it.
+    pub fn set_note(&mut self, session_id: &str, note: Option<Value>) {
         let Some(entry) = self.entries.get_mut(session_id) else {
             return;
         };
         entry.state.shift_remove("note");
-        if let Some(note) = note.filter(|text| !text.is_empty()) {
-            entry
-                .state
-                .insert("note".to_owned(), Value::String(note.to_owned()));
+        if let Some(note) = note.filter(|value| js::truthy(Some(value))) {
+            entry.state.insert("note".to_owned(), note);
         }
     }
 
@@ -124,22 +120,22 @@ impl SessionEnvironments {
             .map_or(&[], |entry| entry.teardown.as_slice())
     }
 
-    /// `FactoryEnvironmentStateProcessor.computeStateSignal`. `Ok(None)` is the original's silence.
+    /// `FactoryEnvironmentStateProcessor.computeStateSignal`. `Ok(None)` is the original's silence;
+    /// `Err` is the original's throw. The cache check runs before rendering, as in the dist, so an
+    /// unchanged state stays silent even if rendering it would throw.
     pub fn compute_signal(
         &self,
         input: EnvironmentSignalInput<'_>,
-    ) -> Result<Option<StateSnapshot>, EnvironmentError> {
+    ) -> Result<Option<StateSnapshot>, Thrown> {
         let Some(session_id) = input.session_id.filter(|id| !id.is_empty()) else {
             return Ok(None);
         };
         let Some(state) = self.peek(session_id) else {
             return Ok(None);
         };
-        let serialized = serde_json::to_string(state)
-            .map_err(|_| EnvironmentError::Malformed("environment state"))?;
         let cache_key = format!(
             "environment:{}{}",
-            digest16(&serialized),
+            digest16(&js::json_stringify_map(state)),
             if input.untrusted { ":untrusted" } else { "" }
         );
         if input.has_base && input.previous_cache_key == Some(cache_key.as_str()) {
@@ -152,16 +148,14 @@ impl SessionEnvironments {
             _ => None,
         };
         let working_directory = match only {
-            Some(repo) => Some(str_field(repo, "dir")?),
-            None => match state.get("workingDirectory") {
-                None | Some(Value::Null) => None,
-                Some(_) => Some(str_field(state, "workingDirectory")?),
-            },
+            Some(repo) => js::string_arg(repo.get("dir"))?,
+            None => js::string_arg(state.get("workingDirectory"))?,
         };
         let mut attributes = Map::new();
-        if let Some(dir) = working_directory {
-            attributes.insert("workingDirectory".to_owned(), Value::String(dir.to_owned()));
-        }
+        attributes.insert(
+            "workingDirectory".to_owned(),
+            Value::String(working_directory.to_owned()),
+        );
         attributes.insert("repositories".to_owned(), Value::from(repositories.len()));
         Ok(Some(StateSnapshot {
             id: STATE_ID,
@@ -174,11 +168,13 @@ impl SessionEnvironments {
     }
 }
 
-fn render_contents(
-    state: &Map<String, Value>,
-    untrusted: bool,
-) -> Result<String, EnvironmentError> {
+fn render_contents(state: &Map<String, Value>, untrusted: bool) -> Result<String, Thrown> {
     let repositories = repositories_of(state)?;
+    let lines = repositories
+        .iter()
+        .enumerate()
+        .map(|(index, repo)| render_repository(index, repo))
+        .collect::<Result<Vec<_>, _>>()?;
     let only = match repositories.as_slice() {
         [single] => Some(*single),
         _ => None,
@@ -186,20 +182,15 @@ fn render_contents(
     let mut contents = match only {
         Some(repo) => format!(
             "Factory environment: 1 repository, {} at {}, your working directory.\n",
-            escape_text(str_field(repo, "slug")?),
-            escape_text(str_field(repo, "dir")?),
+            escape_text(js::string_arg(repo.get("slug"))?),
+            escape_text(js::string_arg(repo.get("dir"))?),
         ),
         None => format!(
             "Factory environment: {} repositories under {}, your working directory.\n",
             repositories.len(),
-            escape_text(str_field(state, "workingDirectory")?),
+            escape_text(js::string_arg(state.get("workingDirectory"))?),
         ),
     };
-    let lines = repositories
-        .iter()
-        .enumerate()
-        .map(|(index, repo)| render_repository(index, repo))
-        .collect::<Result<Vec<_>, _>>()?;
     contents.push_str(&lines.join("\n"));
     if only.is_none() {
         contents.push_str(
@@ -211,72 +202,41 @@ fn render_contents(
             "\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
         );
     }
-    if let Some(note) = optional_str(state, "note")? {
+    if js::truthy(state.get("note")) {
         contents.push('\n');
-        contents.push_str(&escape_text(note));
+        contents.push_str(&escape_text(js::string_arg(state.get("note"))?));
     }
     Ok(contents)
 }
 
-fn render_repository(index: usize, repo: &Map<String, Value>) -> Result<String, EnvironmentError> {
+fn render_repository(index: usize, repo: &Map<String, Value>) -> Result<String, Thrown> {
     let branch = match repo.get("branch") {
         None | Some(Value::Null) => "(detached)",
-        Some(Value::String(text)) => text.as_str(),
-        Some(_) => return Err(EnvironmentError::Malformed("repositories[].branch")),
+        Some(value) => js::string_arg(Some(value))?,
     };
     let mut line = format!(
         "{}. {} at {} on {} (default {}, setup {})",
         index + 1,
-        escape_text(str_field(repo, "slug")?),
-        escape_text(str_field(repo, "dir")?),
+        escape_text(js::string_arg(repo.get("slug"))?),
+        escape_text(js::string_arg(repo.get("dir"))?),
         escape_text(branch),
-        escape_text(str_field(repo, "defaultBranch")?),
-        str_field(repo, "setupStatus")?,
+        escape_text(js::string_arg(repo.get("defaultBranch"))?),
+        js::to_string(repo.get("setupStatus")),
     );
-    if let Some(url) = optional_str(repo, "changeRequestUrl")? {
-        line.push_str(&format!(", change request {}", escape_text(url)));
+    if js::truthy(repo.get("changeRequestUrl")) {
+        line.push_str(&format!(
+            ", change request {}",
+            escape_text(js::string_arg(repo.get("changeRequestUrl"))?)
+        ));
     }
     Ok(line)
 }
 
-fn nullable(value: Option<&str>) -> Value {
-    value.map_or(Value::Null, |text| Value::String(text.to_owned()))
-}
-
-fn repositories_of(
-    state: &Map<String, Value>,
-) -> Result<Vec<&Map<String, Value>>, EnvironmentError> {
-    state
-        .get("repositories")
-        .and_then(Value::as_array)
-        .ok_or(EnvironmentError::Malformed("repositories"))?
+/// `state.repositories`, each entry an object. An entry that is not an object throws on its first
+/// property read, as in the dist.
+fn repositories_of(state: &Map<String, Value>) -> Result<Vec<&Map<String, Value>>, Thrown> {
+    js::array_arg(state.get("repositories"))?
         .iter()
-        .map(|repo| {
-            repo.as_object()
-                .ok_or(EnvironmentError::Malformed("repositories[]"))
-        })
+        .map(js::object_arg)
         .collect()
-}
-
-fn str_field<'a>(
-    object: &'a Map<String, Value>,
-    key: &'static str,
-) -> Result<&'a str, EnvironmentError> {
-    object
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or(EnvironmentError::Malformed(key))
-}
-
-/// A JavaScript-truthy string field: absent, `null` and `""` read as `None`.
-fn optional_str<'a>(
-    object: &'a Map<String, Value>,
-    key: &'static str,
-) -> Result<Option<&'a str>, EnvironmentError> {
-    match object.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) if text.is_empty() => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text)),
-        Some(_) => Err(EnvironmentError::Malformed(key)),
-    }
 }
