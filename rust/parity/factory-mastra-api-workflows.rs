@@ -822,7 +822,7 @@ fn processor_accepts(workflow_id: &str, input: &Value) -> bool {
 
 // The runner calls MessageList methods in both phases: `run-registry-CCh16a_c.js:7885-7888`
 // and `:8123-8132`. A missing input fails destructuring before any hook runs.
-fn processor_output(workflow_id: &str, input: Option<&Value>) -> Result<Value, Value> {
+pub(super) fn processor_output(workflow_id: &str, input: Option<&Value>) -> Result<Value, Value> {
     let Some(input) = input else {
         return Err(json!({
             "message": "Cannot destructure property 'phase' of 'input' as it is undefined.",

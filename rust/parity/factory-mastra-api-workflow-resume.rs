@@ -13,9 +13,11 @@ use axum::{
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_workflow_stream::{frame, respond};
+use super::factory_mastra_api_workflows::processor_output;
 use super::native_json;
 
 const TASK_STATE: &str = "processor:task-state";
+const GOAL_STATE: &str = "processor:goal-state";
 const OTHER_STEPS: [&str; 8] = [
     "processor:goal-state",
     "processor:factory-environment",
@@ -86,14 +88,25 @@ pub(super) fn native_response(
     }
 }
 
-fn plain(now: i64, output: Value) -> Value {
-    json!({"endedAt": now, "output": output, "startedAt": now, "status": "success"})
+/// `resume-async`: the remaining steps run through the processor hook over the stored
+/// input; the resumed task-state record carries its resume fields.
+fn resume_async(replay: &Replay<'_>) -> Value {
+    let mut run = dev::workflow::engine::run_steps(
+        &OTHER_STEPS,
+        Some(replay.input.clone()),
+        || replay.now,
+        |_, input| processor_output(replay.workflow_id, input),
+    );
+    if let Some(Value::Object(goal)) = run.steps.get_mut(GOAL_STATE) {
+        goal.insert("payload".to_owned(), json!({}));
+    }
+    run.steps
+        .insert(TASK_STATE.to_owned(), task_state_record(replay));
+    dev::workflow::engine::response(replay.run_id, run)
 }
 
-/// `resume-async`: the resumed task-state record plus the remaining steps, all completed.
-fn resume_async(replay: &Replay<'_>) -> Value {
-    let mut steps = Map::new();
-    steps.insert("input".to_owned(), replay.input.clone());
+/// The resumed task-state record: it completes with no output and echoes the stored start.
+fn task_state_record(replay: &Replay<'_>) -> Value {
     let mut task = Map::new();
     task.insert("endedAt".to_owned(), json!(replay.now));
     task.insert("output".to_owned(), json!({}));
@@ -101,40 +114,18 @@ fn resume_async(replay: &Replay<'_>) -> Value {
     replay.resume_fields(&mut task);
     task.insert("startedAt".to_owned(), replay.task_started_at.clone());
     task.insert("status".to_owned(), json!("success"));
-    steps.insert(TASK_STATE.to_owned(), Value::Object(task));
-    for id in OTHER_STEPS {
-        let mut record = plain(replay.now, json!({}));
-        if id == "processor:goal-state" {
-            record["payload"] = json!({});
-        }
-        steps.insert(id.to_owned(), record);
-    }
-    json!({
-        "input": replay.input,
-        "result": {},
-        "runId": replay.run_id,
-        "status": "success",
-        "stepExecutionPath": OTHER_STEPS,
-        "steps": steps,
-    })
+    Value::Object(task)
 }
 
 /// `time-travel-async` and `restart-async`: every step replays with the run input as output.
 fn replay_async(replay: &Replay<'_>) -> Value {
-    let path = all_steps();
-    let mut steps = Map::new();
-    steps.insert("input".to_owned(), replay.input.clone());
-    for &id in &path {
-        steps.insert(id.to_owned(), plain(replay.now, replay.input.clone()));
-    }
-    json!({
-        "input": replay.input,
-        "result": replay.input,
-        "runId": replay.run_id,
-        "status": "success",
-        "stepExecutionPath": path,
-        "steps": steps,
-    })
+    let run = dev::workflow::engine::run_steps(
+        &all_steps(),
+        Some(replay.input.clone()),
+        || replay.now,
+        |_, input| Ok(input.cloned().unwrap_or(Value::Null)),
+    );
+    dev::workflow::engine::response(replay.run_id, run)
 }
 
 fn all_steps() -> Vec<&'static str> {
