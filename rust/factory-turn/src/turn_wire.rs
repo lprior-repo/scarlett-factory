@@ -194,6 +194,7 @@ fn output_text(output: &ToolOutput) -> String {
     match output {
         ToolOutput::Json(value) => value.to_string(),
         ToolOutput::ErrorText(text) => text.clone(),
+        ToolOutput::Denied(reason) => reason.clone(),
     }
 }
 
@@ -225,7 +226,7 @@ fn restore_tool_results(body: &mut Value, history: &[Message]) {
             continue;
         };
         *block = match output {
-            ToolOutput::Json(_) => json!({
+            ToolOutput::Json(_) | ToolOutput::Denied(_) => json!({
                 "type": "tool_result",
                 "tool_use_id": id,
                 "content": output_text(output),

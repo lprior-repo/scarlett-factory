@@ -8,7 +8,7 @@ use rig_reqwest::ReqwestClient;
 use rig_reqwest::reqwest;
 
 use crate::FactoryError;
-use crate::provider::{Provider, ProviderReply, WireRequest};
+use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
 
 /// A streamed body: rig's transport chunks, with transport errors as [`FactoryError`].
 pub type BodyStream = Pin<Box<dyn Stream<Item = Result<Bytes, FactoryError>> + Send + 'static>>;
@@ -147,6 +147,16 @@ fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
 impl Provider for RigProvider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
         let reply = self.runtime.block_on(self.http.send_raw(request))?;
+        Ok(ProviderReply {
+            status: reply.status,
+            body: parse_json(&reply.body)?,
+        })
+    }
+}
+
+impl AsyncProvider for RigHttp {
+    async fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+        let reply = self.send_raw(request).await?;
         Ok(ProviderReply {
             status: reply.status,
             body: parse_json(&reply.body)?,
