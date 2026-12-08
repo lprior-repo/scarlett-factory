@@ -9,6 +9,12 @@ use axum::http::StatusCode;
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::{RawReply, RigHttp};
+use rig_core::completion::CompletionRequest;
+use rig_core::completion::message::Message as RigMessage;
+use rig_core::operation::Completion;
+use rig_core::providers::anthropic::AnthropicConfig;
+use rig_core::providers::openai::{OpenAIConfig, wire::Chat};
+use rig_core::wire::{Body, Encoded, Mode, Wire};
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agent_generate::{output_text, post_responses};
@@ -143,24 +149,47 @@ async fn mastra_gateway_text(
         .unwrap_or_else(|| MASTRA_GATEWAY_DEFAULT_URL.to_owned());
     let gateway = gateway.trim_end_matches('/');
     let base_url = format!("{}/v1", gateway.strip_suffix("/v1").unwrap_or(gateway));
-    let body = openrouter_chat_body(model_id, system, user, schema);
+    let body = openrouter_chat_body(model_id, system, user, schema)?;
     post_chat_completions(&base_url, api_key, &body, MASTRA_GATEWAY_USER_AGENT).await
 }
 
 /// The OpenRouter-style body the Mastra gateway receives: the system prompt as a text part.
-fn openrouter_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
-    json!({
-        "model": model_id,
-        "messages": [
-            {"role":"system","content":[{"type":"text","text":system}]},
-            {"role":"user","content":user}
-        ],
-        "response_format": {"type":"json_schema","json_schema":{
-            "schema":openai_strict_schema(schema),
-            "strict":true,
-            "name":"response"
-        }}
-    })
+/// Encoded by rig-core's OpenAI chat wire, which writes the system prompt as a text part and the
+/// user prompt as a string. The schema is passed through as built here; `output_schema` would have
+/// rig rewrite it (it adds `additionalProperties: false`).
+fn openrouter_chat_body(
+    model_id: &str,
+    system: &str,
+    user: &str,
+    schema: &Value,
+) -> Result<Value, DispatchError> {
+    // Only the encoded body is used, so the wire's credential is never sent.
+    let wire = Chat::new(OpenAIConfig::new(""), model_id);
+    let request = CompletionRequest::new(user)
+        .preamble(system)
+        .additional_params(
+            json!({"response_format": {"type":"json_schema","json_schema":{
+                "schema":openai_strict_schema(schema),
+                "strict":true,
+                "name":"response"
+            }}}),
+        );
+    rig_body(&wire, request)
+}
+
+/// Encodes `request` on `wire` and returns the JSON body rig-core would send.
+fn rig_body(
+    wire: &impl Wire<Op = Completion, Payload = Encoded>,
+    request: CompletionRequest,
+) -> Result<Value, DispatchError> {
+    let encoded = wire
+        .encode(request, Mode::Unary)
+        .map_err(|_| provider_failed())?;
+    let (_parts, body) = encoded.request.into_parts();
+    let Body::Bytes(bytes) = body else {
+        return Err(provider_failed());
+    };
+    serde_json::from_slice(&bytes).map_err(|_| provider_failed())
 }
 
 /// Default `@ai-sdk/google` base url, used when `GOOGLE_BASE_URL` is unset.
@@ -186,6 +215,9 @@ async fn gemini_generate_content(
     } else {
         format!("models/{model_id}")
     };
+    // Built by hand: rig's Gemini wire adds `thought: false`, `safetySettings: null` and
+    // `toolConfig: null`, and sends the system prompt as `systemInstruction.role: "model"`; the
+    // original's `@ai-sdk/google` body has none of these, so rig's bytes would differ.
     let body = json!({
         "contents": [{"role":"user","parts":[{"text":user}]}],
         "systemInstruction": {"parts":[{"text":system}]},
@@ -370,6 +402,7 @@ fn models_dev_base_url(provider: &str) -> Option<String> {
 
 /// Mastra's `createDeepSeek` chat model has no json_schema support: it injects the schema into a
 /// leading system message and asks for `json_object`.
+/// Built by hand: the body has no json_schema, which rig's chat wire would not produce.
 fn deepseek_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
     json!({
         "model": model_id,
@@ -383,6 +416,8 @@ fn deepseek_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) 
 }
 
 /// The json_schema chat completions body for openai-compatible models.
+/// Built by hand: rig's chat wire writes the system prompt as a content-part array, while
+/// `@ai-sdk/openai-compatible` sends it as a plain string, so rig's bytes would differ.
 fn json_schema_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
     json!({
         "model": model_id,
@@ -416,16 +451,7 @@ async fn anthropic_messages(
     let max_tokens = anthropic_max_output_tokens(model_id).ok_or_else(provider_failed)?;
     let base_url =
         models_dev_base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE_URL.to_owned());
-    let body = json!({
-        "model": model_id,
-        "max_tokens": max_tokens,
-        "system": [{"type":"text","text":system}],
-        "messages": [{"role":"user","content":[{"type":"text","text":user}]}],
-        "output_config": {"format": {
-            "type":"json_schema",
-            "schema": anthropic_schema(schema)
-        }}
-    });
+    let body = anthropic_body(model_id, system, user, schema, max_tokens)?;
     let response = post_json(
         &base_url,
         "/messages".to_owned(),
@@ -439,6 +465,71 @@ async fn anthropic_messages(
     )
     .await?;
     Ok(anthropic_text(&response))
+}
+
+/// The Messages body rig-core encodes for `@ai-sdk/anthropic`: the system prompt as a text block,
+/// the user prompt as a text block, and the schema under `output_config.format`.
+fn anthropic_body(
+    model_id: &str,
+    system: &str,
+    user: &str,
+    schema: &Value,
+    max_tokens: u64,
+) -> Result<Value, DispatchError> {
+    let wire = AnthropicConfig::new("").completion(model_id);
+    let request = CompletionRequest::new(RigMessage::user(user))
+        .max_tokens(max_tokens)
+        .preamble(system)
+        .additional_params(json!({"output_config": {"format": {
+            "type":"json_schema",
+            "schema": anthropic_schema(schema)
+        }}}));
+    rig_body(&wire, request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anthropic_body_is_the_messages_shape_the_original_sends() {
+        let schema = json!({"type":"object","properties":{"a":{"type":"string"}},"required":["a"]});
+        let body = anthropic_body("claude-x", "SYS", "USER", &schema, 8192);
+        assert_eq!(
+            body.ok(),
+            Some(json!({
+                "model": "claude-x",
+                "max_tokens": 8192,
+                "system": [{"type":"text","text":"SYS"}],
+                "messages": [{"role":"user","content":[{"type":"text","text":"USER"}]}],
+                "output_config": {"format": {
+                    "type":"json_schema",
+                    "schema": anthropic_schema(&schema)
+                }}
+            }))
+        );
+    }
+
+    #[test]
+    fn openrouter_body_is_the_chat_shape_the_gateway_receives() {
+        let schema = json!({"type":"object","properties":{"a":{"type":"string"}},"required":["a"]});
+        let body = openrouter_chat_body("gpt-x", "SYS", "USER", &schema);
+        assert_eq!(
+            body.ok(),
+            Some(json!({
+                "model": "gpt-x",
+                "messages": [
+                    {"role":"system","content":[{"type":"text","text":"SYS"}]},
+                    {"role":"user","content":"USER"}
+                ],
+                "response_format": {"type":"json_schema","json_schema":{
+                    "schema": openai_strict_schema(&schema),
+                    "strict": true,
+                    "name": "response"
+                }}
+            }))
+        );
+    }
 }
 
 /// Concatenates the `text` content blocks of a Messages API response.
