@@ -5,8 +5,9 @@ use url::Host;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct GitLabDirectConfig {
-    pub(super) user_url: Url,
-    pub(super) projects_url: Url,
+    /// The SDK's base URL after its trailing-slash strip. Every request target is
+    /// `${api_prefix}${apiPath}${suffix}`, so the prefix may carry a `?`/`#` the SDK never parses.
+    pub(super) api_prefix: String,
     pub(super) endpoint_host: String,
 }
 
@@ -43,38 +44,45 @@ pub(super) fn parse_gitlab_direct_config(raw_base_url: &str) -> Option<GitLabDir
     };
 
     // The SDK strips trailing slashes from the raw string, then fetch parses the concatenation.
-    let prefix = raw_base_url.trim_end_matches('/');
-    let user_url = Url::parse(&format!("{prefix}/api/v4/user")).ok()?;
-    let projects_url = Url::parse(&format!("{prefix}/api/v4/projects")).ok()?;
+    let api_prefix = raw_base_url.trim_end_matches('/').to_owned();
+    Url::parse(&format!("{api_prefix}/api/v4/user")).ok()?;
     Some(GitLabDirectConfig {
-        user_url,
-        projects_url,
+        api_prefix,
         endpoint_host,
     })
 }
 
+/// Parses `${api_prefix}${api_target}` the way the SDK's fetch does.
+pub(super) fn request_url(api_prefix: &str, api_target: &str) -> Option<Url> {
+    Url::parse(&format!("{api_prefix}{api_target}")).ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_gitlab_direct_config;
+    use super::{parse_gitlab_direct_config, request_url};
+
+    fn target(raw: &str, api_target: &str) -> Option<String> {
+        let config = parse_gitlab_direct_config(raw)?;
+        request_url(&config.api_prefix, api_target).map(|url| url.as_str().to_owned())
+    }
 
     #[test]
     fn preserves_base_prefix_and_removes_sdk_trailing_slashes() {
-        let config = parse_gitlab_direct_config("http://127.0.0.1:4123/gitlab/group/repo///");
-        assert!(
-            matches!(&config, Some(value) if value.user_url.as_str() == "http://127.0.0.1:4123/gitlab/group/repo/api/v4/user")
+        assert_eq!(
+            target("http://127.0.0.1:4123/gitlab/group/repo///", "/api/v4/user").as_deref(),
+            Some("http://127.0.0.1:4123/gitlab/group/repo/api/v4/user")
         );
+        let config = parse_gitlab_direct_config("http://127.0.0.1:4123/gitlab/group/repo///");
         assert!(matches!(&config, Some(value) if value.endpoint_host == "127.0.0.1:4123"));
     }
 
     #[test]
     fn accepts_https_hosts_and_loopback_http_like_the_sdk() {
+        assert_eq!(
+            target("https://gitlab.example.com:8443/base/", "/api/v4/projects").as_deref(),
+            Some("https://gitlab.example.com:8443/base/api/v4/projects")
+        );
         let production = parse_gitlab_direct_config("https://gitlab.example.com:8443/base/");
-        assert!(
-            matches!(&production, Some(value) if value.user_url.as_str() == "https://gitlab.example.com:8443/base/api/v4/user")
-        );
-        assert!(
-            matches!(&production, Some(value) if value.projects_url.as_str() == "https://gitlab.example.com:8443/base/api/v4/projects")
-        );
         assert!(matches!(&production, Some(value) if value.endpoint_host == "gitlab.example.com:8443"));
         assert!(matches!(
             parse_gitlab_direct_config("https://gitlab.example.com:443"),
@@ -107,6 +115,20 @@ mod tests {
     }
 
     #[test]
+    fn empty_query_and_fragment_shift_the_request_target_like_the_sdk() {
+        // The SDK concatenates `${base}/api/v4/projects?…`; WHATWG parsing then moves the
+        // path into the query (`?`) or the fragment (`#`), which fetch never sends.
+        assert_eq!(
+            target("http://127.0.0.1:4123/base?", "/api/v4/projects?membership=true").as_deref(),
+            Some("http://127.0.0.1:4123/base?/api/v4/projects?membership=true")
+        );
+        assert_eq!(
+            target("http://127.0.0.1:4123/base#", "/api/v4/projects?membership=true").as_deref(),
+            Some("http://127.0.0.1:4123/base#/api/v4/projects?membership=true")
+        );
+    }
+
+    #[test]
     fn rejects_urls_outside_the_sdk_boundary() {
         [
             "",
@@ -127,14 +149,15 @@ mod tests {
 
     #[test]
     fn builds_request_urls_from_the_raw_string_like_the_sdk() {
-        let config = parse_gitlab_direct_config("http://127.0.0.1:80/%C3%A9///");
-        assert!(matches!(&config, Some(value) if value.user_url.path() == "/%C3%A9/api/v4/user"));
-        assert!(matches!(&config, Some(value) if value.endpoint_host == "127.0.0.1"));
-        assert!(
-            matches!(&config, Some(value) if value.projects_url.path() == "/%C3%A9/api/v4/projects")
+        assert_eq!(
+            target("http://127.0.0.1:80/%C3%A9///", "/api/v4/user").as_deref(),
+            Some("http://127.0.0.1/%C3%A9/api/v4/user")
         );
-        // A space after the slashes defeats the SDK's `/+$` strip, so the path keeps it encoded.
-        let spaced = parse_gitlab_direct_config(" http://127.0.0.1:80/%C3%A9/// ");
-        assert!(matches!(&spaced, Some(value) if value.user_url.path() == "/%C3%A9///%20/api/v4/user"));
+        // A trailing space defeats the SDK's `/+$` strip, so the slashes stay and the space
+        // is percent-encoded by the URL parser.
+        assert_eq!(
+            target("http://127.0.0.1:80/%C3%A9/// ", "/api/v4/user").as_deref(),
+            Some("http://127.0.0.1/%C3%A9///%20/api/v4/user")
+        );
     }
 }

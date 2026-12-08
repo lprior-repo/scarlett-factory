@@ -1,0 +1,141 @@
+{
+  "plain": {
+    "requestTargets": [
+      "/api/v4/user [private-token sent: tok]",
+      "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "trailing-slash": {
+    "requestTargets": [
+      "/api/v4/user [private-token sent: tok]",
+      "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "base-prefix": {
+    "requestTargets": [
+      "/gl/api/v4/user [private-token sent: tok]",
+      "/gl/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "empty-query": {
+    "requestTargets": [
+      "/?/api/v4/user [private-token sent: tok]",
+      "/?/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "empty-fragment": {
+    "requestTargets": [
+      "/ [private-token sent: tok]",
+      "/ [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "triple-slash-space": {
+    "requestTargets": [
+      "/base///%20/api/v4/user [private-token sent: tok]",
+      "/base///%20/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "redirect-same": {
+    "requestTargets": [
+      "/redir-same/api/v4/user [private-token sent: tok]",
+      "/api/v4/user [private-token sent: tok]",
+      "/redir-same/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]",
+      "/api/v4/user [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "redirect-cross": {
+    "requestTargets": [
+      "/redir-cross/api/v4/user [private-token sent: tok]",
+      "/api/v4/user [private-token sent: tok]",
+      "/redir-cross/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]",
+      "/api/v4/user [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": true,
+      "value": {}
+    },
+    "projects": {
+      "ok": true
+    }
+  },
+  "redirect-bad": {
+    "requestTargets": [
+      "/redir-bad/api/v4/user [private-token sent: tok]",
+      "/redir-bad/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": false,
+      "message": "fetch failed",
+      "status": null
+    },
+    "projects": {
+      "ok": false,
+      "message": "fetch failed"
+    }
+  },
+  "redirect-loop": {
+    "requestTargets": [
+      42,
+      "/loopx [private-token sent: tok]",
+      "/loop/api/v4/user [private-token sent: tok]"
+    ],
+    "result": {
+      "ok": false,
+      "message": "fetch failed",
+      "status": null
+    },
+    "projects": {
+      "ok": false,
+      "message": "fetch failed"
+    }
+  }
+}

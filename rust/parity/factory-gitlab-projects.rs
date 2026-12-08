@@ -96,17 +96,10 @@ pub(super) async fn list_projects(gitlab: &LoopbackGitLab) -> Result<Projects, S
     let mut projects = Projects::default();
     let token = gitlab.access_token.as_str();
     for page in 1..=u64::MAX {
-        let mut url = gitlab.projects_url.clone();
-        url.query_pairs_mut()
-            .append_pair("membership", "true")
-            .append_pair("simple", "true")
-            .append_pair("with_issues_enabled", "true")
-            .append_pair("min_access_level", "20")
-            .append_pair("order_by", "last_activity_at")
-            .append_pair("sort", "desc")
-            .append_pair("page", &page.to_string())
-            .append_pair("per_page", "100");
-        let (status, body) = gitlab.request(url).await.map_err(fetch_failure)?;
+        let target = format!(
+            "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page={page}&per_page=100"
+        );
+        let (status, body) = gitlab.request(&target).await.map_err(fetch_failure)?;
         if status == StatusCode::CONFLICT {
             // A 409 discards all pages from this connection, including prior successful pages.
             return Ok(Projects::default());

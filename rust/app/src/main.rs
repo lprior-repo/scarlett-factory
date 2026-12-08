@@ -435,13 +435,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let gitlab = match source_control_config.gitlab.as_ref() {
         Some(gitlab_auth) => {
-            // The SDK defaults an unset GITLAB_BASE_URL to gitlab.com; a blank value fails its URL parse.
-            let base_url = gitlab_auth
-                .base_url
-                .as_deref()
-                .unwrap_or("https://gitlab.com")
-                .trim();
-            if base_url.is_empty() {
+            let base_url = gitlab_auth.base_url.as_deref().unwrap_or("https://gitlab.com");
+            // The SDK reads the raw value (no trim) and fails on a blank one at construction.
+            if base_url.trim().is_empty() {
                 return Err(environment::required_message("GITLAB_BASE_URL").into());
             }
             Some(Arc::new(units::gitlab::LoopbackGitLab::new(
