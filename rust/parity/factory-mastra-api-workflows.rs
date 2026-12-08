@@ -667,7 +667,7 @@ fn processor_message_list(messages: Value, system_messages: Vec<Value>) -> Value
 
 // Matches `TaskStateProcessor.processInput`; the phase switch invokes it for `input` runs.
 // See state-processor-B9kxpM53.js:708-715 and run-registry-CCh16a_c.js:7875-7893.
-fn task_state_input_success(input: Value, run_id: &str) -> Value {
+fn task_state_output(input: &Value) -> Value {
     const TASK_STATE_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
 
     let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
@@ -678,66 +678,19 @@ fn task_state_input_success(input: Value, run_id: &str) -> Value {
         .unwrap_or_default();
     system_messages.push(json!({"role":"system","content":TASK_STATE_NOTICE}));
     let message_list = processor_message_list(messages.clone(), system_messages.clone());
-    let output = json!({
+    json!({
         "messageList": message_list,
         "messages": messages,
         "phase": "input",
         "state": {},
         "systemMessages": system_messages
-    });
-    let mut steps = Map::new();
-    steps.insert("input".to_owned(), input.clone());
-    for step_id in INPUT_PROCESSOR_STEP_IDS {
-        let started_at = Utc::now().timestamp_millis();
-        let ended_at = Utc::now().timestamp_millis();
-        steps.insert(
-            step_id.to_owned(),
-            json!({
-                "endedAt": ended_at,
-                "output": output,
-                "startedAt": started_at,
-                "status": "success"
-            }),
-        );
-    }
-    json!({
-        "input": input,
-        "result": output,
-        "runId": run_id,
-        "status": "success",
-        "stepExecutionPath": INPUT_PROCESSOR_STEP_IDS,
-        "steps": steps
     })
 }
-fn empty_processor_success(input: Value, run_id: &str, step_ids: &[&str]) -> Value {
-    let mut steps = Map::new();
-    steps.insert("input".to_owned(), input.clone());
-    for step_id in step_ids {
-        let started_at = Utc::now().timestamp_millis();
-        let ended_at = Utc::now().timestamp_millis();
-        steps.insert(
-            (*step_id).to_owned(),
-            json!({
-                "endedAt": ended_at,
-                "output": {},
-                "startedAt": started_at,
-                "status": "success"
-            }),
-        );
-    }
-    json!({
-        "input": input,
-        "result": {},
-        "runId": run_id,
-        "status": "success",
-        "stepExecutionPath": step_ids,
-        "steps": steps
-    })
-}
+
 // These output hooks preserve an empty `outputStep`: the refusal hook sees no refusal
 // (run-registry-CCh16a_c.js:8123-8150), and credential stamping sees no response messages
 // (reply-credential-processor.js:31-41).
-fn output_step_success(input: Value, run_id: &str) -> Value {
+fn output_step_output(input: &Value) -> Value {
     let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
     let system_messages = input
         .get("systemMessages")
@@ -745,68 +698,83 @@ fn output_step_success(input: Value, run_id: &str) -> Value {
         .cloned()
         .unwrap_or_default();
     let message_list = processor_message_list(messages.clone(), system_messages.clone());
-    let output = json!({
+    json!({
         "messageList": message_list,
         "messages": messages,
         "phase": "outputStep",
         "state": {},
         "stepNumber": input.get("stepNumber").cloned().unwrap_or(json!(0)),
         "systemMessages": system_messages
-    });
-    let mut steps = Map::new();
-    steps.insert("input".to_owned(), input.clone());
-    for step_id in OUTPUT_PROCESSOR_STEP_IDS {
-        let started_at = Utc::now().timestamp_millis();
-        let ended_at = Utc::now().timestamp_millis();
-        steps.insert(
-            step_id.to_owned(),
-            json!({
-                "endedAt": ended_at,
-                "output": output,
-                "startedAt": started_at,
-                "status": "success"
-            }),
-        );
-    }
-    json!({
-        "input": input,
-        "result": output,
-        "runId": run_id,
-        "status": "success",
-        "stepExecutionPath": OUTPUT_PROCESSOR_STEP_IDS,
-        "steps": steps
     })
 }
-fn failed_processor_start(
-    run_id: &str,
-    input: Option<Value>,
-    step_id: &str,
-    error: Value,
-    started_at: i64,
-) -> Value {
-    let mut steps = Map::new();
-    if let Some(input) = &input {
-        steps.insert("input".to_owned(), input.clone());
+
+fn processor_phase_matches(workflow_id: &str, input: &Value) -> bool {
+    matches!(
+        (workflow_id, input.get("phase").and_then(Value::as_str)),
+        ("code-agent-input-processor", Some("input"))
+            | ("code-agent-output-processor", Some("outputStep"))
+    )
+}
+
+// Inputs the processor workflows execute as steps; anything else takes the generic
+// success body. Branches mirror the runner's switch (run-registry-CCh16a_c.js:7875-8160).
+fn processor_accepts(workflow_id: &str, input: &Value) -> bool {
+    if !matches!(
+        workflow_id,
+        "code-agent-input-processor" | "code-agent-output-processor"
+    ) {
+        return false;
     }
-    steps.insert(
-        step_id.to_owned(),
-        json!({
-            "endedAt": Utc::now().timestamp_millis(),
-            "error": error.clone(),
-            "startedAt": started_at,
-            "status": "failed"
-        }),
+    let phase_matches = processor_phase_matches(workflow_id, input);
+    let message_list_set = input.get("messageList").is_some_and(|list| !list.is_null());
+    let messages_array = input.get("messages").is_some_and(Value::is_array);
+    (message_list_set && phase_matches)
+        || input.as_object().is_some_and(Map::is_empty)
+        || (phase_matches && messages_array)
+}
+
+// The runner calls MessageList methods in both phases: `run-registry-CCh16a_c.js:7885-7888`
+// and `:8123-8132`. A missing input fails destructuring before any hook runs.
+fn processor_output(workflow_id: &str, input: Option<&Value>) -> Result<Value, Value> {
+    let Some(input) = input else {
+        return Err(json!({
+            "message": "Cannot destructure property 'phase' of 'input' as it is undefined.",
+            "name": "TypeError"
+        }));
+    };
+    let message_list_set = input.get("messageList").is_some_and(|list| !list.is_null());
+    if message_list_set && processor_phase_matches(workflow_id, input) {
+        return Err(json!({
+            "message": "checkedMessageList.makeMessageSourceChecker is not a function",
+            "name": "TypeError"
+        }));
+    }
+    let messages_array = input.get("messages").is_some_and(Value::is_array);
+    let phase = input.get("phase").and_then(Value::as_str);
+    Ok(match (workflow_id, phase) {
+        ("code-agent-input-processor", Some("input")) if messages_array => task_state_output(input),
+        ("code-agent-output-processor", Some("outputStep")) if messages_array => {
+            output_step_output(input)
+        }
+        _ => json!({}),
+    })
+}
+
+// Every step of a processor workflow shares one hook output, so it is computed once.
+fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value {
+    let step_ids: &[&str] = match workflow_id {
+        "code-agent-input-processor" => &INPUT_PROCESSOR_STEP_IDS,
+        "code-agent-output-processor" => &OUTPUT_PROCESSOR_STEP_IDS,
+        _ => &["processor:task-state"],
+    };
+    let outcome = processor_output(workflow_id, input.as_ref());
+    let run = dev::workflow::engine::run_steps(
+        step_ids,
+        input,
+        || Utc::now().timestamp_millis(),
+        |_, _| outcome.clone(),
     );
-    let mut result = Map::new();
-    result.insert("error".to_owned(), error);
-    if let Some(input) = input {
-        result.insert("input".to_owned(), input);
-    }
-    result.insert("runId".to_owned(), json!(run_id));
-    result.insert("status".to_owned(), json!("failed"));
-    result.insert("stepExecutionPath".to_owned(), json!([step_id]));
-    result.insert("steps".to_owned(), Value::Object(steps));
-    Value::Object(result)
+    dev::workflow::engine::response(run_id, run)
 }
 
 /// Execute the deterministic processor workflow start path.
@@ -849,76 +817,10 @@ pub(super) async fn start_workflow_run(
     }
 
     let result = match input_data {
-        None => {
-            let step_id = match workflow_id {
-                "code-agent-output-processor" => OUTPUT_PROCESSOR_STEP_IDS[0],
-                "code-agent-input-processor" => INPUT_PROCESSOR_STEP_IDS[0],
-                _ => "processor:task-state",
-            };
-            let error = json!({
-                "message": "Cannot destructure property 'phase' of 'input' as it is undefined.",
-                "name": "TypeError"
-            });
-            failed_processor_start(run_id, None, step_id, error, timestamp.timestamp_millis())
+        Some(input_data) if processor_accepts(workflow_id, &input_data) => {
+            processor_run(workflow_id, run_id, Some(input_data))
         }
-        Some(input_data)
-            if input_data
-                .get("messageList")
-                .is_some_and(|message_list| !message_list.is_null())
-                && matches!(
-                    (workflow_id, input_data.get("phase").and_then(Value::as_str)),
-                    ("code-agent-input-processor", Some("input"))
-                        | ("code-agent-output-processor", Some("outputStep"))
-                ) =>
-        {
-            // The runner calls MessageList methods in both phases:
-            // `run-registry-CCh16a_c.js:7885-7888` and `:8123-8132`.
-            let step_id = if workflow_id == "code-agent-output-processor" {
-                OUTPUT_PROCESSOR_STEP_IDS[0]
-            } else {
-                INPUT_PROCESSOR_STEP_IDS[0]
-            };
-            let error = json!({
-                "message": "checkedMessageList.makeMessageSourceChecker is not a function",
-                "name": "TypeError"
-            });
-            failed_processor_start(
-                run_id,
-                Some(input_data),
-                step_id,
-                error,
-                timestamp.timestamp_millis(),
-            )
-        }
-        // With no phase, the processor runner's switch does not invoke a processor hook
-        // (run-registry-CCh16a_c.js:7875-8160); the run graph reports empty successful steps.
-        Some(input_data)
-            if input_data.as_object().is_some_and(Map::is_empty)
-                && workflow_id == "code-agent-input-processor" =>
-        {
-            empty_processor_success(input_data, run_id, &INPUT_PROCESSOR_STEP_IDS)
-        }
-        Some(input_data)
-            if input_data.as_object().is_some_and(Map::is_empty)
-                && workflow_id == "code-agent-output-processor" =>
-        {
-            empty_processor_success(input_data, run_id, &OUTPUT_PROCESSOR_STEP_IDS)
-        }
-        Some(input_data)
-            if workflow_id == "code-agent-input-processor"
-                && input_data.get("phase").and_then(Value::as_str) == Some("input")
-                && input_data.get("messages").is_some_and(Value::is_array) =>
-        {
-            task_state_input_success(input_data, run_id)
-        }
-        Some(input_data)
-            if workflow_id == "code-agent-output-processor"
-                && input_data.get("phase").and_then(Value::as_str) == Some("outputStep")
-                && input_data.get("messages").is_some_and(Value::is_array) =>
-        {
-            output_step_success(input_data, run_id)
-        }
-
+        None => processor_run(workflow_id, run_id, None),
         Some(input_data) => json!({
             "runId": run_id,
             "status": "success",
