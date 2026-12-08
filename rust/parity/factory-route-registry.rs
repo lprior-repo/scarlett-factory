@@ -45,6 +45,12 @@ fn mcp_path(path: &str) -> bool {
 
 pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
     let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
+    if matches!(&original, Original::Disabled)
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/api"
+    {
+        return api_root_html(request.headers());
+    }
     if matches!(&original, Original::Disabled) && !is_registered(request.method(), &routed) {
         if request.method() == Method::OPTIONS {
             return preflight(request.headers());
@@ -63,6 +69,25 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
         return not_found(request.headers());
     }
     original::proxy(State(original), request).await
+}
+
+/// Exact `GET /api` body from the deployer's `rootHandler`; only `${baseUrl}` varies.
+/// Source: node_modules/@mastra/deployer/dist/server/index.js:4326-4449.
+fn api_root_html(request_headers: &HeaderMap) -> Response {
+    let host = request_headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("localhost");
+    let html = include_str!("factory-api-root-template.html")
+        .replace("${baseUrl}", &format!("http://{host}"));
+    let mut response = (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
+        html,
+    )
+        .into_response();
+    super::factory_health::add_cors(request_headers, response.headers_mut());
+    response
 }
 
 fn welcome_html(request_headers: &HeaderMap) -> Response {
