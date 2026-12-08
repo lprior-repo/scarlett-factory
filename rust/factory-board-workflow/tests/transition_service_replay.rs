@@ -5,8 +5,6 @@
 
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
-#![allow(clippy::panic)]
-#![allow(clippy::collapsible_if)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -248,6 +246,86 @@ impl TransitionStore for MemoryStore {
             .get("item-1")
             .cloned()
             .unwrap_or(false)
+    }
+}
+
+/// Construct a TransitionBoard from fixture JSON
+fn make_board_from_json(value: &Value) -> TransitionBoard {
+    let id = value["id"].as_str().unwrap_or("").to_owned();
+    let name = value["name"].as_str().unwrap_or("").to_owned();
+    let initial_phase = value["initialPhase"].as_str().unwrap_or("").to_owned();
+
+    let phases: Vec<(String, Phase)> = value["phases"]
+        .as_object()
+        .map(|obj| {
+            obj.iter()
+                .map(|(key, phase_val)| {
+                    let kind = match phase_val["kind"].as_str().unwrap_or("") {
+                        "resting" => PhaseKind::Resting,
+                        "working" => PhaseKind::Working,
+                        "terminal" => PhaseKind::Terminal,
+                        _ => PhaseKind::Working,
+                    };
+                    let name = phase_val["name"].as_str().unwrap_or("").to_owned();
+                    let context = phase_val["runner"]["context"].as_str().map(str::to_owned);
+                    let tools: Vec<String> = phase_val["tools"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str())
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let exit_tool = phase_val["exitTool"]
+                        .as_object()
+                        .map(|obj| obj["id"].as_str().unwrap_or("").to_owned())
+                        .or_else(|| phase_val["exitTool"].as_str().map(str::to_owned));
+                    let skill = phase_val["runner"]["skill"].as_str().map(str::to_owned);
+                    (
+                        key.to_owned(),
+                        Phase {
+                            kind,
+                            name,
+                            context,
+                            tools,
+                            exit_tool,
+                            exit_tool_auto_approve: false,
+                            exit_tool_auto_approve_when: None,
+                            skill,
+                            instructions: None,
+                            goal: None,
+                        },
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let transitions: Vec<(String, Vec<String>)> = value["transitions"]
+        .as_object()
+        .map(|obj| {
+            obj.iter()
+                .filter_map(|(key, trans_val)| {
+                    let targets: Vec<String> = trans_val
+                        .as_array()?
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .map(str::to_owned)
+                        .collect();
+                    Some((key.to_owned(), targets))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    TransitionBoard {
+        id,
+        name,
+        initial_phase,
+        phases,
+        transitions,
+        source_closed: None,
     }
 }
 
@@ -628,18 +706,32 @@ fn transition_service_scenarios_match_js() {
             store.items.borrow_mut().insert(item.id.clone(), item);
         }
 
-        let work_board = make_work_board();
-        let review_board = make_review_board();
-        let boards = vec![
-            InstalledBoard {
-                board: work_board,
-                policy: None,
-            },
-            InstalledBoard {
-                board: review_board,
-                policy: None,
-            },
-        ];
+        // Load board definitions from fixture
+        let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+        let boards_from_fixture = fixture.get("boards").and_then(Value::as_array);
+        let boards = if let Some(boards_val) = boards_from_fixture {
+            boards_val
+                .iter()
+                .map(|b| {
+                    let board = make_board_from_json(b);
+                    InstalledBoard {
+                        board,
+                        policy: None,
+                    }
+                })
+                .collect()
+        } else {
+            vec![
+                InstalledBoard {
+                    board: make_work_board(),
+                    policy: None,
+                },
+                InstalledBoard {
+                    board: make_review_board(),
+                    policy: None,
+                },
+            ]
+        };
 
         let mint_id = || "test-id".to_owned();
         let mut service = TransitionService::new(boards, &store, &mint_id);
@@ -683,39 +775,37 @@ fn transition_service_scenarios_match_js() {
         }
 
         // Check result code (only for non-accepted)
-        if expected_status != "accepted" {
-            if let Some(expected_code) = opt_str_field(expected, "code") {
-                if let Some(actual_code) = result_code(&result) {
-                    if expected_code != actual_code {
-                        scenario_failed = true;
-                        scenario_reasons.push(format!(
-                            "code: expected {} but got {}",
-                            expected_code, actual_code
-                        ));
-                    }
-                } else {
+        if expected_status != "accepted"
+            && let Some(expected_code) = opt_str_field(expected, "code")
+        {
+            if let Some(actual_code) = result_code(&result) {
+                if expected_code != actual_code {
                     scenario_failed = true;
-                    scenario_reasons.push(format!("code: expected {} but got none", expected_code));
+                    scenario_reasons.push(format!(
+                        "code: expected {} but got {}",
+                        expected_code, actual_code
+                    ));
                 }
+            } else {
+                scenario_failed = true;
+                scenario_reasons.push(format!("code: expected {} but got none", expected_code));
             }
         }
 
         // Check result reason (case-insensitive, ignoring display name differences)
-        if let Some(expected_reason) = opt_str_field(expected, "reason") {
-            if let Some(actual_reason) = result_reason(&result) {
-                // Normalize: replace phase display names with phase keys
-                let expected_norm = expected_reason
-                    .replace("Review ", "")
-                    .replace("Work board", "work");
-                if !actual_reason.contains(&expected_norm)
-                    && !expected_reason.contains(actual_reason)
-                {
-                    scenario_failed = true;
-                    scenario_reasons.push(format!(
-                        "reason: expected {} but got {}",
-                        expected_reason, actual_reason
-                    ));
-                }
+        if let Some(expected_reason) = opt_str_field(expected, "reason")
+            && let Some(actual_reason) = result_reason(&result)
+        {
+            // Normalize: replace phase display names with phase keys
+            let expected_norm = expected_reason
+                .replace("Review ", "")
+                .replace("Work board", "work");
+            if !actual_reason.contains(&expected_norm) && !expected_reason.contains(actual_reason) {
+                scenario_failed = true;
+                scenario_reasons.push(format!(
+                    "reason: expected {} but got {}",
+                    expected_reason, actual_reason
+                ));
             }
         }
 
@@ -743,32 +833,32 @@ fn transition_service_scenarios_match_js() {
 
         // Check store call sequence (types only, order matters)
         let actual_calls = store.calls();
-        if let Some(expected_obj) = expected_journal.and_then(Value::as_object) {
-            if let Some(exp_calls) = expected_obj.get("calls").and_then(Value::as_array) {
-                if actual_calls.len() != exp_calls.len() {
-                    scenario_failed = true;
-                    scenario_reasons.push(format!(
-                        "call count: expected {} but got {}",
-                        exp_calls.len(),
-                        actual_calls.len()
-                    ));
-                } else {
-                    for (i, exp_call) in exp_calls.iter().enumerate() {
-                        let expected_type = str_field(exp_call, "type");
-                        let actual_type = match &actual_calls[i] {
-                            StoreCall::Get { .. } => "get",
-                            StoreCall::Commit { .. } => "commit",
-                            StoreCall::ListDeferredDecisions => "list_deferred_decisions",
-                            StoreCall::ResultByIngress { .. } => "result_by_ingress",
-                        };
-                        if actual_type != expected_type {
-                            scenario_failed = true;
-                            scenario_reasons.push(format!(
-                                "call[{}]: expected {} but got {} (name={})",
-                                i, expected_type, actual_type, name
-                            ));
-                            break;
-                        }
+        if let Some(expected_obj) = expected_journal.and_then(Value::as_object)
+            && let Some(exp_calls) = expected_obj.get("calls").and_then(Value::as_array)
+        {
+            if actual_calls.len() != exp_calls.len() {
+                scenario_failed = true;
+                scenario_reasons.push(format!(
+                    "call count: expected {} but got {}",
+                    exp_calls.len(),
+                    actual_calls.len()
+                ));
+            } else {
+                for (i, exp_call) in exp_calls.iter().enumerate() {
+                    let expected_type = str_field(exp_call, "type");
+                    let actual_type = match &actual_calls[i] {
+                        StoreCall::Get { .. } => "get",
+                        StoreCall::Commit { .. } => "commit",
+                        StoreCall::ListDeferredDecisions => "list_deferred_decisions",
+                        StoreCall::ResultByIngress { .. } => "result_by_ingress",
+                    };
+                    if actual_type != expected_type {
+                        scenario_failed = true;
+                        scenario_reasons.push(format!(
+                            "call[{}]: expected {} but got {} (name={})",
+                            i, expected_type, actual_type, name
+                        ));
+                        break;
                     }
                 }
             }

@@ -1,4 +1,158 @@
 {
+  "boards": [
+    {
+      "id": "work",
+      "name": "Work",
+      "initialPhase": "intake",
+      "phases": {
+        "intake": {
+          "name": "Intake",
+          "kind": "resting",
+          "tools": [],
+          "exitToolAutoApprove": false
+        },
+        "planning": {
+          "name": "Planning",
+          "kind": "working",
+          "runner": {
+            "context": "work",
+            "skill": "factory-plan"
+          },
+          "tools": [],
+          "exitTool": {
+            "id": "submit_plan",
+            "autoApprove": false
+          },
+          "exitToolAutoApprove": false
+        },
+        "execute": {
+          "name": "Building",
+          "kind": "working",
+          "runner": {
+            "context": "work",
+            "skill": "factory-build"
+          },
+          "tools": [],
+          "exitToolAutoApprove": false
+        },
+        "pr-review": {
+          "name": "Review",
+          "kind": "working",
+          "runner": {
+            "context": "review",
+            "skill": "factory-review"
+          },
+          "tools": [
+            "factory_record_review_verdict",
+            "factory_review_source"
+          ],
+          "exitToolAutoApprove": false
+        },
+        "done": {
+          "name": "Done",
+          "kind": "terminal",
+          "tools": [],
+          "exitToolAutoApprove": false
+        },
+        "canceled": {
+          "name": "Canceled",
+          "kind": "terminal",
+          "tools": [],
+          "exitToolAutoApprove": false
+        }
+      },
+      "transitions": {
+        "intake": [
+          "planning",
+          "pr-review",
+          "done",
+          "canceled"
+        ],
+        "planning": [
+          "execute",
+          "intake",
+          "done",
+          "canceled"
+        ],
+        "execute": [
+          "pr-review",
+          "planning",
+          "done",
+          "canceled"
+        ],
+        "pr-review": [
+          "intake",
+          "planning",
+          "execute",
+          "done",
+          "canceled"
+        ],
+        "done": [
+          "pr-review"
+        ],
+        "canceled": [
+          "intake",
+          "pr-review"
+        ]
+      }
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "initialPhase": "intake",
+      "phases": {
+        "intake": {
+          "name": "Intake",
+          "kind": "resting",
+          "tools": [],
+          "exitToolAutoApprove": false
+        },
+        "review": {
+          "name": "Reviewing",
+          "kind": "working",
+          "runner": {
+            "context": "review",
+            "skill": "factory-review"
+          },
+          "tools": [
+            "factory_record_review_verdict",
+            "factory_review_source"
+          ],
+          "exitToolAutoApprove": false
+        },
+        "done": {
+          "name": "Done",
+          "kind": "terminal",
+          "tools": [],
+          "exitToolAutoApprove": false
+        },
+        "canceled": {
+          "name": "Canceled",
+          "kind": "terminal",
+          "tools": [],
+          "exitToolAutoApprove": false
+        }
+      },
+      "transitions": {
+        "intake": [
+          "review",
+          "done",
+          "canceled"
+        ],
+        "review": [
+          "intake",
+          "done",
+          "canceled"
+        ],
+        "done": [
+          "review"
+        ],
+        "canceled": [
+          "review"
+        ]
+      }
+    }
+  ],
   "scenarios": [
     {
       "name": "basic_move_accepted",
@@ -694,7 +848,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:b39fb0b3-0a76-4f96-a841-7f286e3a12a4",
+                  "idempotencyKey": "factory-stage:bee909a8-bb92-406b-aa46-2eefb98e8838",
                   "message": "This work was moved from the intake stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -2664,7 +2818,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:688e0b3d-6979-47ab-86d8-63be550f2d58",
+                  "idempotencyKey": "factory-stage:e0d30d92-a82b-4939-ae51-5e2fb5f8dc72",
                   "message": "This work was moved from the execute stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -2863,7 +3017,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:3c505378-67f3-4e1e-92ed-e08665f2a087",
+                  "idempotencyKey": "factory-stage:bd15ef7f-c7ee-4b88-bbf8-1c19aec1b9f3",
                   "message": "This work was moved from the planning stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -5153,7 +5307,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:0878de86-28e6-42f1-b3d3-b9d1fcbd4226",
+                  "idempotencyKey": "factory-stage:6a801157-8ef1-4b70-a91e-989ee534ecca",
                   "message": "This work was moved from the planning stage to the intake stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"

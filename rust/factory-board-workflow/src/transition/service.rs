@@ -102,38 +102,7 @@ impl<'s> TransitionService<'s> {
                 }
             }
         } else {
-            // Item not found: JS commits a rejection, gets stale back, then throws TypeError
-            // because committed.result is undefined. Model the TypeError.
-            let evaluation = Evaluation::Rejected {
-                code: "invalid_transition".to_owned(),
-                reason: "Work item not found.".to_owned(),
-            };
-            let commit_input = CommitInput {
-                autonomy: None,
-                consented_by: None,
-                org_id: call.org_id.clone(),
-                factory_project_id: call.factory_project_id.clone(),
-                work_item_id: call.work_item_id.clone(),
-                expected_revision: call.request.expected_revision,
-                destination_stage: call.request.stage.clone(),
-                destination_board: None,
-                actor_id: audit_actor_of(&call.request.actor).actor_id,
-                ingress_identity: call.request.ingress.identity.clone(),
-                transition_id: transition_id.clone(),
-                causal_chain: call.causal_chain.clone(),
-                evaluation,
-            };
-            self.store.commit(commit_input);
-            // JS gets { status: "stale" } from commit, tries to access committed.result,
-            // throws TypeError because result is undefined
-            let result = TransitionResult::Error {
-                name: "TypeError".to_owned(),
-                message: "Cannot read properties of undefined (reading 'status')".to_owned(),
-                code: None,
-                transition_id: transition_id.clone(),
-                item_id: call.work_item_id.clone(),
-            };
-            (result, None)
+            self.item_not_found(&call, &transition_id)
         };
         // Only record audit if not already recorded by refused() or evaluate_and_commit()
         // For item_not_found (Error variant), JS doesn't record audit because it throws
@@ -143,41 +112,102 @@ impl<'s> TransitionService<'s> {
         if !conflicts(&result) {
             return result;
         }
+        self.handle_conflict(&call, &result, &transition_id, &item, route)
+    }
+
+    /// Resolves revision conflicts: reached target or stale.
+    fn handle_conflict(
+        &self,
+        call: &TransitionCall,
+        result: &TransitionResult,
+        transition_id: &str,
+        item: &Option<WorkItem>,
+        route: Option<Route<'_>>,
+    ) -> TransitionResult {
         let Some(current) = self.store.get(&call.work_item_id) else {
-            return result;
+            return result.clone();
         };
-        let TransitionResult::Rejected(ref conflict) = result else {
-            // Error variants are not stale conflicts
-            return result;
+        let TransitionResult::Rejected(conflict) = result else {
+            return result.clone();
         };
         if reached_target(&call.request, current.board_id(), &current.stages) {
-            let mut retry = call.clone();
-            retry.request.expected_revision = current.revision;
-            if let Some(route) = route {
-                let again =
-                    self.evaluate_and_commit(&retry, &transition_id, &current, &route, true);
-                let current_opt = Some(current.clone());
-                self.record_transition(&retry, &again, &transition_id, &current_opt);
-                return match again {
-                    TransitionResult::Rejected(again) if is_revision_conflict(&again) => {
-                        match self.store.get(&call.work_item_id) {
-                            Some(latest) => stale(&again, &latest),
-                            None => TransitionResult::Error {
-                                name: "TypeError".to_owned(),
-                                message: "Cannot read properties of undefined (reading 'status')"
-                                    .to_owned(),
-                                code: None,
-                                transition_id: transition_id.to_owned(),
-                                item_id: call.work_item_id.to_owned(),
-                            },
-                        }
-                    }
-                    other => other,
-                };
-            }
-            return result;
+            self.reach_target_retry(call, transition_id, &current, route, item, conflict)
+        } else {
+            stale(conflict, &current)
         }
-        stale(conflict, &current)
+    }
+
+    /// JS throws TypeError for missing work item: model that.
+    fn item_not_found(
+        &self,
+        call: &TransitionCall,
+        transition_id: &str,
+    ) -> (TransitionResult, Option<Route<'_>>) {
+        let evaluation = Evaluation::Rejected {
+            code: "invalid_transition".to_owned(),
+            reason: "Work item not found.".to_owned(),
+        };
+        let commit_input = CommitInput {
+            autonomy: None,
+            consented_by: None,
+            org_id: call.org_id.clone(),
+            factory_project_id: call.factory_project_id.clone(),
+            work_item_id: call.work_item_id.clone(),
+            expected_revision: call.request.expected_revision,
+            destination_stage: call.request.stage.clone(),
+            destination_board: None,
+            actor_id: audit_actor_of(&call.request.actor).actor_id,
+            ingress_identity: call.request.ingress.identity.clone(),
+            transition_id: transition_id.to_owned(),
+            causal_chain: call.causal_chain.clone(),
+            evaluation,
+        };
+        self.store.commit(commit_input);
+        let result = TransitionResult::Error {
+            name: "TypeError".to_owned(),
+            message: "Cannot read properties of undefined (reading 'status')".to_owned(),
+            code: None,
+            transition_id: transition_id.to_owned(),
+            item_id: call.work_item_id.to_owned(),
+        };
+        (result, None)
+    }
+
+    /// Reached target: retry commit with current revision.
+    fn reach_target_retry(
+        &self,
+        call: &TransitionCall,
+        transition_id: &str,
+        current: &WorkItem,
+        route: Option<Route<'_>>,
+        _item: &Option<WorkItem>,
+        conflict: &Rejection,
+    ) -> TransitionResult {
+        let mut retry = call.clone();
+        retry.request.expected_revision = current.revision;
+        if let Some(route) = route {
+            let again = self.evaluate_and_commit(&retry, transition_id, current, &route, true);
+            let current_opt = Some(current.clone());
+            self.record_transition(&retry, &again, transition_id, &current_opt);
+            match again {
+                TransitionResult::Rejected(again) if is_revision_conflict(&again) => {
+                    match self.store.get(&call.work_item_id) {
+                        Some(latest) => stale(&again, &latest),
+                        None => TransitionResult::Error {
+                            name: "TypeError".to_owned(),
+                            message: "Cannot read properties of undefined (reading 'status')"
+                                .to_owned(),
+                            code: None,
+                            transition_id: transition_id.to_owned(),
+                            item_id: call.work_item_id.to_owned(),
+                        },
+                    }
+                }
+                other => other,
+            }
+        } else {
+            stale(conflict, current)
+        }
     }
 
     /// Routes and decides the move, then commits its evaluation (`#evaluateAndCommit`).
@@ -292,33 +322,51 @@ impl<'s> TransitionService<'s> {
         })
     }
 
-    /// Records the transition in the audit log (`#recordTransition`).
-    fn record_transition(
+    /// Constructs an audit entry for a transition.
+    fn build_audit_entry(
         &self,
         call: &TransitionCall,
         result: &TransitionResult,
         transition_id: &str,
         item: &Option<WorkItem>,
-    ) {
-        let Some(audit) = self.audit else { return };
-        // JS: if (result.status === "accepted" && result.stage === from && !request.reenter && !movedBoards) return;
-        if let (TransitionResult::Accepted { stage, .. }, Some(item)) = (result, item) {
-            let from = item.stages.last().map(|s| s.as_str()).unwrap_or("");
-            let moved_boards = call
-                .request
-                .to_board
-                .as_deref()
-                .is_some_and(|b| b != call.request.board);
-            if stage == from && !call.request.reenter && !moved_boards {
-                return;
-            }
-        }
+    ) -> AuditEntry {
         let actor_info = audit_actor_of(&call.request.actor);
         let action = match result {
             TransitionResult::Accepted { .. } => "factory.work_item.stage_moved".to_owned(),
             TransitionResult::Rejected(_) => "factory.work_item.transition_rejected".to_owned(),
             TransitionResult::Error { .. } => "factory.work_item.transition_rejected".to_owned(),
         };
+        let metadata = self.transition_metadata(call, result, transition_id);
+        let target_name = item
+            .as_ref()
+            .map(|i| i.title.clone())
+            .filter(|t| !t.is_empty());
+        let target = AuditTarget {
+            r#type: "work_item".to_owned(),
+            id: call.work_item_id.clone(),
+            name: target_name,
+        };
+        AuditEntry {
+            org_id: call.org_id.to_owned(),
+            factory_project_id: call.factory_project_id.to_owned(),
+            actor_id: actor_info.actor_id,
+            actor_type: actor_info.actor_type,
+            actor_profile: None,
+            context: None,
+            action,
+            idempotency_key: transition_id.to_owned(),
+            targets: vec![target],
+            metadata,
+        }
+    }
+
+    /// Builds transition metadata for audit entries.
+    fn transition_metadata(
+        &self,
+        call: &TransitionCall,
+        result: &TransitionResult,
+        transition_id: &str,
+    ) -> HashMap<String, String> {
         let mut metadata = HashMap::new();
         metadata.insert("transitionId".to_owned(), transition_id.to_owned());
         metadata.insert("ingressType".to_owned(), call.request.ingress.kind.clone());
@@ -326,7 +374,6 @@ impl<'s> TransitionService<'s> {
             metadata.insert("cause".to_owned(), cause.to_owned());
         }
         metadata.insert("configVersion".to_owned(), "1".to_owned());
-        // Add stage-specific metadata
         match result {
             TransitionResult::Accepted {
                 stage, revision, ..
@@ -343,27 +390,41 @@ impl<'s> TransitionService<'s> {
                 metadata.insert("message".to_owned(), message.to_owned());
             }
         }
-        let target_name = item
-            .as_ref()
-            .map(|i| i.title.clone())
-            .filter(|t| !t.is_empty());
-        let target = AuditTarget {
-            r#type: "work_item".to_owned(),
-            id: call.work_item_id.clone(),
-            name: target_name,
-        };
-        let entry = AuditEntry {
-            org_id: call.org_id.to_owned(),
-            factory_project_id: call.factory_project_id.to_owned(),
-            actor_id: actor_info.actor_id,
-            actor_type: actor_info.actor_type,
-            actor_profile: None,
-            context: None,
-            action,
-            idempotency_key: transition_id.to_owned(),
-            targets: vec![target],
-            metadata,
-        };
+        metadata
+    }
+
+    /// JS skips audit when accepted move doesn't actually move the card.
+    fn no_move_for_record(
+        &self,
+        call: &TransitionCall,
+        result: &TransitionResult,
+        item: &Option<WorkItem>,
+    ) -> bool {
+        if let (TransitionResult::Accepted { stage, .. }, Some(item)) = (result, item) {
+            let from = item.stages.last().map(|s| s.as_str()).unwrap_or("");
+            let moved_boards = call
+                .request
+                .to_board
+                .as_deref()
+                .is_some_and(|b| b != call.request.board);
+            return stage == from && !call.request.reenter && !moved_boards;
+        }
+        false
+    }
+
+    /// Records the transition in the audit log (`#recordTransition`).
+    fn record_transition(
+        &self,
+        call: &TransitionCall,
+        result: &TransitionResult,
+        transition_id: &str,
+        item: &Option<WorkItem>,
+    ) {
+        let Some(audit) = self.audit else { return };
+        if self.no_move_for_record(call, result, item) {
+            return;
+        }
+        let entry = self.build_audit_entry(call, result, transition_id, item);
         audit.record(entry);
     }
 }

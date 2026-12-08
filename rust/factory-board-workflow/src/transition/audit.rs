@@ -31,7 +31,7 @@ pub fn audit_actor_of(actor: &TransitionActor) -> AuditActorInfo {
 
 /// Whether an ID is a Factory principal (`isFactoryPrincipalId`).
 fn is_factory_principal_id(id: &str) -> bool {
-    id.starts_with("factory:") || id.starts_with("tool:") || id.starts_with("automation:")
+    id.starts_with("factory-project:")
 }
 
 /// Serialized actor info for the audit log.
