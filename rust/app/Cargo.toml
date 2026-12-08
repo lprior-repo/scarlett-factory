@@ -37,6 +37,7 @@ indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
 mastra-memory = { path = "../mastra-memory" }
 mastra-pg = { path = "../mastra-pg" }
+mastra-sessions = { path = "../mastra-sessions" }
 mastra-harness = { path = "../mastra-harness" }
 rig-core = { version = "=0.47.1", default-features = false }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }

@@ -888,6 +888,10 @@ pub fn router(
             any(factory_mastra_api_agents::get_agent),
         )
         .route(
+            "/api/agents/{agent_id}/suspended-runs",
+            any(factory_mastra_api_suspended_runs::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/plans/file",
             any(factory_mastra_api_agents::get_agent_plan),
         )

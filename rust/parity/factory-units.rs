@@ -211,6 +211,8 @@ mod factory_mastra_api_stored_agents;
 mod factory_mastra_api_stored_extra;
 #[path = "factory-mastra-api-stored-resources.rs"]
 mod factory_mastra_api_stored_resources;
+#[path = "factory-mastra-api-suspended-runs.rs"]
+mod factory_mastra_api_suspended_runs;
 #[path = "factory-mastra-api-tool-approval.rs"]
 mod factory_mastra_api_tool_approval;
 #[path = "factory-mastra-api-vector.rs"]

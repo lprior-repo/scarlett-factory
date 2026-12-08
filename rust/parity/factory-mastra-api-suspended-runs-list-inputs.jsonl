@@ -1,0 +1,11 @@
+{"scenario":"list-park","step":"seed","name":"list-park-seed","method":"POST","path":"/api/agents/code-agent/stream","headers":{"content-type":"application/json"},"bodyJson":{"messages":[{"role":"user","content":"Plan it.\n[tool]\nFAKE_TOOL_CALL request_access {\"path\":\"/var/tmp/park-oracle-outside\",\"reason\":\"park oracle\"}"}],"model":"openai/gpt-4o-mini","memory":{"thread":"park-oracle-thread","resource":"local"}}}
+{"scenario":"list-park","step":"list","name":"list-thread-resource","method":"GET","path":"/api/agents/code-agent/suspended-runs?threadId=park-oracle-thread&resourceId=local","body":""}
+{"scenario":"list-park","step":"list","name":"list-no-filters","method":"GET","path":"/api/agents/code-agent/suspended-runs","body":""}
+{"scenario":"list-park","step":"list","name":"list-thread-only","method":"GET","path":"/api/agents/code-agent/suspended-runs?threadId=park-oracle-thread","body":""}
+{"scenario":"list-park","step":"list","name":"list-wrong-resource","method":"GET","path":"/api/agents/code-agent/suspended-runs?threadId=park-oracle-thread&resourceId=other","body":""}
+{"scenario":"list-park","step":"list","name":"list-unknown-thread","method":"GET","path":"/api/agents/code-agent/suspended-runs?threadId=no-such-thread&resourceId=local","body":""}
+{"scenario":"list-park","step":"list","name":"list-bad-perpage","method":"GET","path":"/api/agents/code-agent/suspended-runs?threadId=park-oracle-thread&resourceId=local&perPage=0","body":""}
+{"scenario":"list-park","step":"list","name":"list-paged-empty-page","method":"GET","path":"/api/agents/code-agent/suspended-runs?threadId=park-oracle-thread&resourceId=local&perPage=1&page=5","body":""}
+{"scenario":"list-park","step":"list","name":"list-paged-first","method":"GET","path":"/api/agents/code-agent/suspended-runs?threadId=park-oracle-thread&resourceId=local&perPage=1&page=0","body":""}
+{"scenario":"list-park","step":"list","name":"list-bad-date-order","method":"GET","path":"/api/agents/code-agent/suspended-runs?threadId=park-oracle-thread&resourceId=local&fromDate=2100-01-01&toDate=2000-01-01","body":""}
+{"scenario":"list-park","step":"list","name":"list-unknown-agent","method":"GET","path":"/api/agents/no-such-agent/suspended-runs?threadId=park-oracle-thread&resourceId=local","body":""}

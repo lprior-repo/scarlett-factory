@@ -615,6 +615,7 @@ dependencies = [
  "mastra-harness",
  "mastra-memory",
  "mastra-pg",
+ "mastra-sessions",
  "reqwest 0.12.28",
  "rig-core",
  "ring",

@@ -155,7 +155,7 @@ fn not_found(message: String, request: &Request) -> Response {
         request.headers(),
     )
 }
-fn route_gate_failure(request: &Request) -> Option<Response> {
+pub(super) fn route_gate_failure(request: &Request) -> Option<Response> {
     if !factory_request_gate::local_request(request) {
         return Some(native_json(
             StatusCode::UNAUTHORIZED,
@@ -185,7 +185,7 @@ fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     }))
 }
 
-fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+pub(super) fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     value.and_then(|_| string_schema_issue(field, value))
 }
 
@@ -703,7 +703,7 @@ pub(super) fn validate_agent_legacy_memory_pair(
 
 /// `normalizeQueryParams`: a repeated key becomes the array of its values, and `key[child]=v`
 /// pairs without a plain `key` become that key's JSON object.
-fn normalized_query(request: &Request) -> serde_json::Map<String, Value> {
+pub(super) fn normalized_query(request: &Request) -> serde_json::Map<String, Value> {
     let mut plain: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
     let mut bracketed: std::collections::BTreeMap<String, serde_json::Map<String, Value>> =
