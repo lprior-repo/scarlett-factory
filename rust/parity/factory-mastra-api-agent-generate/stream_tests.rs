@@ -99,7 +99,7 @@ fn events(bytes: &[u8]) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
 }
 
 async fn check_stream(
-    provider: Provider,
+    provider: WireKind,
     prefix: &'static str,
     suffix: &'static str,
     id: &str,
@@ -160,12 +160,12 @@ async fn check_stream(
 
 #[tokio::test]
 async fn openai_releases_text_before_eof() -> TestResult {
-    check_stream(Provider::OpenAi, OPENAI_DELTA, OPENAI_END, "msg_1").await
+    check_stream(WireKind::OpenAi, OPENAI_DELTA, OPENAI_END, "msg_1").await
 }
 
 #[tokio::test]
 async fn anthropic_releases_text_before_eof() -> TestResult {
-    check_stream(Provider::Anthropic, ANTHROPIC_DELTA, ANTHROPIC_END, "0").await
+    check_stream(WireKind::Anthropic, ANTHROPIC_DELTA, ANTHROPIC_END, "0").await
 }
 
 #[tokio::test]
@@ -174,7 +174,7 @@ async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
     let response = timeout(
         WAIT,
         relay(RelayInput {
-            provider: Provider::OpenAi,
+            provider: WireKind::OpenAi,
             upstream,
             agent_id: "agent",
             model_id: "model",
@@ -204,7 +204,7 @@ async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
     let response = timeout(
         WAIT,
         relay(RelayInput {
-            provider: Provider::OpenAi,
+            provider: WireKind::OpenAi,
             upstream,
             agent_id: "agent",
             model_id: "model",

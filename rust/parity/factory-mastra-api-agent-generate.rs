@@ -50,11 +50,12 @@ use factory_turn::provider::WireRequest;
 use factory_turn::responses_tool_loop;
 use factory_turn::responses_tool_projection::{Context, project};
 use factory_turn::rig_http::RigHttp;
+use factory_turn::turn_wire::WireKind;
 use memory::Memory;
 use openai::generate_result;
 pub(super) use openai::output_text;
 pub(super) use provider::post_responses;
-use provider::{Provider, provider_http};
+use provider::provider_http;
 use request::{Turns, active_tools_are_inert, parse_turns, provider_request};
 use usage::js_numbers;
 
@@ -212,8 +213,8 @@ pub(super) async fn handle(
         );
     };
     let provider = match provider {
-        "openai" => Provider::OpenAi,
-        "anthropic" => Provider::Anthropic,
+        "openai" => WireKind::OpenAi,
+        "anthropic" => WireKind::Anthropic,
         _ => {
             if let Some((status, error)) =
                 super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)
@@ -297,7 +298,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    if memory.is_none() && matches!(provider, Provider::Anthropic) && instructions.is_empty() {
+    if memory.is_none() && matches!(provider, WireKind::Anthropic) && instructions.is_empty() {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
     let request_wire = || provider_request(provider, model_id, instructions, &turns, is_stream);
@@ -334,7 +335,7 @@ pub(super) async fn handle(
                     model_id,
                     turns: &turns,
                     headers: &headers,
-                    retry: matches!(provider, Provider::OpenAi).then_some((http, wire)),
+                    retry: matches!(provider, WireKind::OpenAi).then_some((http, wire)),
                 })
                 .await
             }
@@ -357,7 +358,7 @@ pub(super) async fn handle(
     };
     js_numbers(&mut provider_response);
     if stored.is_none()
-        && matches!(provider, Provider::OpenAi)
+        && matches!(provider, WireKind::OpenAi)
         && responses_tool_loop::has_tool_calls(&provider_response)
     {
         let active = active_tool_names(&input);
@@ -385,7 +386,7 @@ pub(super) async fn handle(
         .await;
     }
     match provider {
-        Provider::OpenAi => generate_result(
+        WireKind::OpenAi => generate_result(
             model_id,
             &wire.body,
             &turns,
@@ -393,7 +394,7 @@ pub(super) async fn handle(
             &provider_headers,
             &headers,
         ),
-        Provider::Anthropic => {
+        WireKind::Anthropic => {
             let mut body = anthropic_generate_body(
                 model_id,
                 &wire.body,
@@ -466,11 +467,12 @@ async fn tool_run_result(
     let now = chrono::Utc::now();
     let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let response_headers = completion::provider_headers(response_headers);
-    let user_text = turns
+    let user_turn_text = turns
         .iter()
         .rev()
         .find(|turn| turn.role == "user")
-        .map_or("", |turn| turn.text);
+        .map(|turn| turn.text());
+    let user_text = user_turn_text.as_deref().unwrap_or("");
     let ctx = Context {
         model_id,
         user_text,

@@ -23,10 +23,10 @@ use serde_json::{Value, json};
 use super::anthropic::{anthropic_stream_payload, anthropic_text};
 use super::completion::provider_headers;
 use super::openai::{FailedEvent, failed_stream_payload, output_text, stream_payload};
-use super::provider::Provider;
 use super::request::{Turn, turn_messages};
 use super::usage::js_numbers;
 use super::{STABLE_UUID, native_json, native_raw_json};
+use factory_turn::turn_wire::WireKind;
 
 const DONE: &str = "data: [DONE]\n\n";
 
@@ -56,7 +56,7 @@ impl StreamFailure {
 struct Projection {
     ctx: StreamContext,
     agent_id: String,
-    provider: Provider,
+    provider: WireKind,
     started: bool,
     text_id: Option<String>,
     step_started: bool,
@@ -76,8 +76,8 @@ impl Projection {
         }
         self.step_started = true;
         let provider = match self.provider {
-            Provider::OpenAi => "openai",
-            Provider::Anthropic => "anthropic",
+            WireKind::OpenAi => "openai",
+            WireKind::Anthropic => "anthropic",
         };
         event(
             out,
@@ -105,7 +105,7 @@ impl Projection {
         self.start(out);
         js_numbers(&mut response);
         let step = match self.provider {
-            Provider::OpenAi => {
+            WireKind::OpenAi => {
                 if self.text_id.is_none() {
                     let id = response
                         .pointer("/output/0/id")
@@ -115,7 +115,7 @@ impl Projection {
                 }
                 stream_payload(&self.ctx, &response)
             }
-            Provider::Anthropic => {
+            WireKind::Anthropic => {
                 if self.text_id.is_none() && !anthropic_text.is_empty() {
                     self.text(out, "0", anthropic_text);
                 }
@@ -171,8 +171,8 @@ fn event(out: &mut String, data: Value) {
     out.push_str("\n\n");
 }
 
-fn with_item(out: &mut String, provider: Provider, kind: &str, mut payload: Value, id: &str) {
-    if matches!(provider, Provider::OpenAi) {
+fn with_item(out: &mut String, provider: WireKind, kind: &str, mut payload: Value, id: &str) {
+    if matches!(provider, WireKind::OpenAi) {
         payload["providerMetadata"] = json!({"openai":{"itemId":id}});
     }
     event(
@@ -466,7 +466,7 @@ impl Relay {
 }
 
 pub(super) struct RelayInput<'a> {
-    pub(super) provider: Provider,
+    pub(super) provider: WireKind,
     pub(super) upstream: StreamReply,
     pub(super) agent_id: &'a str,
     pub(super) model_id: &'a str,
@@ -487,7 +487,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
     } = input;
     let now = chrono::Utc::now();
     let provider_headers = provider_headers(&headers);
-    let legacy_anthropic_json = matches!(provider, Provider::Anthropic)
+    let legacy_anthropic_json = matches!(provider, WireKind::Anthropic)
         && headers
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
@@ -498,8 +498,8 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
                     .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
             });
     let decoder = match provider {
-        Provider::OpenAi => ProviderDecoder::Responses(ResponsesState::default()),
-        Provider::Anthropic => ProviderDecoder::Messages(AnthropicState::default()),
+        WireKind::OpenAi => ProviderDecoder::Responses(ResponsesState::default()),
+        WireKind::Anthropic => ProviderDecoder::Messages(AnthropicState::default()),
     };
     Relay {
         upstream: body,

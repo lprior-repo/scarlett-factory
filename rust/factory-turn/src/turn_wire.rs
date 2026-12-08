@@ -23,6 +23,13 @@ use crate::provider::WireRequest;
 use crate::turn_messages::{Message, Part, Role, ToolOutput, upsert};
 use crate::turn_tools::ToolSet;
 
+/// The provider wire a turn speaks.
+#[derive(Clone, Copy)]
+pub enum WireKind {
+    OpenAi,
+    Anthropic,
+}
+
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// Sent whenever a request carries tools. Every captured tool scenario has it.
 pub const TOOLS_BETA: &str = "structured-outputs-2025-11-13";

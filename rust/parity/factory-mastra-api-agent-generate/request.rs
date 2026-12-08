@@ -1,11 +1,12 @@
 //! Request input parsing: turns, activeTools, and provider request bodies.
 use super::STABLE_UUID;
-use super::provider::Provider;
+use super::provider::WireEndpoint;
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_boundary::{
     Exchange, Speaker, Turn as RigTurn, anthropic_body, responses_body,
 };
+use factory_turn::turn_wire::WireKind;
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -172,7 +173,7 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
 
 /// The provider body for one model call. The instructions lead as a system turn, as the original sends them.
 pub(super) fn provider_request(
-    provider: Provider,
+    provider: WireKind,
     model_id: &str,
     instructions: &str,
     turns: &[Turn<'_>],
@@ -203,7 +204,7 @@ pub(super) fn provider_request(
     };
     let api_key = provider.api_key();
     match provider {
-        Provider::OpenAi => responses_body(
+        WireKind::OpenAi => responses_body(
             &api_key,
             &Exchange {
                 model: model_id,
@@ -212,7 +213,7 @@ pub(super) fn provider_request(
             },
             mode,
         ),
-        Provider::Anthropic => {
+        WireKind::Anthropic => {
             let max_tokens =
                 super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
                     .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);

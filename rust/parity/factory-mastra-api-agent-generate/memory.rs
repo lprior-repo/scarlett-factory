@@ -15,10 +15,11 @@ use uuid::Uuid;
 use super::super::native_json;
 use super::anthropic::{anthropic_provider_metadata, anthropic_text, anthropic_warnings};
 use super::completion::provider_headers;
-use super::provider::{Provider, openai_responses_wire};
+use super::provider::{WireEndpoint, openai_responses_wire};
 use super::request::{Turn, provider_request};
 use super::usage::{anthropic_usage, usage};
 use super::{STABLE_UUID, output_text, tokenx};
+use factory_turn::turn_wire::WireKind;
 
 const TASKLIST: &str = include_str!("memory-tasklist.txt");
 const RECALL: &str = include_str!("memory-recall.txt");
@@ -30,7 +31,7 @@ const HISTORY_LIMIT: i64 = 10;
 
 /// The agent call a memory-bearing request resolves to.
 pub(super) struct Call<'a> {
-    pub(super) provider: Provider,
+    pub(super) provider: WireKind,
     pub(super) agent_id: &'a str,
     pub(super) model_id: &'a str,
     pub(super) instructions: &'a str,
@@ -45,7 +46,7 @@ pub(super) enum Memory {
 }
 
 pub(super) struct Run {
-    provider: Provider,
+    provider: WireKind,
     model_id: String,
     thread: String,
     resource: String,
@@ -96,7 +97,7 @@ pub(super) async fn prepare(
     if turn.role != "user" || !call.provider.reachable() {
         return Ok(None);
     }
-    if matches!(call.provider, Provider::Anthropic) && call.agent_id != "code-agent" {
+    if matches!(call.provider, WireKind::Anthropic) && call.agent_id != "code-agent" {
         return Ok(Some(Memory::Ephemeral {
             thread: thread.to_owned(),
             resource: resource.to_owned(),
@@ -145,11 +146,11 @@ pub(super) async fn prepare(
 /// The provider request for a stored turn: thread history, then the turn.
 fn memory_wire(call: &Call<'_>, history: &[Value], turn: &Turn<'_>) -> Option<WireRequest> {
     match call.provider {
-        Provider::OpenAi => Some(openai_responses_wire(json!({
+        WireKind::OpenAi => Some(openai_responses_wire(json!({
             "input": openai_input(call.instructions, history, turn)?,
             "model": call.model_id,
         }))),
-        Provider::Anthropic => {
+        WireKind::Anthropic => {
             let mut turns = Vec::with_capacity(history.len() + 3);
             turns.extend([TASKLIST, RECALL].map(|text| Turn::from_text("system", text)));
             for message in history {
@@ -216,9 +217,9 @@ struct Reply {
 }
 
 impl Reply {
-    fn new(provider: Provider, model_id: &str, response: &Value) -> Self {
+    fn new(provider: WireKind, model_id: &str, response: &Value) -> Self {
         match provider {
-            Provider::OpenAi => Self {
+            WireKind::OpenAi => Self {
                 provider: "openai",
                 text: output_text(response).unwrap_or_default().to_owned(),
                 item_id: Some(
@@ -231,7 +232,7 @@ impl Reply {
                 provider_meta: json!({"openai":{"responseId":response["id"].as_str().unwrap_or_default()}}),
                 warnings: json!([]),
             },
-            Provider::Anthropic => Self {
+            WireKind::Anthropic => Self {
                 provider: "anthropic",
                 text: anthropic_text(response),
                 item_id: None,

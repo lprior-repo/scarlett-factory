@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::{RawReply, RigHttp};
+use factory_turn::turn_wire::WireKind;
 use serde_json::Value;
 
 const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
@@ -16,13 +17,17 @@ static NODE_MAJOR: LazyLock<u16> = LazyLock::new(|| {
         .unwrap_or(24)
 });
 
-#[derive(Clone, Copy)]
-pub(super) enum Provider {
-    OpenAi,
-    Anthropic,
+pub(super) trait WireEndpoint {
+    fn base_var(self) -> &'static str;
+    fn default_base(self) -> &'static str;
+    fn user_agent(self) -> String;
+    fn api_key(self) -> String;
+    fn configured_base(self) -> Option<String>;
+    fn normalize_override(self, base: String) -> Option<String>;
+    fn reachable(self) -> bool;
 }
 
-impl Provider {
+impl WireEndpoint for WireKind {
     fn base_var(self) -> &'static str {
         match self {
             Self::OpenAi => "OPENAI_BASE_URL",
@@ -49,7 +54,7 @@ impl Provider {
         }
     }
 
-    pub(super) fn api_key(self) -> String {
+    fn api_key(self) -> String {
         let key_var = match self {
             Self::OpenAi => "OPENAI_API_KEY",
             Self::Anthropic => "ANTHROPIC_API_KEY",
@@ -89,7 +94,7 @@ impl Provider {
         Some(base)
     }
 
-    pub(super) fn reachable(self) -> bool {
+    fn reachable(self) -> bool {
         self.configured_base().is_some()
     }
 }
@@ -99,7 +104,7 @@ pub(in super::super) async fn post_responses(
     provider_body: Value,
 ) -> Option<Result<RawReply, FactoryError>> {
     let mut wire = openai_responses_wire(provider_body);
-    Some(match provider_http(Provider::OpenAi, &mut wire)? {
+    Some(match provider_http(WireKind::OpenAi, &mut wire)? {
         Ok(http) => http.send_raw(&wire).await,
         Err(error) => Err(error),
     })
@@ -112,7 +117,7 @@ pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
         headers: BTreeMap::from([
             (
                 "authorization".to_owned(),
-                format!("Bearer {}", Provider::OpenAi.api_key()),
+                format!("Bearer {}", WireKind::OpenAi.api_key()),
             ),
             ("content-type".to_owned(), "application/json".to_owned()),
         ]),
@@ -123,16 +128,16 @@ pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
 /// Makes the wire path relative to the SDK's API root and prepares the Rig HTTP client.
 /// Unusable deployment settings and missing model credentials remain on the original route.
 pub(super) fn provider_http(
-    provider: Provider,
+    provider: WireKind,
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {
     let has_key = match provider {
-        Provider::OpenAi => wire
+        WireKind::OpenAi => wire
             .headers
             .get("authorization")
             .and_then(|value| value.strip_prefix("Bearer "))
             .is_some_and(|key| !key.is_empty()),
-        Provider::Anthropic => wire
+        WireKind::Anthropic => wire
             .headers
             .get("x-api-key")
             .is_some_and(|key| !key.is_empty()),
@@ -158,19 +163,19 @@ mod tests {
     fn normalizes_anthropic_public_origin_and_keeps_custom_https_prefixes() {
         let base = "https://api.anthropic.com/";
         assert_eq!(
-            Provider::Anthropic
+            WireKind::Anthropic
                 .normalize_override(base.to_owned())
                 .as_deref(),
             Some("https://api.anthropic.com/v1")
         );
         assert_eq!(
-            Provider::OpenAi
+            WireKind::OpenAi
                 .normalize_override("https://gateway.example/openai/".to_owned())
                 .as_deref(),
             Some("https://gateway.example/openai")
         );
         assert_eq!(
-            Provider::OpenAi
+            WireKind::OpenAi
                 .normalize_override("https://api.openai.com/".to_owned())
                 .as_deref(),
             Some("https://api.openai.com")
@@ -186,11 +191,11 @@ mod tests {
             "https://gateway.example/v1#fragment",
             "",
         ] {
-            assert_eq!(Provider::OpenAi.normalize_override(base.to_owned()), None);
+            assert_eq!(WireKind::OpenAi.normalize_override(base.to_owned()), None);
         }
         for base in ["http://localhost:4131/v1", "http://[::1]:4131/v1"] {
             assert_eq!(
-                Provider::OpenAi
+                WireKind::OpenAi
                     .normalize_override(base.to_owned())
                     .as_deref(),
                 Some(base)
