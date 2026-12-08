@@ -19,7 +19,9 @@ use rig_core::tool::{ToolContext, ToolExecutionError, ToolResult};
 use serde_json::{Value, json};
 
 use crate::FactoryError;
-use crate::goal_step::{GoalJudge, GoalStep, JUDGE_DEADLINE, StepFacts, goal_step};
+use crate::goal_step::{
+    GoalJudge, GoalStep, JUDGE_DEADLINE, SettledTurn, goal_step, settled_step_facts,
+};
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
 use crate::reply_source::ReplySource;
 use crate::turn_messages::{Message, Part, ToolOutput, to_outcome};
@@ -436,7 +438,15 @@ async fn judge_settled_turn<J: GoalJudge + Sync>(
             _ => None,
         })
         .collect();
-    let facts = settled_facts(goal, prompt, text, &tool_names, step_records.len());
+    let facts = settled_step_facts(SettledTurn {
+        goal_configured: goal.goal_configured,
+        background_pending: goal.background_pending,
+        continued: goal.continued,
+        prompt,
+        text,
+        tool_names: &tool_names,
+        steps: step_records.len(),
+    });
     goal_step(
         goal.record,
         goal.agent,
@@ -446,27 +456,6 @@ async fn judge_settled_turn<J: GoalJudge + Sync>(
         JUDGE_DEADLINE,
     )
     .await
-}
-
-/// The facts of a settled turn. A turn that settles ends on a final answer or the step
-/// limit; an errored step fails the turn with a [`TurnFailure`] instead, so
-/// `step_errored` is false here.
-fn settled_facts<'a, J>(
-    goal: &GoalContext<'_, J>,
-    prompt: &'a str,
-    text: &'a str,
-    tool_names: &'a [&'a str],
-    steps: usize,
-) -> StepFacts<'a> {
-    StepFacts {
-        step_errored: false,
-        goal_configured: goal.goal_configured,
-        background_pending: goal.background_pending,
-        continued: goal.continued,
-        tool_names,
-        output: text,
-        latest_user: Some((prompt, steps)),
-    }
 }
 
 fn step_text(step: &ModelStep) -> String {

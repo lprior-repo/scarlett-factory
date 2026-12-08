@@ -130,6 +130,17 @@ pub struct EffectiveGoalSettings {
     pub max_steps: Option<u64>,
 }
 
+/// Decodes the stored `(threadId, "goal")` value. An absent row and stored JSON `null`
+/// both mean the thread has no goal.
+pub fn goal_record_from_state(
+    value: Option<Value>,
+) -> Result<Option<GoalRecord>, serde_json::Error> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value).map(Some),
+    }
+}
+
 /// Record value if present, else agent config, else built-in default.
 pub fn resolve_effective_settings(
     record: &GoalRecord,
@@ -224,9 +235,8 @@ pub fn build_judge_prompt(
     if let Some((content, steps)) = latest_user {
         prompt.extend("\n\nLatest user message:\n".encode_utf16());
         prompt.extend(truncate_for_judge(content));
-        prompt.extend(
-            format!("\n\nAssistant steps since that user message: {steps}").encode_utf16(),
-        );
+        prompt
+            .extend(format!("\n\nAssistant steps since that user message: {steps}").encode_utf16());
     }
     prompt.extend(format!("\n\nLatest assistant message:\n{output}").encode_utf16());
     prompt
@@ -281,6 +291,26 @@ pub fn partial_reason(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn goal_state_absent_or_null_is_no_goal() {
+        assert_eq!(goal_record_from_state(None).ok(), Some(None));
+        assert_eq!(goal_record_from_state(Some(Value::Null)).ok(), Some(None));
+    }
+
+    #[test]
+    fn goal_state_round_trips_the_stored_record() {
+        let stored = serde_json::to_value(record()).ok();
+        assert_eq!(
+            goal_record_from_state(stored).ok().flatten(),
+            Some(record())
+        );
+    }
+
+    #[test]
+    fn goal_state_rejects_a_malformed_record() {
+        assert!(goal_record_from_state(Some(Value::from(7))).is_err());
+    }
 
     fn record() -> GoalRecord {
         GoalRecord {
@@ -370,7 +400,10 @@ mod tests {
     #[test]
     fn json_string_escapes_like_json_stringify() {
         let units: Vec<u16> = "a\"\\\n\u{1}".encode_utf16().chain([0xD83D]).collect();
-        assert_eq!(json_string_from_utf16(&units), "\"a\\\"\\\\\\n\\u0001\\ud83d\"");
+        assert_eq!(
+            json_string_from_utf16(&units),
+            "\"a\\\"\\\\\\n\\u0001\\ud83d\""
+        );
     }
 
     #[test]
