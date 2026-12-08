@@ -28,6 +28,11 @@ pub fn js_trim_start(text: &str) -> &str {
     text.trim_start_matches(is_js_space)
 }
 
+/// `String.prototype.trimEnd`.
+pub fn js_trim_end(text: &str) -> &str {
+    text.trim_end_matches(is_js_space)
+}
+
 /// `String.prototype.length`: UTF-16 code units.
 pub fn utf16_len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
