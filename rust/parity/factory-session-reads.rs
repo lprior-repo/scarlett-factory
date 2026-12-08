@@ -7,6 +7,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::factory_js_text::js_number;
 use super::factory_projects::is_uuid;
 
 const LOCAL: &str = "local";
@@ -18,7 +19,18 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub(super) enum Read {
     /// The session guard's `404 {"error":"Session not found"}`.
     Denied,
+    /// The thread guard's `404 {"error":"Thread not found"}`.
+    ThreadNotFound,
+    /// The route's zod `400 {"error":"Invalid query parameters","issues":[…]}`.
+    Invalid(Vec<Value>),
     Native(Value),
+    UseOriginal,
+}
+
+/// The query's parse: the page request, zod's issues, or a query this read does not model.
+enum Parsed {
+    Query(Query),
+    Invalid(Vec<Value>),
     UseOriginal,
 }
 
@@ -89,8 +101,10 @@ pub(super) async fn get<'a>(
     query: impl Iterator<Item = (&'a str, &'a str)>,
     integrations: &[&str],
 ) -> Result<Read, sqlx::Error> {
-    let Some(query) = parse_query(query) else {
-        return Ok(Read::UseOriginal);
+    let query = match parse_query(query) {
+        Parsed::Query(query) => query,
+        Parsed::Invalid(issues) => return Ok(Read::Invalid(issues)),
+        Parsed::UseOriginal => return Ok(Read::UseOriginal),
     };
     if session_row(pool, session_id, integrations)
         .await?
@@ -112,14 +126,15 @@ pub(super) async fn get<'a>(
         return Ok(Read::Denied);
     }
     let Some(thread) = thread_row(pool, thread_id).await? else {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     };
+    // The original's guard: a thread owned by another non-empty resource is not found.
     if thread
         .resource_id
         .as_deref()
-        .is_some_and(|owner| owner != resource)
+        .is_some_and(|owner| !owner.is_empty() && owner != resource)
     {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     }
 
     let (limit, offset) = match query.per_page {
@@ -179,10 +194,11 @@ pub(super) async fn get<'a>(
     Ok(Read::Native(page_json(messages, total, &query, has_more)))
 }
 
-/// Query keys the route reads. `None` for the keys its schema rejects, for duplicated keys,
-/// and for values that are not plain digits (zod coerces `""` and similar, which is left
-/// to the original). Unknown keys are ignored, as zod strips them.
-fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Query> {
+/// Query keys the route reads, parsed as zod parses them. `UseOriginal` for the keys this read
+/// does not model (`limit`, `orderBy`, `include`, `filter`), bracketed or duplicated keys.
+/// Unknown keys are ignored, as zod strips them.
+fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Parsed {
+    let mut session_scope = false;
     let mut page = None;
     let mut per_page = None;
     for (key, value) in query {
@@ -192,37 +208,96 @@ fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Qu
                 "sessionScope" | "limit" | "orderBy" | "include" | "filter" | "page" | "perPage"
             )
         {
-            return None;
+            return Parsed::UseOriginal;
         }
         match key {
-            "page" if page.is_none() => page = Some(digits(value)?),
-            "perPage" if per_page.is_none() => {
-                per_page = Some(if value == "false" {
-                    PerPage::All
-                } else {
-                    PerPage::Count(digits(value)?)
-                });
-            }
+            "sessionScope" if !session_scope => session_scope = true,
+            "page" if page.is_none() => page = Some(value),
+            "perPage" if per_page.is_none() => per_page = Some(value),
             "sessionScope" | "limit" | "orderBy" | "include" | "filter" | "page" | "perPage" => {
-                return None;
+                return Parsed::UseOriginal;
             }
             _ => {}
         }
     }
-    Some(Query {
-        page: page.unwrap_or(0),
-        per_page: per_page.unwrap_or(PerPage::Count(40)),
-    })
+    let mut issues = Vec::new();
+    if session_scope {
+        issues.push(issue(
+            "sessionScope",
+            "sessionScope was removed; address the session by sessionId",
+        ));
+    }
+    let page = match page.map(|raw| int_query("page", raw, false)) {
+        None => 0,
+        Some(Ok(page)) => page,
+        Some(Err(found)) => {
+            issues.extend(found);
+            0
+        }
+    };
+    let per_page = match per_page {
+        None => PerPage::Count(40),
+        Some("false") => PerPage::All,
+        Some(raw) => match int_query("perPage", raw, true) {
+            Ok(count) => PerPage::Count(count),
+            Err(found) => {
+                issues.extend(found);
+                PerPage::Count(40)
+            }
+        },
+    };
+    if issues.is_empty() {
+        Parsed::Query(Query { page, per_page })
+    } else {
+        Parsed::Invalid(issues)
+    }
 }
 
-fn digits(value: &str) -> Option<u64> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
+/// zod's `coerce.number().int().min(0)` over one query value. `union` is perPage's
+/// `false | int` union, whose failures all read as `Invalid input`; the out-of-range messages
+/// are the same for both.
+fn int_query(field: &str, raw: &str, union: bool) -> Result<u64, Vec<Value>> {
+    let number = js_number(Some(raw));
+    let type_error =
+        |message: &'static str| vec![issue(field, if union { "Invalid input" } else { message })];
+    if number.is_nan() {
+        return Err(type_error("Invalid input: expected number, received NaN"));
     }
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|number| *number <= MAX_SAFE_INTEGER)
+    if number.is_infinite() {
+        return Err(type_error(if number > 0.0 {
+            "Invalid input: expected number, received Infinity"
+        } else {
+            "Invalid input: expected number, received -Infinity"
+        }));
+    }
+    if number.fract() != 0.0 {
+        return Err(type_error("Invalid input: expected int, received number"));
+    }
+    let mut found = Vec::new();
+    if number > MAX_SAFE_INTEGER as f64 {
+        found.push(issue(
+            field,
+            "Too big: expected int to be <=9007199254740991",
+        ));
+    }
+    if number < -(MAX_SAFE_INTEGER as f64) {
+        found.push(issue(
+            field,
+            "Too small: expected int to be >=-9007199254740991",
+        ));
+    }
+    if number < 0.0 {
+        found.push(issue(field, "Too small: expected number to be >=0"));
+    }
+    if found.is_empty() {
+        Ok(number as u64)
+    } else {
+        Err(found)
+    }
+}
+
+fn issue(field: &str, message: &str) -> Value {
+    json!({ "field": field, "message": message })
 }
 
 async fn thread_row(pool: &PgPool, id: &str) -> Result<Option<Thread>, sqlx::Error> {

@@ -329,6 +329,26 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
         );
     }
     if path.ends_with("/sessions") {
+        // Factory's session-access middleware (`@mastra/factory/dist/routes/session-access.js:173-181`)
+        // answers a body-addressed create with 404 when no tenant is authenticated; only bearer or
+        // cookie credentials can authenticate one.
+        let addresses_session = parsed_body.as_ref().is_some_and(|body| {
+            ["sessionId", "resourceId"].iter().any(|key| {
+                body.get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.is_empty())
+            })
+        });
+        if addresses_session
+            && !parts.headers.contains_key("authorization")
+            && !parts.headers.contains_key("cookie")
+        {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Session not found"}),
+                &parts.headers,
+            );
+        }
         let body = raw_body.map_or_else(Body::empty, Body::from);
         return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
     }
