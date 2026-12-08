@@ -9,6 +9,7 @@ use thiserror::Error;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::{RegistryError, registry};
 use super::factory_metrics_storage::SplitWindow;
+use super::factory_work_item_card_update as card_update;
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_source::{self, json_changed};
 use super::factory_work_item_split_migration::{copy_legacy_card, copy_legacy_card_on};
@@ -767,24 +768,9 @@ fn legacy_source_row(row: &Value) -> Option<Value> {
 }
 
 fn advance_history(board: &mut Value, next: &Value, user: &str, now: &str) -> Option<Value> {
-    let mut history = board.get_mut("stage_history")?.take();
-    let entries = history.as_array_mut()?;
+    let history = board.get_mut("stage_history")?.take();
     let stages = board["stages"].as_array()?;
-    for old in stages.iter().filter(|old| *old != next) {
-        if let Some(entry) = entries
-            .iter_mut()
-            .rev()
-            .find(|entry| entry["stage"] == *old && entry.get("exitedAt").is_none())
-        {
-            let open = entry.as_object_mut()?;
-            open.insert("exitedAt".into(), Value::String(now.to_owned()));
-            open.insert("exitedBy".into(), Value::String(user.to_owned()));
-        }
-    }
-    if !stages.contains(next) {
-        entries.push(serde_json::json!({"stage":next,"enteredAt":now,"by":user}));
-    }
-    Some(history)
+    card_update::apply_stage_transition(history, stages, std::slice::from_ref(next), user, now)
 }
 
 async fn relation_scope(pool: &PgPool, org: &str, id: &str) -> Result<Option<String>, sqlx::Error> {
@@ -801,16 +787,11 @@ fn next_sessions(board: &Value, supplied: Option<&Value>, user: &str) -> Option<
     let Value::Object(incoming) = supplied? else {
         return None;
     };
-    let mut sessions = board.get("sessions")?.as_object()?.clone();
-    for (role, session) in incoming {
-        let Value::Object(session) = session else {
-            return None;
-        };
-        let mut stamped = session.clone();
-        stamped.insert("startedBy".into(), Value::String(user.to_owned()));
-        sessions.insert(role.clone(), Value::Object(stamped));
-    }
-    Some(Value::Object(sessions))
+    card_update::merge_sessions(
+        board.get("sessions").unwrap_or(&Value::Null),
+        incoming,
+        user,
+    )
 }
 
 fn next_metadata(board: &Value, supplied: Option<&Value>) -> Option<Value> {

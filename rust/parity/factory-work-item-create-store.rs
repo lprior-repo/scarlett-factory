@@ -6,6 +6,7 @@ use sqlx::{PgPool, types::Json};
 use thiserror::Error;
 
 use super::factory_metrics_storage::SplitWindow;
+use super::factory_work_item_card_update as card_update;
 use super::factory_work_item_create_source::{IDENTITY_CONSTRAINT, Issue};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_split_migration::copy_legacy_card_on;
@@ -17,6 +18,8 @@ pub(super) enum Error {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Projection(#[from] CardWireError),
+    #[error("work-item session is not an object")]
+    Session,
 }
 
 pub(super) enum Placement {
@@ -153,10 +156,11 @@ async fn file_once(
             .await?;
     }
     let metadata = input.shift_remove("metadata");
-    let mut sessions = take_object(input.shift_remove("sessions"));
-    for session in sessions.values_mut() {
-        session["startedBy"] = json!(user);
-    }
+    let Some(sessions) =
+        card_update::stamp_sessions(&take_object(input.shift_remove("sessions")), user)
+    else {
+        return Err(Error::Session);
+    };
     let board_metadata = if let Some(number) = number {
         let mut metadata = take_object(metadata);
         metadata.shift_remove("__proto__");
@@ -186,8 +190,8 @@ async fn file_once(
     .bind(project)
     .bind(&work_id)
     .bind(input.get("parentWorkItemId").and_then(Value::as_str))
-    .bind(Json(json!([{"stage":"intake", "enteredAt":now.to_rfc3339_opts(SecondsFormat::Millis, true), "by":user}])))
-    .bind(Json(sessions))
+    .bind(Json(card_update::initial_stage_history(&[json!("intake")], user, &now.to_rfc3339_opts(SecondsFormat::Millis, true))))
+    .bind(Json(Value::Object(sessions)))
     .bind(board_metadata)
     .bind(user)
     .bind(now)
