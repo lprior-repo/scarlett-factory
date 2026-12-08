@@ -1,0 +1,12 @@
+{"name":"valid v0 signature, fresh","input":{"signingSecret":"s3cret","timestamp":"1700000000","body":"token=x&team_id=T1","signature":"@sign:s3cret","nowMs":1700000100000}}
+{"name":"stale by more than 300s","input":{"signingSecret":"s3cret","timestamp":"1700000000","body":"b","signature":"@sign:s3cret","nowMs":1700000301000}}
+{"name":"exactly 300s old passes","input":{"signingSecret":"s3cret","timestamp":"1700000000","body":"b","signature":"@sign:s3cret","nowMs":1700000300000}}
+{"name":"future by 301s refused","input":{"signingSecret":"s3cret","timestamp":"1700000301","body":"b","signature":"@sign:s3cret","nowMs":1700000000000}}
+{"name":"unparseable timestamp passes freshness (NaN)","input":{"signingSecret":"s3cret","timestamp":"abc","body":"b","signature":"@sign:s3cret","nowMs":1700000000000}}
+{"name":"leading-number timestamp parses","input":{"signingSecret":"s3cret","timestamp":"1700000000abc","body":"b","signature":"@sign:s3cret","nowMs":1700000100000}}
+{"name":"wrong secret","input":{"signingSecret":"other","timestamp":"1700000000","body":"b","signature":"@sign:s3cret","nowMs":1700000100000}}
+{"name":"body tampered","input":{"signingSecret":"s3cret","timestamp":"1700000000","body":"b2","signedBody":"b","signature":"@sign:s3cret","nowMs":1700000100000}}
+{"name":"signature missing v0= prefix","input":{"signingSecret":"s3cret","timestamp":"1700000000","body":"b","signature":"HEX","nowMs":1700000100000}}
+{"name":"signature length differs","input":{"signingSecret":"s3cret","timestamp":"1700000000","body":"b","signature":"v0=ab","nowMs":1700000100000}}
+{"name":"uppercase hex of valid MAC refused","input":{"signingSecret":"s3cret","timestamp":"1700000000","body":"b","signature":"@signUpper:s3cret","nowMs":1700000100000}}
+{"name":"non-ascii body","input":{"signingSecret":"s3cret","timestamp":"1700000000","body":"café ✓","signature":"@sign:s3cret","nowMs":1700000100000}}
