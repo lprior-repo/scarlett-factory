@@ -638,6 +638,7 @@ version = "0.1.0"
 dependencies = [
  "mastra-memory",
  "mastra-pg",
+ "serde_json",
  "sqlx",
 ]
 
