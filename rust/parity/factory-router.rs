@@ -904,6 +904,62 @@ pub fn router(
             any(factory_mastra_api_mcp::handle),
         )
         .route(
+            "/api/mcp/{server_id}/resources",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/sse",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tools/{tool_id}",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tools/{tool_id}/execute",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/messages",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/resources/read",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/poll",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/emit",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events/{event_name}/stream",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/find",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/{task_key}/cancel",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks/{task_key}/input",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
             "/api/system/api-schema",
             any(factory_mastra_api_schedules::handle),
         )
