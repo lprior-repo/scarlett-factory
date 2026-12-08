@@ -26,6 +26,13 @@ const privateNames = [
 	"resolveBlockAfter",
 	"resolveRetentionFloor",
 	"resolveActivationRatio",
+	"buildObserverOutputFormat",
+	"OBSERVER_EXTRACTION_INSTRUCTIONS",
+	"OBSERVER_GUIDELINES",
+	"COMPRESSION_GUIDANCE",
+	"stripObservationGroups",
+	"parseObservationGroups",
+	"wrapInObservationGroup",
 ];
 writeFileSync(tmp, `${src}\nexport { ${privateNames.join(", ")} };\n`);
 let m;
@@ -98,4 +105,44 @@ writeFileSync(join(out, "thresholds.json"), JSON.stringify(thresholdCases, null,
 writeFileSync(join(out, "tokens.json"), JSON.stringify(tokens, null, 1) + "\n");
 writeFileSync(join(out, "reflector_prompts.json"), JSON.stringify(reflectorCases, null, 1) + "\n");
 writeFileSync(join(out, "compression.json"), JSON.stringify(compressionCases, null, 1) + "\n");
+
+// Exact prompt text the Rust reflector and observer prompts include verbatim.
+mkdirSync(join(out, "prompts"), { recursive: true });
+writeFileSync(join(out, "prompts", "observer-extraction-instructions.txt"), m.OBSERVER_EXTRACTION_INSTRUCTIONS);
+writeFileSync(join(out, "prompts", "observer-guidelines.txt"), m.OBSERVER_GUIDELINES);
+writeFileSync(join(out, "prompts", "observer-output-format.txt"), m.buildObserverOutputFormat([]));
+// Live path: Factory never configures reflectionConfig.extractors, so the reflector gets undefined.
+writeFileSync(join(out, "prompts", "observer-output-format-live.txt"), m.buildObserverOutputFormat(undefined));
+writeFileSync(join(out, "prompts", "reflector-system-live.txt"), m.buildReflectorSystemPrompt(undefined, undefined));
+for (const level of [1, 2, 3, 4]) writeFileSync(join(out, "prompts", `compression-guidance-${level}.txt`), m.COMPRESSION_GUIDANCE[level]);
+writeFileSync(join(out, "prompts", "reflector-system-empty.txt"), m.buildReflectorSystemPrompt(undefined, []));
+
+// Observation-group tag handling: stripObservationGroups/parseObservationGroups replay.
+const groupInputs = [
+	"plain line\n\n\n\nnext",
+	'<observation-group id="a1" range="O1-O2">\n* 🔴 one\n</observation-group>\n\n\n\nafter',
+	'<observation-group id="a1" range="O1-O2" kind="reflection">\nbody\n</observation-group>\n<observation-group id="b2" range="O3-O4">\n* 🟡 two\n</observation-group>',
+	'<observation-group id="outer" range="O1-O5">\nlead\n<observation-group id="inner" range="O2-O3">\nnested\n</observation-group>\n</observation-group>',
+	'<observation-group id="open" range="O1-O2">\nunterminated group\n* 🟢 tail',
+	'pre\n<observation-group id="x" range="O1">\nno close\n<observation-group id="y" range="O2">\nclosed\n</observation-group>',
+	'<observation-groupX id="a" range="O1">\nnot a tag\n</observation-group>',
+	'<observation-group id="a" range="O1"\nmissing close bracket</observation-group>',
+	'<observation-group id="noRange">\nno range attribute\n</observation-group>\n<observation-group id="ok" range="O9">\nyes\n</observation-group>',
+	"",
+];
+const groupCases = groupInputs.map((input) => ({
+	input,
+	strip: m.stripObservationGroups(input),
+	parse: m.parseObservationGroups(input).map((g) => ({ id: g.id, range: g.range, kind: g.kind ?? null, content: g.content })),
+}));
+groupCases.push({
+	input: "wrapped",
+	wrap: m.wrapInObservationGroup("  * 🔴 wrapped body  \n", "O1-O2", "fixedid", [], "reflection"),
+});
+groupCases.push({
+	input: "reflector-with-groups",
+	reflector: m.buildReflectorPrompt('<observation-group id="a" range="O1-O2">\n* 🔴 kept\n</observation-group>\n\n\n\n* 🟡 flat', "focus", 1, false, [], undefined),
+});
+writeFileSync(join(out, "observation_groups.json"), JSON.stringify(groupCases, null, 1) + "\n");
+
 console.log(`tokens=${tokens.length} reflector=${reflectorCases.length} compression=${compressionCases.length}`);
