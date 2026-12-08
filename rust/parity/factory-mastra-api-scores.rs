@@ -11,7 +11,7 @@
 
 use axum::{
     Extension,
-    extract::{Request, State},
+    extract::Request,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -19,7 +19,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, types::Json};
 
-use super::{Original, ProjectReads, native_json};
+use super::{ProjectReads, native_json};
 
 const SCORERS: &str = include_str!("factory-mastra-api-scores-registry.json");
 const DEFAULT_PAGE: i64 = 0;
@@ -41,7 +41,6 @@ enum Filter<'a> {
 }
 
 pub(super) async fn handle(
-    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
