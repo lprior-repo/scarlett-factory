@@ -370,11 +370,18 @@ async fn auto_refresh_does_not_sync_on_an_unparseable_stamp() -> TestResult {
 async fn stored_stamp_parses_like_parse_int() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("stamp");
-    let cases: [(&str, StoredRefresh); 4] = [
+    // Recorded by running the shipped `getLastRefreshTimeFromDisk` (provider-registry-B9YvVrng.js:24780-24790)
+    // on each stamp: `new Date(parseInt(ts, 10))` is an Invalid Date for anything past ±8.64e15 ms.
+    let cases: [(&str, StoredRefresh); 9] = [
         ("1700000000000", StoredRefresh::At(1_700_000_000_000)),
         ("  -5\n", StoredRefresh::At(-5)),
         ("123abc", StoredRefresh::At(123)),
+        (" 42\n", StoredRefresh::At(42)),
+        ("8640000000000000", StoredRefresh::At(8_640_000_000_000_000)),
+        ("8640000000000001", StoredRefresh::Invalid),
+        ("9999999999999999", StoredRefresh::Invalid),
         ("abc", StoredRefresh::Invalid),
+        ("", StoredRefresh::Invalid),
     ];
     for (text, expected) in cases {
         std::fs::write(&path, text)?;
