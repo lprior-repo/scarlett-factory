@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+pub mod agent_catalog;
 pub mod credential_policy;
 pub mod default_model;
 pub mod memory_settings;
@@ -18,11 +19,14 @@ pub mod provider;
 pub mod provider_ids;
 pub mod reply_credential;
 pub mod request;
+pub mod responses_tool_loop;
+pub mod responses_tool_projection;
 pub mod rig_boundary;
 pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod turn_loop;
 pub mod turn_messages;
+pub mod turn_registry;
 pub mod turn_tools;
 pub mod turn_wire;
 

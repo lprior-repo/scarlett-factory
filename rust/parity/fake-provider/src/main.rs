@@ -14,9 +14,9 @@ use axum::{
     extract::{Request, State},
     http::StatusCode,
     response::Response,
-    routing::{get, Router},
+    routing::{Router, get},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use std::env;
@@ -100,7 +100,8 @@ const RAW_TWO_OBJECTS: &str = "{\"items\":[]} then {\"items\":[{\"input\":\"seco
 const RAW_TRUNCATED: &str = "{\"items\":[{\"input\":\"cut off mid";
 const RAW_WRONG_TYPE: &str = "{\"items\":\"not an array\"}";
 const RAW_NESTED: &str = "{\"items\":[{\"input\":5}]}";
-const RAW_EXTRA_KEYS: &str = "{\"items\":[{\"input\":\"extra keys\",\"unexpected\":true}],\"note\":\"ignored\"}";
+const RAW_EXTRA_KEYS: &str =
+    "{\"items\":[{\"input\":\"extra keys\",\"unexpected\":true}],\"note\":\"ignored\"}";
 
 const SCHEMA_PROMPT: &str = "Return JSON that conforms to the following schema: ";
 
@@ -138,10 +139,11 @@ fn request_schema(request: &Value) -> Option<Value> {
     // Check tools for json tool
     if let Some(tools) = request["tools"].as_array() {
         for tool in tools {
-            if tool["name"] == "json" && tool["input_schema"].is_object() {
-                if request["tool_choice"]["name"] == "json" {
-                    return Some(tool["input_schema"].clone());
-                }
+            if tool["name"] == "json"
+                && tool["input_schema"].is_object()
+                && request["tool_choice"]["name"] == "json"
+            {
+                return Some(tool["input_schema"].clone());
             }
         }
     }
@@ -154,14 +156,11 @@ fn request_schema(request: &Value) -> Option<Value> {
     // Look for schema in messages
     if let Some(messages) = request["messages"].as_array() {
         for msg in messages {
-            if let Some(content) = msg["content"].as_str() {
-                if content.starts_with(SCHEMA_PROMPT) {
-                    if let Ok(schema) = serde_json::from_str(
-                        &content[SCHEMA_PROMPT.len()..],
-                    ) {
-                        return Some(schema);
-                    }
-                }
+            if let Some(content) = msg["content"].as_str()
+                && content.starts_with(SCHEMA_PROMPT)
+                && let Ok(schema) = serde_json::from_str(&content[SCHEMA_PROMPT.len()..])
+            {
+                return Some(schema);
             }
         }
     }
@@ -176,9 +175,7 @@ fn structured_text(request: &Value, text: &str) -> Option<String> {
         if text.contains("[schema-invalid]") {
             return None;
         }
-        return Some(
-            serde_json::to_string(&schema_value(&schema, "")).ok()?,
-        );
+        return serde_json::to_string(&schema_value(&schema, "")).ok();
     }
     None
 }
@@ -186,14 +183,14 @@ fn structured_text(request: &Value, text: &str) -> Option<String> {
 fn gemini_prompt_text(request: &Value) -> String {
     if let Some(contents) = request["contents"].as_array() {
         let last_user = contents.iter().rev().find(|c| c["role"] == "user");
-        if let Some(user) = last_user {
-            if let Some(parts) = user["parts"].as_array() {
-                return parts
-                    .iter()
-                    .filter_map(|p| p["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("");
-            }
+        if let Some(user) = last_user
+            && let Some(parts) = user["parts"].as_array()
+        {
+            return parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("");
         }
     }
     String::new()
@@ -241,11 +238,24 @@ fn response_text(request: &Value) -> String {
 }
 
 fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
+    if let Some(start) = text.find("[tool:") {
+        let rest = &text[start + "[tool:".len()..];
+        let (name, after) = rest.split_once(']').unwrap_or((rest, ""));
+        let arguments =
+            serde_json::from_str::<Value>(after.trim()).unwrap_or_else(|_| json!({"input": text}));
+        return Some(json!({
+            "id": format!("call_{request_id}"),
+            "name": name,
+            "arguments": arguments.to_string(),
+        }));
+    }
     if !text.contains("[tool]") {
         return None;
     }
     let tools = request["tools"].as_array()?;
-    let tool = tools.iter().find(|t| t["type"] == "function" || t["function"].is_object())?;
+    let tool = tools
+        .iter()
+        .find(|t| t["type"] == "function" || t["function"].is_object())?;
     let fn_obj = if tool["function"].is_object() {
         &tool["function"]
     } else {
@@ -396,27 +406,67 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
     let id = full["id"].clone();
     let created = json!({"id": id, "created_at": CREATED_AT, "model": full["model"]});
     let mut events = String::new();
-    sse_event(&mut events, "response.created", &json!({"type": "response.created", "response": created}));
-    sse_event(&mut events, "response.in_progress", &json!({"type": "response.in_progress", "response": created}));
+    sse_event(
+        &mut events,
+        "response.created",
+        &json!({"type": "response.created", "response": created}),
+    );
+    sse_event(
+        &mut events,
+        "response.in_progress",
+        &json!({"type": "response.in_progress", "response": created}),
+    );
     let item = full["output"][0].clone();
     match call {
         Some(call) => {
             let mut in_progress = item.clone();
             in_progress["status"] = json!("in_progress");
-            sse_event(&mut events, "response.output_item.added", &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}));
-            sse_event(&mut events, "response.function_call_arguments.delta", &json!({"type": "response.function_call_arguments.delta", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "delta": call["arguments"]}));
-            sse_event(&mut events, "response.function_call_arguments.done", &json!({"type": "response.function_call_arguments.done", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "name": call["name"], "arguments": call["arguments"]}));
+            sse_event(
+                &mut events,
+                "response.output_item.added",
+                &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}),
+            );
+            sse_event(
+                &mut events,
+                "response.function_call_arguments.delta",
+                &json!({"type": "response.function_call_arguments.delta", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "delta": call["arguments"]}),
+            );
+            sse_event(
+                &mut events,
+                "response.function_call_arguments.done",
+                &json!({"type": "response.function_call_arguments.done", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "name": call["name"], "arguments": call["arguments"]}),
+            );
         }
         None => {
             let part = json!({"type": "output_text", "text": text, "annotations": []});
             let mut in_progress = item.clone();
             in_progress["status"] = json!("in_progress");
             in_progress["content"] = json!([]);
-            sse_event(&mut events, "response.output_item.added", &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}));
-            sse_event(&mut events, "response.content_part.added", &json!({"type": "response.content_part.added", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}}));
-            sse_event(&mut events, "response.output_text.delta", &json!({"type": "response.output_text.delta", "item_id": item["id"], "output_index": 0, "delta": text}));
-            sse_event(&mut events, "response.output_text.done", &json!({"type": "response.output_text.done", "item_id": item["id"], "output_index": 0, "text": text}));
-            sse_event(&mut events, "response.content_part.done", &json!({"type": "response.content_part.done", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": part}));
+            sse_event(
+                &mut events,
+                "response.output_item.added",
+                &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}),
+            );
+            sse_event(
+                &mut events,
+                "response.content_part.added",
+                &json!({"type": "response.content_part.added", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}}),
+            );
+            sse_event(
+                &mut events,
+                "response.output_text.delta",
+                &json!({"type": "response.output_text.delta", "item_id": item["id"], "output_index": 0, "delta": text}),
+            );
+            sse_event(
+                &mut events,
+                "response.output_text.done",
+                &json!({"type": "response.output_text.done", "item_id": item["id"], "output_index": 0, "text": text}),
+            );
+            sse_event(
+                &mut events,
+                "response.content_part.done",
+                &json!({"type": "response.content_part.done", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": part}),
+            );
         }
     }
     sse_event(&mut events, "response.output_item.done", &json!({"type": "response.output_item.done", "output_index": 0, "item": item}));
@@ -465,7 +515,10 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
         })
     };
     let mut events = String::new();
-    events.push_str(&format!("data: {}\n\n", chunk(json!({"role": "assistant"}), Value::Null)));
+    events.push_str(&format!(
+        "data: {}\n\n",
+        chunk(json!({"role": "assistant"}), Value::Null)
+    ));
     match call {
         Some(call) => events.push_str(&format!(
             "data: {}\n\n",
@@ -485,7 +538,10 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
     let body_bytes = match axum::body::to_bytes(request_body, MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
-            return json_response(StatusCode::BAD_REQUEST, json!({"error": "request body exceeds fake provider limit"}));
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "request body exceeds fake provider limit"}),
+            );
         }
     };
     let body: Value = if body_bytes.is_empty() {
@@ -493,7 +549,9 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
     } else {
         match serde_json::from_slice(&body_bytes) {
             Ok(value) => value,
-            Err(error) => return json_response(StatusCode::BAD_REQUEST, json!({"error": error.to_string()})),
+            Err(error) => {
+                return json_response(StatusCode::BAD_REQUEST, json!({"error": error.to_string()}));
+            }
         }
     };
 
@@ -524,17 +582,26 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
         if body["stream"] == true {
             sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
         } else {
-            json_response(StatusCode::OK, response_object(&body, &request_id, &text, call.as_ref()))
+            json_response(
+                StatusCode::OK,
+                response_object(&body, &request_id, &text, call.as_ref()),
+            )
         }
     } else if path.ends_with("/chat/completions") {
         let call = tool_call(&body, &request_id, &text);
         if body["stream"] == true {
             sse_response(chat_stream(&body, &request_id, &text, call.as_ref()))
         } else {
-            json_response(StatusCode::OK, chat_completion(&body, &request_id, &text, call.as_ref()))
+            json_response(
+                StatusCode::OK,
+                chat_completion(&body, &request_id, &text, call.as_ref()),
+            )
         }
     } else {
-        json_response(StatusCode::NOT_FOUND, json!({"error": format!("unsupported fake-provider path: {path}")}))
+        json_response(
+            StatusCode::NOT_FOUND,
+            json!({"error": format!("unsupported fake-provider path: {path}")}),
+        )
     }
 }
 

@@ -26,3 +26,11 @@ pub struct ProviderReply {
 pub trait Provider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError>;
 }
+
+/// Sends one request from async code, with the same contract as [`Provider`].
+pub trait AsyncProvider {
+    fn send(
+        &self,
+        request: &WireRequest,
+    ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send;
+}
