@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
+use sqlx::PgPool;
 
 use super::factory_request_auth::resolve_request_auth;
 use super::{
@@ -177,7 +178,7 @@ async fn addressed_create(
     original: &Original,
     session_id: Option<&str>,
     resource_id: Option<&str>,
-    has_thread_id: bool,
+    thread_id: Option<&str>,
 ) -> Option<(StatusCode, Value)> {
     let integrations = storage
         .cold_session_integrations
@@ -222,10 +223,21 @@ async fn addressed_create(
             }
         }
     }
-    if has_thread_id {
-        return None;
-    }
     let target = session_id.or(resource_id)?;
+    if let Some(thread_id) = thread_id {
+        return Some(
+            match create_addressed_thread(&storage.pool, target, resource_id, thread_id).await {
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("Native controller thread create failed: {error}");
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"error creating controller session"}),
+                    )
+                }
+            },
+        );
+    }
     match resource_session_response(target, &SystemRandom::new()) {
         Ok(response) => Some((StatusCode::OK, response)),
         Err(_) => Some((
@@ -233,6 +245,80 @@ async fn addressed_create(
             json!({"error":"error creating controller session"}),
         )),
     }
+}
+
+/// Mastra's `createSession` with a `threadId` (agent-controller-uT4kW9LT.js:7761-7773): a thread
+/// of another resource fails the create, the session's resource switches to a thread it owns, and
+/// a missing thread is created with the initial metadata of `#create` (2337-2395).
+async fn create_addressed_thread(
+    pool: &PgPool,
+    target: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+) -> Result<(StatusCode, Value), sqlx::Error> {
+    let resource = match resource_id {
+        Some(resource) => resource.to_owned(),
+        None => thread_resource(pool, target)
+            .await?
+            .unwrap_or_else(|| target.to_owned()),
+    };
+    let stored = match thread_resource(pool, thread_id).await? {
+        Some(stored) => stored,
+        None => {
+            let Some(metadata) = initial_thread_metadata() else {
+                return Ok((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error creating controller session"}),
+                ));
+            };
+            sqlx::query(
+                r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
+                   VALUES ($1,$2,'',$3,NOW(),NOW(),NOW(),NOW()) ON CONFLICT (id) DO NOTHING"#,
+            )
+            .bind(thread_id)
+            .bind(&resource)
+            .bind(metadata)
+            .execute(pool)
+            .await?;
+            thread_resource(pool, thread_id).await?.unwrap_or_default()
+        }
+    };
+    if stored != resource {
+        return Ok((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": format!("Thread not found: {thread_id}")}),
+        ));
+    }
+    Ok((
+        StatusCode::OK,
+        json!({
+            "controllerId":"code",
+            "sessionId":target,
+            "resourceId":resource,
+            "threadId":thread_id,
+        }),
+    ))
+}
+
+async fn thread_resource(pool: &PgPool, thread_id: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>(r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1"#)
+        .bind(thread_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// `#create`'s metadata for a session's first thread (2337-2395): startup mode, the model under
+/// persistence version 2, and the owner. The model is the builtin openai build mode's default.
+fn initial_thread_metadata() -> Option<Value> {
+    let (_, pack) = mastra_settings::packs::get_builtin_mode_pack("openai")?;
+    let model = pack.models.get("build")?.as_str()?;
+    Some(json!({
+        "currentModeId":"build",
+        "currentModelId":model,
+        "modelPersistenceVersion":2,
+        "ownerId":"mastra-code",
+        "createdBy":"mastra-code",
+    }))
 }
 
 fn json_kind(value: &Value) -> &'static str {
@@ -494,13 +580,13 @@ pub(super) async fn handle(
             };
             return native_json(StatusCode::OK, response, &parts.headers);
         }
-        let has_thread_id = addressed("threadId").is_some();
+        let thread_id = addressed("threadId");
         if let Some((status, response)) = addressed_create(
             &storage,
             &original_state,
             session_id,
             resource_id,
-            has_thread_id,
+            thread_id,
         )
         .await
         {
