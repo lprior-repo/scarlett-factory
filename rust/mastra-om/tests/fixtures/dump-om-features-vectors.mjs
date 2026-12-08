@@ -1,0 +1,200 @@
+// Golden vectors for the observational-memory features temporalMarkers, observeAttachments and
+// threadTitle, taken from the shipped @mastra/memory dist (not re-typed by hand).
+//
+// The requested functions are extracted from the dist with acorn: the transitive closure of
+// top-level declarations they reference is copied verbatim and evaluated. Names in STUBS are not
+// copied; they are supplied by the shim below (only where the dist body is outside this feature).
+//   TZ=UTC node rust/mastra-om/tests/fixtures/dump-om-features-vectors.mjs <dist src-CHDmfrJu.js>
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createRequire } from "node:module";
+
+const distPath = process.argv[2];
+if (!distPath) throw new Error("usage: node dump-om-features-vectors.mjs <dist src-CHDmfrJu.js>");
+const require = createRequire(distPath);
+const acorn = require("acorn");
+const src = readFileSync(distPath, "utf8");
+const ast = acorn.parse(src, { ecmaVersion: "latest", sourceType: "module" });
+
+// name -> [start, end) of its top-level declaration
+const decls = new Map();
+for (const node of ast.body) {
+  if (node.type === "FunctionDeclaration") decls.set(node.id.name, node);
+  else if (node.type === "VariableDeclaration")
+    for (const d of node.declarations) if (d.id.type === "Identifier") decls.set(d.id.name, node);
+}
+
+const ROOTS = [
+  "formatTemporalGap", "shouldIncludeObserverAttachment", "resolveObserverAttachmentMimeType",
+  "resolveThreadTitleUpdate", "parseObserverOutput", "parseMultiThreadObserverOutput", "OBSERVER_IMAGE_FILE_EXTENSIONS",
+  "insertTemporalGapMarkers", "getTemporalGapReminderText", "getTemporalGapReminderMetadata",
+  "getTemporalGapReminderAttributes", "isTemporalGapMarkerForMessage",
+];
+// Not copied: replaced by the shim, or huge prompt assembly that is out of this feature's scope.
+const STUBS = new Set([
+  "OBSERVER_SYSTEM_PROMPT", "buildObserverSystemPrompt", "isThreadTitlePinned", "formatTemporalTimestamp",
+  "getDateTimeFormat", "getObservableMessages",
+]);
+
+function refs(node) {
+  const names = new Set();
+  (function walk(n) {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (n.type === "Identifier") names.add(n.name);
+    for (const k of Object.keys(n)) if (k !== "type") walk(n[k]);
+  })(node);
+  return names;
+}
+
+const included = new Map(); // decl node -> name order
+const queue = [...ROOTS];
+const seen = new Set();
+while (queue.length) {
+  const name = queue.shift();
+  if (seen.has(name) || STUBS.has(name) || !decls.has(name)) continue;
+  seen.add(name);
+  const node = decls.get(name);
+  included.set(node, true);
+  for (const r of refs(node)) if (!seen.has(r)) queue.push(r);
+}
+const ordered = [...included.keys()].sort((a, b) => a.start - b.start);
+const closure = ordered.map((n) => src.slice(n.start, n.end)).join("\n");
+
+const shims = `
+const isThreadTitlePinned = (m) => m?.titlePinned === true;
+function getDateTimeFormat(name, timeZone, options) {
+  return new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+}
+function formatTemporalTimestamp(date) {
+  if (Number.isNaN(date.getTime())) return "Invalid Date";
+  return getDateTimeFormat("temporal-timestamp", void 0, {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short",
+  }).format(date);
+}
+// The scenario's messageList carries the full observable list on __all.
+function getObservableMessages(messageList) {
+  return messageList.__all;
+}
+`;
+
+const factory = new Function(
+  shims + closure + `\nreturn { ${ROOTS.join(", ")} , formatTemporalTimestamp };`,
+);
+const f = factory();
+
+const GAP_MS = [0, 599_999, 600_000, 600_000 * 2, 3_600_000, 3_600_000 + 60_000, 3_600_000 * 2 + 60_000 * 3,
+  86_400_000, 86_400_000 * 2 + 3_600_000 * 5, 7 * 86_400_000, 9 * 86_400_000, 30 * 86_400_000, 45 * 86_400_000,
+  365 * 86_400_000, 2 * 365 * 86_400_000 + 3 * 30 * 86_400_000, -5_000_000];
+const formatTemporalGap = GAP_MS.map((gapMs) => ({ gapMs, gapText: f.formatTemporalGap(gapMs) }));
+
+const TS_MS = [1_765_120_000_000, 1_735_732_800_000, 0];
+const timestamps = TS_MS.map((ms) => ({ ms, text: f.formatTemporalTimestamp(new Date(ms)) }));
+timestamps.push({ ms: "NaN", text: f.formatTemporalTimestamp(new Date(Number.NaN)) });
+
+const PARTS = [
+  { type: "file", mimeType: "application/pdf", filename: "a.pdf" },
+  { type: "file", mimeType: "IMAGE/PNG", filename: "x" },
+  { type: "file", filename: "photo.JPG" },
+  { type: "file", data: "data:image/webp;base64,AAAA" },
+  { type: "file", data: "https://cdn.example.com/p/render.gif?v=1#x" },
+  { type: "file", data: "https://cdn.example.com/doc.pdf" },
+  { type: "file", data: "ftp://example.com/render.png" },
+  { type: "file", filename: "notes.txt" },
+  { type: "file" },
+  { type: "image", image: "data:image/png;base64,AAAA" },
+];
+const FILTERS = [undefined, true, false, [], ["image/*", "application/pdf"], ["*"], ["  "], ["image/png"], ["video/*"]];
+const attachments = PARTS.map((part, partIndex) => ({
+  partIndex,
+  mimeType: f.resolveObserverAttachmentMimeType(part),
+  included: FILTERS.map((filter) => f.shouldIncludeObserverAttachment(part, filter)),
+}));
+
+const TITLE_OUTPUTS = [
+  "<observations>\n* a\n</observations>\n<thread-title>Auth bug fix</thread-title>",
+  "<observations>* a</observations>\n  <thread-title>  Deploy pipeline  </thread-title>",
+  "<observations>* a</observations>\n<THREAD-TITLE>Upper Case</THREAD-TITLE>",
+  "<observations>* a</observations>\n<thread-title></thread-title>",
+  "<observations>* a</observations>",
+  "<observations>* a</observations>\n<thread-title>first</thread-title>\n<thread-title>second</thread-title>",
+];
+const singleThread = TITLE_OUTPUTS.map((output) => {
+  const r = f.parseObserverOutput(output, []);
+  return { output, threadTitle: r.threadTitle, observations: r.observations };
+});
+const MULTI_OUTPUTS = [
+  "<thread id=\"t1\">\n<observations>* a</observations>\n<thread-title>Alpha title</thread-title>\n</thread>\n<thread id=\"t2\">\n<observations>* b</observations>\n</thread>",
+  "<thread id=\"t1\"><observations>* a</observations><THREAD-TITLE>Mixed case</THREAD-TITLE></thread>",
+];
+const multiThread = MULTI_OUTPUTS.map((output) => {
+  const r = f.parseMultiThreadObserverOutput(output, []);
+  return { output, threads: Object.fromEntries([...r.threads.entries()].map(([id, t]) => [id, { threadTitle: t.threadTitle, observations: t.observations }])) };
+});
+
+const TITLE_UPDATES = [
+  { thread: { title: "Old", metadata: {} }, generated: "New topic" },
+  { thread: { title: "Old", metadata: {} }, generated: "  ab  " },
+  { thread: { title: "Old", metadata: {} }, generated: "  Trimmed title  " },
+  { thread: { title: "Same", metadata: {} }, generated: "Same" },
+  { thread: { title: "Old", metadata: { titlePinned: true } }, generated: "Replacement" },
+  { thread: { title: "Old", metadata: { titlePinned: "yes" } }, generated: "Accepted since not === true" },
+  { thread: { title: "Old", metadata: {} }, generated: undefined },
+  { thread: { title: undefined, metadata: undefined }, generated: "Fresh" },
+];
+const titleUpdates = TITLE_UPDATES.map((c) => ({ ...c, update: f.resolveThreadTitleUpdate(c.thread, c.generated) ?? null }));
+
+// Temporal gap markers: run the dist's insertTemporalGapMarkers and record each sendSignal payload.
+const MIN = 60_000;
+const HOUR = 3_600_000;
+const T0 = 1_765_120_000_000;
+const msg = (id, createdAt, parts = [], metadata = {}) => ({ id, createdAt, content: { parts, metadata } });
+const TEMPORAL_SCENARIOS = [
+  { name: "gap-two-hours", all: [msg("m1", T0, [{ type: "text", text: "a", createdAt: T0 }]), msg("m2", T0 + 2 * HOUR, [{ type: "text", text: "b" }])], latest: "m2" },
+  { name: "gap-under-threshold", all: [msg("m1", T0), msg("m2", T0 + 5 * MIN)], latest: "m2" },
+  { name: "latest-first-message", all: [msg("m1", T0)], latest: "m1" },
+  { name: "latest-is-marker", all: [msg("m1", T0), msg("__temporal_gap_old", T0 + 2 * HOUR)], latest: "__temporal_gap_old" },
+  { name: "already-marked", all: [msg("m1", T0), msg("__temporal_gap_old", T0 + 30 * MIN, [], { precedesMessageId: "m2" }), msg("m2", T0 + 2 * HOUR)], latest: "m2" },
+  { name: "skip-previous-marker", all: [msg("m1", T0), msg("__temporal_gap_old", T0 + 30 * MIN, [], { precedesMessageId: "zz" }), msg("m2", T0 + 2 * HOUR)], latest: "m2" },
+  { name: "part-timestamps", all: [msg("m1", T0, [{ type: "text", text: "a", createdAt: T0 }, { type: "text", text: "b", createdAt: T0 + HOUR }]), msg("m2", T0 + 3 * HOUR, [{ type: "text", text: "c", createdAt: T0 + 1.5 * HOUR }, { type: "text", text: "d", createdAt: T0 + 4 * HOUR }])], latest: "m2" },
+];
+const temporalGaps = [];
+for (const sc of TEMPORAL_SCENARIOS) {
+  const latestMsg = sc.all.find((m) => m.id === sc.latest);
+  const messageList = { __all: sc.all, get: { input: { db: () => [latestMsg] } } };
+  const signals = [];
+  await f.insertTemporalGapMarkers({ messageList, sendSignal: async (s) => { signals.push(s); } });
+  temporalGaps.push({
+    name: sc.name,
+    all: sc.all,
+    latest: sc.latest,
+    signals: signals.map((s) => ({
+      idPrefix: s.id.replace(/[0-9a-f-]{36}$/, "<uuid>"),
+      type: s.type,
+      tagName: s.tagName,
+      contents: s.contents,
+      createdAt: s.createdAt.getTime(),
+      acceptedAt: s.acceptedAt.getTime(),
+      attributes: s.attributes,
+      metadata: s.metadata,
+    })),
+  });
+}
+
+const out = {
+  source: "@mastra/memory dist src-CHDmfrJu.js (functions extracted verbatim via acorn; see dump-om-features-vectors.mjs)",
+  timezone: process.env.TZ ?? "",
+  imageExtensions: [...f.OBSERVER_IMAGE_FILE_EXTENSIONS],
+  formatTemporalGap,
+  timestamps,
+  parts: PARTS,
+  attachmentFilters: FILTERS,
+  attachments,
+  singleThread,
+  multiThread,
+  titleUpdates,
+  temporalGaps,
+};
+const here = new URL(".", import.meta.url).pathname;
+writeFileSync(join(here, "om-features-dist-vectors.json"), JSON.stringify(out, null, 2) + "\n");
+console.log("wrote om-features-dist-vectors.json; closure decls:", ordered.length);

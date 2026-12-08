@@ -1,0 +1,747 @@
+{
+  "source": "@mastra/memory dist src-CHDmfrJu.js (functions extracted verbatim via acorn; see dump-om-features-vectors.mjs)",
+  "timezone": "UTC",
+  "imageExtensions": [
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tiff",
+    "tif",
+    "heic",
+    "heif",
+    "avif"
+  ],
+  "formatTemporalGap": [
+    {
+      "gapMs": 0,
+      "gapText": null
+    },
+    {
+      "gapMs": 599999,
+      "gapText": null
+    },
+    {
+      "gapMs": 600000,
+      "gapText": "10 minutes later"
+    },
+    {
+      "gapMs": 1200000,
+      "gapText": "20 minutes later"
+    },
+    {
+      "gapMs": 3600000,
+      "gapText": "1 hour later"
+    },
+    {
+      "gapMs": 3660000,
+      "gapText": "1 hour 1 minute later"
+    },
+    {
+      "gapMs": 7380000,
+      "gapText": "2 hours 3 minutes later"
+    },
+    {
+      "gapMs": 86400000,
+      "gapText": "1 day later"
+    },
+    {
+      "gapMs": 190800000,
+      "gapText": "2 days 5 hours later"
+    },
+    {
+      "gapMs": 604800000,
+      "gapText": "1 week later"
+    },
+    {
+      "gapMs": 777600000,
+      "gapText": "1 week 2 days later"
+    },
+    {
+      "gapMs": 2592000000,
+      "gapText": "1 month later"
+    },
+    {
+      "gapMs": 3888000000,
+      "gapText": "1 month 2 weeks later"
+    },
+    {
+      "gapMs": 31536000000,
+      "gapText": "1 year later"
+    },
+    {
+      "gapMs": 70848000000,
+      "gapText": "2 years 3 months later"
+    },
+    {
+      "gapMs": -5000000,
+      "gapText": null
+    }
+  ],
+  "timestamps": [
+    {
+      "ms": 1765120000000,
+      "text": "12/07/2025, 3:06 PM UTC"
+    },
+    {
+      "ms": 1735732800000,
+      "text": "01/01/2025, 12:00 PM UTC"
+    },
+    {
+      "ms": 0,
+      "text": "01/01/1970, 12:00 AM UTC"
+    },
+    {
+      "ms": "NaN",
+      "text": "Invalid Date"
+    }
+  ],
+  "parts": [
+    {
+      "type": "file",
+      "mimeType": "application/pdf",
+      "filename": "a.pdf"
+    },
+    {
+      "type": "file",
+      "mimeType": "IMAGE/PNG",
+      "filename": "x"
+    },
+    {
+      "type": "file",
+      "filename": "photo.JPG"
+    },
+    {
+      "type": "file",
+      "data": "data:image/webp;base64,AAAA"
+    },
+    {
+      "type": "file",
+      "data": "https://cdn.example.com/p/render.gif?v=1#x"
+    },
+    {
+      "type": "file",
+      "data": "https://cdn.example.com/doc.pdf"
+    },
+    {
+      "type": "file",
+      "data": "ftp://example.com/render.png"
+    },
+    {
+      "type": "file",
+      "filename": "notes.txt"
+    },
+    {
+      "type": "file"
+    },
+    {
+      "type": "image",
+      "image": "data:image/png;base64,AAAA"
+    }
+  ],
+  "attachmentFilters": [
+    null,
+    true,
+    false,
+    [],
+    [
+      "image/*",
+      "application/pdf"
+    ],
+    [
+      "*"
+    ],
+    [
+      "  "
+    ],
+    [
+      "image/png"
+    ],
+    [
+      "video/*"
+    ]
+  ],
+  "attachments": [
+    {
+      "partIndex": 0,
+      "mimeType": "application/pdf",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "partIndex": 1,
+      "mimeType": "image/png",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        false
+      ]
+    },
+    {
+      "partIndex": 2,
+      "mimeType": "image/*",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "partIndex": 3,
+      "mimeType": "image/*",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "partIndex": 4,
+      "mimeType": "image/*",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "partIndex": 5,
+      "mimeType": "application/octet-stream",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "partIndex": 6,
+      "mimeType": "application/octet-stream",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "partIndex": 7,
+      "mimeType": "application/octet-stream",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "partIndex": 8,
+      "mimeType": "application/octet-stream",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "partIndex": 9,
+      "mimeType": "image/*",
+      "included": [
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false
+      ]
+    }
+  ],
+  "singleThread": [
+    {
+      "output": "<observations>\n* a\n</observations>\n<thread-title>Auth bug fix</thread-title>",
+      "threadTitle": "Auth bug fix",
+      "observations": "* a"
+    },
+    {
+      "output": "<observations>* a</observations>\n  <thread-title>  Deploy pipeline  </thread-title>",
+      "threadTitle": "Deploy pipeline",
+      "observations": "* a"
+    },
+    {
+      "output": "<observations>* a</observations>\n<THREAD-TITLE>Upper Case</THREAD-TITLE>",
+      "threadTitle": "Upper Case",
+      "observations": "* a"
+    },
+    {
+      "output": "<observations>* a</observations>\n<thread-title></thread-title>",
+      "observations": "* a"
+    },
+    {
+      "output": "<observations>* a</observations>",
+      "observations": "* a"
+    },
+    {
+      "output": "<observations>* a</observations>\n<thread-title>first</thread-title>\n<thread-title>second</thread-title>",
+      "threadTitle": "first",
+      "observations": "* a"
+    }
+  ],
+  "multiThread": [
+    {
+      "output": "<thread id=\"t1\">\n<observations>* a</observations>\n<thread-title>Alpha title</thread-title>\n</thread>\n<thread id=\"t2\">\n<observations>* b</observations>\n</thread>",
+      "threads": {
+        "t1": {
+          "threadTitle": "Alpha title",
+          "observations": "<observations>* a</observations>"
+        },
+        "t2": {
+          "observations": "<observations>* b</observations>"
+        }
+      }
+    },
+    {
+      "output": "<thread id=\"t1\"><observations>* a</observations><THREAD-TITLE>Mixed case</THREAD-TITLE></thread>",
+      "threads": {
+        "t1": {
+          "threadTitle": "Mixed case",
+          "observations": "<observations>* a</observations>"
+        }
+      }
+    }
+  ],
+  "titleUpdates": [
+    {
+      "thread": {
+        "title": "Old",
+        "metadata": {}
+      },
+      "generated": "New topic",
+      "update": "New topic"
+    },
+    {
+      "thread": {
+        "title": "Old",
+        "metadata": {}
+      },
+      "generated": "  ab  ",
+      "update": null
+    },
+    {
+      "thread": {
+        "title": "Old",
+        "metadata": {}
+      },
+      "generated": "  Trimmed title  ",
+      "update": "Trimmed title"
+    },
+    {
+      "thread": {
+        "title": "Same",
+        "metadata": {}
+      },
+      "generated": "Same",
+      "update": null
+    },
+    {
+      "thread": {
+        "title": "Old",
+        "metadata": {
+          "titlePinned": true
+        }
+      },
+      "generated": "Replacement",
+      "update": null
+    },
+    {
+      "thread": {
+        "title": "Old",
+        "metadata": {
+          "titlePinned": "yes"
+        }
+      },
+      "generated": "Accepted since not === true",
+      "update": "Accepted since not === true"
+    },
+    {
+      "thread": {
+        "title": "Old",
+        "metadata": {}
+      },
+      "update": null
+    },
+    {
+      "thread": {},
+      "generated": "Fresh",
+      "update": "Fresh"
+    }
+  ],
+  "temporalGaps": [
+    {
+      "name": "gap-two-hours",
+      "all": [
+        {
+          "id": "m1",
+          "createdAt": 1765120000000,
+          "content": {
+            "parts": [
+              {
+                "type": "text",
+                "text": "a",
+                "createdAt": 1765120000000
+              }
+            ],
+            "metadata": {}
+          }
+        },
+        {
+          "id": "m2",
+          "createdAt": 1765127200000,
+          "content": {
+            "parts": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ],
+            "metadata": {}
+          }
+        }
+      ],
+      "latest": "m2",
+      "signals": [
+        {
+          "idPrefix": "__temporal_gap_<uuid>",
+          "type": "reactive",
+          "tagName": "system-reminder",
+          "contents": "2 hours later — 12/07/2025, 5:06 PM UTC",
+          "createdAt": 1765127199999,
+          "acceptedAt": 1765127200000,
+          "attributes": {
+            "type": "temporal-gap",
+            "gapText": "2 hours later",
+            "gapMs": 7200000,
+            "timestamp": "12/07/2025, 5:06 PM UTC",
+            "timestampMs": 1765127200000,
+            "precedesMessageId": "m2"
+          },
+          "metadata": {
+            "reminderType": "temporal-gap",
+            "gapText": "2 hours later",
+            "gapMs": 7200000,
+            "timestamp": "12/07/2025, 5:06 PM UTC",
+            "timestampMs": 1765127200000,
+            "precedesMessageId": "m2",
+            "systemReminder": {
+              "type": "temporal-gap",
+              "message": "2 hours later — 12/07/2025, 5:06 PM UTC",
+              "gapText": "2 hours later",
+              "gapMs": 7200000,
+              "timestamp": "12/07/2025, 5:06 PM UTC",
+              "timestampMs": 1765127200000,
+              "precedesMessageId": "m2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "gap-under-threshold",
+      "all": [
+        {
+          "id": "m1",
+          "createdAt": 1765120000000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        },
+        {
+          "id": "m2",
+          "createdAt": 1765120300000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        }
+      ],
+      "latest": "m2",
+      "signals": []
+    },
+    {
+      "name": "latest-first-message",
+      "all": [
+        {
+          "id": "m1",
+          "createdAt": 1765120000000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        }
+      ],
+      "latest": "m1",
+      "signals": []
+    },
+    {
+      "name": "latest-is-marker",
+      "all": [
+        {
+          "id": "m1",
+          "createdAt": 1765120000000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        },
+        {
+          "id": "__temporal_gap_old",
+          "createdAt": 1765127200000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        }
+      ],
+      "latest": "__temporal_gap_old",
+      "signals": []
+    },
+    {
+      "name": "already-marked",
+      "all": [
+        {
+          "id": "m1",
+          "createdAt": 1765120000000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        },
+        {
+          "id": "__temporal_gap_old",
+          "createdAt": 1765121800000,
+          "content": {
+            "parts": [],
+            "metadata": {
+              "precedesMessageId": "m2"
+            }
+          }
+        },
+        {
+          "id": "m2",
+          "createdAt": 1765127200000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        }
+      ],
+      "latest": "m2",
+      "signals": []
+    },
+    {
+      "name": "skip-previous-marker",
+      "all": [
+        {
+          "id": "m1",
+          "createdAt": 1765120000000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        },
+        {
+          "id": "__temporal_gap_old",
+          "createdAt": 1765121800000,
+          "content": {
+            "parts": [],
+            "metadata": {
+              "precedesMessageId": "zz"
+            }
+          }
+        },
+        {
+          "id": "m2",
+          "createdAt": 1765127200000,
+          "content": {
+            "parts": [],
+            "metadata": {}
+          }
+        }
+      ],
+      "latest": "m2",
+      "signals": [
+        {
+          "idPrefix": "__temporal_gap_<uuid>",
+          "type": "reactive",
+          "tagName": "system-reminder",
+          "contents": "2 hours later — 12/07/2025, 5:06 PM UTC",
+          "createdAt": 1765127199999,
+          "acceptedAt": 1765127200000,
+          "attributes": {
+            "type": "temporal-gap",
+            "gapText": "2 hours later",
+            "gapMs": 7200000,
+            "timestamp": "12/07/2025, 5:06 PM UTC",
+            "timestampMs": 1765127200000,
+            "precedesMessageId": "m2"
+          },
+          "metadata": {
+            "reminderType": "temporal-gap",
+            "gapText": "2 hours later",
+            "gapMs": 7200000,
+            "timestamp": "12/07/2025, 5:06 PM UTC",
+            "timestampMs": 1765127200000,
+            "precedesMessageId": "m2",
+            "systemReminder": {
+              "type": "temporal-gap",
+              "message": "2 hours later — 12/07/2025, 5:06 PM UTC",
+              "gapText": "2 hours later",
+              "gapMs": 7200000,
+              "timestamp": "12/07/2025, 5:06 PM UTC",
+              "timestampMs": 1765127200000,
+              "precedesMessageId": "m2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "part-timestamps",
+      "all": [
+        {
+          "id": "m1",
+          "createdAt": 1765120000000,
+          "content": {
+            "parts": [
+              {
+                "type": "text",
+                "text": "a",
+                "createdAt": 1765120000000
+              },
+              {
+                "type": "text",
+                "text": "b",
+                "createdAt": 1765123600000
+              }
+            ],
+            "metadata": {}
+          }
+        },
+        {
+          "id": "m2",
+          "createdAt": 1765130800000,
+          "content": {
+            "parts": [
+              {
+                "type": "text",
+                "text": "c",
+                "createdAt": 1765125400000
+              },
+              {
+                "type": "text",
+                "text": "d",
+                "createdAt": 1765134400000
+              }
+            ],
+            "metadata": {}
+          }
+        }
+      ],
+      "latest": "m2",
+      "signals": [
+        {
+          "idPrefix": "__temporal_gap_<uuid>",
+          "type": "reactive",
+          "tagName": "system-reminder",
+          "contents": "30 minutes later — 12/07/2025, 4:36 PM UTC",
+          "createdAt": 1765125399999,
+          "acceptedAt": 1765125400000,
+          "attributes": {
+            "type": "temporal-gap",
+            "gapText": "30 minutes later",
+            "gapMs": 1800000,
+            "timestamp": "12/07/2025, 4:36 PM UTC",
+            "timestampMs": 1765125400000,
+            "precedesMessageId": "m2"
+          },
+          "metadata": {
+            "reminderType": "temporal-gap",
+            "gapText": "30 minutes later",
+            "gapMs": 1800000,
+            "timestamp": "12/07/2025, 4:36 PM UTC",
+            "timestampMs": 1765125400000,
+            "precedesMessageId": "m2",
+            "systemReminder": {
+              "type": "temporal-gap",
+              "message": "30 minutes later — 12/07/2025, 4:36 PM UTC",
+              "gapText": "30 minutes later",
+              "gapMs": 1800000,
+              "timestamp": "12/07/2025, 4:36 PM UTC",
+              "timestampMs": 1765125400000,
+              "precedesMessageId": "m2"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
