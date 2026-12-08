@@ -175,7 +175,7 @@ fn is_open_pull_request_source(source: &Value) -> bool {
 }
 
 /// The pull request number a source names.
-fn pull_request_source_number(source: &Value) -> Option<f64> {
+fn pull_request_source_number(source: &Value) -> Option<i64> {
     let metadata = source.get("metadata").and_then(Value::as_object);
     for key in &["githubPullRequestNumber", "gitlabMergeRequestIid", "number"] {
         let key_str = *key;
@@ -184,7 +184,7 @@ fn pull_request_source_number(source: &Value) -> Option<f64> {
             .and_then(Value::as_f64)
             .filter(|n| n.fract() == 0.0 && *n > 0.0)
         {
-            return Some(f);
+            return Some(f as i64);
         }
     }
     None
@@ -218,13 +218,13 @@ fn trusted_pull_request_source(item: &Value, source: &Value) -> bool {
 }
 
 /// The newest open pull request the card's own sessions opened, other than `except`.
-pub fn newest_owned_open_pull_request_number(item: &Value, except: Option<f64>) -> Option<f64> {
+pub fn newest_owned_open_pull_request_number(item: &Value, except: Option<i64>) -> Option<i64> {
     let sources = item
         .get("workItem")
         .and_then(|wi| wi.get("sources"))
         .and_then(Value::as_array)?;
 
-    let mut best: Option<f64> = None;
+    let mut last: Option<i64> = None;
     for source in sources {
         let source_type = source.get("sourceType").and_then(Value::as_str);
         if source_type != Some("pull-request") {
@@ -254,11 +254,9 @@ pub fn newest_owned_open_pull_request_number(item: &Value, except: Option<f64>) 
         if !card_owns_branch(item, head_branch) {
             continue;
         }
-        if best.is_none() || number > best.unwrap_or(0.0) {
-            best = Some(number);
-        }
+        last = Some(number);
     }
-    best
+    last
 }
 
 /// What a PR review on this card reviews.
@@ -321,13 +319,16 @@ pub fn reviewed_change_request(item: &Value) -> Option<Value> {
             .get("integrationId")
             .and_then(Value::as_str)
             .unwrap_or("github");
-        return Some(json!({
+        let mut result = json!({
             "provider": integration_id,
             "number": number,
             "url": url,
-            "headBranch": head_branch,
             "standalone": false
-        }));
+        });
+        if let Some(hb) = head_branch {
+            result["headBranch"] = json!(hb);
+        }
+        return Some(result);
     }
     None
 }
@@ -387,10 +388,8 @@ pub fn resolve_phase_semantics(
     let phase_info = board.phases().iter().find(|p| p.key == phase)?;
     let mut result = json!({ "kind": phase_info.kind.as_str() });
     if let Some(ctx) = &phase_info.runner_context {
-        result["context"] = json!(ctx);
         result["role"] = json!(ctx);
     }
-    result["nextPhases"] = json!(phase_info.next_phases);
     Some(result)
 }
 
@@ -586,6 +585,9 @@ pub fn with_board_closure(boards: &HashMap<String, Board>, item: &Value) -> Valu
 
 /// `{ phase }` for spreading into an integration rule context.
 pub fn rule_phase_field(boards: &HashMap<String, Board>, item: &Value) -> Value {
+    if item.is_null() {
+        return Value::Null;
+    }
     match rule_phase_context(boards, item) {
         Some(phase) => json!({ "phase": phase }),
         None => json!({}),

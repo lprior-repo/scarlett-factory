@@ -1,345 +1,81 @@
 [
   {
-    "name": "boardForWorkItem_no_board",
-    "inputs": {},
-    "result": "work"
-  },
-  {
-    "name": "boardForWorkItem_work_board",
-    "inputs": {},
-    "result": "work"
-  },
-  {
-    "name": "boardForWorkItem_custom_board",
-    "inputs": {},
-    "result": "review-board"
-  },
-  {
-    "name": "hasPullRequest_none",
-    "inputs": {},
-    "result": false
-  },
-  {
-    "name": "hasPullRequest_pr_card",
-    "inputs": {},
-    "result": true
-  },
-  {
-    "name": "hasPullRequest_attached_pr",
-    "inputs": {},
-    "result": true
-  },
-  {
-    "name": "isPullRequestCard_issue",
-    "inputs": {},
-    "result": false
-  },
-  {
-    "name": "isPullRequestCard_github_pr",
-    "inputs": {},
-    "result": true
-  },
-  {
-    "name": "isPullRequestCard_gitlab_pr",
-    "inputs": {},
-    "result": true
-  },
-  {
-    "name": "pullRequestCardRejection_no_pr",
+    "fn": "boardForWorkItem",
     "inputs": {
-      "toStage": "pr-review"
-    },
-    "result": "Review holds only cards with a pull request; this work item enters it once a pull request is attached to it."
-  },
-  {
-    "name": "pullRequestCardRejection_has_pr",
-    "inputs": {
-      "toStage": "pr-review"
-    },
-    "error": "\"undefined\" is not valid JSON"
-  },
-  {
-    "name": "isOpenPullRequestSource_open",
-    "inputs": {},
-    "result": true
-  },
-  {
-    "name": "isOpenPullRequestSource_closed",
-    "inputs": {},
-    "result": true
-  },
-  {
-    "name": "pullRequestSourceNumber_github",
-    "inputs": {},
-    "result": 101
-  },
-  {
-    "name": "pullRequestSourceNumber_gitlab",
-    "inputs": {},
-    "result": 55
-  },
-  {
-    "name": "cardOwnsBranch_session_branch",
-    "inputs": {},
-    "error": "Cannot convert undefined or null to object"
-  },
-  {
-    "name": "cardOwnsBranch_factory_branch",
-    "inputs": {},
-    "error": "Cannot convert undefined or null to object"
-  },
-  {
-    "name": "cardOwnsBranch_other_branch",
-    "inputs": {},
-    "error": "Cannot convert undefined or null to object"
-  },
-  {
-    "name": "newestOwnedOpenPullRequestNumber_one_pr",
-    "inputs": {},
-    "error": "Cannot convert undefined or null to object"
-  },
-  {
-    "name": "newestOwnedOpenPullRequestNumber_exclude",
-    "inputs": {},
-    "error": "Cannot convert undefined or null to object"
-  },
-  {
-    "name": "reviewedChangeRequest_pr_card",
-    "inputs": {},
-    "result": {
-      "provider": "github",
-      "url": null,
-      "standalone": true
-    }
-  },
-  {
-    "name": "reviewedChangeRequest_issue_with_pr",
-    "inputs": {},
-    "result": {
-      "provider": "github",
-      "number": 101,
-      "url": null,
-      "standalone": false
-    }
-  },
-  {
-    "name": "reviewedChangeRequest_none",
-    "inputs": {},
-    "error": "\"undefined\" is not valid JSON"
-  },
-  {
-    "name": "hasRecordedVerdict_no_verdict",
-    "inputs": {},
-    "result": false
-  },
-  {
-    "name": "hasRecordedVerdict_has_verdict",
-    "inputs": {},
-    "result": false
-  },
-  {
-    "name": "hasRecordedVerdict_wrong_pr",
-    "inputs": {},
-    "result": false
-  },
-  {
-    "name": "reviewsPullRequest_no_flow",
-    "inputs": {},
-    "result": false
-  },
-  {
-    "name": "reviewsPullRequest_has_flow_no_item",
-    "inputs": {},
-    "error": "Cannot read properties of null (reading 'source')"
-  },
-  {
-    "name": "reviewsPullRequest_has_flow_item_no_pr",
-    "inputs": {},
-    "result": false
-  },
-  {
-    "name": "reviewsPullRequest_has_flow_item_has_pr",
-    "inputs": {},
-    "result": true
-  },
-  {
-    "name": "resolvePhaseSemantics_intake",
-    "inputs": {},
-    "result": {
-      "kind": "resting"
-    }
-  },
-  {
-    "name": "resolvePhaseSemantics_planning",
-    "inputs": {},
-    "result": {
-      "kind": "working",
-      "role": "work"
-    }
-  },
-  {
-    "name": "resolvePhaseSemantics_building",
-    "inputs": {},
-    "error": "\"undefined\" is not valid JSON"
-  },
-  {
-    "name": "resolvePhaseSemantics_pr_review",
-    "inputs": {},
-    "result": {
-      "kind": "working",
-      "role": "review"
-    }
-  },
-  {
-    "name": "resolvePhaseSemantics_done",
-    "inputs": {},
-    "result": {
-      "kind": "terminal"
-    }
-  },
-  {
-    "name": "resolvePhaseSemantics_unknown_board",
-    "inputs": {},
-    "error": "\"undefined\" is not valid JSON"
-  },
-  {
-    "name": "resolvePhaseSemantics_unknown_phase",
-    "inputs": {},
-    "error": "\"undefined\" is not valid JSON"
-  },
-  {
-    "name": "resolveBoardToolRule_unknown",
-    "inputs": {},
-    "error": "\"undefined\" is not valid JSON"
-  },
-  {
-    "name": "boardPhaseOutcomes_working",
-    "inputs": {},
-    "result": "pipeline"
-  },
-  {
-    "name": "boardPhaseOutcomes_done",
-    "inputs": {},
-    "result": "completed"
-  },
-  {
-    "name": "boardPhaseOutcomes_canceled",
-    "inputs": {},
-    "result": "canceled"
-  },
-  {
-    "name": "resolveBoardClosure_intake",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'some')"
-  },
-  {
-    "name": "resolveBoardClosure_building",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'some')"
-  },
-  {
-    "name": "resolveBoardClosure_pr_review",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'some')"
-  },
-  {
-    "name": "withBoardClosure_building",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'some')"
-  },
-  {
-    "name": "withBoardClosure_pr_review",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'some')"
-  },
-  {
-    "name": "rulePhaseField_intake",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
-  },
-  {
-    "name": "rulePhaseField_working",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
-  },
-  {
-    "name": "boundChangeRequestNumber_pr_card",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
-  },
-  {
-    "name": "boundChangeRequestNumber_issue_with_pr",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
-  },
-  {
-    "name": "boundChangeRequestNumber_not_review_phase",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
-  },
-  {
-    "name": "intakeTarget_work",
-    "inputs": {},
-    "result": {
-      "board": "work",
-      "initialPhase": "intake"
-    }
-  },
-  {
-    "name": "withIntakeTarget_work",
-    "inputs": {},
-    "result": {
-      "intake": {
+      "item": {
         "board": "work",
-        "initialPhase": "intake"
+        "workItem": {}
+      }
+    },
+    "output": "work"
+  },
+  {
+    "fn": "boardForWorkItem",
+    "inputs": {
+      "item": {
+        "workItem": {}
+      }
+    },
+    "output": "work"
+  },
+  {
+    "fn": "boardForWorkItem",
+    "inputs": {
+      "item": {
+        "board": "deploy",
+        "workItem": {}
+      }
+    },
+    "output": "deploy"
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "board": "work"
+    },
+    "output": {
+      "initialPhase": "intake",
+      "completed": {
+        "phase": "done",
+        "title": "Done"
+      },
+      "canceled": {
+        "phase": "canceled",
+        "title": "Canceled"
+      },
+      "triage": "planning",
+      "pullRequestReview": "pr-review",
+      "build": "building",
+      "buildRole": "builder"
+    }
+  },
+  {
+    "fn": "boardFlow",
+    "inputs": {
+      "board": "deploy"
+    },
+    "output": {
+      "initialPhase": "queued",
+      "completed": {
+        "phase": "done",
+        "title": "Done"
+      },
+      "canceled": {
+        "phase": "done",
+        "title": "Done"
       }
     }
   },
   {
-    "name": "boardFlow_work",
-    "inputs": {},
-    "result": {
-      "initialPhase": "intake",
-      "completed": {
-        "phase": "done",
-        "title": "Done"
+    "fn": "withBoardFlow",
+    "inputs": {
+      "item": {
+        "board": "work",
+        "workItem": {}
       },
-      "canceled": {
-        "phase": "canceled",
-        "title": "Canceled"
-      },
-      "pullRequestReview": "pr-review",
-      "build": "execute",
-      "buildRole": "work"
-    }
-  },
-  {
-    "name": "cardBoardFlow_work",
-    "inputs": {},
-    "result": {
-      "initialPhase": "intake",
-      "completed": {
-        "phase": "done",
-        "title": "Done"
-      },
-      "canceled": {
-        "phase": "canceled",
-        "title": "Canceled"
-      },
-      "pullRequestReview": "pr-review",
-      "build": "execute",
-      "buildRole": "work"
-    }
-  },
-  {
-    "name": "cardBoardFlow_null",
-    "inputs": {},
-    "result": {}
-  },
-  {
-    "name": "withBoardFlow_work",
-    "inputs": {},
-    "result": {
+      "boards": true
+    },
+    "output": {
       "flow": {
         "initialPhase": "intake",
         "completed": {
@@ -350,90 +86,438 @@
           "phase": "canceled",
           "title": "Canceled"
         },
+        "triage": "planning",
         "pullRequestReview": "pr-review",
-        "build": "execute",
-        "buildRole": "work"
+        "build": "building",
+        "buildRole": "builder"
       }
     }
   },
   {
-    "name": "withBoardFlow_null",
-    "inputs": {},
-    "result": {}
+    "fn": "intakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "board": "work",
+      "initialPhase": "intake"
+    }
   },
   {
-    "name": "rulePhaseContext_intake",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
+    "fn": "withIntakeTarget",
+    "inputs": {
+      "boards": true
+    },
+    "output": {
+      "intake": {
+        "board": "work",
+        "initialPhase": "intake"
+      }
+    }
   },
   {
-    "name": "rulePhaseContext_working",
+    "fn": "rulePhaseContext",
     "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
+    "error": "TypeError: Cannot read properties of undefined (reading 'length')"
   },
   {
-    "name": "sourceExternalId_pr",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'startsWith')"
+    "fn": "sourceExternalId",
+    "inputs": {
+      "source": {
+        "sourceType": "github-pr",
+        "workspaceId": "",
+        "externalId": "github-pr:42"
+      }
+    },
+    "output": "42"
   },
   {
-    "name": "sourceExternalId_issue",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'startsWith')"
+    "fn": "sourceExternalId",
+    "inputs": {
+      "source": {
+        "sourceType": "linear-issue",
+        "workspaceId": "",
+        "externalId": "linear-issue:LIN-123"
+      }
+    },
+    "output": "LIN-123"
   },
   {
-    "name": "sourceExternalId_gitlab_mr",
+    "fn": "workItemPhaseSemantics",
     "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'startsWith')"
+    "error": "TypeError: Cannot read properties of undefined (reading 'length')"
   },
   {
-    "name": "awaitsAcceptance_intake",
-    "inputs": {},
-    "result": true
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "board": "work",
+      "phase": "intake"
+    },
+    "output": {
+      "kind": "resting"
+    }
   },
   {
-    "name": "awaitsAcceptance_planning",
-    "inputs": {},
-    "result": false
+    "fn": "resolvePhaseSemantics",
+    "inputs": {
+      "board": "work",
+      "phase": "building"
+    },
+    "output": {
+      "kind": "working",
+      "role": "builder"
+    }
   },
   {
-    "name": "isPullRequestReviewPhase_pr_review",
-    "inputs": {},
-    "result": true
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "board": "work",
+      "phase": "intake"
+    },
+    "output": "queued"
   },
   {
-    "name": "isPullRequestReviewPhase_building",
-    "inputs": {},
-    "result": false
+    "fn": "boardPhaseOutcomes",
+    "inputs": {
+      "board": "work",
+      "phase": "building"
+    },
+    "output": "pipeline"
   },
   {
-    "name": "boardEventHandlers_work",
+    "fn": "rulePhaseField",
     "inputs": {},
-    "error": "\"undefined\" is not valid JSON"
+    "error": "TypeError: Cannot read properties of undefined (reading 'length')"
   },
   {
-    "name": "eventBoardId_bound",
-    "inputs": {},
-    "result": "work"
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "source": "github-pr",
+        "workItem": {}
+      }
+    },
+    "output": true
   },
   {
-    "name": "eventBoardId_pr_intake",
-    "inputs": {},
-    "error": "\"undefined\" is not valid JSON"
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "source": "linear-issue",
+        "workItem": {
+          "sources": []
+        }
+      }
+    },
+    "output": false
   },
   {
-    "name": "eventBoardId_unbound",
-    "inputs": {},
-    "error": "\"undefined\" is not valid JSON"
+    "fn": "hasPullRequest",
+    "inputs": {
+      "item": {
+        "source": "linear-issue",
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 101,
+                "status": "open"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "output": true
   },
   {
-    "name": "isTerminalWorkItem_building",
-    "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "board": "work",
+      "card": {
+        "source": "github-pr",
+        "workItem": {}
+      },
+      "toStage": "planning"
+    }
   },
   {
-    "name": "isTerminalWorkItem_done",
+    "fn": "pullRequestCardRejection",
+    "inputs": {
+      "board": "work",
+      "card": {
+        "source": "github-pr",
+        "workItem": {}
+      },
+      "toStage": "building"
+    }
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "source": "linear-issue",
+        "workItem": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        }
+      },
+      "branch": "feature/linear-issue-123"
+    },
+    "output": true
+  },
+  {
+    "fn": "cardOwnsBranch",
+    "inputs": {
+      "item": {
+        "source": "linear-issue",
+        "workItem": {},
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        }
+      },
+      "branch": "feature/other"
+    },
+    "output": false
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "source": "linear-issue",
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        }
+      },
+      "except": null
+    },
+    "output": 2
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "source": "linear-issue",
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        }
+      },
+      "except": null
+    },
+    "output": 100
+  },
+  {
+    "fn": "newestOwnedOpenPullRequestNumber",
+    "inputs": {
+      "item": {
+        "source": "linear-issue",
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 100,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            },
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 2,
+                "status": "open",
+                "headBranch": "feature/linear-issue-123"
+              }
+            }
+          ]
+        },
+        "sessions": {
+          "s1": {
+            "branch": "feature/linear-issue-123"
+          }
+        }
+      },
+      "except": 100
+    },
+    "output": 2
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "source": "github-pr",
+        "workItem": {
+          "metadata": {
+            "githubPullRequestNumber": 42,
+            "headBranch": "feat/x"
+          }
+        },
+        "url": "https://github.com/r/r/pull/42"
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 42,
+      "url": "https://github.com/r/r/pull/42",
+      "headBranch": "feat/x",
+      "standalone": true
+    }
+  },
+  {
+    "fn": "reviewedChangeRequest",
+    "inputs": {
+      "item": {
+        "source": "linear-issue",
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "output": {
+      "provider": "github",
+      "number": 10,
+      "url": null,
+      "standalone": false
+    }
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open",
+                "reviewVerdict": "approved"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "hasRecordedVerdict",
+    "inputs": {
+      "item": {
+        "workItem": {
+          "sources": [
+            {
+              "sourceType": "pull-request",
+              "metadata": {
+                "githubPullRequestNumber": 10,
+                "status": "open"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "reviewsPullRequest",
+    "inputs": {
+      "context": {
+        "card": {
+          "source": "github-pr",
+          "workItem": {}
+        },
+        "board": "work"
+      }
+    },
+    "output": false
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boards": true,
+      "board": "work",
+      "tool": "factory_plan"
+    }
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boards": true,
+      "board": "work",
+      "tool": "unknown_tool"
+    }
+  },
+  {
+    "fn": "resolveBoardClosure",
     "inputs": {},
-    "error": "Cannot read properties of undefined (reading 'length')"
+    "error": "TypeError: Cannot read properties of undefined (reading 'some')"
+  },
+  {
+    "fn": "withBoardClosure",
+    "inputs": {},
+    "error": "TypeError: Cannot read properties of undefined (reading 'some')"
+  },
+  {
+    "fn": "boundChangeRequestNumber",
+    "inputs": {},
+    "error": "TypeError: Cannot read properties of undefined (reading 'length')"
   }
 ]
