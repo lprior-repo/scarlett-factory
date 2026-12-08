@@ -1,36 +1,48 @@
 //! `MessageStateManager` from `agent/message-list/state/MessageStateManager.ts`.
 //!
-//! The dist tracks message object identity in JS `Set`s. Here each set holds message ids in
-//! insertion order, which is the order the dist's `serializeSourceTracking` emits. Id keys match
-//! the dist's `createSourceChecker` and `isNewMessage`, which already compare by id.
+//! The dist's sets hold message objects and compare them by JS identity. Two distinct messages
+//! with one id are two entries, and `removeMessage` drops only the object it is given. Rust has
+//! no object identity, so each message object carries an `ObjectKey` minted by the caller, and
+//! every later operation on that object reuses the key. Sets keep insertion order, which is the
+//! order `serializeSourceTracking` emits. Id checks (`createSourceChecker`, `isNewMessage`)
+//! compare ids, as the dist does.
 
 use std::collections::HashSet;
 
 use super::types::MessageSource;
 use serde_json::{Map, Value};
 
-/// Insertion-ordered set of message ids, matching JS `Set` iteration order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct IdSet {
-    order: Vec<String>,
-    members: HashSet<String>,
+/// Stands in for the JS object identity that the dist's `Set`s key on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ObjectKey(pub u64);
+
+/// A message object as the state manager sees it: its identity, and the `id` the dist reads for
+/// serialization and id checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackedMessage {
+    pub key: ObjectKey,
+    pub id: String,
 }
 
-impl IdSet {
-    pub fn insert(&mut self, id: &str) {
-        if self.members.insert(id.to_owned()) {
-            self.order.push(id.to_owned());
+/// Insertion-ordered set of message objects keyed by identity, matching JS `Set` semantics:
+/// re-adding an object keeps its position, and removal targets one object.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ObjectSet {
+    order: Vec<TrackedMessage>,
+    members: HashSet<ObjectKey>,
+}
+
+impl ObjectSet {
+    pub fn insert(&mut self, message: &TrackedMessage) {
+        if self.members.insert(message.key) {
+            self.order.push(message.clone());
         }
     }
 
-    pub fn remove(&mut self, id: &str) {
-        if self.members.remove(id) {
-            self.order.retain(|member| member != id);
+    pub fn remove(&mut self, key: ObjectKey) {
+        if self.members.remove(&key) {
+            self.order.retain(|member| member.key != key);
         }
-    }
-
-    pub fn contains(&self, id: &str) -> bool {
-        self.members.contains(id)
     }
 
     pub fn clear(&mut self) {
@@ -38,8 +50,8 @@ impl IdSet {
         self.members.clear();
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &str> {
-        self.order.iter().map(String::as_str)
+    pub fn iter(&self) -> impl Iterator<Item = &TrackedMessage> {
+        self.order.iter()
     }
 }
 
@@ -72,14 +84,14 @@ impl SourceChecker {
 /// Eight source sets: four live sets and their persisted twins.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MessageStateManager {
-    memory: IdSet,
-    new_user: IdSet,
-    new_response: IdSet,
-    user_context: IdSet,
-    memory_persisted: IdSet,
-    new_user_persisted: IdSet,
-    new_response_persisted: IdSet,
-    user_context_persisted: IdSet,
+    memory: ObjectSet,
+    new_user: ObjectSet,
+    new_response: ObjectSet,
+    user_context: ObjectSet,
+    memory_persisted: ObjectSet,
+    new_user_persisted: ObjectSet,
+    new_response_persisted: ObjectSet,
+    user_context_persisted: ObjectSet,
 }
 
 impl MessageStateManager {
@@ -87,36 +99,37 @@ impl MessageStateManager {
     pub fn add_to_source(&mut self, id: &str, source: MessageSource) -> Result<(), String> {
         match source {
             MessageSource::Memory => {
-                self.memory.insert(id);
-                self.memory_persisted.insert(id);
+                self.memory.insert(message);
+                self.memory_persisted.insert(message);
             }
             MessageSource::Response => {
-                self.memory.remove(id);
-                self.new_response.insert(id);
-                self.new_response_persisted.insert(id);
-                self.new_user.remove(id);
+                self.memory.remove(message.key);
+                self.new_response.insert(message);
+                self.new_response_persisted.insert(message);
+                self.new_user.remove(message.key);
             }
             MessageSource::Input | MessageSource::User => {
-                self.new_user.insert(id);
-                self.new_user_persisted.insert(id);
+                self.new_user.insert(message);
+                self.new_user_persisted.insert(message);
             }
             MessageSource::Context => {
-                self.user_context.insert(id);
-                self.user_context_persisted.insert(id);
+                self.user_context.insert(message);
+                self.user_context_persisted.insert(message);
             }
             MessageSource::System => {
-                return Err(format!("Missing message source for message {id}"));
+                // The dist interpolates the message object, and a message object stringifies as this.
+                return Err("Missing message source for message [object Object]".to_owned());
             }
         }
         Ok(())
     }
 
-    /// `removeMessage`: drops the id from every live set, keeping persisted tracking.
-    pub fn remove_message(&mut self, id: &str) {
-        self.memory.remove(id);
-        self.new_user.remove(id);
-        self.new_response.remove(id);
-        self.user_context.remove(id);
+    /// `removeMessage`: drops this object from every live set, keeping persisted tracking.
+    pub fn remove_message(&mut self, message: &TrackedMessage) {
+        self.memory.remove(message.key);
+        self.new_user.remove(message.key);
+        self.new_response.remove(message.key);
+        self.user_context.remove(message.key);
     }
 
     pub fn clear_user_messages(&mut self) {
@@ -138,41 +151,41 @@ impl MessageStateManager {
         self.user_context.clear();
     }
 
-    pub fn memory_messages(&self) -> &IdSet {
+    pub fn memory_messages(&self) -> &ObjectSet {
         &self.memory
     }
 
-    pub fn user_messages(&self) -> &IdSet {
+    pub fn user_messages(&self) -> &ObjectSet {
         &self.new_user
     }
 
-    pub fn response_messages(&self) -> &IdSet {
+    pub fn response_messages(&self) -> &ObjectSet {
         &self.new_response
     }
 
-    pub fn context_messages(&self) -> &IdSet {
+    pub fn context_messages(&self) -> &ObjectSet {
         &self.user_context
     }
 
-    pub fn memory_messages_persisted(&self) -> &IdSet {
+    pub fn memory_messages_persisted(&self) -> &ObjectSet {
         &self.memory_persisted
     }
 
-    pub fn user_messages_persisted(&self) -> &IdSet {
+    pub fn user_messages_persisted(&self) -> &ObjectSet {
         &self.new_user_persisted
     }
 
-    pub fn response_messages_persisted(&self) -> &IdSet {
+    pub fn response_messages_persisted(&self) -> &ObjectSet {
         &self.new_response_persisted
     }
 
-    pub fn context_messages_persisted(&self) -> &IdSet {
+    pub fn context_messages_persisted(&self) -> &ObjectSet {
         &self.user_context_persisted
     }
 
     /// `createSourceChecker`: a snapshot, so later mutations do not change its answers.
     pub fn source_checker(&self) -> SourceChecker {
-        let collect = |set: &IdSet| set.iter().map(str::to_owned).collect();
+        let collect = |set: &ObjectSet| set.iter().map(|message| message.id.clone()).collect();
         SourceChecker {
             memory: collect(&self.memory),
             input: collect(&self.new_user),
@@ -183,12 +196,13 @@ impl MessageStateManager {
 
     /// `isNewMessage` by id: true when the id is an unsaved user or response message.
     pub fn is_new_message(&self, id: &str) -> bool {
-        self.new_user.contains(id) || self.new_response.contains(id)
+        self.new_user.iter().any(|message| message.id == id)
+            || self.new_response.iter().any(|message| message.id == id)
     }
 
     /// `serializeSourceTracking`: the eight sets as id arrays, in dist key order.
     pub fn serialize_source_tracking(&self) -> Map<String, Value> {
-        let sets: [(&str, &IdSet); 8] = [
+        let sets: [(&str, &ObjectSet); 8] = [
             ("memoryMessages", &self.memory),
             ("newUserMessages", &self.new_user),
             ("newResponseMessages", &self.new_response),

@@ -1,4 +1,4 @@
-use factory_processors::message_list::state::MessageStateManager;
+use factory_processors::message_list::state::{MessageStateManager, ObjectKey, TrackedMessage};
 use factory_processors::message_list::types::MessageSource;
 use serde_json::Value;
 
@@ -8,21 +8,29 @@ fn vectors() -> Result<Value, String> {
     serde_json::from_str(VECTORS).map_err(|error| error.to_string())
 }
 
+/// `key` names the JS object; the dist keys its sets on that object, not on `id`.
 #[derive(Clone, Copy)]
 enum Op {
-    Add(&'static str, &'static str),
-    Remove(&'static str),
+    Add(u64, &'static str, &'static str),
+    Remove(u64, &'static str),
     ClearContext,
+}
+
+fn tracked(key: u64, id: &str) -> TrackedMessage {
+    TrackedMessage {
+        key: ObjectKey(key),
+        id: id.to_owned(),
+    }
 }
 
 fn apply(state: &mut MessageStateManager, op: Op) -> Result<(), String> {
     match op {
-        Op::Add(id, wire) => {
+        Op::Add(key, id, wire) => {
             let source = MessageSource::parse(wire).ok_or("unknown source")?;
-            state.add_to_source(id, source)
+            state.add_to_source(&tracked(key, id), source)
         }
-        Op::Remove(id) => {
-            state.remove_message(id);
+        Op::Remove(key, id) => {
+            state.remove_message(&tracked(key, id));
             Ok(())
         }
         Op::ClearContext => {
@@ -78,9 +86,9 @@ fn is_new_message_and_tracking_match_dist() -> Result<(), String> {
     let vectors = vectors()?;
     let case = &vectors["caseC"];
     let mut state = MessageStateManager::default();
-    apply(&mut state, Op::Add("m1", "input"))?;
-    apply(&mut state, Op::Add("m1", "response"))?;
-    apply(&mut state, Op::Add("m2", "memory"))?;
+    apply(&mut state, Op::Add(1, "m1", "input"))?;
+    apply(&mut state, Op::Add(1, "m1", "response"))?;
+    apply(&mut state, Op::Add(2, "m2", "memory"))?;
     assert_eq!(
         Value::from(state.is_new_message("m1")),
         case["newMessageM1"]
@@ -106,5 +114,41 @@ fn system_source_throws_like_dist() -> Result<(), String> {
     let mut state = MessageStateManager::default();
     let threw = apply(&mut state, Op::Add("m1", "system")).is_err();
     assert_eq!(Value::from(threw), vectors["caseD"]["systemSourceThrows"]);
+    Ok(())
+}
+
+#[test]
+fn distinct_objects_with_one_id_are_tracked_separately_like_dist() -> Result<(), String> {
+    let vectors = vectors()?;
+    let case = &vectors["caseE"];
+
+    let mut state = MessageStateManager::default();
+    apply(&mut state, Op::Add(1, "m1", "input"))?;
+    apply(&mut state, Op::Add(2, "m1", "input"))?;
+    assert_eq!(
+        Value::Object(state.serialize_source_tracking()),
+        case["dupInput"]
+    );
+    apply(&mut state, Op::Remove(2, "m1"))?;
+    assert_eq!(
+        Value::Object(state.serialize_source_tracking()),
+        case["dupInputAfterRemoveB"]
+    );
+
+    let mut state = MessageStateManager::default();
+    apply(&mut state, Op::Add(1, "m1", "input"))?;
+    apply(&mut state, Op::Add(1, "m1", "input"))?;
+    assert_eq!(
+        Value::Object(state.serialize_source_tracking()),
+        case["sameObjTwice"]
+    );
+
+    let mut state = MessageStateManager::default();
+    apply(&mut state, Op::Add(1, "m1", "input"))?;
+    apply(&mut state, Op::Add(2, "m1", "response"))?;
+    assert_eq!(
+        Value::Object(state.serialize_source_tracking()),
+        case["responseOtherObj"]
+    );
     Ok(())
 }
