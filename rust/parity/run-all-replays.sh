@@ -75,8 +75,8 @@ units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --m
 [[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
 lab="$run_root/lab/original"
 mkdir "$lab"
-# A writable directory tree with links to the read-only shipped source files.
-cp -as -- "$lab_source/." "$lab/"
+# A private reflink copy of the shipped lab: the run never writes into the shared copy, and its trap removes it.
+cp -a --reflink=always -- "$lab_source/." "$lab/"
 # The shipped lab may carry a Postgres data directory and log from an earlier run; the copy would
 # otherwise hold symlinks into the original, and oracles' own Postgres writes there.
 for scratch in .mastra .cache tmp logs pgdata pgsock; do
