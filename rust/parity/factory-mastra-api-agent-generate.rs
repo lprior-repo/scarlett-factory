@@ -232,7 +232,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             );
         }
         Err(error) => {
-            eprintln!("Native model provider error: {error}");
+            tracing::warn!(%error, "native model provider request failed");
             return native_json(
                 StatusCode::BAD_GATEWAY,
                 json!({"error":"Model provider request failed"}),
@@ -244,7 +244,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let raw = match response.bytes().await {
         Ok(raw) => raw,
         Err(error) => {
-            eprintln!("Native model provider response error: {error}");
+            tracing::warn!(%error, "native model provider response failed");
             return native_json(
                 StatusCode::BAD_GATEWAY,
                 json!({"error":"Model provider response failed"}),
@@ -252,7 +252,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             );
         }
     };
-    let provider_response = match (provider, is_stream) {
+    let mut provider_response = match (provider, is_stream) {
         (Provider::Anthropic, true) => anthropic_stream_response(&raw),
         (Provider::OpenAi, true) => match stream_response(&raw) {
             Some(response) => response,
@@ -275,6 +275,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             }
         },
     };
+    js_numbers(&mut provider_response);
     match (provider, is_stream) {
         (Provider::OpenAi, true) => stream_result(
             agent_id,
@@ -486,22 +487,22 @@ fn anthropic_usage(response: &Value) -> Value {
     if raw.is_null() {
         return json!({});
     }
-    let no_cache = raw["input_tokens"].as_u64().unwrap_or(0);
-    let output = raw["output_tokens"].as_u64().unwrap_or(0);
-    let cache_read = raw["cache_read_input_tokens"].as_u64().unwrap_or(0);
-    let cache_write = raw["cache_creation_input_tokens"].as_u64().unwrap_or(0);
-    let total_input = no_cache + cache_read + cache_write;
+    let no_cache = js_count(&raw["input_tokens"]);
+    let output = js_count(&raw["output_tokens"]);
+    let cache_read = js_count(&raw["cache_read_input_tokens"]);
+    let cache_write = js_count(&raw["cache_creation_input_tokens"]);
+    let total_input = (no_cache + cache_write) + cache_read;
     json!({
-        "cacheCreationInputTokens":cache_write,
-        "cachedInputTokens":cache_read,
-        "inputTokens":total_input,
-        "outputTokens":output,
+        "cacheCreationInputTokens":js_number(cache_write),
+        "cachedInputTokens":js_number(cache_read),
+        "inputTokens":js_number(total_input),
+        "outputTokens":js_number(output),
         "raw":{
-            "inputTokens":{"cacheRead":cache_read,"cacheWrite":cache_write,"noCache":no_cache,"total":total_input},
-            "outputTokens":{"total":output},
+            "inputTokens":{"cacheRead":js_number(cache_read),"cacheWrite":js_number(cache_write),"noCache":js_number(no_cache),"total":js_number(total_input)},
+            "outputTokens":{"total":js_number(output)},
             "raw":raw
         },
-        "totalTokens":total_input + output
+        "totalTokens":js_number(total_input + output)
     })
 }
 
@@ -568,23 +569,60 @@ fn stream_response(bytes: &[u8]) -> Option<Value> {
 }
 
 fn usage(response: &Value) -> Value {
-    let input = response["usage"]["input_tokens"].as_u64().unwrap_or(0);
-    let output = response["usage"]["output_tokens"].as_u64().unwrap_or(0);
+    let input = js_count(&response["usage"]["input_tokens"]);
+    let output = js_count(&response["usage"]["output_tokens"]);
     let total = response["usage"]["total_tokens"]
-        .as_u64()
+        .as_f64()
         .unwrap_or(input + output);
     json!({
-        "inputTokens":input,
-        "outputTokens":output,
-        "totalTokens":total,
+        "inputTokens":js_number(input),
+        "outputTokens":js_number(output),
+        "totalTokens":js_number(total),
         "reasoningTokens":0,
         "cachedInputTokens":0,
         "raw":{
-            "inputTokens":{"total":input,"noCache":input,"cacheRead":0},
-            "outputTokens":{"total":output,"text":output,"reasoning":0},
-            "raw":{"input_tokens":input,"output_tokens":output,"total_tokens":total}
+            "inputTokens":{"total":js_number(input),"noCache":js_number(input),"cacheRead":0},
+            "outputTokens":{"total":js_number(output),"text":js_number(output),"reasoning":0},
+            "raw":{"input_tokens":js_number(input),"output_tokens":js_number(output),"total_tokens":js_number(total)}
         }
     })
+}
+
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+/// JS `Number(value ?? 0)` for a provider token count; non-numbers count as 0.
+fn js_count(value: &Value) -> f64 {
+    value.as_f64().unwrap_or(0.0)
+}
+
+/// Serializes an f64 the way JavaScript prints a Number: integral values print as integers.
+fn js_number(value: f64) -> Value {
+    if value.fract() == 0.0
+        && value.abs() < 1e21
+        && let Ok(integer) = serde_json::from_str::<Value>(&format!("{value:.0}"))
+    {
+        return integer;
+    }
+    json!(value)
+}
+
+/// Replaces provider integers beyond 2^53 with the doubles JavaScript's JSON.parse yields.
+fn js_numbers(value: &mut Value) {
+    match value {
+        Value::Number(number) => {
+            let big = number.as_u64().is_some_and(|n| n > MAX_SAFE_INTEGER)
+                || number
+                    .as_i64()
+                    .is_some_and(|n| n.unsigned_abs() > MAX_SAFE_INTEGER);
+            if big {
+                let float = number.as_f64().unwrap_or(0.0);
+                *value = js_number(float);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(js_numbers),
+        Value::Object(map) => map.values_mut().for_each(js_numbers),
+        _ => {}
+    }
 }
 
 pub(super) fn output_text(response: &Value) -> Option<&str> {

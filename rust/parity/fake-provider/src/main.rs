@@ -329,8 +329,17 @@ fn message_object(request: &Value, request_id: &str, text: &str) -> Value {
         "content": [{"type": "text", "text": text}],
         "stop_reason": "end_turn",
         "stop_sequence": null,
-        "usage": {"input_tokens": 4, "output_tokens": 2},
+        "usage": message_usage(request),
     })
+}
+
+// `[usage-huge]` prompts get counts past 2^53 so provider number handling is exercised.
+fn message_usage(request: &Value) -> Value {
+    if request.to_string().contains("[usage-huge]") {
+        json!({"input_tokens": 9007199254740993u64, "output_tokens": 3, "cache_read_input_tokens": 1, "cache_creation_input_tokens": 2})
+    } else {
+        json!({"input_tokens": 4, "output_tokens": 2})
+    }
 }
 
 // Gemini generateContent answer: one candidate whose single text part carries the model text.
