@@ -920,6 +920,34 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/approve-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/send-tool-approval",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
             "/api/auth/capabilities",
             any(factory_mastra_api_auth::capabilities),
         )
