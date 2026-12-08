@@ -121,7 +121,12 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &headers,
         );
     };
-    if provider != "openai" || model_id.is_empty() {
+    let provider = match provider {
+        "openai" => Provider::OpenAi,
+        "anthropic" => Provider::Anthropic,
+        _ => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
+    };
+    if model_id.is_empty() {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
     let instructions = match input.get("instructions") {
@@ -154,17 +159,46 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &headers,
         );
     }
-    let mut provider_input = Vec::with_capacity(turns.len() + 1);
-    if !instructions.is_empty() {
-        provider_input.push(json!({"role":"system","content":instructions}));
-    }
-    provider_input.extend(turns.iter().map(provider_message));
-    let mut provider_body = json!({"input":provider_input,"model":model_id});
+    let mut provider_body = match provider {
+        Provider::OpenAi => {
+            let mut provider_input = Vec::with_capacity(turns.len() + 1);
+            if !instructions.is_empty() {
+                provider_input.push(json!({"role":"system","content":instructions}));
+            }
+            provider_input.extend(turns.iter().map(provider_message));
+            json!({"input":provider_input,"model":model_id})
+        }
+        Provider::Anthropic => {
+            let Some(max_tokens) =
+                super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
+            else {
+                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            };
+            let raw_system_or_tool = input["messages"].as_array().is_some_and(|messages| {
+                messages
+                    .iter()
+                    .any(|message| matches!(message["role"].as_str(), Some("system" | "tool")))
+            });
+            if instructions.is_empty() || raw_system_or_tool {
+                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            }
+            let messages: Vec<Value> = turns
+                .iter()
+                .map(|turn| json!({"role":turn.role,"content":[{"type":"text","text":turn.text}]}))
+                .collect();
+            json!({
+                "model":model_id,
+                "max_tokens":max_tokens,
+                "system":[{"type":"text","text":instructions}],
+                "messages":messages
+            })
+        }
+    };
     let is_stream = action == "stream";
     if is_stream {
         provider_body["stream"] = Value::Bool(true);
     }
-    let Some(result) = post_responses(&provider_body).await else {
+    let Some(result) = post_provider(provider, &provider_body).await else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
     let response = match result {
@@ -197,8 +231,9 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             );
         }
     };
-    let provider_response = if is_stream {
-        match stream_response(&raw) {
+    let provider_response = match (provider, is_stream) {
+        (Provider::Anthropic, true) => anthropic_stream_response(&raw),
+        (Provider::OpenAi, true) => match stream_response(&raw) {
             Some(response) => response,
             None => {
                 return native_json(
@@ -207,9 +242,8 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
                     &headers,
                 );
             }
-        }
-    } else {
-        match serde_json::from_slice::<Value>(&raw) {
+        },
+        (_, false) => match serde_json::from_slice::<Value>(&raw) {
             Ok(response) => response,
             Err(_) => {
                 return native_json(
@@ -218,26 +252,41 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
                     &headers,
                 );
             }
-        }
+        },
     };
-    if is_stream {
-        stream_result(
+    match (provider, is_stream) {
+        (Provider::OpenAi, true) => stream_result(
             agent_id,
             model_id,
             &provider_body,
             &provider_response,
             &provider_headers,
             &headers,
-        )
-    } else {
-        generate_result(
+        ),
+        (Provider::OpenAi, false) => generate_result(
             model_id,
             &provider_body,
             &turns,
             &provider_response,
             &provider_headers,
             &headers,
-        )
+        ),
+        (Provider::Anthropic, true) => anthropic_stream_result(
+            agent_id,
+            model_id,
+            &turns,
+            &provider_response,
+            &provider_headers,
+            &headers,
+        ),
+        (Provider::Anthropic, false) => anthropic_generate_result(
+            model_id,
+            &provider_body,
+            &turns,
+            &provider_response,
+            &provider_headers,
+            &headers,
+        ),
     }
 }
 
@@ -336,30 +385,132 @@ async fn proxy_with_body(
     original::proxy(State(original), Request::from_parts(parts, body)).await
 }
 
+#[derive(Clone, Copy)]
+enum Provider {
+    OpenAi,
+    Anthropic,
+}
+
 pub(super) async fn post_responses(
     provider_body: &Value,
 ) -> Option<reqwest::Result<reqwest::Response>> {
-    let base_url = std::env::var("OPENAI_BASE_URL").unwrap_or_default();
-    let provider_url = provider_url(&base_url)?;
-    let api_key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
+    post_provider(Provider::OpenAi, provider_body).await
+}
+
+async fn post_provider(
+    provider: Provider,
+    provider_body: &Value,
+) -> Option<reqwest::Result<reqwest::Response>> {
+    let (base_var, key_var, path) = match provider {
+        Provider::OpenAi => ("OPENAI_BASE_URL", "OPENAI_API_KEY", "/responses"),
+        Provider::Anthropic => ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "/messages"),
+    };
+    let url = provider_url(&std::env::var(base_var).unwrap_or_default(), path)?;
+    let api_key = std::env::var(key_var).unwrap_or_default();
+    let request = reqwest::Client::new()
+        .post(url)
+        .header(header::CONTENT_TYPE, "application/json");
+    let request = match provider {
+        Provider::OpenAi => request.bearer_auth(api_key),
+        Provider::Anthropic => request
+            .header("x-api-key", api_key)
+            .header("anthropic-version", "2023-06-01"),
+    };
     Some(
-        reqwest::Client::new()
-            .post(provider_url)
-            .bearer_auth(api_key)
-            .header(header::CONTENT_TYPE, "application/json")
+        request
             .body(serde_json::to_vec(provider_body).unwrap_or_default())
             .send()
             .await,
     )
 }
 
-fn provider_url(base: &str) -> Option<String> {
+fn provider_url(base: &str, path: &str) -> Option<String> {
     let url = reqwest::Url::parse(base).ok()?;
     let host = url.host_str()?;
     if !url.scheme().eq_ignore_ascii_case("http") || !matches!(host, "127.0.0.1" | "::1") {
         return None;
     }
-    Some(format!("{}/responses", base.trim_end_matches('/')))
+    Some(format!("{}{path}", base.trim_end_matches('/')))
+}
+
+fn anthropic_text(response: &Value) -> String {
+    response["content"]
+        .as_array()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter(|block| block["type"] == "text")
+                .filter_map(|block| block["text"].as_str())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn anthropic_usage(response: &Value) -> Value {
+    let raw = &response["usage"];
+    if raw.is_null() {
+        return json!({});
+    }
+    let no_cache = raw["input_tokens"].as_u64().unwrap_or(0);
+    let output = raw["output_tokens"].as_u64().unwrap_or(0);
+    let cache_read = raw["cache_read_input_tokens"].as_u64().unwrap_or(0);
+    let cache_write = raw["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+    let total_input = no_cache + cache_read + cache_write;
+    json!({
+        "cacheCreationInputTokens":cache_write,
+        "cachedInputTokens":cache_read,
+        "inputTokens":total_input,
+        "outputTokens":output,
+        "raw":{
+            "inputTokens":{"cacheRead":cache_read,"cacheWrite":cache_write,"noCache":no_cache,"total":total_input},
+            "outputTokens":{"total":output},
+            "raw":raw
+        },
+        "totalTokens":total_input + output
+    })
+}
+
+fn anthropic_provider_metadata(response: &Value) -> Value {
+    json!({"anthropic":{
+        "usage":response["usage"],
+        "cacheCreationInputTokens":response["usage"]["cache_creation_input_tokens"],
+        "stopSequence":response["stop_sequence"],
+        "iterations":response["usage"]["iterations"],
+        "container":response["container"],
+        "contextManagement":response["context_management"]
+    }})
+}
+
+fn anthropic_stream_response(bytes: &[u8]) -> Value {
+    let mut response = json!({});
+    let Ok(raw) = std::str::from_utf8(bytes) else {
+        return response;
+    };
+    let mut text = String::new();
+    for event in raw
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+    {
+        match event["type"].as_str() {
+            Some("message_start") => response = event["message"].clone(),
+            Some("content_block_delta") => {
+                if let Some(delta) = event["delta"]["text"].as_str() {
+                    text.push_str(delta);
+                }
+            }
+            Some("message_delta") => {
+                response["stop_reason"] = event["delta"]["stop_reason"].clone();
+                response["stop_sequence"] = event["delta"]["stop_sequence"].clone();
+                response["usage"]["output_tokens"] = event["usage"]["output_tokens"].clone();
+            }
+            _ => {}
+        }
+    }
+    if !text.is_empty() {
+        response["content"] = json!([{"type":"text","text":text}]);
+    }
+    response
 }
 
 fn invalid_request(headers: &HeaderMap, field: &str, message: &str) -> Response {
@@ -516,14 +667,99 @@ fn generate_result(
     });
     native_json(StatusCode::OK, body, headers)
 }
+
+fn anthropic_generate_result(
+    model_id: &str,
+    request: &Value,
+    turns: &[Turn<'_>],
+    provider_response: &Value,
+    response_headers: &HeaderMap,
+    headers: &HeaderMap,
+) -> Response {
+    let text = anthropic_text(provider_response);
+    let response_id = provider_response["id"].as_str().unwrap_or_default();
+    let timestamp = chrono::Utc::now().timestamp_millis();
+    let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let usage = anthropic_usage(provider_response);
+    let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
+    let provider_meta = anthropic_provider_metadata(provider_response);
+    let request_data = json!({"body":request});
+    let prior = turns
+        .iter()
+        .rev()
+        .find(|turn| turn.role != "system")
+        .filter(|turn| turn.role == "assistant")
+        .map(|turn| turn.text);
+    let prior_at = timestamp - 1;
+    let with_prior = |prior_part: fn(&str, i64) -> Value, own: Value| -> Vec<Value> {
+        prior
+            .map(|text| prior_part(text, prior_at))
+            .into_iter()
+            .chain([own])
+            .collect()
+    };
+    let ai_parts = with_prior(
+        |text, at| json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":at}}}),
+        json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":timestamp}}}),
+    );
+    let ui_parts = with_prior(
+        |text, at| json!({"type":"text","text":text,"providerMetadata":{"mastra":{"createdAt":at}}}),
+        json!({"type":"text","text":text,"providerMetadata":{"mastra":{"createdAt":timestamp}}}),
+    );
+    let db_parts = with_prior(
+        |text, at| json!({"type":"text","text":text,"createdAt":at}),
+        json!({"type":"text","text":text,"createdAt":timestamp}),
+    );
+    let response_data = json!({
+        "id":response_id,
+        "modelId":model_id,
+        "modelMetadata":model_meta,
+        "timestamp":created_at,
+        "headers":provider_headers(response_headers),
+        "body":provider_response,
+        "messages":[{"role":"assistant","content":ai_parts}],
+        "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"modelId":model_id,"provider":"anthropic","createdAt":timestamp},"parts":ui_parts}],
+        "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"anthropic"}},"createdAt":created_at}]
+    });
+    let step = json!({
+        "stepType":"initial",
+        "content":ai_parts,
+        "dynamicToolCalls":[],"dynamicToolResults":[],"files":[],"finishReason":"stop",
+        "providerMetadata":provider_meta,"reasoning":[],"reasoningText":"","sources":[],
+        "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
+        "usage":usage,"warnings":[],"request":request_data,"response":response_data
+    });
+    let mut messages: Vec<Value> = turns
+        .iter()
+        .filter(|turn| turn.role != "system")
+        .map(|turn| stored_message(turn.role, turn.text, timestamp - 1))
+        .collect();
+    if prior.is_some() {
+        messages.pop();
+    }
+    messages.push(json!({
+        "id":STABLE_UUID,
+        "role":"assistant",
+        "createdAt":timestamp,
+        "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"anthropic"}}
+    }));
+    let body = json!({
+        "files":[],"finishReason":"stop","messages":messages,
+        "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
+        "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
+        "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
+        "usedFallbackValue":false,"usage":usage,"warnings":[]
+    });
+    native_json(StatusCode::OK, body, headers)
+}
 fn has_user_input(request: &Value) -> bool {
     request["input"]
         .as_array()
         .is_some_and(|input| input.iter().any(|message| message["role"] == "user"))
 }
 
-fn last_user_text(request: &Value) -> &str {
-    request["input"]
+fn last_user_text<'a>(request: &'a Value, key: &str) -> &'a str {
+    request[key]
         .as_array()
         .and_then(|messages| {
             messages
@@ -550,7 +786,7 @@ fn stream_result(
     let item_id = provider_response["output"][0]["id"]
         .as_str()
         .unwrap_or_default();
-    let user_text = last_user_text(request);
+    let user_text = last_user_text(request, "input");
     let message_id = STABLE_UUID;
     let run_id = STABLE_UUID;
     let timestamp = chrono::Utc::now().timestamp_millis();
@@ -646,6 +882,127 @@ fn stream_result(
     );
     response
 }
+
+fn anthropic_stream_result(
+    agent_id: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+    provider_response: &Value,
+    response_headers: &HeaderMap,
+    headers: &HeaderMap,
+) -> Response {
+    let text = anthropic_text(provider_response);
+    let response_id = provider_response["id"].as_str().unwrap_or(STABLE_UUID);
+    let user_text = turns
+        .iter()
+        .rev()
+        .find(|turn| turn.role == "user")
+        .map_or("", |turn| turn.text);
+    let message_id = STABLE_UUID;
+    let run_id = STABLE_UUID;
+    let timestamp = chrono::Utc::now().timestamp_millis();
+    let timestamp_string = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let usage = anthropic_usage(provider_response);
+    let headers_metadata = provider_headers(response_headers);
+    let model_metadata =
+        json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
+    let content: Vec<Value> = if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![
+            json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":timestamp}}}),
+        ]
+    };
+    let assistant_messages: Vec<Value> = if content.is_empty() {
+        Vec::new()
+    } else {
+        vec![json!({"role":"assistant","content":content})]
+    };
+    let response_data = json!({
+        "id":response_id,
+        "timestamp":timestamp_string,
+        "modelId":model_id,
+        "modelVersion":"v2",
+        "modelProvider":"anthropic",
+        "headers":headers_metadata,
+        "messages":assistant_messages
+    });
+    let output_step = json!({
+        "content":content,
+        "usage":usage,
+        "warnings":[],
+        "response":response_data
+    });
+    let output = json!({
+        "text":text,
+        "toolCalls":[],
+        "usage":usage,
+        "steps":[output_step]
+    });
+    let user_message = json!({
+        "role":"user",
+        "content":[{"type":"text","text":user_text,"providerOptions":{"mastra":{"createdAt":timestamp}}}]
+    });
+    let user_messages: Vec<Value> = if turns.iter().any(|turn| turn.role == "user") {
+        vec![user_message]
+    } else {
+        Vec::new()
+    };
+    let all_messages: Vec<Value> = user_messages
+        .iter()
+        .cloned()
+        .chain(assistant_messages.iter().cloned())
+        .collect();
+    let messages = json!({
+        "all":all_messages,
+        "user":user_messages,
+        "nonUser":assistant_messages
+    });
+    let metadata = json!({
+        "id":response_id,
+        "timestamp":timestamp_string,
+        "modelId":model_id,
+        "modelVersion":"v2",
+        "modelProvider":"anthropic",
+        "headers":headers_metadata,
+        "modelMetadata":model_metadata
+    });
+    let step_payload = json!({
+        "messageId":message_id,
+        "stepResult":{"isContinued":false},
+        "metadata":metadata,
+        "output":output,
+        "messages":messages,
+        "processorRetryCount":0
+    });
+    let mut finish_payload = step_payload.clone();
+    finish_payload["stopCause"] = json!("model_finished");
+    let mut events = vec![
+        json!({"type":"start","runId":run_id,"from":"AGENT","payload":{"id":agent_id,"messageId":message_id}}),
+        json!({"runId":run_id,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":message_id,"startedAt":timestamp,"modelId":model_id,"provider":"anthropic","request":{}}}),
+    ];
+    if !text.is_empty() {
+        events
+            .push(json!({"type":"text-start","runId":run_id,"from":"AGENT","payload":{"id":"0"}}));
+        events.push(json!({"type":"text-delta","runId":run_id,"from":"AGENT","payload":{"id":"0","text":text}}));
+        events.push(json!({"type":"text-end","runId":run_id,"from":"AGENT","payload":{"type":"text-end","id":"0"}}));
+    }
+    events.push(json!({"type":"step-finish","runId":run_id,"from":"AGENT","payload":step_payload}));
+    events.push(json!({"type":"finish","runId":run_id,"from":"AGENT","payload":finish_payload}));
+    let mut body = String::new();
+    for event in events {
+        body.push_str("data: ");
+        body.push_str(&serde_json::to_string(&event).unwrap_or_default());
+        body.push_str("\n\n");
+    }
+    body.push_str("data: [DONE]\n\n");
+    let mut response = native_raw_json(StatusCode::OK, body, headers);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    response
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,6 +1015,9 @@ mod tests {
 
     #[test]
     fn rejects_non_loopback_provider_url() {
-        assert_eq!(provider_url("https://api.openai.com/v1"), None);
+        assert_eq!(
+            provider_url("https://api.openai.com/v1", "/responses"),
+            None
+        );
     }
 }
