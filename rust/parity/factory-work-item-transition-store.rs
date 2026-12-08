@@ -439,3 +439,205 @@ fn move_history(entries: &mut Vec<Value>, from: &str, request: &Move<'_>, now: D
     }
     entries.push(json!({"stage":request.stage, "enteredAt":timestamp, "by":request.actor}));
 }
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+    use crate::fresh_schema::ensure_public_schema;
+    use crate::fresh_schema::tests::scratch_database;
+    use sqlx::{Connection, PgConnection, PgPool};
+
+    const PROJECT: &str = "fixture-project";
+    const BOARD: &str = "72000000-0000-4000-8000-000000000001";
+    const WORK: &str = "72000000-0000-4000-8000-000000000002";
+    const CARD: &str = "72000000-0000-4000-8000-000000000003";
+
+    /// A disposable database with the fresh schema, dropped by `finish`.
+    struct Lab {
+        pool: PgPool,
+        admin: PgConnection,
+        name: String,
+    }
+
+    impl Lab {
+        async fn open(tag: &str) -> Result<Option<Self>, Box<dyn Error>> {
+            let Ok(database_url) = std::env::var("DATABASE_URL") else {
+                eprintln!(
+                    "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
+                );
+                return Ok(None);
+            };
+            if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+                eprintln!(
+                    "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
+                );
+                return Ok(None);
+            }
+            let (admin, options, name) = scratch_database(&database_url, tag).await?;
+            let mut connection = PgConnection::connect_with(&options).await?;
+            ensure_public_schema(&mut connection).await?;
+            connection.close().await?;
+            let pool = PgPool::connect_with(options).await?;
+            Ok(Some(Self { pool, admin, name }))
+        }
+
+        async fn finish(self) -> Result<(), Box<dyn Error>> {
+            let Self {
+                pool,
+                mut admin,
+                name,
+            } = self;
+            pool.close().await;
+            sqlx::query(&format!("DROP DATABASE {name}"))
+                .execute(&mut admin)
+                .await?;
+            Ok(())
+        }
+    }
+
+    /// Seeds one local card on the `triage-lab` board in the given stages with the given revision.
+    async fn seed(
+        pool: &PgPool,
+        stages: &str,
+        metadata: Option<&str>,
+        card_revision: i32,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position,
+                 revision, created_by, created_at, updated_by, updated_at)
+             VALUES ($1::uuid, 'local', $2, 'triage-lab', 'Triage Lab', 0, 1, 'local', now(), 'local', now())",
+        )
+        .bind(BOARD)
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at)
+             VALUES ($1::uuid, 'local', $2, 'Fixture', 3, '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')",
+        )
+        .bind(WORK)
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+                 stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at,
+                 updated_at, changed_at)
+             VALUES ($1::uuid, 'local', $2, $3, 'triage-lab', $4::jsonb, '[]'::jsonb, '{}'::jsonb,
+                 $5::jsonb, $6, NULL, 'local', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')",
+        )
+        .bind(CARD)
+        .bind(PROJECT)
+        .bind(WORK)
+        .bind(stages)
+        .bind(metadata)
+        .bind(card_revision)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    fn request(ingress: &str, board_revision: i32, expected: i64) -> Move<'_> {
+        Move {
+            org: "local",
+            project: PROJECT,
+            actor: "local",
+            card: CARD,
+            board: "triage-lab",
+            board_id: BOARD,
+            board_revision,
+            stage: "held",
+            expected,
+            ingress,
+            cause: "move",
+            queue_stage_move: false,
+        }
+    }
+
+    /// Asserts the move is outside the native contract, which writes nothing: no outcome row and no receipt.
+    async fn assert_outside(
+        lab: Lab,
+        request: &Move<'_>,
+        allows: impl Fn(&str) -> Option<Allowance>,
+    ) -> Result<(), Box<dyn Error>> {
+        let outcome = commit(&lab.pool, request, allows).await?;
+        assert!(matches!(outcome, Outcome::OutsideContract));
+        let receipts: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM factory_rule_ingress WHERE identity = $1")
+                .bind(request.ingress)
+                .fetch_one(&lab.pool)
+                .await?;
+        assert_eq!(receipts, 0);
+        lab.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn card_with_a_phase_goal_is_outside_the_local_card_subset() -> Result<(), Box<dyn Error>>
+    {
+        let Some(lab) = Lab::open("transition_phase_goal").await? else {
+            return Ok(());
+        };
+        seed(
+            &lab.pool,
+            r#"["queued"]"#,
+            Some(r#"{"phaseGoal":{"text":"ship"}}"#),
+            3,
+        )
+        .await?;
+        let ingress = "barrier-phase-goal";
+        assert_outside(lab, &request(ingress, 1, 3), |_| Some(Allowance::Allowed)).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn card_in_several_stages_has_no_canonical_phase() -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_multi_stage").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued","held"]"#, None, 3).await?;
+        let ingress = "barrier-multi-stage";
+        assert_outside(lab, &request(ingress, 1, 3), |_| Some(Allowance::Allowed)).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn outside_allowance_on_the_snapshot_stage_is_outside_the_contract()
+    -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_outside_allowance").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        let ingress = "barrier-outside-allowance";
+        assert_outside(lab, &request(ingress, 1, 3), |_| Some(Allowance::Outside)).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn stale_board_revision_under_the_lock_is_outside_the_contract()
+    -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_board_revision").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        let ingress = "barrier-board-revision";
+        assert_outside(lab, &request(ingress, 2, 3), |_| Some(Allowance::Allowed)).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn move_past_the_maximum_revision_is_outside_the_contract() -> Result<(), Box<dyn Error>>
+    {
+        let Some(lab) = Lab::open("transition_revision_overflow").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, i32::MAX).await?;
+        let ingress = "barrier-revision-overflow";
+        assert_outside(lab, &request(ingress, 1, i64::from(i32::MAX)), |_| {
+            Some(Allowance::Allowed)
+        })
+        .await
+    }
+}
