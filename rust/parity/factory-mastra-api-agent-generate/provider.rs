@@ -6,6 +6,8 @@ use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::{RawReply, RigHttp};
 use serde_json::Value;
 
+use super::super::factory_mastra_api_agents::models_dev_provider;
+
 const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
 
 // Use the replaced Node runtime's major without requiring Node on the native server.
@@ -67,18 +69,7 @@ impl Provider {
     }
 
     fn normalize_override(self, mut base: String) -> Option<String> {
-        let url = reqwest::Url::parse(&base).ok()?;
-        if !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return None;
-        }
-        if url.scheme() != "https"
-            && !(url.scheme() == "http"
-                && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
-        {
+        if !is_safe_root(&base) {
             return None;
         }
         if base.ends_with('/') {
@@ -89,6 +80,34 @@ impl Provider {
         }
         Some(base)
     }
+}
+
+fn is_safe_root(base: &str) -> bool {
+    reqwest::Url::parse(base).is_ok_and(|url| {
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && (url.scheme() == "https"
+                || (url.scheme() == "http"
+                    && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))))
+    })
+}
+
+/// Check overrides used by the full models.dev registry, including secondary
+/// models a tool can invoke. Report the configuration name, never its value.
+pub(super) fn unsafe_gateway_override() -> Option<&'static FactoryError> {
+    static ERROR: LazyLock<Option<FactoryError>> = LazyLock::new(|| {
+        std::env::vars_os().find_map(|(name, value)| {
+            let name = name.to_str()?;
+            let id = name.strip_suffix("_BASE_URL")?;
+            let provider = id.to_ascii_lowercase().replace('_', "-");
+            models_dev_provider(&provider)?;
+            (!value.is_empty() && !value.to_str().is_some_and(is_safe_root))
+                .then(|| FactoryError::new(format!("Invalid or unsafe {name}")))
+        })
+    });
+    ERROR.as_ref()
 }
 
 /// POSTs a Responses body built by the structured-output path, with OpenAI's auth headers.
@@ -118,7 +137,7 @@ pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
 }
 
 /// Makes the wire path relative to the SDK's API root and prepares the Rig HTTP client.
-/// Missing credentials may use the original route; unsafe base URLs never do.
+/// Missing credentials are distinct from unsafe deployment settings.
 pub(super) fn provider_http(
     provider: Provider,
     wire: &mut WireRequest,

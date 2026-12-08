@@ -4,7 +4,7 @@
 
 use axum::body::{HttpBody, to_bytes};
 
-use axum::extract::{Extension, Request, State};
+use axum::extract::{Extension, Request};
 
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
@@ -14,9 +14,7 @@ use serde_json::{Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
-use super::{
-    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
-};
+use super::{ProjectReads, local_mutation_request, native_json, native_raw_json};
 
 #[path = "factory-mastra-api-agent-generate/anthropic.rs"]
 mod anthropic;
@@ -75,7 +73,6 @@ fn received_type(value: &Value) -> &'static str {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -89,13 +86,7 @@ pub(super) async fn handle(
         );
     }
     let Some((agent_id, action)) = parse_path(&path) else {
-        if path
-            .strip_prefix("/api/agents/")
-            .is_some_and(|rest| rest.matches('/').count() > 1)
-        {
-            return plain_not_found(&headers);
-        }
-        return original::proxy(State(original), request).await;
+        return plain_not_found(&headers);
     };
     let Some(agent) = super::factory_mastra_api_agents::registry()
         .get("agents")
@@ -111,7 +102,7 @@ pub(super) async fn handle(
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return plain_not_found(&headers);
     }
-    let (parts, body) = request.into_parts();
+    let body = request.into_body();
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -148,9 +139,7 @@ pub(super) async fn handle(
                 &headers,
             );
         }
-        Turns::Proxy => {
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-        }
+        Turns::Unsupported => return unavailable(&headers),
     };
     if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
         return invalid_request(
@@ -163,7 +152,7 @@ pub(super) async fn handle(
         );
     }
     if !active_tools_are_inert(&input, &agent) {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        return unavailable(&headers);
     }
     let model = match input.get("model") {
         None => "",
@@ -202,12 +191,15 @@ pub(super) async fn handle(
         "openai" => Provider::OpenAi,
         "anthropic" => Provider::Anthropic,
         _ => {
+            if let Some(error) = provider::unsafe_gateway_override() {
+                return provider_transport_error(error, &headers);
+            }
             if let Some((status, error)) =
                 super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)
             {
                 return native_json(status, json!({"error":error}), &headers);
             }
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            return native_unavailable(&headers);
         }
     };
     let agent_instructions = agent.get("instructions").and_then(Value::as_str);
@@ -227,12 +219,12 @@ pub(super) async fn handle(
         Some(_) => None,
     };
     let Some(instructions) = instructions else {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        return unavailable(&headers);
     };
     let is_stream = action == "stream";
     let memory = if input.get("memory").is_some() {
         if is_stream {
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            return unavailable(&headers);
         }
         let call = memory::Call {
             provider,
@@ -242,9 +234,7 @@ pub(super) async fn handle(
         };
         match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
             Ok(Some(memory)) => Some(memory),
-            Ok(None) => {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-            }
+            Ok(None) => return unavailable(&headers),
             Err(response) => return response,
         }
     } else {
@@ -257,7 +247,7 @@ pub(super) async fn handle(
                     .iter()
                     .any(|turn| !matches!(turn.role, "user" | "assistant"))
             {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+                return unavailable(&headers);
             }
             return code_agent_stream_error(&turns, &headers);
         }
@@ -268,7 +258,7 @@ pub(super) async fn handle(
         );
     }
     if memory.is_none() && matches!(provider, Provider::Anthropic) && instructions.is_empty() {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        return unavailable(&headers);
     }
     let request_wire = || provider_request(provider, model_id, instructions, &turns, is_stream);
     let (wire, stored, ephemeral) = match memory {
@@ -290,7 +280,7 @@ pub(super) async fn handle(
         }
     };
     let http = match provider_http(provider, &mut wire) {
-        None => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
+        None => return unavailable(&headers),
         Some(Ok(http)) => http,
         Some(Err(error)) => return provider_transport_error(&error, &headers),
     };
@@ -406,17 +396,19 @@ fn invalid_instruction(value: &str, headers: &HeaderMap) -> Response {
     )
 }
 
-async fn proxy_with_body(
-    original: Original,
-    parts: axum::http::request::Parts,
-    body: axum::body::Body,
-) -> Response {
-    // Delegate feature gaps, not unsafe deployment settings: the original SDK's
-    // less restrictive transport would otherwise send model credentials over HTTP.
-    for provider in [Provider::OpenAi, Provider::Anthropic] {
-        if let Err(error) = provider.configured_base() {
-            return provider_transport_error(&error, &parts.headers);
-        }
+fn unavailable(headers: &HeaderMap) -> Response {
+    if let Some(error) = provider::unsafe_gateway_override() {
+        return provider_transport_error(error, headers);
     }
-    original::proxy(State(original), Request::from_parts(parts, body)).await
+    native_unavailable(headers)
+}
+
+fn native_unavailable(headers: &HeaderMap) -> Response {
+    // The original process can load endpoint overrides that this process cannot
+    // see. Keep unsupported generations native, including in comparison mode.
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error":"native_route_unavailable"}),
+        headers,
+    )
 }
