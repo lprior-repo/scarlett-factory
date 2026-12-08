@@ -15,7 +15,7 @@ use rig_core::providers::openai::OpenAIConfig;
 use rig_core::providers::openai::responses_api::streaming::{ResponsesDecoder, ResponsesEvent};
 use rig_core::providers::openai::responses_api::wire::Responses;
 use rig_core::wire::{Decoder, Framing, Mode, WireEvent};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::provider::WireRequest;
@@ -42,17 +42,40 @@ pub struct Exchange<'a> {
     pub turns: &'a [Turn<'a>],
 }
 
-/// The Anthropic Messages body for `exchange`. Anthropic lifts every system
-/// turn into its `system` array.
+/// The Anthropic Messages body for `exchange`. Anthropic takes system text only
+/// in its top-level `system` array, so every system turn is lifted out in order
+/// and the rest is the conversation. Rig merges the user turns a lifted system
+/// turn leaves side by side.
 pub fn anthropic_body(
     api_key: &str,
     exchange: &Exchange<'_>,
     mode: Mode,
 ) -> Result<WireRequest, FactoryError> {
     let wire = anthropic_wire(api_key, false, exchange.model);
-    let request = completion_request(exchange)?;
+    let system: Vec<&str> = exchange
+        .turns
+        .iter()
+        .filter(|turn| turn.speaker == Speaker::System)
+        .map(|turn| turn.text)
+        .collect();
+    let conversation: Vec<Turn<'_>> = exchange
+        .turns
+        .iter()
+        .copied()
+        .filter(|turn| turn.speaker != Speaker::System)
+        .collect();
+    let blanks = BlankUsers::new(exchange.turns);
+    let request = completion_request(merged_messages(&conversation, &blanks), exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
-        restore_blank_prompt(body, exchange, "messages");
+        if !system.is_empty() {
+            body["system"] = Value::Array(
+                system
+                    .iter()
+                    .map(|text| json!({"type": "text", "text": text}))
+                    .collect(),
+            );
+        }
+        blanks.restore(body);
     })
 }
 
@@ -67,10 +90,16 @@ pub fn responses_body(
         OpenAIConfig::new(api_key).with_system_instructions_as_messages(),
         exchange.model,
     );
-    let request = completion_request(exchange)?;
+    let blanks = BlankUsers::new(exchange.turns);
+    let messages = exchange
+        .turns
+        .iter()
+        .map(|turn| blanks.message(turn))
+        .collect();
+    let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
         restore_responses_items(body);
-        restore_blank_prompt(body, exchange, "input");
+        blanks.restore(body);
     })
 }
 
@@ -95,44 +124,78 @@ fn decode_sse<'id, D: Decoder<'id, Completion>>(
         .collect()
 }
 
-fn completion_request(exchange: &Exchange<'_>) -> Result<CompletionRequest, FactoryError> {
-    let (prompt, earlier) = exchange
-        .turns
-        .split_last()
+fn completion_request(
+    mut messages: Vec<RigMessage>,
+    max_tokens: Option<u64>,
+) -> Result<CompletionRequest, FactoryError> {
+    let prompt = messages
+        .pop()
         .ok_or_else(|| FactoryError::new("an exchange has at least one turn"))?;
-    // Rig drops a blank user turn, and a Responses body with no input item is refused.
-    // The encoder sees a stand-in and `restore_blank_prompt` puts the exact text back.
-    let rig_prompt = if is_blank_user(prompt) {
-        RigMessage::user(BLANK_PROMPT_STAND_IN)
-    } else {
-        to_rig(prompt)
-    };
-    Ok(CompletionRequest::new(rig_prompt)
-        .messages(earlier.iter().map(to_rig))
-        .max_tokens(exchange.max_tokens))
+    Ok(CompletionRequest::new(prompt)
+        .messages(messages)
+        .max_tokens(max_tokens))
 }
 
-const BLANK_PROMPT_STAND_IN: &str = ".";
-
-fn is_blank_user(turn: &Turn<'_>) -> bool {
-    turn.speaker == Speaker::User && turn.text.trim().is_empty()
+/// The conversation as Messages takes it: consecutive turns of one speaker
+/// become one message with a text part per turn, as the shipped original sends.
+/// Rig sends each turn as its own message, so the merge is ours.
+fn merged_messages(turns: &[Turn<'_>], blanks: &BlankUsers) -> Vec<RigMessage> {
+    let mut messages: Vec<RigMessage> = Vec::with_capacity(turns.len());
+    for turn in turns {
+        match (messages.last_mut(), blanks.message(turn)) {
+            (Some(RigMessage::User { content }), RigMessage::User { content: more }) => {
+                content.extend(more);
+            }
+            (Some(RigMessage::Assistant(previous)), RigMessage::Assistant(more)) => {
+                previous.content.extend(more.content);
+            }
+            (_, next) => messages.push(next),
+        }
+    }
+    messages
 }
 
-/// Writes a blank prompt's exact text into the last item under `key`, where rig's
-/// encoder placed the stand-in. Rig's `messages()` keeps the prompt last.
-fn restore_blank_prompt(body: &mut Value, exchange: &Exchange<'_>, key: &str) {
-    let Some(prompt) = exchange.turns.last().filter(|turn| is_blank_user(turn)) else {
-        return;
-    };
-    let part = body
-        .get_mut(key)
-        .and_then(Value::as_array_mut)
-        .and_then(|items| items.last_mut())
-        .and_then(|item| item.get_mut("content"))
-        .and_then(Value::as_array_mut)
-        .and_then(|parts| parts.last_mut());
-    if let Some(part) = part {
-        part["text"] = Value::String(prompt.text.to_owned());
+/// Rig drops a user text block whose `trim()` is empty, in any position. Each
+/// blank user turn goes to rig prefixed with `tag`, a marker no turn's text
+/// contains, so it is non-blank; `restore` strips the marker back off wherever
+/// rig put the text.
+struct BlankUsers {
+    tag: String,
+}
+
+impl BlankUsers {
+    fn new(turns: &[Turn<'_>]) -> Self {
+        let mut n = 0_u64;
+        let tag = loop {
+            let tag = format!("\u{E000}{n}\u{E000}");
+            if turns.iter().all(|turn| !turn.text.contains(tag.as_str())) {
+                break tag;
+            }
+            n += 1;
+        };
+        Self { tag }
+    }
+
+    fn message(&self, turn: &Turn<'_>) -> RigMessage {
+        match turn.speaker {
+            Speaker::User if turn.text.trim().is_empty() => {
+                RigMessage::user(format!("{}{}", self.tag, turn.text))
+            }
+            _ => to_rig(turn),
+        }
+    }
+
+    fn restore(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => {
+                if text.starts_with(self.tag.as_str()) {
+                    *text = text[self.tag.len()..].to_owned();
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| self.restore(item)),
+            Value::Object(fields) => fields.values_mut().for_each(|field| self.restore(field)),
+            _ => {}
+        }
     }
 }
 

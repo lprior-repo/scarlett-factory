@@ -206,3 +206,91 @@ fn blank_only_prompt_is_sent_exact() -> TestResult {
     );
     Ok(())
 }
+
+/// A lifted system turn between two user turns: the Messages body takes the
+/// system text out of `messages`, so the two user texts sit side by side and
+/// go out as one user message with both text parts.
+#[test]
+fn system_between_users_merges_on_mid_conversation_model() -> TestResult {
+    let turns = [
+        Turn {
+            speaker: Speaker::User,
+            text: "first",
+        },
+        Turn {
+            speaker: Speaker::System,
+            text: "Be brief",
+        },
+        Turn {
+            speaker: Speaker::User,
+            text: "second",
+        },
+    ];
+    let exchange = Exchange {
+        model: "claude-opus-4-8",
+        max_tokens: Some(64),
+        turns: &turns,
+    };
+
+    let anthropic = anthropic_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        anthropic.body,
+        serde_json::json!({
+            "model": "claude-opus-4-8",
+            "max_tokens": 64,
+            "system": [{"type": "text", "text": "Be brief"}],
+            "messages": [
+                {"role": "user", "content": [
+                    {"type": "text", "text": "first"},
+                    {"type": "text", "text": "second"},
+                ]},
+            ],
+        })
+    );
+    Ok(())
+}
+
+/// A whitespace-only user turn is sent byte-exact in any position, not only as
+/// the prompt: here it is the first conversation turn, after a system turn.
+#[test]
+fn blank_user_turn_before_history_is_sent_exact() -> TestResult {
+    let turns = [
+        Turn {
+            speaker: Speaker::System,
+            text: "Be brief",
+        },
+        Turn {
+            speaker: Speaker::User,
+            text: " \t",
+        },
+        Turn {
+            speaker: Speaker::Assistant,
+            text: "ok",
+        },
+        Turn {
+            speaker: Speaker::User,
+            text: "go",
+        },
+    ];
+    let exchange = Exchange {
+        model: "claude-sonnet-4-5",
+        max_tokens: Some(64),
+        turns: &turns,
+    };
+
+    let anthropic = anthropic_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        anthropic.body,
+        serde_json::json!({
+            "model": "claude-sonnet-4-5",
+            "max_tokens": 64,
+            "system": [{"type": "text", "text": "Be brief"}],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": " \t"}]},
+                {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+                {"role": "user", "content": [{"type": "text", "text": "go"}]},
+            ],
+        })
+    );
+    Ok(())
+}
