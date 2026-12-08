@@ -141,8 +141,11 @@ run_db_fault() {
     printf '%s\n' "$status" >"$db_fault/$label.status"
 }
 reset_fixture
-run_db_fault original npm --prefix "$lab" run dev
-run_db_fault native "$wrapper"
+# The reconcile worker ticks on boot and queries factory_projects; with the table renamed that query
+# rejects unhandled in the original, racing the POST. Reconciliation is off here so only the request
+# path is under test.
+run_db_fault original env MASTRACODE_GITHUB_RECONCILE_ENABLED=false npm --prefix "$lab" run dev
+run_db_fault native env MASTRACODE_GITHUB_RECONCILE_ENABLED=false "$wrapper"
 [[ $(cat -- "$db_fault/original.status") == 500 ]] &&
     jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$db_fault/original.body" >/dev/null ||
     { printf 'Original project-lookup fault response differed: %s\n' "$(cat -- "$db_fault/original.status")" >&2; exit 1; }
