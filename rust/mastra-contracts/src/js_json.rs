@@ -1,36 +1,42 @@
 //! JSON.stringify and JSON.parse for plain JSON values at the Mastra wire boundary.
 //!
-//! A JavaScript string may hold a lone surrogate (`"\ud83d"`), which a Rust `String` cannot. Such a unit is carried as a
-//! stand-in code point from a private-use block, and every string operation here maps it back to its UTF-16 unit.
+//! A JavaScript string may hold a lone surrogate (`"\ud83d"`), which a Rust `String` cannot. Such text is kept in a
+//! stored form that is injective: a lone surrogate unit is one stand-in character from the block `U+F0000`..`U+F07FF`,
+//! and a literal character of that block or `U+10FFFF` is written as `U+10FFFF` followed by itself. Every string
+//! operation here decodes that form, so any JSON text parses and writes back without loss.
 
 use std::borrow::Cow;
+use std::iter::Peekable;
+use std::str::CharIndices;
 
 use serde_json::{Map, Value};
 
 /// First code point of the 2048-code-point block that stands in for the lone surrogates `U+D800`..`U+DFFF`.
 const STAND_IN_BASE: u32 = 0xF0000;
 const STAND_IN_LAST: u32 = STAND_IN_BASE + 0x7FF;
+/// Marks that the following stored character is literal, so a literal stand-in or escape character is unambiguous.
+const ESCAPE: char = '\u{10FFFF}';
 
-/// A JSON text that cannot be parsed into a `Value` without the stand-in block colliding with its own code points.
-#[derive(Debug)]
-pub enum JsonParseError {
-    /// The text already contains a code point of the stand-in block, so a lone surrogate cannot be told apart from it.
-    ReservedCodePoint,
-    Syntax(serde_json::Error),
+/// One decoded unit of stored text.
+enum Glyph {
+    Char(char),
+    Lone(u16),
 }
 
-impl std::fmt::Display for JsonParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ReservedCodePoint => f.write_str(
-                "registry text contains the reserved lone-surrogate stand-in code point U+F0000..U+F07FF",
-            ),
-            Self::Syntax(error) => error.fmt(f),
+/// Decodes stored text into its characters and lone surrogate units.
+fn glyphs(text: &str) -> impl Iterator<Item = Glyph> + '_ {
+    let mut chars = text.chars();
+    std::iter::from_fn(move || {
+        let ch = chars.next()?;
+        if ch == ESCAPE {
+            return chars.next().map(Glyph::Char);
         }
-    }
+        Some(match lone_surrogate_unit(ch) {
+            Some(unit) => Glyph::Lone(unit),
+            None => Glyph::Char(ch),
+        })
+    })
 }
-
-impl std::error::Error for JsonParseError {}
 
 /// `Object.entries` order: canonical array-index keys ascending, then the remaining keys in insertion order.
 pub fn ordered_entries(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
@@ -51,12 +57,13 @@ pub fn sort_js_strings(values: &mut [String]) {
     values.sort_by(|a, b| js_utf16_units(a).cmp(js_utf16_units(b)));
 }
 
-/// JavaScript `String.prototype.length` of a stand-in-carrying string.
+/// JavaScript `String.prototype.length` of stored text.
 pub fn js_utf16_len(text: &str) -> usize {
     js_utf16_units(text).count()
 }
 
-/// The string made of one UTF-16 code unit, as `String.fromCharCode` would build it: a surrogate unit becomes a stand-in.
+/// The stored string of one UTF-16 code unit, as `String.fromCharCode` would build it: a surrogate unit becomes its
+/// stand-in.
 pub fn js_string_from_unit(unit: u16) -> String {
     match stand_in_char(unit) {
         Some(ch) => ch.to_string(),
@@ -64,39 +71,39 @@ pub fn js_string_from_unit(unit: u16) -> String {
     }
 }
 
-/// Whether `text` holds a lone surrogate, which `encodeURIComponent` rejects.
+/// Whether stored text holds a lone surrogate, which `encodeURIComponent` rejects.
 pub fn contains_lone_surrogate(text: &str) -> bool {
-    text.chars().any(|ch| lone_surrogate_unit(ch).is_some())
+    glyphs(text).any(|glyph| matches!(glyph, Glyph::Lone(_)))
 }
 
-/// Replaces each stand-in with `U+FFFD`, which is how Node's UTF-8 encoder writes a lone surrogate.
+/// The text a Node UTF-8 write produces for stored text: decoded, with each lone surrogate as `U+FFFD`.
 pub fn lone_surrogates_as_replacement(text: &str) -> Cow<'_, str> {
-    if !contains_lone_surrogate(text) {
+    if !text
+        .chars()
+        .any(|ch| ch == ESCAPE || lone_surrogate_unit(ch).is_some())
+    {
         return Cow::Borrowed(text);
     }
     Cow::Owned(
-        text.chars()
-            .map(|ch| {
-                if lone_surrogate_unit(ch).is_some() {
-                    '\u{fffd}'
-                } else {
-                    ch
-                }
+        glyphs(text)
+            .map(|glyph| match glyph {
+                Glyph::Char(ch) => ch,
+                Glyph::Lone(_) => '\u{fffd}',
             })
             .collect(),
     )
 }
 
-/// The UTF-16 code units of `text`, with a stand-in yielding its lone surrogate unit.
+/// The UTF-16 code units of stored text, with a lone surrogate yielding its unit.
 pub fn js_utf16_units(text: &str) -> impl Iterator<Item = u16> + '_ {
-    text.chars().flat_map(|ch| {
+    glyphs(text).flat_map(|glyph| {
         let mut buf = [0u16; 2];
-        let len = match lone_surrogate_unit(ch) {
-            Some(unit) => {
+        let len = match glyph {
+            Glyph::Lone(unit) => {
                 buf[0] = unit;
                 1
             }
-            None => ch.encode_utf16(&mut buf).len(),
+            Glyph::Char(ch) => ch.encode_utf16(&mut buf).len(),
         };
         buf.into_iter().take(len)
     })
@@ -118,44 +125,50 @@ fn stand_in_char(unit: u16) -> Option<char> {
         .flatten()
 }
 
-/// Parses JSON with `JSON.parse` semantics for lone surrogate escapes: `"\ud83d"` is kept as a stand-in, while a valid
-/// pair decodes to its character.
-pub fn parse_js_json(text: &str) -> Result<Value, JsonParseError> {
-    if text.chars().any(|ch| lone_surrogate_unit(ch).is_some()) {
-        return Err(JsonParseError::ReservedCodePoint);
-    }
-    serde_json::from_str(&stand_in_lone_escapes(text)).map_err(JsonParseError::Syntax)
+/// Parses JSON with `JSON.parse` semantics. Lone surrogate escapes are kept as stand-ins, and a valid pair decodes to
+/// its character.
+pub fn parse_js_json(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(&store_string_literals(text))
 }
 
-/// Rewrites each lone `\uD800`..`\uDFFF` escape inside a string literal into its stand-in character. A high escape
+/// Rewrites the string literals of JSON source into stored form: each lone `\uD800`..`\uDFFF` escape becomes its
+/// stand-in, and each literal `U+10FFFF` or stand-in character becomes `ESCAPE` followed by itself. A high escape
 /// followed by a low escape is a pair and is left for the parser.
-fn stand_in_lone_escapes(text: &str) -> Cow<'_, str> {
+fn store_string_literals(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let mut out: Option<String> = None;
     let mut copied = 0;
     let mut in_string = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => {
-                in_string = !in_string;
-                i += 1;
-            }
-            b'\\' if in_string => match escape_unit(bytes, i) {
-                Some(unit) if (0xD800..=0xDBFF).contains(&unit) && low_escape_at(bytes, i + 6) => {
-                    i += 12;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        if !in_string {
+            in_string = ch == '"';
+            continue;
+        }
+        match ch {
+            '"' => in_string = false,
+            '\\' => match escape_unit(bytes, at) {
+                Some(unit) if (0xD800..=0xDBFF).contains(&unit) && low_escape_at(bytes, at + 6) => {
+                    skip_before(&mut chars, at + 12);
                 }
                 Some(unit) if (0xD800..=0xDFFF).contains(&unit) => {
-                    let buf = out.get_or_insert_with(|| String::with_capacity(text.len() + 4));
-                    buf.push_str(&text[copied..i]);
+                    let buf = flush(text, &mut out, &mut copied, at);
                     buf.extend(stand_in_char(unit));
-                    i += 6;
-                    copied = i;
+                    skip_before(&mut chars, at + 6);
+                    copied = at + 6;
                 }
-                Some(_) => i += 6,
-                None => i += 2,
+                Some(_) => skip_before(&mut chars, at + 6),
+                None => {
+                    chars.next();
+                }
             },
-            _ => i += 1,
+            ch if ch == ESCAPE || lone_surrogate_unit(ch).is_some() => {
+                let buf = flush(text, &mut out, &mut copied, at);
+                buf.push(ESCAPE);
+                buf.push(ch);
+                copied = at + ch.len_utf8();
+            }
+            _ => {}
         }
     }
     match out {
@@ -164,6 +177,29 @@ fn stand_in_lone_escapes(text: &str) -> Cow<'_, str> {
             buf.push_str(&text[copied..]);
             Cow::Owned(buf)
         }
+    }
+}
+
+/// Copies `text[*copied..upto]` into the rewrite buffer, which starts on the first change, and returns the buffer.
+fn flush<'a>(
+    text: &str,
+    out: &'a mut Option<String>,
+    copied: &mut usize,
+    upto: usize,
+) -> &'a mut String {
+    let buf = out.get_or_insert_with(|| String::with_capacity(text.len() + 8));
+    buf.push_str(&text[*copied..upto]);
+    *copied = upto;
+    buf
+}
+
+/// Advances past every character that starts before `target`.
+fn skip_before(chars: &mut Peekable<CharIndices<'_>>, target: usize) {
+    while let Some(&(at, _)) = chars.peek() {
+        if at >= target {
+            break;
+        }
+        chars.next();
     }
 }
 
@@ -238,29 +274,29 @@ pub fn write_js_value(value: &Value, out: &mut String) {
 pub fn write_js_string(text: &str, out: &mut String) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch if ch < ' ' => {
-                let byte = ch as usize;
-                out.push_str("\\u00");
-                out.push(char::from(HEX[byte >> 4]));
-                out.push(char::from(HEX[byte & 0xf]));
-            }
-            ch => match lone_surrogate_unit(ch) {
-                Some(unit) => {
-                    out.push_str("\\u");
-                    for shift in [12, 8, 4, 0] {
-                        out.push(char::from(HEX[usize::from((unit >> shift) & 0xf)]));
-                    }
+    for glyph in glyphs(text) {
+        match glyph {
+            Glyph::Lone(unit) => {
+                out.push_str("\\u");
+                for shift in [12, 8, 4, 0] {
+                    out.push(char::from(HEX[usize::from((unit >> shift) & 0xf)]));
                 }
-                None => out.push(ch),
+            }
+            Glyph::Char(ch) => match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                ch if ch < ' ' => {
+                    let byte = ch as usize;
+                    out.push_str("\\u00");
+                    out.push(char::from(HEX[byte >> 4]));
+                    out.push(char::from(HEX[byte & 0xf]));
+                }
+                ch => out.push(ch),
             },
         }
     }

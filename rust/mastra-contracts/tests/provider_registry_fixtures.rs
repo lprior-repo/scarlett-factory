@@ -122,6 +122,38 @@ fn lone_surrogate_model_ids_round_trip_as_lowercase_escapes() -> TestResult {
     Ok(())
 }
 
+/// Stand-in-block and escape code points are ordinary text: a value holding U+10FFFF, U+F0000 and U+F07FF next to a
+/// lone surrogate round-trips exactly. Recorded from Node (`JSON.parse` then `JSON.stringify`) with input
+/// `{"models":["x/\u{10FFFF}\u{F0000}\u{F07FF}\ud83d","y/ok"]}`, giving the same bytes, with the lone surrogate as the
+/// lowercase escape `\ud83d`.
+#[test]
+fn stand_in_block_code_points_round_trip_beside_lone_surrogate() -> TestResult {
+    let input = "{\"models\":[\"x/\u{10FFFF}\u{F0000}\u{F07FF}\\ud83d\",\"y/ok\"]}";
+    let value = mastra_contracts::js_json::parse_js_json(input)?;
+    let mut out = String::new();
+    mastra_contracts::js_json::write_js_value(&value, &mut out);
+    assert_eq!(
+        out,
+        "{\"models\":[\"x/\u{10FFFF}\u{F0000}\u{F07FF}\\ud83d\",\"y/ok\"]}"
+    );
+    Ok(())
+}
+
+/// The recorded `.d.ts` for the same model ID writes the stand-in-block code points through unchanged and the lone
+/// surrogate as U+FFFD (recorded `t.d.ts` line `readonly openrouter: readonly ['x/\u{10FFFF}\u{F0000}\u{F07FF}\u{FFFD}', 'y/ok'];`).
+#[test]
+fn stand_in_block_code_points_survive_in_types_file() -> TestResult {
+    let input = "{\"openrouter\":[\"x/\u{10FFFF}\u{F0000}\u{F07FF}\\ud83d\",\"y/ok\"]}";
+    let Value::Object(map) = mastra_contracts::js_json::parse_js_json(input)? else {
+        return Err("models map is not an object".into());
+    };
+    let types = types::types_content(&map);
+    assert!(types.contains(
+        "readonly openrouter: readonly ['x/\u{10FFFF}\u{F0000}\u{F07FF}\u{fffd}', 'y/ok'];"
+    ));
+    Ok(())
+}
+
 /// The recorded `.d.ts` writer emits a lone surrogate in a model ID as U+FFFD (`EF BF BD`), so the file stays
 /// valid UTF-8 (recorded `t.d.ts` line `readonly openrouter: readonly ['x/\uFFFD', 'y/ok'];`).
 #[test]
