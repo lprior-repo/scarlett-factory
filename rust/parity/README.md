@@ -200,7 +200,7 @@ With the disposable database populated and both servers stopped, compare manual 
 bash rust/parity/replay-build-history.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-All 17 cases matched without fallback or changes to stored build metadata. Scarlett's local sandbox cannot build templates: a project in the current organization returns `404 no_builds`, regardless of its stored build metadata or the POST body. Malformed, missing, and other-organization project IDs return `404 Project not found` first.
+All 18 cases matched without fallback or changes to stored build metadata. Scarlett's local sandbox cannot build templates: a project in the current organization returns `404 no_builds`, regardless of its stored build metadata or the POST body. Malformed, missing, and other-organization project IDs return `404 Project not found` first.
 
 With the same populated database and both servers stopped, record the intake and static UI cases:
 
@@ -234,22 +234,18 @@ Eight cold and eight warm cases matched without fallback. The cold replay also v
 `replay-board-create.sh` compares ordinary custom board creation on the original and Rust-only
 servers. It checks the POST, immediate GET and catalog, project-scoped runner skills, durable phase
 order and audit events, concurrent attempts at the same key, and rollback on an insert failure.
-Review takeover and complex validation errors still require the original. Proxy comparison mode
+Review takeover is native. Unsupported inputs and complex validation errors still require the original. Proxy comparison mode
 continues to send all board writes to the original rather than sharing a native writer with Node.
 
 `replay-board-delete.sh` checks delete refusals and compares successful ordinary custom board
 removal against the original. It verifies phases and target routes are removed, explicit intake
 order is pruned and derived order invalidated, a stale deletion still seeds missing defaults,
 and the board and route audits identify what was removed. It also checks simultaneous deletes and
-rollback on a late version write. Rust-only mode owns supported deletions; comparison mode answers
-refusals natively and leaves every successful delete with the original. Review still requires
-the original. With `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` set, every board delete uses the
-original, as board create and replace do.
+rollback on a late version write. Rust-only mode owns supported deletions, including orphan-item refusals and the pending split for unseeded defaults. Comparison mode answers refusals natively but sends a successful delete to the original when the stored revision matches (`factory-board-delete.rs`, `Preflight::Delegate`). Review deletes have no Review-specific delegate. Requests that are not local mutations go to the original (`factory-board-routes.rs`). With `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` set, the shipped Factory adds its MCP routes and the `mcp` feature flag but leaves board-delete auth unchanged; the Rust server turns off `native_features` (`factory-units.rs`, `factory-board-routes.rs:158`), so every board delete proxies to the original.
 
 `replay-board-replace.sh` compares local custom board edits with the original. It checks
 revision validation, unchanged definitions with equivalent defaults, occupied phases,
-the updated board and catalog, concurrency, audits, and rollback. Work edits, Review
-takeover, and some definition diagnostics still require the original.
+the updated board and catalog, concurrency, audits, and rollback. Work edits and Review-key POSTs always go to the original (`factory-board-replace.rs`, the proxy branch near its top). Work reset delegates while the registry is unprepared or retired Review cards are in use. A Review replace delegates unless Review is an untouched seed. Stored definitions that fail to parse or compile still go to the original.
 
 `replay-board-reset.sh` compares Work's reset on the original and Rust-only servers. It
 checks first-use seeding with Triage, the current Work default without Triage for new
