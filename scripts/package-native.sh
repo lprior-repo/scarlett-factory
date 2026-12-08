@@ -118,6 +118,9 @@ install -d -m 0755 -- "$stage/bin"
 install -m 0755 -- "$bin" "$stage/bin/dev"
 check_mode "$stage/bin/dev"
 "$root/scripts/build-studio-assets.sh" --out "$stage/share/scarlett/studio"
+# Modes are set explicitly, not left to the packager's umask: directories and files stay readable by other users.
+find "$stage" -type d -exec chmod go+rx {} +
+find "$stage" -type f -exec chmod go+r {} +
 
 mv -T -- "$stage" "$rel"
 rel_made=1
