@@ -18,6 +18,8 @@ struct Run {
     thread_id: String,
     blocking: bool,
     suspended: bool,
+    /// Identifies this registration of the run id, so a stale guard cannot end a newer one.
+    token: u64,
 }
 
 /// The runs executing in this process, keyed by run id.
@@ -25,24 +27,40 @@ struct Run {
 pub struct LiveRunRegistry {
     runs: Mutex<HashMap<String, Run>>,
     reservations: AtomicU64,
+    tokens: AtomicU64,
 }
 
 impl LiveRunRegistry {
     /// `agent_start`: the run `run_id` is executing on `thread_id`.
     pub fn register_run(&self, thread_id: &str, run_id: &str, blocking: bool) {
+        self.insert_run(thread_id, run_id, blocking);
+    }
+
+    /// Registers the run under a fresh token, which the guard for this registration holds.
+    fn insert_run(&self, thread_id: &str, run_id: &str, blocking: bool) -> u64 {
+        let token = self.tokens.fetch_add(1, Ordering::Relaxed);
         self.runs().insert(
             run_id.to_owned(),
             Run {
                 thread_id: thread_id.to_owned(),
                 blocking,
                 suspended: false,
+                token,
             },
         );
+        token
     }
 
     /// `agent_end` with `suspended`: the run stays registered, parked on a prompt.
     pub fn mark_suspended(&self, run_id: &str) {
         if let Some(run) = self.runs().get_mut(run_id) {
+            run.suspended = true;
+        }
+    }
+
+    /// `agent_end` with `suspended` for one registration: a stale guard cannot park a newer one.
+    fn mark_suspended_if(&self, run_id: &str, token: u64) {
+        if let Some(run) = self.runs().get_mut(run_id).filter(|run| run.token == token) {
             run.suspended = true;
         }
     }
@@ -70,6 +88,7 @@ impl LiveRunRegistry {
                 thread_id: thread_id.to_owned(),
                 blocking: true,
                 suspended: false,
+                token: self.tokens.fetch_add(1, Ordering::Relaxed),
             },
         );
         Ok(Reservation {
@@ -83,6 +102,14 @@ impl LiveRunRegistry {
         self.runs().remove(run_id);
     }
 
+    /// Ends the run only if it is still the registration `token` names.
+    fn finish_run_if(&self, run_id: &str, token: u64) {
+        let mut runs = self.runs();
+        if runs.get(run_id).is_some_and(|run| run.token == token) {
+            runs.remove(run_id);
+        }
+    }
+
     /// Deletion or abort of a thread: every run on it ends, parked or not.
     pub fn finish_thread(&self, thread_id: &str) {
         self.runs().retain(|_, run| run.thread_id != thread_id);
@@ -92,10 +119,11 @@ impl LiveRunRegistry {
     /// replaces it, which is how a resumed run registers again. The guard ends the run on drop
     /// unless `agent_end` reported it suspended.
     pub fn begin_run(self: &Arc<Self>, thread_id: &str, run_id: &str, blocking: bool) -> RunGuard {
-        self.register_run(thread_id, run_id, blocking);
+        let token = self.insert_run(thread_id, run_id, blocking);
         RunGuard {
             registry: Arc::clone(self),
             run_id: run_id.to_owned(),
+            token,
             parked: false,
         }
     }
@@ -155,6 +183,7 @@ fn blocking_run_in(runs: &HashMap<String, Run>, thread_id: &str) -> Option<Block
 pub struct RunGuard {
     registry: Arc<LiveRunRegistry>,
     run_id: String,
+    token: u64,
     parked: bool,
 }
 
@@ -163,9 +192,9 @@ impl RunGuard {
     pub fn agent_end(&mut self, suspended: bool) {
         self.parked = suspended;
         if suspended {
-            self.registry.mark_suspended(&self.run_id);
+            self.registry.mark_suspended_if(&self.run_id, self.token);
         } else {
-            self.registry.finish_run(&self.run_id);
+            self.registry.finish_run_if(&self.run_id, self.token);
         }
     }
 }
@@ -173,7 +202,7 @@ impl RunGuard {
 impl Drop for RunGuard {
     fn drop(&mut self) {
         if !self.parked {
-            self.registry.finish_run(&self.run_id);
+            self.registry.finish_run_if(&self.run_id, self.token);
         }
     }
 }
@@ -199,6 +228,17 @@ mod tests {
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn stale_guard_does_not_end_a_reregistered_run() {
+        let registry = Arc::new(LiveRunRegistry::default());
+        let stale = registry.begin_run("thread-a", "run-1", true);
+        let current = registry.begin_run("thread-a", "run-1", true);
+        drop(stale);
+        assert!(registry.any_blocking_run(&ids(&["thread-a"])));
+        drop(current);
+        assert!(!registry.any_blocking_run(&ids(&["thread-a"])));
     }
 
     #[test]
