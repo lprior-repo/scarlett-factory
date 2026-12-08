@@ -233,10 +233,12 @@ impl OverviewInputs {
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 
-const LATEST_LEGACY_SQL: &str = "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint, \
+const LATEST_LEGACY_SQL: &str = "SELECT id::text, \
+     round(extract(epoch FROM date_trunc('milliseconds', updated_at)) * 1000)::bigint, \
      updated_at::text FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1";
 const MARKER_TABLE_SQL: &str = "SELECT to_regclass('factory_work_item_split_state') IS NOT NULL";
-const MARKER_SQL: &str = "SELECT legacy_id, floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint, \
+const MARKER_SQL: &str = "SELECT legacy_id, \
+     round(extract(epoch FROM date_trunc('milliseconds', legacy_updated_at)) * 1000)::bigint, \
      legacy_updated_at::text FROM factory_work_item_split_state WHERE id = 'work_item_split'";
 
 /// A legacy row's place in `(updated_at, id)` order: its id, its `updated_at` as Postgres text (the
@@ -352,6 +354,10 @@ impl SplitWindow {
 
     pub(super) fn pending(&self) -> bool {
         self.read().pending
+    }
+
+    pub(super) fn since(&self) -> Option<Watermark> {
+        self.read().since.clone()
     }
 
     pub(super) fn set(&self, state: SplitBootState) {

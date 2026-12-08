@@ -1,10 +1,10 @@
 //! Native whole-table legacy work-item split backfill (split-migration.js backfillLegacyCards,
 //! recordWorkItemSplitComplete) and its marker table (work-item-schema.js:342-358).
 //!
-//! The original copies in `(org, project, created_at, id)` order, bumps each project's board
-//! version once per written page, and records the newest legacy row read before the pass began.
-//! The native pass rescans from the start: already-split rows are no-ops in `copy_legacy_row`, so
-//! the result matches a resumed pass without the `since` cursor.
+//! The original copies in `(org, project, created_at, id)` order on a full pass, and once a
+//! finished pass recorded a watermark, only rows after it in `(updated_at, id)` order
+//! (base.js:926-973). Each project's board version is bumped once per written page, and the newest
+//! legacy row read before the pass began is recorded at millisecond precision, like the original.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +16,7 @@ use super::factory_board_reads::split_requires_original;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::registry;
 use super::factory_metrics_storage::{
-    SplitBootState, SplitWindow, latest_legacy_watermark, read_split_boot_state,
+    SplitBootState, SplitWindow, Watermark, latest_legacy_watermark, read_split_boot_state,
 };
 use super::factory_work_item_split_migration::migrate_legacy_row;
 use super::factory_work_item_terminal::{Boards, open_pass_terminal};
@@ -28,58 +28,94 @@ const STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS factory_work_item_split_stat
     legacy_updated_at timestamptz, \
     legacy_id text, \
     completed_at timestamptz NOT NULL)";
-/// Keyset position of the last legacy row read; the next page starts strictly after it.
-struct Cursor {
+/// The legacy rows a pass reads and where its next page starts (base.js:926-973). With no
+/// watermark a pass walks every row in `(org, project, created_at, id)` order; with one it walks
+/// only rows strictly after it in `(updated_at, id)` order, so rows a finished pass read are never
+/// revisited.
+enum Walk {
+    Full(Option<FullKey>),
+    Since(UpdatedKey),
+}
+
+struct FullKey {
     org: String,
     project: String,
     created_at: String,
     id: String,
 }
 
-impl Cursor {
-    fn of(row: &Value) -> Result<Self, sqlx::Error> {
-        let field = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
-        match (
-            field("org_id"),
-            field("factory_project_id"),
-            field("created_at"),
-            field("id"),
-        ) {
-            (Some(org), Some(project), Some(created_at), Some(id)) => Ok(Self {
-                org,
-                project,
-                created_at,
-                id,
+struct UpdatedKey {
+    updated_at: String,
+    id: String,
+}
+
+fn page_key(row: &Value, key: &str) -> Result<String, sqlx::Error> {
+    row.get(key)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| sqlx::Error::Protocol("legacy work item row without its page keys".into()))
+}
+
+impl Walk {
+    fn of(watermark: Option<Watermark>) -> Self {
+        match watermark {
+            None => Self::Full(None),
+            Some(watermark) => Self::Since(UpdatedKey {
+                updated_at: watermark.updated_at,
+                id: watermark.id,
             }),
-            _ => Err(sqlx::Error::Protocol(
-                "legacy work item row without its page keys".into(),
-            )),
         }
     }
-}
-/// Reads the keyset page of legacy work items after `after`, or the first page when `None`.
-async fn fetch_legacy_page(
-    pool: &PgPool,
-    after: Option<&Cursor>,
-    size: i64,
-) -> Result<Vec<Value>, sqlx::Error> {
-    match after {
-        None => {
-            sqlx::query_scalar(FIRST_PAGE_SQL)
-                .bind(size)
-                .fetch_all(pool)
-                .await
+
+    /// Reads the page after the current position, or the first page of a full walk.
+    async fn page(&self, pool: &PgPool, size: i64) -> Result<Vec<Value>, sqlx::Error> {
+        match self {
+            Self::Full(None) => {
+                sqlx::query_scalar(FIRST_PAGE_SQL)
+                    .bind(size)
+                    .fetch_all(pool)
+                    .await
+            }
+            Self::Full(Some(key)) => {
+                sqlx::query_scalar(NEXT_PAGE_SQL)
+                    .bind(&key.org)
+                    .bind(&key.project)
+                    .bind(&key.created_at)
+                    .bind(&key.id)
+                    .bind(size)
+                    .fetch_all(pool)
+                    .await
+            }
+            Self::Since(key) => {
+                sqlx::query_scalar(UPDATED_PAGE_SQL)
+                    .bind(&key.updated_at)
+                    .bind(&key.id)
+                    .bind(size)
+                    .fetch_all(pool)
+                    .await
+            }
         }
-        Some(after) => {
-            sqlx::query_scalar(NEXT_PAGE_SQL)
-                .bind(&after.org)
-                .bind(&after.project)
-                .bind(&after.created_at)
-                .bind(&after.id)
-                .bind(size)
-                .fetch_all(pool)
-                .await
+    }
+
+    /// Moves the position to the last row of a page.
+    fn advance(&mut self, row: &Value) -> Result<(), sqlx::Error> {
+        match self {
+            Self::Full(key) => {
+                *key = Some(FullKey {
+                    org: page_key(row, "org_id")?,
+                    project: page_key(row, "factory_project_id")?,
+                    created_at: page_key(row, "created_at")?,
+                    id: page_key(row, "id")?,
+                });
+            }
+            Self::Since(key) => {
+                *key = UpdatedKey {
+                    updated_at: page_key(row, "updated_at")?,
+                    id: page_key(row, "id")?,
+                };
+            }
         }
+        Ok(())
     }
 }
 
@@ -89,11 +125,15 @@ const NEXT_PAGE_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE (w.org_id, w.factory_project_id, w.created_at, w.id::text) \
     > ($1::text, $2::text, $3::timestamptz, $4::text) \
     ORDER BY w.org_id, w.factory_project_id, w.created_at, w.id::text LIMIT $5";
+const UPDATED_PAGE_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
+    WHERE (w.updated_at, w.id::text) > ($1::timestamptz, $2::text) \
+    ORDER BY w.updated_at, w.id::text LIMIT $3";
 const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state \
     (id, legacy_updated_at, legacy_id, completed_at) \
-    VALUES ('work_item_split', $1::timestamptz, $2, now()) \
+    VALUES ('work_item_split', date_trunc('milliseconds', $1::timestamptz), $2, now()) \
     ON CONFLICT (id) DO UPDATE SET legacy_updated_at = excluded.legacy_updated_at, \
-    legacy_id = excluded.legacy_id, completed_at = excluded.completed_at";
+    legacy_id = excluded.legacy_id, completed_at = excluded.completed_at \
+    RETURNING legacy_updated_at::text";
 
 /// Decides the split window once at boot from the original's init rule (base.js:905-955).
 pub(crate) async fn begin_split_window(
@@ -123,13 +163,13 @@ pub(crate) async fn backfill_legacy_cards(
         return Ok(0);
     };
     let mut copied = 0;
-    let mut cursor: Option<Cursor> = None;
+    let mut walk = Walk::of(window.since());
     loop {
-        let page = fetch_legacy_page(pool, cursor.as_ref(), PAGE_SIZE).await?;
+        let page = walk.page(pool, PAGE_SIZE).await?;
         let Some(last) = page.last() else {
             break;
         };
-        let last = Cursor::of(last)?;
+        walk.advance(last)?;
         let full_page = page.len() as i64 == PAGE_SIZE;
         let mut written = BTreeSet::new();
         for row in &page {
@@ -147,19 +187,22 @@ pub(crate) async fn backfill_legacy_cards(
         for (org, project) in &written {
             bump_board_version(pool, org, project).await?;
         }
-        cursor = Some(last);
         if !full_page {
             break;
         }
     }
-    sqlx::query(RECORD_SQL)
+    let updated_at: String = sqlx::query_scalar(RECORD_SQL)
         .bind(&watermark.updated_at)
         .bind(&watermark.id)
-        .execute(pool)
+        .fetch_one(pool)
         .await?;
     window.set(SplitBootState {
         pending: false,
-        since: Some(watermark),
+        since: Some(Watermark {
+            id: watermark.id,
+            updated_at,
+            epoch_ms: watermark.epoch_ms,
+        }),
     });
     Ok(copied)
 }
@@ -217,13 +260,13 @@ pub(crate) async fn migrate_open_legacy_cards(
     }
     let mut projects: BTreeMap<(String, String), Option<Boards>> = BTreeMap::new();
     let mut copied = 0;
-    let mut cursor: Option<Cursor> = None;
+    let mut walk = Walk::of(window.since());
     loop {
-        let page = fetch_legacy_page(pool, cursor.as_ref(), OPEN_PAGE_SIZE).await?;
+        let page = walk.page(pool, OPEN_PAGE_SIZE).await?;
         let Some(last) = page.last() else {
             break;
         };
-        let last = Cursor::of(last)?;
+        walk.advance(last)?;
         let full_page = page.len() as i64 == OPEN_PAGE_SIZE;
         let mut written = BTreeSet::new();
         for row in &page {
@@ -256,7 +299,6 @@ pub(crate) async fn migrate_open_legacy_cards(
         for (org, project) in &written {
             bump_board_version(pool, org, project).await?;
         }
-        cursor = Some(last);
         if !full_page {
             break;
         }
