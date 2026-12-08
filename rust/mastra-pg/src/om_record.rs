@@ -18,9 +18,9 @@ pub(crate) const OM_TABLE: &str = "\"public\".\"mastra_observational_memory\"";
 pub(crate) const GENERATION_ORDER: &str = "\"generationCount\" DESC, \"createdAt\" ASC, id ASC";
 
 pub(crate) const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourceId",
-    ROUND(EXTRACT(EPOCH FROM "createdAtZ") * 1000)::bigint AS created_at_ms,
-    ROUND(EXTRACT(EPOCH FROM "updatedAtZ") * 1000)::bigint AS updated_at_ms,
-    ROUND(EXTRACT(EPOCH FROM "lastObservedAtZ") * 1000)::bigint AS last_observed_at_ms,
+    FLOOR(EXTRACT(EPOCH FROM "createdAtZ") * 1000)::bigint AS created_at_ms,
+    FLOOR(EXTRACT(EPOCH FROM "updatedAtZ") * 1000)::bigint AS updated_at_ms,
+    FLOOR(EXTRACT(EPOCH FROM "lastObservedAtZ") * 1000)::bigint AS last_observed_at_ms,
     "originType", "generationCount", "activeObservations",
     "bufferedObservationChunks", "activeObservationsPendingUpdate",
     "bufferedObservationTokens", "bufferedReflection", "bufferedReflectionTokens",
@@ -28,7 +28,7 @@ pub(crate) const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourc
     "totalTokensObserved", "observationTokenCount", "pendingMessageTokens",
     "isReflecting", "isObserving", "isBufferingObservation", "isBufferingReflection",
     "lastBufferedAtTokens",
-    ROUND(EXTRACT(EPOCH FROM ("lastBufferedAtTime" AT TIME ZONE 'UTC')) * 1000)::bigint
+    FLOOR(EXTRACT(EPOCH FROM ("lastBufferedAtTime" AT TIME ZONE 'UTC')) * 1000)::bigint
         AS last_buffered_at_time_ms,
     config, metadata, "observedMessageIds", "observedTimezone", "supersededBy"
     FROM "public"."mastra_observational_memory""#;

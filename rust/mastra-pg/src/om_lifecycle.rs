@@ -125,7 +125,7 @@ struct LockedRow {
 
 const LOCKED_COLUMNS: &str = r#"id, "lookupKey", "supersededBy", "activeObservations",
     "observationTokenCount",
-    (EXTRACT(EPOCH FROM "lastObservedAtZ") * 1000)::bigint AS last_observed_at_ms"#;
+    FLOOR(EXTRACT(EPOCH FROM "lastObservedAtZ") * 1000)::bigint AS last_observed_at_ms"#;
 
 fn locked_row_from(row: &PgRow) -> Result<LockedRow, sqlx::Error> {
     Ok(LockedRow {
@@ -361,7 +361,6 @@ pub async fn create_reflection_generation(
 ) -> Result<ObservationalMemoryRecord, OmLifecycleError> {
     let current = input.current_record;
     let key = lookup_key(current.thread_id.as_deref(), &current.resource_id);
-    let now = clock.now_ms();
     let mut tx = pool.begin().await?;
     lock_lookup_key(&mut tx, &key).await?;
     let Some(row) = lock_row(&mut tx, &current.id).await? else {
@@ -382,6 +381,7 @@ pub async fn create_reflection_generation(
     ) else {
         return fetch_record(&mut tx, &stored_id).await;
     };
+    let now = clock.now_ms();
     roll_over(&mut tx, now, &stored_id, &plan, input.new_record_id).await?;
     let record = fetch_record(&mut tx, input.new_record_id).await?;
     tx.commit().await?;
