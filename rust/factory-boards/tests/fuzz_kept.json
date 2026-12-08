@@ -1051,5 +1051,163 @@
     }
    ]
   }
+ },
+ {
+  "name": "preload-absent-review-hook-yields-before-worker-resumes",
+  "spec": {
+   "setup": { "projects": true, "projectSkills": true },
+   "ports": {
+    "seededBoardKeys": [
+     { "error": "e23" },
+     { "value": [] }
+    ],
+    "seedBoards": [
+     { "value": null, "gate": "g" }
+    ],
+    "readVersion": [
+     { "value": "v1", "gate": "g" },
+     { "value": "v1" },
+     { "value": "v1" }
+    ],
+    "snapshot": [
+     { "value": { "version": "v1", "boards": [] } }
+    ],
+    "applyBoardMigrations": [
+     { "value": [] }
+    ],
+    "listAll": [
+     { "value": [{ "orgId": "o1", "id": "p1" }, { "orgId": "o1", "id": "p2" }] }
+    ],
+    "names": [
+     { "value": [] }
+    ],
+    "revision": [
+     { "value": 0 }
+    ]
+   },
+   "steps": [
+    { "op": "start", "id": "t0", "call": "preload" },
+    { "op": "flush" },
+    { "op": "release", "gate": "g" },
+    { "op": "flush" }
+   ]
+  }
+ },
+ {
+  "name": "parallel-seeds-snapshot-await-turn",
+  "spec": {
+   "setup": { "projectSkills": true, "reviewBoardInUse": true },
+   "ports": {
+    "seededBoardKeys": [
+     { "value": [] },
+     { "value": [] }
+    ],
+    "seedBoards": [
+     { "value": null }
+    ],
+    "readVersion": [
+     { "value": "v1" },
+     { "value": "v1", "gate": "g" }
+    ],
+    "snapshot": [
+     { "value": { "version": "v1", "boards": [] } }
+    ],
+    "applyBoardMigrations": [
+     { "value": [] }
+    ],
+    "names": [
+     { "value": [] }
+    ],
+    "revision": [
+     { "value": 0 },
+     { "value": 0 }
+    ],
+    "reviewBoardInUse": [
+     { "value": false },
+     { "value": false }
+    ]
+   },
+   "steps": [
+    { "op": "start", "id": "t0", "call": "seedNewProject", "scope": { "orgId": "o1", "factoryProjectId": "p2" } },
+    { "op": "flush" },
+    { "op": "start", "id": "t1", "call": "seedNewProject", "scope": { "orgId": "o1", "factoryProjectId": "p1" } },
+    { "op": "flush" },
+    { "op": "release", "gate": "g" },
+    { "op": "flush" }
+   ]
+  }
+ },
+ {
+  "name": "preload-migration-await-turn",
+  "spec": {
+   "setup": { "projects": true, "projectSkills": true },
+   "ports": {
+    "seededBoardKeys": [
+     { "value": [] }
+    ],
+    "seedBoards": [
+     { "value": null },
+     { "value": null }
+    ],
+    "readVersion": [
+     { "value": "v1", "gate": "g" },
+     { "value": "v1" },
+     { "value": "v1" }
+    ],
+    "snapshot": [
+     { "value": { "version": "v1", "boards": [] } },
+     { "value": { "version": "v1", "boards": [] } }
+    ],
+    "applyBoardMigrations": [
+     { "value": [] },
+     { "value": [] },
+     { "value": [], "gate": "g" }
+    ],
+    "listAll": [
+     { "value": [{ "orgId": "o1", "id": "p1" }, { "orgId": "o1", "id": "p2" }, { "orgId": "o1", "id": "p3" }] }
+    ],
+    "names": [
+     { "value": [] }
+    ],
+    "revision": [
+     { "value": 0 },
+     { "value": 0 }
+    ]
+   },
+   "steps": [
+    { "op": "start", "id": "t1", "call": "preload" },
+    { "op": "flush" },
+    { "op": "release", "gate": "g" },
+    { "op": "settle", "id": "t1" }
+   ]
+  }
+ },
+ {
+  "name": "seed-new-project-describe-adoption-turn",
+  "spec": {
+   "setup": {},
+   "ports": {
+    "seededBoardKeys": [
+     { "gate": "g", "value": [] }
+    ],
+    "seedBoards": [
+     { "value": null }
+    ],
+    "readVersion": [
+     { "value": "v1" },
+     { "value": "v1" }
+    ],
+    "snapshot": [
+     { "value": { "version": "v1", "boards": [] } }
+    ]
+   },
+   "steps": [
+    { "op": "start", "id": "t0", "call": "seedNewProject", "scope": { "orgId": "o1", "factoryProjectId": "p2" } },
+    { "op": "flush" },
+    { "op": "start", "id": "t1", "call": "load", "scope": { "orgId": "o1", "factoryProjectId": "p2" } },
+    { "op": "release", "gate": "g" },
+    { "op": "settle", "id": "t0" }
+   ]
+  }
  }
 ]

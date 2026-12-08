@@ -76,7 +76,7 @@ fn the_fixture_holds_every_captured_scenario() -> TestResult {
         .and_then(Value::as_u64)
         .ok_or("fixture needs scenarioCount")?;
     if std::env::var("FUZZ_FIXTURE").is_err() {
-        assert_eq!(declared, 145);
+        assert_eq!(declared, 149);
     }
     assert_eq!(scenarios(&fixture)?.len() as u64, declared);
     let mut names: Vec<&str> = scenarios(&fixture)?

@@ -113,7 +113,7 @@ review-hook-absent-is-instant @@@ src/project_board_cache/cache.rs @@@ None => \
 snapshot-read-returns-instantly @@@ src/project_board_cache/cache.rs @@@ let snapshot = self\.consistent_snapshot\(scope\)\.await;\s*YieldNow::default\(\)\.await; @@@ let snapshot = self.consistent_snapshot(scope).await;
 skills-revision-returns-instantly @@@ src/project_board_cache/cache.rs @@@ \.unwrap_or\(UNREAD_SKILLS_REVISION\),\s*\};\s*YieldNow::default\(\)\.await; @@@ .unwrap_or(UNREAD_SKILLS_REVISION),\n };
 skill-names-first-layer-instant @@@ src/project_board_cache/cache.rs @@@ let read = self\.project_skill_names\(scope\)\.await;\s*YieldNow::default\(\)\.await; @@@ let read = self.project_skill_names(scope).await;
-load-without-its-own-turn @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await; @@@ let described = self.describe(scope).await;
+load-without-its-own-turn @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await;\s*(?=described\.map) @@@ let described = self.describe(scope).await;
 describe-of-a-fresh-project-fails @@@ src/project_board_cache/cache.rs @@@ Lookup::Fresh\(boards\) => Ok\(boards\), @@@ Lookup::Fresh(_) => Err(String::new()),
 preload-worker-resume-turn-dropped @@@ src/project_board_cache/cache.rs @@@ \}\s*YieldNow::default\(\)\.await;\s*\}\s*\}\s*$ @@@ }\n }\n}\n
 preload-does-not-wait-for-workers @@@ src/project_board_cache/cache.rs @@@ worker\.wait\(\)\.await; @@@ let _ = &worker;
@@ -125,12 +125,12 @@ yield-is-never-pending @@@ src/project_board_cache/flight.rs @@@ if self\.yielde
 wake-queues-the-task-twice @@@ src/project_board_cache/flight.rs @@@ && !queue\.contains\(&self\.entry\) @@@ && true
 stale-wake-reaches-reused-slot @@@ src/project_board_cache/flight.rs @@@ \.filter\(\|slot\| slot\.live && slot\.generation == generation\) @@@ .filter(|slot| slot.live)
 caller-line-ignores-finish-order @@@ src/project_board_cache/flight.rs @@@ != Some\(ticket\) \{\s*return false; @@@ != Some(ticket) && false {\n return false;
-caller-line-leaves-the-next-caller-asleep @@@ src/project_board_cache/flight.rs @@@ \}\s*true\s*\}\s*/// A caller gave up @@@ }\n true\n }\n /// A caller gave up
+caller-line-leaves-the-next-caller-asleep @@@ src/project_board_cache/flight.rs @@@ callers\.pop_front\(\);\s*if let Some\(\(_, next\)\) = callers\.front\(\) \{\s*next\.wake_by_ref\(\);\s*\}\s*true @@@ callers.pop_front();\n true
 caller-line-forfeit-never-wakes-next @@@ src/project_board_cache/flight.rs @@@ if was_first && let Some @@@ if false && let Some
 caller-line-keeps-places-of-dropped-callers @@@ src/project_board_cache/flight.rs @@@ self\.handle\.sched\.forfeit\(ticket\); @@@ let _ = ticket;
 caller-line-queues-dropped-callers @@@ src/project_board_cache/flight.rs @@@ if Rc::strong_count\(&slot\) > 1 \{ @@@ if true {
 flight-finally-all-dropped @@@ src/project_board_cache/cache.rs @@@ YieldNow::default\(\)\.await;\s*inner\.finish_flight\(&flight_key, id\);\s*YieldNow::default\(\)\.await;\s*YieldNow::default\(\)\.await; @@@ inner.finish_flight(&flight_key, id);
-seed-new-project-adoption-turn-dropped @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await;\s*described @@@ let described = self.describe(scope).await;\n described
+seed-new-project-adoption-turn-dropped @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await;\s*(?=described\s*\}) @@@ let described = self.describe(scope).await;
 waiters-resume-newest-first @@@ src/project_board_cache/flight.rs @@@ finished\.waiters\.borrow_mut\(\)\.drain\(\.\.\)\.collect\(\); @@@ finished.waiters.borrow_mut().drain(..).rev().collect();
 wake-queues-at-the-front @@@ src/project_board_cache/flight.rs @@@ queue\.push_back\(self\.entry\) @@@ queue.push_front(self.entry)
 load-awaits-describe-two-turns @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await;\s*described\.map @@@ let described = self.describe(scope).await;\n YieldNow::default().await;\n YieldNow::default().await;\n described.map
