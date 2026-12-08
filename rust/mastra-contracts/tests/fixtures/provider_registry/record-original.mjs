@@ -1,6 +1,7 @@
 // Records the shipped @mastra/core registry refresh (models.dev + Netlify gateways) against
 // a local HTTP fixture server. Usage:
 //   MASTRA_CORE_DIST=<lab>/node_modules/@mastra/core/dist node record-original.mjs <outDir>
+//   (add RECORD_MASTRA_GATEWAY=1 with MASTRA_GATEWAY_API_KEY and optionally MASTRA_GATEWAY_VERSION for the Gateway)
 // Writes <outDir>/{global-provider-registry.json,dist-provider-registry.json,
 // provider-types.generated.d.ts,capabilities/*.json}. Node 24 (lab default).
 import fs from "node:fs";
@@ -17,6 +18,7 @@ if (!dist || !outDir) throw new Error("need MASTRA_CORE_DIST and an output dir")
 const routes = {
   "models.dev/api.json": fs.readFileSync(path.join(here, "models-dev-api.json")),
   "api.netlify.com/api/v1/ai-gateway/providers": fs.readFileSync(path.join(here, "netlify-providers.json")),
+  "gateway-api.mastra.ai/v1/models": fs.readFileSync(path.join(here, "gateway-models-v2.json")),
 };
 
 const server = http.createServer((req, res) => {
@@ -47,8 +49,15 @@ const findChunk = (prefix) => {
 const netlify = await import(pathToFileURL(findChunk("netlify-")).href);
 const generator = await import(pathToFileURL(findChunk("registry-generator-")).href);
 
+// RECORD_MASTRA_GATEWAY=1 adds the third gateway, as syncGateways does (provider-registry-B9YvVrng.js:25229-25231).
+// Its key and version come from MASTRA_GATEWAY_API_KEY / MASTRA_GATEWAY_VERSION in the environment.
+const gateways = [new netlify.r({}), new netlify.t()];
+if (process.env.RECORD_MASTRA_GATEWAY) {
+  const mastra = await import(pathToFileURL(findChunk("provider-registry-")).href);
+  gateways.push(new mastra.f());
+}
 const { providers, models, attachmentCapabilities, temperatureCapabilities, structuredOutputCapabilities, reasoningCapabilities, failedGateways } =
-  await generator.fetchProvidersFromGateways([new netlify.r({}), new netlify.t()]);
+  await generator.fetchProvidersFromGateways(gateways);
 if (failedGateways.length > 0) throw new Error(`gateways failed: ${failedGateways.join(",")}`);
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "mdr-record-"));

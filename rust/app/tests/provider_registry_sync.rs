@@ -11,8 +11,8 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
 use dev::provider_registry_sync::{
-    Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled, read_refresh_time,
-    run_auto_refresh, sync_once,
+    MastraConfig, Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled,
+    read_refresh_time, run_auto_refresh, sync_once,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -61,19 +61,51 @@ fn route(served: Served) -> impl Fn() -> std::future::Ready<(StatusCode, Vec<u8>
     move || std::future::ready(served.respond())
 }
 
-/// Starts the fixture server and returns upstream URLs that point at it.
-async fn serve(models: Served, netlify: Served) -> Result<Upstreams, Box<dyn Error>> {
+/// Starts the fixture server on the three upstream routes and returns the address it listens on.
+async fn start(
+    models: Served,
+    netlify: Served,
+    mastra: Served,
+) -> Result<std::net::SocketAddr, Box<dyn Error>> {
     let app = Router::new()
         .route("/models-dev", get(route(models)))
-        .route("/netlify", get(route(netlify)));
+        .route("/netlify", get(route(netlify)))
+        .route("/mastra/v1/models", get(route(mastra)));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
+    Ok(addr)
+}
+
+/// Upstream URLs that point at the fixture server, with the Mastra gateway disabled.
+async fn serve(models: Served, netlify: Served) -> Result<Upstreams, Box<dyn Error>> {
+    let addr = start(models, netlify, Served::ok(Vec::new())).await?;
     Ok(Upstreams {
         models_dev_url: format!("http://{addr}/models-dev"),
         netlify_url: format!("http://{addr}/netlify"),
+        mastra: None,
+    })
+}
+
+/// Like [`serve`], with the Mastra gateway enabled by `key` and `version` against the fixture server.
+async fn serve_with_mastra(
+    models: Served,
+    netlify: Served,
+    mastra: Served,
+    key: &str,
+    version: Option<&str>,
+) -> Result<Upstreams, Box<dyn Error>> {
+    let addr = start(models, netlify, mastra).await?;
+    Ok(Upstreams {
+        models_dev_url: format!("http://{addr}/models-dev"),
+        netlify_url: format!("http://{addr}/netlify"),
+        mastra: Some(MastraConfig {
+            key: key.to_owned(),
+            version: version.map(str::to_owned),
+            base_url: Some(format!("http://{addr}/mastra")),
+        }),
     })
 }
 
@@ -95,12 +127,16 @@ fn targets(root: &Path) -> Targets {
 }
 
 fn expected(name: &str) -> Result<Vec<u8>, std::io::Error> {
-    std::fs::read(fixtures().join("expected").join(name))
+    expected_in("expected", name)
+}
+
+fn expected_in(set: &str, name: &str) -> Result<Vec<u8>, std::io::Error> {
+    std::fs::read(fixtures().join(set).join(name))
 }
 
 /// Every file in `dir` must equal the recorded capability file of the same name, and no file may be missing or extra.
-fn assert_capabilities_match(dir: &Path) -> TestResult {
-    let recorded = fixtures().join("expected/capabilities");
+fn assert_capabilities_match(dir: &Path, set: &str) -> TestResult {
+    let recorded = fixtures().join(set).join("capabilities");
     let mut recorded_names: Vec<String> = std::fs::read_dir(&recorded)?
         .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
         .collect::<Result<_, _>>()?;
@@ -142,8 +178,14 @@ async fn sync_writes_the_recorded_original_files_byte_for_byte() -> TestResult {
     assert_eq!(std::fs::read(&targets.global_types)?, types);
     assert_eq!(std::fs::read(&targets.dist_json)?, dist);
     assert_eq!(std::fs::read(&targets.dist_types)?, types);
-    assert_capabilities_match(&targets.global_json.with_file_name("capabilities"))?;
-    assert_capabilities_match(&targets.dist_json.with_file_name("capabilities"))?;
+    assert_capabilities_match(
+        &targets.global_json.with_file_name("capabilities"),
+        "expected",
+    )?;
+    assert_capabilities_match(
+        &targets.dist_json.with_file_name("capabilities"),
+        "expected",
+    )?;
     Ok(())
 }
 
@@ -412,4 +454,124 @@ fn auto_refresh_gate_matches_the_original_environment_rules() {
         !auto_refresh_enabled(Some("1"), Some("true"), Some("true")),
         "offline wins over everything"
     );
+}
+
+#[tokio::test]
+async fn sync_writes_the_recorded_mastra_v2_files_byte_for_byte() -> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let mastra = Served::ok(std::fs::read(fixtures().join("gateway-models-v2.json"))?);
+    let upstreams = serve_with_mastra(
+        Served::ok(models_body),
+        Served::ok(netlify_body),
+        mastra.clone(),
+        "msk-gateway-test",
+        None,
+    )
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+
+    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
+
+    assert_eq!(
+        outcome,
+        Outcome::Written {
+            refresh_time_saved: true
+        }
+    );
+    assert_eq!(mastra.hits(), 1);
+    let types = expected_in("expected-mastra-v2", "provider-types.generated.d.ts")?;
+    assert_eq!(
+        std::fs::read(&targets.global_json)?,
+        expected_in("expected-mastra-v2", "global-provider-registry.json")?
+    );
+    assert_eq!(std::fs::read(&targets.global_types)?, types);
+    assert_eq!(
+        std::fs::read(&targets.dist_json)?,
+        expected_in("expected-mastra-v2", "dist-provider-registry.json")?
+    );
+    assert_eq!(std::fs::read(&targets.dist_types)?, types);
+    assert_capabilities_match(
+        &targets.global_json.with_file_name("capabilities"),
+        "expected-mastra-v2",
+    )?;
+    assert_capabilities_match(
+        &targets.dist_json.with_file_name("capabilities"),
+        "expected-mastra-v2",
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sync_writes_the_recorded_mastra_v1_files_byte_for_byte_without_a_gateway_request()
+-> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let mastra = Served::ok(Vec::new());
+    let upstreams = serve_with_mastra(
+        Served::ok(models_body),
+        Served::ok(netlify_body),
+        mastra.clone(),
+        "sk-test",
+        None,
+    )
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+
+    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
+
+    assert_eq!(
+        outcome,
+        Outcome::Written {
+            refresh_time_saved: true
+        }
+    );
+    assert_eq!(mastra.hits(), 0);
+    let types = expected_in("expected-mastra-v1", "provider-types.generated.d.ts")?;
+    assert_eq!(
+        std::fs::read(&targets.global_json)?,
+        expected_in("expected-mastra-v1", "global-provider-registry.json")?
+    );
+    assert_eq!(std::fs::read(&targets.global_types)?, types);
+    assert_eq!(
+        std::fs::read(&targets.dist_json)?,
+        expected_in("expected-mastra-v1", "dist-provider-registry.json")?
+    );
+    assert_eq!(std::fs::read(&targets.dist_types)?, types);
+    assert_capabilities_match(
+        &targets.global_json.with_file_name("capabilities"),
+        "expected-mastra-v1",
+    )?;
+    assert_capabilities_match(
+        &targets.dist_json.with_file_name("capabilities"),
+        "expected-mastra-v1",
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_mastra_gateway_retries_three_times_and_writes_nothing() -> TestResult {
+    let (models_body, netlify_body) = fixture_upstreams_body()?;
+    let mastra = Served {
+        status: StatusCode::UNAUTHORIZED,
+        ..Served::ok(Vec::new())
+    };
+    let upstreams = serve_with_mastra(
+        Served::ok(models_body),
+        Served::ok(netlify_body),
+        mastra.clone(),
+        "msk-gateway-test",
+        None,
+    )
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+
+    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
+
+    assert_eq!(outcome, Outcome::SkippedGatewayFailed);
+    assert_eq!(mastra.hits(), 3);
+    assert!(!targets.global_json.exists());
+    assert!(!targets.dist_json.exists());
+    Ok(())
 }

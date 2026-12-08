@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mastra_contracts::provider_registry::{Registry, merge, models_dev, netlify};
 
-use fetch::fetch_gateway;
+use fetch::{fetch_gateway, fetch_mastra};
 use write::write_registry_files;
 
 /// Upstream URLs of the two gateways the original fetches (netlify-BT7R5zDf.js:53914 and :54169).
@@ -20,9 +20,36 @@ pub const REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// `Date` range limit in milliseconds; a time-file value outside it is an invalid date.
 const MAX_DATE_MS: u128 = 8_640_000_000_000_000;
 
+/// The Mastra gateway's inputs, read from `MASTRA_GATEWAY_API_KEY`, `MASTRA_GATEWAY_VERSION` and `MASTRA_GATEWAY_URL`.
+/// `None` in [`Upstreams::mastra`] means the gateway is not enabled, as `shouldEnableGateway` is false without a key.
+pub struct MastraConfig {
+    /// Non-empty; an empty key does not enable the gateway.
+    pub key: String,
+    pub version: Option<String>,
+    pub base_url: Option<String>,
+}
+
 pub struct Upstreams {
     pub models_dev_url: String,
     pub netlify_url: String,
+    pub mastra: Option<MastraConfig>,
+}
+
+impl Upstreams {
+    /// The production upstreams, with the Mastra gateway enabled from the environment.
+    pub fn from_env() -> Self {
+        let key = std::env::var("MASTRA_GATEWAY_API_KEY")
+            .ok()
+            .filter(|key| !key.is_empty());
+        Self {
+            mastra: key.map(|key| MastraConfig {
+                key,
+                version: std::env::var("MASTRA_GATEWAY_VERSION").ok(),
+                base_url: std::env::var("MASTRA_GATEWAY_URL").ok(),
+            }),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Upstreams {
@@ -30,6 +57,7 @@ impl Default for Upstreams {
         Self {
             models_dev_url: MODELS_DEV_URL.to_owned(),
             netlify_url: NETLIFY_URL.to_owned(),
+            mastra: None,
         }
     }
 }
@@ -73,7 +101,8 @@ impl std::error::Error for SyncError {
     }
 }
 
-/// One `syncGateways` pass: fetch both gateways, merge, write, then stamp the refresh time.
+/// One `syncGateways` pass: fetch the gateways in the original's order, merge, write, then stamp the refresh time.
+/// Any enabled gateway that fails every attempt skips the whole write.
 pub async fn sync_once(
     client: &reqwest::Client,
     upstreams: &Upstreams,
@@ -87,10 +116,21 @@ pub async fn sync_once(
     )
     .await;
     let netlify = fetch_gateway(client, &upstreams.netlify_url, netlify::fetch_providers).await;
+    let mastra = if let Some(config) = &upstreams.mastra {
+        Some(fetch_mastra(client, config).await)
+    } else {
+        None
+    };
     let (Some(models_dev), Some(netlify)) = (models_dev, netlify) else {
         return Ok(Outcome::SkippedGatewayFailed);
     };
-    write_all(targets, merge(vec![models_dev, netlify])).await
+    let mut gateways = vec![models_dev, netlify];
+    match mastra {
+        Some(Some(gateway)) => gateways.push(gateway),
+        Some(None) => return Ok(Outcome::SkippedGatewayFailed),
+        None => {}
+    }
+    write_all(targets, merge(gateways)).await
 }
 
 async fn write_all(targets: &Targets, registry: Registry) -> Result<Outcome, SyncError> {
