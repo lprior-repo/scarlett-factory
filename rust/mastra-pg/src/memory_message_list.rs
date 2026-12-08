@@ -9,7 +9,7 @@ use crate::memory_message_include::{IncludeSpec, include_windows};
 use crate::memory_message_query::{
     DateRange, MessageFilter, count_rows, fetch_page, matches_metadata,
 };
-use crate::memory_messages::MemoryMessage;
+use crate::memory_messages::{MemoryMessage, listed};
 use crate::memory_threads::MemoryThreadError;
 use crate::workflow_summary_list::PerPage;
 
@@ -66,7 +66,7 @@ pub async fn list_messages(
         }
     };
     Ok(MemoryMessagePage {
-        messages,
+        messages: messages.into_iter().map(listed).collect(),
         total: page.total,
         page: args.page,
         per_page: args.per_page,
