@@ -102,13 +102,39 @@ pub fn persisted_approval_reply(armed: bool, has_persisted: bool, claimed: bool)
     ApprovalReply::Accepted
 }
 
-/// What an accepted persisted approval sends the model. An approval resumes the suspended
-/// step silently (`None`); a decline answers the call with the original's refusal output.
-pub fn approval_follow_up(approved: bool) -> Option<&'static str> {
+/// What an accepted persisted (post-restart) approval does. The original re-parks the same call
+/// without running it and without a model call; a decline posts the refusal to the model.
+/// Recorded in `park-approval-cold.json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersistedFollowUp {
+    RePark,
+    Refuse(&'static str),
+}
+
+pub fn persisted_follow_up(approved: bool) -> PersistedFollowUp {
     if approved {
-        None
+        PersistedFollowUp::RePark
     } else {
-        Some(DECLINED_OUTPUT)
+        PersistedFollowUp::Refuse(DECLINED_OUTPUT)
+    }
+}
+
+/// The output an approved call answers with once it runs, as the original returns it.
+/// `submit_plan` answers at approval; `ask_user` answers with the user's `answer`. Recorded in
+/// `park-approval-resume.json`. Rendered as `ToolOutput::Json`, whose text is this object.
+pub fn approved_output(tool_name: &str, answer: Option<&str>) -> Option<Value> {
+    match (tool_name, answer) {
+        ("submit_plan", _) => Some(json!({
+            "content": "Plan approved. Proceed with implementation following the approved plan.",
+            "isError": false,
+            "submittedPlan": {"action": "approved"},
+            "toolId": "submit_plan",
+        })),
+        ("ask_user", Some(answer)) => Some(json!({
+            "content": format!("User answered: {answer}"),
+            "isError": false,
+        })),
+        _ => None,
     }
 }
 
@@ -204,112 +230,179 @@ mod tests {
         );
     }
 
-    /// The recorded approve step of each park case, replayed through the pure reader and the
-    /// route's reply. The original's route answers 200 `{"ok": true}` for a persisted approval
-    /// (`routes-BZIBhu2P.mjs`, AGENT_CONTROLLER_TOOL_APPROVAL_ROUTE). The recording has no claim
-    /// state, so the replay assumes the approval was unclaimed.
+    /// The route gate for a parked case: the call is suspended and its approval is persisted.
+    /// The route answers 200 `{"ok": true}` (`routes-BZIBhu2P.mjs`, AGENT_CONTROLLER_TOOL_APPROVAL_ROUTE).
+    /// The recording has no claim state, so the replay assumes the approval was unclaimed.
+    fn assert_route_accepts(case: &Value, tool_call_id: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let gated = gated_ids(case)?;
+        let gated: Vec<&str> = gated.iter().map(String::as_str).collect();
+        assert!(target_is_suspended(&gated, Some(tool_call_id)));
+        let reply = persisted_approval_reply(false, gated.contains(&tool_call_id), true);
+        assert_eq!(reply.body(), json!({"ok": true}));
+        Ok(())
+    }
+
+    /// Recorded hot approve (`park-approval-resume.json`): the route accepts, and the parked call
+    /// answers with `approved_output`, which is the output the model reads back for it.
     #[test]
-    fn recorded_silent_approve_replays_to_the_originals_ok_true()
+    fn recorded_hot_approve_resumes_the_call_with_its_output()
     -> Result<(), Box<dyn std::error::Error>> {
         let recorded: Value = serde_json::from_str(include_str!(
             "../../parity/harness-recorder/fixtures/park-approval-resume.json"
         ))?;
-        let cases = recorded["cases"]
-            .as_array()
-            .ok_or("cases is not an array")?;
+        let cases = recorded["cases"].as_array().ok_or("cases is not an array")?;
         assert!(!cases.is_empty());
         for case in cases {
-            let approve = case["steps"]
-                .as_array()
-                .ok_or("steps is not an array")?
-                .iter()
-                .find(|step| step["action"] == "approve")
-                .ok_or("no approve step")?;
-            assert!(approve["error"].is_null(), "recorded approve must not fail");
-            let tool_call_id = case["events"]
-                .as_array()
-                .ok_or("events is not an array")?
-                .iter()
-                .rev()
-                .find(|event| event["type"] == "tool_approval_required")
-                .and_then(|event| event["toolCallId"].as_str())
-                .ok_or("no tool_approval_required event")?;
-            let gated: Vec<String> = case["parkedRows"]
-                .as_array()
-                .ok_or("parkedRows is not an array")?
-                .iter()
-                .flat_map(|row| approval_calls(&row["snapshot"]))
-                .map(|call| call.tool_call_id)
-                .collect();
-            let gated: Vec<&str> = gated.iter().map(String::as_str).collect();
-            assert!(target_is_suspended(&gated, Some(tool_call_id)));
-            let reply = persisted_approval_reply(false, gated.contains(&tool_call_id), true);
-            assert_eq!(reply.body(), json!({"ok": true}));
+            assert!(find_step(case, "approve")?["error"].is_null(), "recorded approve must not fail");
+            let tool_call_id = approval_call_id(case)?;
+            assert_route_accepts(case, tool_call_id)?;
+            let name = call_name(case, tool_call_id)?;
+            let output = parsed_output(case, tool_call_id)?;
+            let answer = output["content"]
+                .as_str()
+                .and_then(|content| content.strip_prefix("User answered: "));
+            assert_eq!(approved_output(name, answer), Some(output));
         }
         Ok(())
     }
 
-    /// Recorded decline (`park-decline-resume.json`): the route answers ok:true and the model
-    /// receives one `function_call_output` for the parked call with the original's refusal text.
+    /// Recorded hot decline (`park-decline-resume.json`): the route accepts, and the model reads
+    /// the refusal as the parked call's output.
     #[test]
-    fn recorded_decline_posts_the_original_refusal_output() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn recorded_hot_decline_resumes_the_call_with_the_refusal()
+    -> Result<(), Box<dyn std::error::Error>> {
         let recorded: Value = serde_json::from_str(include_str!(
             "../../parity/harness-recorder/fixtures/park-decline-resume.json"
         ))?;
-        let cases = recorded["cases"]
-            .as_array()
-            .ok_or("cases is not an array")?;
+        let cases = recorded["cases"].as_array().ok_or("cases is not an array")?;
         assert!(!cases.is_empty());
         for case in cases {
-            let decline = case["steps"]
-                .as_array()
-                .ok_or("steps is not an array")?
-                .iter()
-                .find(|step| step["action"] == "decline")
-                .ok_or("no decline step")?;
-            assert!(decline["error"].is_null(), "recorded decline must not fail");
-            let tool_call_id = case["events"]
-                .as_array()
-                .ok_or("events is not an array")?
-                .iter()
-                .rev()
-                .find(|event| event["type"] == "tool_approval_required")
-                .and_then(|event| event["toolCallId"].as_str())
-                .ok_or("no tool_approval_required event")?;
-            let gated: Vec<String> = case["parkedRows"]
-                .as_array()
-                .ok_or("parkedRows is not an array")?
-                .iter()
-                .flat_map(|row| approval_calls(&row["snapshot"]))
-                .map(|call| call.tool_call_id)
-                .collect();
-            let gated: Vec<&str> = gated.iter().map(String::as_str).collect();
-            assert!(target_is_suspended(&gated, Some(tool_call_id)));
-            let reply = persisted_approval_reply(false, gated.contains(&tool_call_id), true);
-            assert_eq!(reply.body(), json!({"ok": true}));
+            assert!(find_step(case, "decline")?["error"].is_null(), "recorded decline must not fail");
+            let tool_call_id = approval_call_id(case)?;
+            assert_route_accepts(case, tool_call_id)?;
+            assert_eq!(parsed_raw_output(case, tool_call_id)?, DECLINED_OUTPUT);
+        }
+        Ok(())
+    }
 
-            let follow_up = approval_follow_up(false).ok_or("decline must answer the call")?;
-            let posted = case["providerRequests"]
-                .as_array()
-                .ok_or("providerRequests is not an array")?
-                .last()
-                .and_then(|request| request["input"].as_array())
-                .and_then(|input| input.last())
-                .ok_or("no follow-up input")?;
-            assert_eq!(posted["type"], "function_call_output");
-            assert_eq!(posted["call_id"], tool_call_id);
-            assert_eq!(posted["output"], follow_up);
+    /// Recorded cold follow-ups (`park-approval-cold.json`). An approve after a restart re-parks
+    /// the same call: no model call and no `tool_end`. A decline after a restart posts the refusal.
+    #[test]
+    fn recorded_cold_follow_ups_reapprove_by_reparking_and_decline_by_refusing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let recorded: Value = serde_json::from_str(include_str!(
+            "../../parity/harness-recorder/fixtures/park-approval-cold.json"
+        ))?;
+        let cases = recorded["cases"].as_array().ok_or("cases is not an array")?;
+        assert!(!cases.is_empty());
+        for case in cases {
+            let tool_call_id = approval_call_id(case)?;
+            let approved = find_step(case, "approve").is_ok();
+            match persisted_follow_up(approved) {
+                PersistedFollowUp::RePark => {
+                    let requests = case["providerRequests"]
+                        .as_array()
+                        .ok_or("providerRequests is not an array")?;
+                    assert_eq!(requests.len(), 1, "a re-park makes no model call");
+                    let events = case["events"].as_array().ok_or("events is not an array")?;
+                    assert!(events.iter().all(|event| event["type"] != "tool_end"));
+                    assert_eq!(
+                        events.last().map(|event| &event["type"]),
+                        Some(&json!("tool_approval_required"))
+                    );
+                }
+                PersistedFollowUp::Refuse(refusal) => {
+                    assert_eq!(parsed_raw_output(case, tool_call_id)?, refusal);
+                }
+            }
         }
         Ok(())
     }
 
     #[test]
-    fn approval_resumes_silently_and_decline_answers() {
-        assert_eq!(approval_follow_up(true), None);
+    fn approved_output_is_the_originals_per_tool() {
         assert_eq!(
-            approval_follow_up(false),
-            Some("Tool call was not approved by the user")
+            approved_output("submit_plan", None).map(|output| output["toolId"].clone()),
+            Some(json!("submit_plan"))
         );
+        assert_eq!(
+            approved_output("ask_user", Some("Blue")),
+            Some(json!({"content": "User answered: Blue", "isError": false}))
+        );
+        assert_eq!(approved_output("ask_user", None), None);
+        assert_eq!(approved_output("bash", Some("x")), None);
+    }
+
+    #[test]
+    fn persisted_follow_up_reparks_approvals_and_refuses_declines() {
+        assert_eq!(persisted_follow_up(true), PersistedFollowUp::RePark);
+        assert_eq!(
+            persisted_follow_up(false),
+            PersistedFollowUp::Refuse(DECLINED_OUTPUT)
+        );
+    }
+
+    fn find_step<'a>(case: &'a Value, action: &str) -> Result<&'a Value, Box<dyn std::error::Error>> {
+        let steps = case["steps"].as_array().ok_or("steps is not an array")?;
+        let step = steps
+            .iter()
+            .find(|step| step["action"] == action)
+            .ok_or_else(|| format!("no {action} step"))?;
+        Ok(step)
+    }
+
+    fn gated_ids(case: &Value) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        Ok(case["parkedRows"]
+            .as_array()
+            .ok_or("parkedRows is not an array")?
+            .iter()
+            .flat_map(|row| approval_calls(&row["snapshot"]))
+            .map(|call| call.tool_call_id)
+            .collect())
+    }
+
+    fn approval_call_id(case: &Value) -> Result<&str, Box<dyn std::error::Error>> {
+        case["events"]
+            .as_array()
+            .ok_or("events is not an array")?
+            .iter()
+            .rev()
+            .find(|event| event["type"] == "tool_approval_required")
+            .and_then(|event| event["toolCallId"].as_str())
+            .ok_or("no tool_approval_required event".into())
+    }
+
+    /// The last request's item for `tool_call_id` with the given `type`.
+    fn last_request_item<'a>(
+        case: &'a Value,
+        kind: &str,
+        tool_call_id: &str,
+    ) -> Result<&'a Value, Box<dyn std::error::Error>> {
+        let input = case["providerRequests"]
+            .as_array()
+            .ok_or("providerRequests is not an array")?
+            .last()
+            .and_then(|request| request["input"].as_array())
+            .ok_or("last request has no input")?;
+        input
+            .iter()
+            .find(|item| item["type"] == kind && item["call_id"] == tool_call_id)
+            .ok_or_else(|| format!("no {kind} for the call").into())
+    }
+
+    fn call_name<'a>(case: &'a Value, tool_call_id: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
+        last_request_item(case, "function_call", tool_call_id)?["name"]
+            .as_str()
+            .ok_or("function_call has no name".into())
+    }
+
+    fn parsed_raw_output<'a>(case: &'a Value, tool_call_id: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
+        last_request_item(case, "function_call_output", tool_call_id)?["output"]
+            .as_str()
+            .ok_or("function_call_output has no string output".into())
+    }
+
+    fn parsed_output(case: &Value, tool_call_id: &str) -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(serde_json::from_str(parsed_raw_output(case, tool_call_id)?)?)
     }
 }
