@@ -10,8 +10,8 @@
 # ~/.cache/scarlett-replay-labs). Only a directory this script created (marked by
 # $MARKER_NAME) or an empty directory is ever synced with --delete.
 #
-# usage: replay-original-lab.sh SCRATCH_DIR RUST_ANYTHING_BIN [rust-anything app args...]
-# example: replay-original-lab.sh "$HOME/.cache/scarlett-replay-labs/vi-w-c" "$RA" replay . --case factory-health
+# usage: original-lab.sh SCRATCH_DIR RUST_ANYTHING_BIN [rust-anything app args...]
+# example: original-lab.sh "$HOME/.cache/scarlett-replay-labs/vi-w-c" "$RA" replay . --case factory-health
 set -euo pipefail
 
 MARKER_NAME=.scarlett-replay-lab-marker
@@ -61,7 +61,7 @@ else
   mkdir "$scratch_real"
 fi
 if [[ ! -e $marker ]]; then
-  echo "created by replay-original-lab.sh; only this directory's contents are synced with --delete" >"$marker"
+  echo "created by original-lab.sh; only this directory's contents are synced with --delete" >"$marker"
 fi
 
 # --- environment and dependency guards ---

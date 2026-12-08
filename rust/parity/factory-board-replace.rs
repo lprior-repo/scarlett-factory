@@ -133,10 +133,8 @@ pub(super) async fn handle(
             }
         }
     };
-    match split_requires_original(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return fallback(parts, bytes).await,
-        Err(error) => return internal(&error, headers),
+    if split_requires_original() {
+        return fallback(parts, bytes).await;
     }
     match replace(pool, &project, &key, edit).await {
         Ok(Replacement::Delegate) => return fallback(parts, bytes).await,

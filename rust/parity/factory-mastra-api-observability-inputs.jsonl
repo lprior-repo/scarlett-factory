@@ -72,3 +72,13 @@
 {"name":"unknown-discovery-path","method":"GET","path":"/api/observability/discovery/unknown"}
 {"name":"extra-path-segment","method":"GET","path":"/api/observability/traces/extra"}
 {"name":"double-slash-path","method":"GET","path":"/api/observability/traces//double"}
+{"name":"telemetry-activity-get","method":"GET","path":"/web/telemetry/activity"}
+{"name":"telemetry-activity-head","method":"HEAD","path":"/web/telemetry/activity"}
+{"name":"telemetry-activity-foreign-host","method":"POST","path":"/web/telemetry/activity","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"activity\":\"page_view\",\"page\":\"dashboard\"}"}
+{"name":"telemetry-activity-options","method":"OPTIONS","path":"/web/telemetry/activity","headers":{"Origin":"http://localhost:4111","Access-Control-Request-Method":"POST"}}
+{"name":"telemetry-activity-valid","method":"POST","path":"/web/telemetry/activity","headers":{"Content-Type":"application/json"},"body":"{\"activity\":\"page_view\",\"page\":\"dashboard\"}"}
+{"name":"telemetry-activity-bad-origin","method":"POST","path":"/web/telemetry/activity","headers":{"Content-Type":"application/json","Origin":"https://evil.example"},"body":"{\"activity\":\"page_view\",\"page\":\"dashboard\"}"}
+{"name":"telemetry-activity-bad-content-type","method":"POST","path":"/web/telemetry/activity","headers":{"Content-Type":"text/plain"},"body":"{\"activity\":\"page_view\",\"page\":\"dashboard\"}"}
+{"name":"telemetry-activity-invalid-page","method":"POST","path":"/web/telemetry/activity","headers":{"Content-Type":"application/json"},"body":"{\"activity\":\"page_view\",\"page\":\"nope\"}"}
+{"name":"telemetry-activity-extra-key","method":"POST","path":"/web/telemetry/activity","headers":{"Content-Type":"application/json"},"body":"{\"activity\":\"interaction\",\"page\":\"dashboard\",\"x\":1}"}
+{"name":"telemetry-activity-malformed-json","method":"POST","path":"/web/telemetry/activity","headers":{"Content-Type":"application/json"},"body":"{"}

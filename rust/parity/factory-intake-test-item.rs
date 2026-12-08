@@ -64,7 +64,7 @@ pub(super) async fn resolve(
     item: ItemKey<'_>,
     event: bool,
 ) -> Result<Result<Item, Refusal>, SampleError> {
-    let url = match item {
+    let raw_url = match item {
         ItemKey::Url(url) => url,
         ItemKey::Id(id) => {
             if let Some(row) = sqlx::query(CARD_SQL)
@@ -88,7 +88,7 @@ pub(super) async fn resolve(
             return decision(pool, org, project, &catalog, row, event).await;
         }
     };
-    let url = url_identity(url);
+    let url = url_identity(raw_url);
     check_scope(pool, org, project).await?;
     let mut rows = sqlx::query(SOURCED_SQL).bind(org).bind(project).fetch(pool);
     while let Some(row) = rows.try_next().await? {
@@ -106,7 +106,11 @@ pub(super) async fn resolve(
     }
     // Provider reads take precedence over a saved decision's snapshot. Do not use the
     // old snapshot as a substitute when a configured provider could have a fresh item.
-    if !catalog.integrations.is_empty() {
+    if item_providers(raw_url)
+        .into_iter()
+        .flatten()
+        .any(|provider| catalog.integrations.contains(&provider))
+    {
         return Ok(Err(PROVIDER_UNAVAILABLE));
     }
     let mut records = sqlx::query(RECENT_DECISIONS)
@@ -299,4 +303,108 @@ fn item_suffix(value: &str) -> Option<(&'static str, &str)> {
         (true, false) => "issue",
     };
     Some((family, &number[..digits]))
+}
+
+/// The providers whose item regex matches this URL. Each configured provider's lookup tests its
+/// own regex, so a URL can need a lookup from either; only a configured one performs it.
+fn item_providers(raw: &str) -> [Option<&'static str>; 2] {
+    let Some((scheme, suffix)) = raw.trim_matches(is_whitespace).split_once("://") else {
+        return [None, None];
+    };
+    let Some((host, path)) = suffix.split_once('/') else {
+        return [None, None];
+    };
+    if !["http", "https"]
+        .iter()
+        .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+    {
+        return [None, None];
+    }
+    let segments = path.split('/').collect::<Vec<_>>();
+    let github_host = host.eq_ignore_ascii_case("github.com")
+        || host
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
+            && host
+                .get(4..)
+                .is_some_and(|rest| rest.eq_ignore_ascii_case("github.com"));
+    let github_item = github_host
+        && matches!(
+            segments.as_slice(),
+            [owner, repo, kind, number, ..]
+                if !owner.is_empty()
+                    && !repo.is_empty()
+                    && (kind.eq_ignore_ascii_case("issues") || kind.eq_ignore_ascii_case("pull"))
+                    && item_number(number)
+        );
+    // The original's GitLab item regex accepts any host, github.com included.
+    let gitlab_item = segments.windows(4).any(|window| {
+        !window[0].is_empty()
+            && window[1] == "-"
+            && ["issues", "work_items", "merge_requests"]
+                .iter()
+                .any(|allowed| window[2].eq_ignore_ascii_case(allowed))
+            && item_number(window[3])
+    });
+    [
+        github_item.then_some("github"),
+        gitlab_item.then_some("gitlab"),
+    ]
+}
+
+/// Leading digits that end the segment or continue with a query, fragment, or path separator.
+fn item_number(segment: &str) -> bool {
+    let digits = segment.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0
+        && segment
+            .as_bytes()
+            .get(digits)
+            .is_none_or(|c| matches!(c, b'?' | b'#'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::item_providers;
+
+    #[test]
+    fn github_item_urls_need_the_github_lookup() {
+        assert_eq!(
+            item_providers("https://github.com/acme/app/issues/7"),
+            [Some("github"), None]
+        );
+        assert_eq!(
+            item_providers("https://WWW.GitHub.com/acme/app/pull/12"),
+            [Some("github"), None]
+        );
+    }
+
+    #[test]
+    fn github_host_with_gitlab_item_path_can_need_the_gitlab_lookup() {
+        // The original's GitLab item regex matches any host, so a GitLab-only setup still looks
+        // this URL up even though it also has the GitHub item shape.
+        assert_eq!(
+            item_providers("https://github.com/group/-/issues/7"),
+            [Some("github"), Some("gitlab")]
+        );
+        assert_eq!(
+            item_providers("https://github.com/group/app/-/merge_requests/3?x=1"),
+            [None, Some("gitlab")]
+        );
+    }
+
+    #[test]
+    fn urls_matching_no_provider_pattern_need_no_lookup() {
+        assert_eq!(
+            item_providers("https://github.com/acme/app/wiki/7"),
+            [None, None]
+        );
+        assert_eq!(
+            item_providers("ftp://gitlab.example/g/-/issues/1"),
+            [None, None]
+        );
+        assert_eq!(
+            item_providers("https://gitlab.example/g/-/issues/x1"),
+            [None, None]
+        );
+    }
 }

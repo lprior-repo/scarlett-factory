@@ -341,7 +341,11 @@ where
         project: &Project,
         card: &Card,
     ) -> Result<Option<Value>, String> {
-        let external = match self.policy.external_source(card)? {
+        let external = match self
+            .policy
+            .external_source(card)?
+            .filter(|source| !source.is_null())
+        {
             Some(source) => source,
             None => card.external_source.clone().unwrap_or(Value::Null),
         };

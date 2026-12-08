@@ -53,7 +53,7 @@ run_inner() {
     server=''
   }
   replay() {
-    local stage=$1 line name method path body header status
+    local stage=$1 source_file=${2:-$inputs} line name method path body header status
     while IFS= read -r line; do
       [[ -n $line ]] || continue
       name=$(jq -r '.name' <<<"$line")
@@ -76,7 +76,110 @@ run_inner() {
          headers:($headers | split("\n") | map(sub("\r$"; "") | select(test("^[^:]+:"))
            | capture("^(?<key>[^:]+): *(?<value>.*)$") | .key |= ascii_downcase
            | select(.key == "content-type" or .key == "vary" or (.key | startswith("access-control-")))) | from_entries)}'
-    done <"$inputs"
+    done <"$source_file"
+  }
+  restore_snapshot() {
+    dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    pg_restore -h 127.0.0.1 -p 54339 -U factory --no-owner --no-privileges -d scarlett_rust_parity "$1"
+  }
+  sql() {
+    psql -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity -X -q -At -F $'\t' -v ON_ERROR_STOP=1 "$@"
+  }
+  # Legacy shapes Node's init folds (`intake_settings`) and copies (`intake_source_bindings`).
+  seed_legacy() {
+    sql <<'SQL'
+CREATE TABLE intake_settings (id UUID PRIMARY KEY, org_id TEXT NOT NULL, user_id TEXT NOT NULL, config JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
+CREATE TABLE intake_source_bindings (id UUID PRIMARY KEY, org_id TEXT NOT NULL, integration_id TEXT NOT NULL, source_id TEXT NOT NULL, factory_project_id TEXT NOT NULL, created_by_user_id TEXT, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
+INSERT INTO intake_settings VALUES
+  ('11111111-1111-4111-8111-111111111111', 'local', 'u1', '{"linear":{"enabled":true,"sourceIds":["a","b"]}}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+  ('22222222-2222-4222-8222-222222222222', 'local', 'u2', '{"linear":{"enabled":false,"sourceIds":["c"]}}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+  ('33333333-3333-4333-8333-333333333333', 'local', 'u3', '{"linear":{"enabled":true,"sourceIds":["b","d"]}}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+  ('44444444-4444-4444-8444-444444444444', 'other', 'u4', '{"linear":{"enabled":true,"sourceIds":["z"]}}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+INSERT INTO intake_source_bindings VALUES
+  ('55555555-5555-4555-8555-555555555555', 'local', 'linear', 'a', '00000000-0000-4000-8000-000000000001', 'u1', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z'),
+  ('66666666-6666-4666-8666-666666666666', 'local', 'linear', 'b', '00000000-0000-4000-8000-000000000002', NULL, '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z');
+SQL
+  }
+  # Linked GitHub repositories (alpha is linked to two projects, unlinked is linked to none) and Vanta
+  # orgs with the source to select, plus one org that already selects a GitHub repository.
+  seed_linked() {
+    sql <<'SQL'
+DELETE FROM intake_data_migrations;
+DELETE FROM intake_org_settings;
+INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES
+  ('f1000000-0000-4000-8000-000000000001', 'local', 'local', 'Linked alpha', '2026-01-01', '2026-01-01'),
+  ('f1000000-0000-4000-8000-000000000002', 'local', 'local', 'Linked beta', '2026-01-01', '2026-01-01')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO source_control_installations (id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, provider_metadata, created_at) VALUES
+  ('f2000000-0000-4000-8000-000000000001', 'github', 'local', 'local', '2001', 'acme', 'Organization', '{}', '2026-01-01 00:00:00+00')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO source_control_repositories (id, installation_id, external_id, slug, default_branch, provider_metadata, created_at, updated_at) VALUES
+  ('f3000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000001', '5001', 'acme/alpha', 'main', '{}', '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00'),
+  ('f3000000-0000-4000-8000-000000000002', 'f2000000-0000-4000-8000-000000000001', '5002', 'acme/beta', 'main', '{}', '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00'),
+  ('f3000000-0000-4000-8000-000000000003', 'f2000000-0000-4000-8000-000000000001', '5003', 'acme/unlinked', 'main', '{}', '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO factory_project_source_control_connections (id, factory_project_id, integration_id, installation_id, created_by_user_id, created_at) VALUES
+  ('f4000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'github', 'f2000000-0000-4000-8000-000000000001', 'local', '2026-01-01 00:00:00+00'),
+  ('f4000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'github', 'f2000000-0000-4000-8000-000000000001', 'local', '2026-01-01 00:00:00+00')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO factory_project_repositories (id, connection_id, repository_id, branch, setup_command, teardown_command, position, in_environment, last_build_status, last_build_error, created_at, updated_at) VALUES
+  ('f5000000-0000-4000-8000-000000000001', 'f4000000-0000-4000-8000-000000000001', 'f3000000-0000-4000-8000-000000000001', 'main', NULL, NULL, 1, true, 'configured', NULL, '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00'),
+  ('f5000000-0000-4000-8000-000000000002', 'f4000000-0000-4000-8000-000000000001', 'f3000000-0000-4000-8000-000000000002', 'main', NULL, NULL, 2, true, 'configured', NULL, '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00'),
+  ('f5000000-0000-4000-8000-000000000003', 'f4000000-0000-4000-8000-000000000002', 'f3000000-0000-4000-8000-000000000001', 'main', NULL, NULL, 1, true, 'configured', NULL, '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO intake_org_settings (id, org_id, config, created_at, updated_at) VALUES
+  ('f6000000-0000-4000-8000-000000000001', 'local', '{"github":{"enabled":true,"sourceIds":["acme/existing"]}}', '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00'),
+  ('f6000000-0000-4000-8000-000000000002', 'vanta-unselected', '{"vanta":{"enabled":true,"sourceIds":null}}', '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00'),
+  ('f6000000-0000-4000-8000-000000000003', 'vanta-selected', '{"vanta":{"enabled":true,"sourceIds":["vanta:vulnerabilities"]}}', '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00'),
+  ('f6000000-0000-4000-8000-000000000004', 'vanta-off', '{"vanta":{"enabled":false,"sourceIds":null}}', '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00');
+SQL
+  }
+  # Ordered, id- and wall-clock-free projection of the intake tables for a byte diff. Every data-migration
+  # marker is included: boot and init write the copy-bindings marker and the GitHub/Vanta addSourcesOnce markers.
+  dump_state() {
+    local tables="'intake_org_settings','intake_source_subscriptions','intake_data_migrations'"
+    if [[ $1 == legacy ]]; then tables+=",'intake_settings','intake_source_bindings'"; fi
+    sql -c "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ($tables) ORDER BY 1, 2" \
+      -c "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename IN ($tables) ORDER BY 1, 2" \
+      -c "SELECT org_id, config::text FROM intake_org_settings ORDER BY 1" \
+      -c "SELECT org_id, integration_id, source_id, factory_project_id, coalesce(labels::text, 'NULL'), coalesce(created_by_user_id, 'NULL'), created_at FROM intake_source_subscriptions ORDER BY 1, 2, 3, 4" \
+      -c "SELECT name FROM intake_data_migrations ORDER BY 1"
+    if [[ $1 == legacy ]]; then
+      sql -c "SELECT org_id, user_id, config::text FROM intake_settings ORDER BY 1, 2" \
+        -c "SELECT org_id, integration_id, source_id, factory_project_id, coalesce(created_by_user_id, 'NULL'), created_at FROM intake_source_bindings ORDER BY 1, 2, 3, 4"
+    fi
+  }
+  # Cold database: the baseline with the intake tables dropped (legacy seeded when asked), or, for `linked`,
+  # the baseline's intake schema with its markers cleared and the source-control links and selections seeded.
+  # Both apps start from the identical snapshot; the original's boot init and the native
+  # request-time init must produce the same responses and the same ordered state.
+  cold_scenario() {
+    local name=$1 mode=$2 seed=${3:-drop} snapshot="$LAB/$1.dump" cold_inputs="$LAB/$1-inputs.jsonl"
+    grep -E '"name":"(config-read-no-origin|bindings-read)"' "$inputs" >"$cold_inputs"
+    restore_snapshot "$baseline"
+    if [[ $seed == linked ]]; then
+      seed_linked
+    else
+      sql -c 'DROP TABLE IF EXISTS intake_org_settings, intake_source_subscriptions, intake_data_migrations, intake_settings, intake_source_bindings'
+      if [[ $mode == legacy ]]; then seed_legacy; fi
+    fi
+    pg_dump -h 127.0.0.1 -p 54339 -U factory -Fc -f "$snapshot" scarlett_rust_parity
+    restore_snapshot "$snapshot"
+    start_original "$name-original"
+    replay "$name-original" "$cold_inputs" >"$LAB/$name-original.jsonl"
+    stop_app
+    dump_state "$mode" >"$LAB/$name-original.state"
+    restore_snapshot "$snapshot"
+    start_native "$name-native"
+    replay "$name-native" "$cold_inputs" >"$LAB/$name-native.jsonl"
+    stop_app
+    dump_state "$mode" >"$LAB/$name-native.state"
+    if ! diff -u <(jq -cS 'del(.stage)' "$LAB/$name-original.jsonl") <(jq -cS 'del(.stage)' "$LAB/$name-native.jsonl") >&2 \
+      || ! diff -u "$LAB/$name-original.state" "$LAB/$name-native.state" >&2; then
+      printf 'Native cold intake init diverged from the shipped Factory original (%s)\n' "$name" >&2
+      return 1
+    fi
   }
 
   printf '%s\n' \
@@ -108,9 +211,7 @@ run_inner() {
   pg_dump -h 127.0.0.1 -p 54339 -U factory -Fc -f "$baseline" scarlett_rust_parity
   replay original >"$LAB/original.jsonl"
   stop_app
-  dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-  pg_restore -h 127.0.0.1 -p 54339 -U factory --no-owner --no-privileges -d scarlett_rust_parity "$baseline"
+  restore_snapshot "$baseline"
   start_native native
   replay native >"$LAB/native.jsonl"
   stop_app
@@ -118,7 +219,10 @@ run_inner() {
     printf 'Native intake HTTP diverged from the shipped Factory original\n' >&2
     return 1
   fi
-  cat "$LAB/original.jsonl"
+  cold_scenario plain plain
+  cold_scenario legacy legacy
+  cold_scenario linked plain linked
+  cat "$LAB/original.jsonl" "$LAB/plain-original.jsonl" "$LAB/legacy-original.jsonl" "$LAB/linked-original.jsonl"
 }
 
 if [[ ${1:-} == --inner ]]; then

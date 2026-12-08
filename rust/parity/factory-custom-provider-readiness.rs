@@ -41,17 +41,15 @@ pub enum FactorySecretError {
     Read(ReadError),
     #[error("could not encrypt Factory secret")]
     Encrypt,
-    #[error("could not serialize plaintext Factory secret: {0}")]
-    Serialize(serde_json::Error),
 }
 
 #[derive(Clone)]
 pub struct FactorySecretCrypto {
-    key: Option<SandboxEnvKey>,
+    key: SandboxEnvKey,
 }
 
 impl FactorySecretCrypto {
-    pub fn new(key: Option<SandboxEnvKey>) -> Self {
+    pub fn new(key: SandboxEnvKey) -> Self {
         Self { key }
     }
 }
@@ -60,9 +58,8 @@ impl SecretCrypto for FactorySecretCrypto {
     type Error = FactorySecretError;
 
     fn decrypt(&self, stored: &str) -> Result<Decoded<Value>, Self::Error> {
-        let decoded =
-            factory_secret_read::read_secret(self.key.as_ref(), Value::String(stored.to_owned()))
-                .map_err(FactorySecretError::Read)?;
+        let decoded = factory_secret_read::read_secret(&self.key, Value::String(stored.to_owned()))
+            .map_err(FactorySecretError::Read)?;
         Ok(Decoded {
             value: decoded.value,
             needs_reencryption: decoded.needs_reencryption,
@@ -70,10 +67,9 @@ impl SecretCrypto for FactorySecretCrypto {
     }
 
     fn encrypt(&self, value: &Value) -> Result<String, Self::Error> {
-        match self.key.as_ref() {
-            Some(key) => key.encrypt(value).map_err(|_| FactorySecretError::Encrypt),
-            None => serde_json::to_string(value).map_err(FactorySecretError::Serialize),
-        }
+        self.key
+            .encrypt(value)
+            .map_err(|_| FactorySecretError::Encrypt)
     }
 }
 
@@ -411,7 +407,7 @@ mod tests {
 
         let encoded = base64::engine::general_purpose::STANDARD_NO_PAD.encode([7_u8; 32]);
         let key = SandboxEnvKey::from_config(&encoded).expect("valid synthetic primary key");
-        FactorySecretCrypto::new(Some(key))
+        FactorySecretCrypto::new(key)
     }
 
     #[test]
@@ -431,12 +427,10 @@ mod tests {
     }
 
     #[test]
-    fn primary_and_keyless_secret_paths_match_factory_storage_values() {
+    fn primary_secret_paths_match_factory_storage_values() {
         let keyed = fixture_crypto();
         let text_envelope = keyed
             .key
-            .as_ref()
-            .expect("keyed fixture")
             .encrypt("unsized text")
             .expect("serialize unsized text");
         assert_eq!(
@@ -479,18 +473,6 @@ mod tests {
         let read_v1 = keyed.decrypt(&v1).expect("decrypt primary envelope");
         assert!(!read_v1.needs_reencryption);
         assert_eq!(read_v1.value, json!("wrapped"));
-
-        let keyless = FactorySecretCrypto::new(None);
-        let quoted = keyless
-            .encrypt(&json!("literal"))
-            .expect("plaintext JSON stringify");
-        assert_eq!(quoted, r#""literal""#);
-        let read_quoted = keyless.decrypt(&quoted).expect("read JSON string");
-        assert!(!read_quoted.needs_reencryption);
-        assert_eq!(read_quoted.value, json!("literal"));
-        let read_raw = keyless.decrypt("literal").expect("read raw plaintext");
-        assert!(read_raw.needs_reencryption);
-        assert_eq!(read_raw.value, json!("literal"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

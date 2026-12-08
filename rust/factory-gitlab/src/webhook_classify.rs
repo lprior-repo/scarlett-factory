@@ -88,12 +88,21 @@ fn js_number_opt<S: Serializer>(value: &Option<f64>, serializer: S) -> Result<S:
     }
 }
 
-/// JS `String(number)` for the summary text.
-fn js_text(value: f64) -> String {
+/// JS `String(number)` for the summary text and dispatch targets.
+pub(crate) fn js_text(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 9.0e15 {
         (value as i64).to_string()
     } else {
         value.to_string()
+    }
+}
+
+/// A JS number as a JSON value: integral numbers stay integers.
+pub(crate) fn js_number_value(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() < 9.0e15 {
+        Value::from(value as i64)
+    } else {
+        Value::from(value)
     }
 }
 
@@ -153,6 +162,73 @@ pub fn gitlab_webhook_host(parsed: &ParsedGitLabWebhook) -> Option<String> {
     Some(payload_host)
 }
 
+/// Kind, priority, label and terminal flag of a classified delivery.
+type Classification = (NotificationKind, Priority, &'static str, bool);
+
+/// Classification of a merge request hook by its `object_attributes.action`.
+fn merge_request_classification(
+    action: &str,
+    attributes: &Map<String, Value>,
+) -> Option<Classification> {
+    Some(match action {
+        "approved" => (
+            NotificationKind::ReviewApproved,
+            Priority::Urgent,
+            "approved the merge request",
+            false,
+        ),
+        "unapproved" => (
+            NotificationKind::ReviewDismissed,
+            Priority::High,
+            "revoked an approval",
+            false,
+        ),
+        "merge" => (
+            NotificationKind::PullRequestMerged,
+            Priority::Urgent,
+            "merged the merge request",
+            true,
+        ),
+        "close" => (
+            NotificationKind::PullRequestClosed,
+            Priority::Urgent,
+            "closed the merge request",
+            true,
+        ),
+        "reopen" => (
+            NotificationKind::PullRequestReopened,
+            Priority::High,
+            "reopened the merge request",
+            false,
+        ),
+        "update" if string(attributes.get("oldrev")).is_some() => (
+            NotificationKind::PullRequestSynchronize,
+            Priority::Medium,
+            "pushed new commits",
+            false,
+        ),
+        "update" => (
+            NotificationKind::PullRequestEdited,
+            Priority::Low,
+            "edited the merge request",
+            false,
+        ),
+        _ => return None,
+    })
+}
+
+/// Kind and label of a merge request note: a diff note is a review comment.
+fn note_kind_and_label(attributes: &Map<String, Value>) -> (NotificationKind, &'static str) {
+    if string(attributes.get("type")) == Some("DiffNote") {
+        (
+            NotificationKind::ReviewCommentCreated,
+            "left a review comment",
+        )
+    } else {
+        (NotificationKind::IssueCommentCreated, "commented")
+    }
+}
+
 /// Classifies a delivery into a notification, or `None` when it is not one the
 /// integration acts on.
 pub fn classify_gitlab_webhook(parsed: &ParsedGitLabWebhook) -> Option<GitLabNotification> {
@@ -168,76 +244,21 @@ pub fn classify_gitlab_webhook(parsed: &ParsedGitLabWebhook) -> Option<GitLabNot
     let sender_id = number(field(user, "id")).or(number(payload.get("user_id")));
 
     let event = parsed.event.as_str();
-    let (action, iid, kind, priority, label, terminal) = if event == "Merge Request Hook" {
+    let (action, iid, (kind, priority, label, terminal)) = if event == "Merge Request Hook" {
         let action = string(attributes.get("action"))
             .map(str::to_lowercase)
             .unwrap_or_default();
-        let iid = number(attributes.get("iid"));
-        let (kind, priority, label, terminal) = match action.as_str() {
-            "approved" => (
-                NotificationKind::ReviewApproved,
-                Priority::Urgent,
-                "approved the merge request",
-                false,
-            ),
-            "unapproved" => (
-                NotificationKind::ReviewDismissed,
-                Priority::High,
-                "revoked an approval",
-                false,
-            ),
-            "merge" => (
-                NotificationKind::PullRequestMerged,
-                Priority::Urgent,
-                "merged the merge request",
-                true,
-            ),
-            "close" => (
-                NotificationKind::PullRequestClosed,
-                Priority::Urgent,
-                "closed the merge request",
-                true,
-            ),
-            "reopen" => (
-                NotificationKind::PullRequestReopened,
-                Priority::High,
-                "reopened the merge request",
-                false,
-            ),
-            "update" if string(attributes.get("oldrev")).is_some() => (
-                NotificationKind::PullRequestSynchronize,
-                Priority::Medium,
-                "pushed new commits",
-                false,
-            ),
-            "update" => (
-                NotificationKind::PullRequestEdited,
-                Priority::Low,
-                "edited the merge request",
-                false,
-            ),
-            _ => return None,
-        };
-        (action, iid, kind, priority, label, terminal)
+        let classification = merge_request_classification(&action, attributes)?;
+        (action, number(attributes.get("iid")), classification)
     } else if event == "Note Hook"
         && string(attributes.get("noteable_type")) == Some("MergeRequest")
     {
         let iid = number(field(child(Some(payload), "merge_request"), "iid"));
-        let (kind, label) = if string(attributes.get("type")) == Some("DiffNote") {
-            (
-                NotificationKind::ReviewCommentCreated,
-                "left a review comment",
-            )
-        } else {
-            (NotificationKind::IssueCommentCreated, "commented")
-        };
+        let (kind, label) = note_kind_and_label(attributes);
         (
             "created".to_owned(),
             iid,
-            kind,
-            Priority::High,
-            label,
-            false,
+            (kind, Priority::High, label, false),
         )
     } else {
         return None;

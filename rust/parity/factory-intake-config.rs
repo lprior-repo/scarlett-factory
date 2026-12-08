@@ -8,8 +8,8 @@
 //! Tenant resolution (401/403) is the caller's job; this module only takes a resolved org id.
 //!
 //! Fail-closed rules: every case below returns `Ok(None)` so the Node original answers.
-//! - `intake_ready` is false (the domain's `ensureReady` side effects, such as legacy folding,
-//!   have not been shown to have run).
+//! - `intake_ready` is false: the caller has not run `ensure_intake_ready`, whose side effects
+//!   (such as legacy folding) this read depends on.
 //! - The stored `config` is not a JSON object or null.
 //! - A registered integration id is an Object.prototype name (`saved[id]` would read the
 //!   inherited member) or all digits (JS orders those keys first).

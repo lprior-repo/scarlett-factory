@@ -1,34 +1,81 @@
 //! Native GitHub and GitLab webhook verification and event acknowledgment.
 
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, StatusCode, request::Parts};
 use axum::response::Response;
+use chrono::{SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
+use std::time::Duration;
 
-use super::{Original, native_json, original};
+use super::factory_metrics_storage::SplitWindow;
+use super::github_collaborator::GithubAppAuth;
+use super::{Original, ProjectReads, native_json, original};
+use factory_github::classify::{Notification, classify};
+use factory_github::identity::GithubAppIdentity;
+use factory_github::js::js_number_string;
+use factory_github::metadata::normalize;
+use factory_github::request::{
+    DeliveryHeaders, ParsedWebhook, acknowledged, is_supported_event, parse as parse_github_webhook,
+};
+use factory_github::sender::{
+    AUTHOR_GATED_KINDS, CollaboratorPermissions, GithubContext, is_authorized_sender, is_bot_sender,
+};
 use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use mastra_contracts::gitlab_webhook_request::{
     GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
 };
+use sqlx::PgPool;
+use sqlx::types::Json;
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
-const GITHUB_EVENTS: [&str; 6] = [
-    "issues",
-    "issue_comment",
-    "pull_request",
-    "pull_request_review",
-    "pull_request_review_comment",
-    "push",
-];
+/// The whole collaborator lookup (App token, then permission) gets this long; a slow lookup
+/// counts as unauthorized, as the original's race against its timer does.
+const PERMISSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
+/// Triage-marked comments are the factory's own routing output; the original ignores them.
+const FACTORY_TRIAGE_COMMENT_MARKER: &str = "<!-- mastra-factory-triage -->";
+const LINKED_PROJECTS_SQL: &str = r#"SELECT DISTINCT p.org_id, p.id::text
+    FROM source_control_installations i
+    JOIN source_control_repositories r ON r.installation_id = i.id::text AND r.external_id = $3
+    JOIN factory_project_repositories pr ON pr.repository_id = r.id::text
+    JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id
+      AND c.integration_id = i.integration_id AND c.installation_id = i.id::text
+    JOIN factory_projects p ON p.id::text = c.factory_project_id AND p.org_id = i.org_id
+    WHERE i.integration_id = $1 AND i.external_id = $2"#;
+const BOARDS_EXIST_SQL: &str =
+    "SELECT EXISTS (SELECT 1 FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2)";
+const PROVENANCE_SUBSCRIBED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM integration_subscriptions \
+    WHERE integration_id = 'github' AND target_key = $1 AND status = 'active')";
+const WORK_ITEM_MENTIONED_SQL: &str = r#"SELECT EXISTS (SELECT 1 FROM factory_work_items w
+    WHERE w.org_id = $1 AND w.factory_project_id = $2
+      AND EXISTS (SELECT 1 FROM unnest($3::text[]) AS n(needle) WHERE position(n.needle IN w::text) > 0))
+    OR EXISTS (SELECT 1 FROM factory_work_item_sources s
+    WHERE s.org_id = $1 AND s.factory_project_id = $2
+      AND EXISTS (SELECT 1 FROM unnest($3::text[]) AS n(needle) WHERE position(n.needle IN s::text) > 0))"#;
+const RULE_INGRESS_SQL: &str = "INSERT INTO factory_rule_ingress \
+    (id, org_id, factory_project_id, identity, result, created_at) \
+    VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) \
+    ON CONFLICT (org_id, factory_project_id, identity) DO NOTHING RETURNING id::text";
+const RULE_EVALUATION_SQL: &str = "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) \
+    VALUES (gen_random_uuid(), $1, $2)";
+const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, thread_id
+    FROM integration_subscriptions
+    WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
+    ORDER BY created_at ASC"#;
+const THREAD_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM mastra_threads WHERE id = $1)";
 
-pub(super) async fn github(State(original): State<Original>, request: Request) -> Response {
+enum GithubIngress {
+    Acknowledged(bool),
+    Proxy,
+}
+
+pub(super) async fn github(
+    State(original): State<Original>,
+    Extension(projects): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
-    let secret = environment_secret("GITHUB_APP_WEBHOOK_SECRET")
-        .trim()
-        .to_owned();
     let body = match to_bytes(body, WEBHOOK_BODY_LIMIT).await {
         Ok(body) => body,
         Err(_) => {
@@ -39,24 +86,362 @@ pub(super) async fn github(State(original): State<Original>, request: Request) -
             );
         }
     };
-    match parse_github(&secret, &parts.headers, &body) {
-        Ok((event, delivery, payload)) if GITHUB_EVENTS.contains(&event.as_str()) => {
-            let metadata = normalize_github_webhook_metadata(&event, &delivery, &payload);
-            eprintln!("[GitHub Webhook] {metadata}");
-            route_to_ingress(original, parts, body).await
+    let raw: &[u8] = &body;
+    let raw = raw.strip_prefix(UTF8_BOM).unwrap_or(raw);
+    let headers = DeliveryHeaders {
+        event: header_text(&parts.headers, "x-github-event"),
+        delivery_id: header_text(&parts.headers, "x-github-delivery"),
+        signature: header_text(&parts.headers, "x-hub-signature-256"),
+    };
+    let parsed =
+        match parse_github_webhook(Some(projects.github_webhook_secret.as_str()), headers, raw) {
+            Ok(parsed) => parsed,
+            Err(rejection) => {
+                let status =
+                    StatusCode::from_u16(rejection.status).unwrap_or(StatusCode::BAD_REQUEST);
+                return response(status, rejection.body, &parts.headers);
+            }
+        };
+    if !is_supported_event(&parsed.event) {
+        return response(StatusCode::ACCEPTED, acknowledged(true), &parts.headers);
+    }
+    let metadata =
+        normalize_github_webhook_metadata(&parsed.event, &parsed.delivery_id, &parsed.payload);
+    eprintln!("[GitHub Webhook] {metadata}");
+    match github_ingress(
+        &projects.pool,
+        projects.github_app.as_deref(),
+        &projects.split_window,
+        &parsed,
+    )
+    .await
+    {
+        Ok(GithubIngress::Acknowledged(ignored)) => {
+            response(StatusCode::ACCEPTED, acknowledged(ignored), &parts.headers)
         }
-        Ok(_) => response(
-            StatusCode::ACCEPTED,
-            json!({"ok":true,"ignored":true}),
-            &parts.headers,
-        ),
-        Err((status, body)) => response(status, body, &parts.headers),
+        Ok(GithubIngress::Proxy) => route_to_ingress(original, parts, body).await,
+        // The original's ingest reads throw here; the factory's route error handler answers with
+        // the raw database message.
+        Err(error) => {
+            eprintln!("[Mastra Factory] POST /web/github/webhook failed: {error}");
+            let message = match &error {
+                sqlx::Error::Database(database) => database.message().to_owned(),
+                other => other.to_string(),
+            };
+            response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": message}),
+                &parts.headers,
+            )
+        }
     }
 }
 
-pub(super) async fn gitlab(State(original): State<Original>, request: Request) -> Response {
+/// Settles the deliveries that need no side effects natively. Pushes stay with the original,
+/// which owns their orchestration. A delivery for a project-linked repository is recorded
+/// natively only when no board, provenance subscription, or work item can route it; subscriptions
+/// bound to a live thread stay with the original, which owns those effects. Author-gated kinds
+/// are settled here by the sender gate.
+async fn github_ingress(
+    pool: &PgPool,
+    app: Option<&GithubAppAuth>,
+    window: &SplitWindow,
+    parsed: &ParsedWebhook,
+) -> Result<GithubIngress, sqlx::Error> {
+    if parsed.event == "push" {
+        return Ok(GithubIngress::Proxy);
+    }
+    let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
+    let (Some(installation_id), Some(repository_id)) =
+        (metadata.installation_id, metadata.repository_id)
+    else {
+        return dispatch(pool, app, parsed).await;
+    };
+    let installation_id = js_number_string(installation_id);
+    let repository_id = js_number_string(repository_id);
+    let linked: Vec<(String, String)> = sqlx::query_as(LINKED_PROJECTS_SQL)
+        .bind("github")
+        .bind(&installation_id)
+        .bind(&repository_id)
+        .fetch_all(pool)
+        .await?;
+    if linked.is_empty() {
+        return dispatch(pool, app, parsed).await;
+    }
+    // The factory's linked ingest records no row for label changes, so the webhook is acknowledged plainly.
+    if parsed.event == "pull_request"
+        && parsed.payload.get("action").and_then(Value::as_str) == Some("labeled")
+    {
+        return Ok(GithubIngress::Acknowledged(false));
+    }
+    let Some(ingest) = linked_ingest(parsed, &installation_id, &repository_id) else {
+        return Ok(GithubIngress::Proxy);
+    };
+    // The original's linked-project ingest resolves the sender's collaborator permission
+    // (untimed) before the author gate runs, and the gate then reads that cached answer.
+    if let (Some(app), Some(installation_id), Some(repository), Some(sender)) = (
+        app,
+        metadata.installation_id,
+        metadata.repository.as_deref(),
+        metadata.sender.as_deref(),
+    ) {
+        app.collaborator_permission(installation_id, repository, sender)
+            .await;
+    }
+    let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await? else {
+        return Ok(GithubIngress::Proxy);
+    };
+    if record_linked(pool, window, &linked, &ingest).await? {
+        Ok(GithubIngress::Acknowledged(ignored))
+    } else {
+        Ok(GithubIngress::Proxy)
+    }
+}
+
+/// The sender and subscription gates. A subscription bound to a live thread is the original's
+/// dispatch, so it proxies.
+async fn dispatch(
+    pool: &PgPool,
+    app: Option<&GithubAppAuth>,
+    parsed: &ParsedWebhook,
+) -> Result<GithubIngress, sqlx::Error> {
+    let Some(notification) = classify(parsed) else {
+        return Ok(GithubIngress::Acknowledged(true));
+    };
+    if AUTHOR_GATED_KINDS.contains(&notification.kind.as_str())
+        && !sender_authorized(app, &notification).await
+    {
+        return Ok(GithubIngress::Acknowledged(true));
+    }
+    let target = &notification.target;
+    let target_key = format!(
+        "change-request:{}:{}:{}",
+        js_number_string(target.installation_id),
+        js_number_string(target.repository_id),
+        js_number_string(target.pull_request_number),
+    );
+    let include_terminal = notification.action == "reopened";
+    let subscriptions: Vec<(Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as(PULL_REQUEST_SUBSCRIPTIONS_SQL)
+            .bind(target_key)
+            .bind(include_terminal)
+            .fetch_all(pool)
+            .await?;
+    for (session_id, resource_id, thread_id) in subscriptions {
+        let (Some(_), Some(_), Some(thread_id)) = (
+            session_id.filter(|value| !value.is_empty()),
+            resource_id.filter(|value| !value.is_empty()),
+            thread_id.filter(|value| !value.is_empty()),
+        ) else {
+            continue;
+        };
+        // The original catches a failed per-subscription delivery and counts it, so a failed
+        // thread check is left to the original.
+        let thread_exists: Result<bool, sqlx::Error> = sqlx::query_scalar(THREAD_EXISTS_SQL)
+            .bind(thread_id)
+            .fetch_one(pool)
+            .await;
+        if thread_exists.unwrap_or(true) {
+            return Ok(GithubIngress::Proxy);
+        }
+    }
+    Ok(GithubIngress::Acknowledged(false))
+}
+
+/// The ingress identity, provenance target, and mention needles of a delivery the original's
+/// ingest records. `None` when the delivery is not one of the ingested kinds, or when its body
+/// could carry a factory mention or triage marker that the original routes.
+fn linked_ingest(
+    parsed: &ParsedWebhook,
+    installation_id: &str,
+    repository_id: &str,
+) -> Option<LinkedIngest> {
+    let payload = &parsed.payload;
+    let action = payload.get("action")?.as_str()?;
+    if text(field_object(payload, "repository")?, "full_name").is_none()
+        || text(field_object(payload, "sender")?, "login").is_none()
+    {
+        return None;
+    }
+    let (number, pull_request) = match (parsed.event.as_str(), action) {
+        ("issue_comment", "created") => {
+            let body = field_object(payload, "comment")?.get("body")?.as_str()?;
+            let first_line = body.lines().map(str::trim).find(|line| !line.is_empty());
+            if first_line.is_some_and(|line| line.starts_with('@'))
+                || body.contains(FACTORY_TRIAGE_COMMENT_MARKER)
+            {
+                return None;
+            }
+            (
+                field_object(payload, "issue")?.get("number")?.as_u64()?,
+                None,
+            )
+        }
+        ("pull_request", "closed" | "synchronize" | "reopened") => {
+            let pull_request = field_object(payload, "pull_request")?;
+            (pull_request.get("number")?.as_u64()?, Some(pull_request))
+        }
+        _ => return None,
+    };
+    let head_ref = pull_request
+        .and_then(|pull_request| field_object(pull_request, "head"))
+        .and_then(|head| text(head, "ref"));
+    let mut needles = vec![
+        format!("github-issue:{number}"),
+        format!("github:{repository_id}:issue:{number}"),
+        format!("github-pr:{number}"),
+        format!("github:{repository_id}:pull-request:{number}"),
+    ];
+    needles.extend(head_ref.map(str::to_owned));
+    Some(LinkedIngest {
+        identity: format!("{installation_id}:{}", parsed.delivery_id),
+        provenance_target: format!("factory-pr-provenance:{repository_id}:{number}"),
+        needles,
+    })
+}
+
+/// Writes the ingress and evaluation rows the original's ingest commits for a linked delivery.
+/// Any board, provenance subscription, split migration, or work item that could route the
+/// delivery returns `false` before a write, so the original settles it.
+async fn record_linked(
+    pool: &PgPool,
+    window: &SplitWindow,
+    linked: &[(String, String)],
+    ingest: &LinkedIngest,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let provenance: bool = sqlx::query_scalar(PROVENANCE_SUBSCRIBED_SQL)
+        .bind(&ingest.provenance_target)
+        .fetch_one(&mut *tx)
+        .await?;
+    if provenance {
+        return Ok(false);
+    }
+    for (org, project) in linked {
+        let boards: bool = sqlx::query_scalar(BOARDS_EXIST_SQL)
+            .bind(org)
+            .bind(project)
+            .fetch_one(&mut *tx)
+            .await?;
+        if boards || window.pending() {
+            return Ok(false);
+        }
+        let mentioned: bool = sqlx::query_scalar(WORK_ITEM_MENTIONED_SQL)
+            .bind(org)
+            .bind(project)
+            .bind(&ingest.needles)
+            .fetch_one(&mut *tx)
+            .await?;
+        if mentioned {
+            return Ok(false);
+        }
+    }
+    let now = Utc::now().trunc_subsecs(3);
+    let result = json!({
+        "status": "accepted",
+        "itemId": null,
+        "revision": null,
+        "code": null,
+        "reason": null,
+        "decisions": []
+    });
+    for (org, project) in linked {
+        let ingress_id: Option<String> = sqlx::query_scalar(RULE_INGRESS_SQL)
+            .bind(org)
+            .bind(project)
+            .bind(&ingest.identity)
+            .bind(Json(&result))
+            .bind(now)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some(ingress_id) = ingress_id {
+            sqlx::query(RULE_EVALUATION_SQL)
+                .bind(ingress_id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+struct LinkedIngest {
+    identity: String,
+    provenance_target: String,
+    needles: Vec<String>,
+}
+
+fn field_object<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a Map<String, Value>> {
+    object.get(key)?.as_object()
+}
+
+fn text<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    object.get(key)?.as_str().filter(|value| !value.is_empty())
+}
+
+/// Whether the author gate lets `notification` through. Factory's own App and bots on the
+/// authorized list pass without a lookup; a human sender gets one collaborator lookup, and
+/// any lookup failure leaves them unauthorized.
+async fn sender_authorized(app: Option<&GithubAppAuth>, notification: &Notification<'_>) -> bool {
+    let slug = app.map(|app| app.slug.as_str());
+    let identity = GithubAppIdentity::new(slug);
+    if is_authorized_sender(
+        notification,
+        Some(&GithubContext {
+            identity: &identity,
+            slug,
+            extra_authorized_bots: &[],
+            permissions: &Prefetched(None),
+        }),
+    ) {
+        return true;
+    }
+    // The original answers a bot from the allowlist alone, with no collaborator lookup.
+    if is_bot_sender(notification) {
+        return false;
+    }
+    let (Some(app), Some(repository), Some(sender)) = (
+        app,
+        notification.metadata.repository.as_deref(),
+        notification.metadata.sender.as_deref(),
+    ) else {
+        return false;
+    };
+    let looked_up = tokio::time::timeout(
+        PERMISSION_CHECK_TIMEOUT,
+        app.collaborator_permission(notification.target.installation_id, repository, sender),
+    )
+    .await
+    .ok()
+    .flatten();
+    is_authorized_sender(
+        notification,
+        Some(&GithubContext {
+            identity: &identity,
+            slug,
+            extra_authorized_bots: &[],
+            permissions: &Prefetched(looked_up),
+        }),
+    )
+}
+
+/// A collaborator permission resolved ahead of the synchronous sender gate.
+struct Prefetched(Option<String>);
+
+impl CollaboratorPermissions for Prefetched {
+    fn collaborator_permission(&self, _: f64, _: &str, _: &str) -> Option<String> {
+        self.0.clone()
+    }
+}
+
+pub(super) async fn gitlab(
+    State(original): State<Original>,
+    Extension(projects): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
-    let secret = environment_secret("GITLAB_WEBHOOK_SECRET");
+    let secret = projects.gitlab_webhook_secret.as_str();
     let body = match to_bytes(body, WEBHOOK_BODY_LIMIT).await {
         Ok(body) => body,
         Err(_) => {
@@ -67,7 +452,7 @@ pub(super) async fn gitlab(State(original): State<Original>, request: Request) -
             );
         }
     };
-    match parse_gitlab(&secret, &parts.headers, &body) {
+    match parse_gitlab(secret, &parts.headers, &body) {
         Ok(event) if gitlab_event_supported(&event) => {
             let metadata = normalize_gitlab_webhook_metadata(&json!({
                 "event": &event.event,
@@ -121,63 +506,6 @@ fn error_response(status: StatusCode, message: &str, headers: &HeaderMap) -> Res
     )
 }
 
-fn parse_github(
-    secret: &str,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> Result<(String, String, Value), (StatusCode, Value)> {
-    if secret.is_empty() {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized","message":"GitHub webhook secret is not configured"}),
-        ));
-    }
-    let event = header_text(headers, "x-github-event");
-    let delivery = header_text(headers, "x-github-delivery");
-    let signature = header_text(headers, "x-hub-signature-256");
-    let Some(event) = nonempty(event) else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"bad_request","message":"Missing x-github-event header"}),
-        ));
-    };
-    let Some(delivery) = nonempty(delivery) else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"bad_request","message":"Missing x-github-delivery header"}),
-        ));
-    };
-    let Some(signature) = nonempty(signature) else {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized","message":"Missing x-hub-signature-256 header"}),
-        ));
-    };
-    let body = body
-        .strip_prefix(b"\xef\xbb\xbf")
-        .map_or(body, std::convert::identity);
-    let body_text = String::from_utf8_lossy(body);
-    if !verify_signature(body_text.as_bytes(), signature, secret) {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized","message":"Invalid GitHub webhook signature"}),
-        ));
-    }
-    let payload: Value = serde_json::from_str(&body_text).map_err(|_| {
-        (
-            StatusCode::BAD_REQUEST,
-            json!({"error":"bad_request","message":"Malformed JSON payload"}),
-        )
-    })?;
-    if !payload.is_object() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"bad_request","message":"Payload must be a JSON object"}),
-        ));
-    }
-    Ok((event.to_owned(), delivery.to_owned(), payload))
-}
-
 fn parse_gitlab(
     secret: &str,
     headers: &HeaderMap,
@@ -199,55 +527,14 @@ fn parse_gitlab(
     )
 }
 
-fn verify_signature(body: &[u8], signature: &str, secret: &str) -> bool {
-    let Some(hex) = signature.strip_prefix("sha256=") else {
-        return false;
-    };
-    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return false;
-    }
-    let mut key = [0_u8; 64];
-    let secret = secret.as_bytes();
-    if secret.len() > key.len() {
-        key[..32].copy_from_slice(&Sha256::digest(secret));
-    } else {
-        key[..secret.len()].copy_from_slice(secret);
-    }
-    let mut inner = [0x36_u8; 64];
-    let mut outer = [0x5c_u8; 64];
-    inner
-        .iter_mut()
-        .zip(key)
-        .for_each(|(pad, byte)| *pad ^= byte);
-    outer
-        .iter_mut()
-        .zip(key)
-        .for_each(|(pad, byte)| *pad ^= byte);
-    let mut inner_hash = Sha256::new();
-    inner_hash.update(inner);
-    inner_hash.update(body);
-    let mut outer_hash = Sha256::new();
-    outer_hash.update(outer);
-    outer_hash.update(inner_hash.finalize());
-    let expected = outer_hash.finalize();
-    let received: [u8; 32] = std::array::from_fn(|index| {
-        let pair = &hex.as_bytes()[index * 2..index * 2 + 2];
-        let digit = |byte: u8| {
-            if byte.is_ascii_digit() {
-                byte - b'0'
-            } else {
-                byte.to_ascii_lowercase() - b'a' + 10
-            }
-        };
-        digit(pair[0]) * 16 + digit(pair[1])
-    });
-    bool::from(received.as_slice().ct_eq(expected.as_ref()))
-}
-
 fn gitlab_event_supported(event: &ParsedGitLabWebhook) -> bool {
     ["Issue Hook", "Note Hook", "Merge Request Hook", "Push Hook"].contains(&event.event.as_str())
 }
-fn normalize_github_webhook_metadata(event: &str, delivery: &str, payload: &Value) -> Value {
+fn normalize_github_webhook_metadata(
+    event: &str,
+    delivery: &str,
+    payload: &Map<String, Value>,
+) -> Value {
     let repository = payload.get("repository").and_then(Value::as_object);
     let issue = payload.get("issue").and_then(Value::as_object);
     let pull_request = payload.get("pull_request").and_then(Value::as_object);
@@ -346,9 +633,6 @@ fn finite_number(value: &Value) -> bool {
         .and_then(|number| number.as_f64())
         .is_some_and(f64::is_finite)
 }
-fn environment_secret(name: &str) -> String {
-    std::env::var_os(name).map_or_else(String::new, |secret| secret.to_string_lossy().into_owned())
-}
 
 fn gitlab_error_status(error: GitLabWebhookRequestError) -> StatusCode {
     match error.status() {
@@ -359,16 +643,6 @@ fn gitlab_error_status(error: GitLabWebhookRequestError) -> StatusCode {
 
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
-}
-
-fn nonempty(value: Option<&str>) -> Option<&str> {
-    value
-        .map(|value| {
-            value.trim_matches(|character: char| {
-                character.is_whitespace() || character == '\u{feff}'
-            })
-        })
-        .filter(|value| !value.is_empty())
 }
 
 fn response(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {

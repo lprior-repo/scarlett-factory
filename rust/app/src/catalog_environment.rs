@@ -1,12 +1,12 @@
-//! Detect how the original was launched, from process environment and local configuration files.
+//! Detect how the original was launched, from the launch environment and the app data directory.
 
-use std::collections::HashMap;
 use std::env;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What the original serves from the model catalog, fixed when it boots.
+use crate::launch_environment;
+
+/// What the original serves from the model catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CatalogState {
     /// No credentials are configured and no auth file exists: the catalog is empty.
@@ -17,6 +17,10 @@ pub(crate) enum CatalogState {
     Deployment,
     /// The v2 gateway is selected without a key: every model catalog read fails.
     GatewayV2NoKey,
+    /// Only stored API keys are configured: the offline catalog lists no models, so the unscoped
+    /// catalog is served as uncredentialed. Provider inventory keeps reporting these keys as
+    /// unavailable natively.
+    StoredApiKeysOnly,
     /// The launch configuration is not answered natively.
     Unavailable,
 }
@@ -27,141 +31,93 @@ impl CatalogState {
     }
 }
 
-/// The original reads local configuration once at boot and keeps it in memory, so files that
-/// appear later do not change what it serves.
-pub(crate) async fn catalog_state(repo_root: &Path) -> CatalogState {
+/// Launch configuration is read once at boot, as the original keeps it in memory. The auth file is
+/// checked on every call, because the original reads it when a model catalog request arrives.
+pub(crate) fn catalog_state() -> CatalogState {
     if env::args_os().nth(1).is_some() {
         return CatalogState::Unavailable;
     }
-    let Some(root) = absolute_root(repo_root) else {
-        return CatalogState::Unavailable;
-    };
-    let Some(dotenv) = dotenv_values(&root).await else {
-        return CatalogState::Unavailable;
-    };
-    let deployment = setting("MASTRA_DEPLOYMENT_ID", &dotenv).is_some();
-    let key = setting("MASTRA_GATEWAY_API_KEY", &dotenv).is_some();
-    let v2 = setting("MASTRA_GATEWAY_VERSION", &dotenv).as_deref() == Some("v2");
+    let deployment = launch_environment::var("MASTRA_DEPLOYMENT_ID").is_some();
+    let key = launch_environment::var("MASTRA_GATEWAY_API_KEY").is_some();
+    let v2 = launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() == Some("v2");
     match (deployment, key, v2) {
         (true, false, false) => CatalogState::Deployment,
         (false, true, false) => CatalogState::GatewayKey,
         (false, false, true) => CatalogState::GatewayV2NoKey,
-        (false, false, false) if no_configuration_files(&root).await => {
-            CatalogState::Uncredentialed
-        }
+        (false, false, false) if no_auth_credentials() => CatalogState::Uncredentialed,
+        (false, false, false) if stored_api_keys_only() => CatalogState::StoredApiKeysOnly,
         _ => CatalogState::Unavailable,
     }
 }
 
-/// Process environment wins over the dotenv files, as with the original's dotenv loading.
-fn setting(name: &str, dotenv: &HashMap<String, String>) -> Option<String> {
-    env::var_os(name)
-        .map(|value| value.to_string_lossy().into_owned())
-        .or_else(|| dotenv.get(name).cloned())
+/// The original's `getAppDataDir()`: `MASTRA_APP_DATA_DIR`, else `XDG_DATA_HOME/mastracode`, else
+/// `$HOME/.local/share/mastracode`. A missing file, an empty JSON object, or only empty stored API
+/// keys holds no credentials, so the state stays native. Any other content may serve credentials, so
+/// it is not answered natively.
+fn no_auth_credentials() -> bool {
+    app_data_dir().is_some_and(|dir| auth_file_holds_no_credentials(&dir.join("auth.json")))
 }
 
-/// Later files override earlier ones; a file that exists but cannot be read is unknown.
-async fn dotenv_values(root: &Path) -> Option<HashMap<String, String>> {
-    let mut values = HashMap::new();
-    for path in dotenv_paths(root) {
-        match tokio::fs::read_to_string(&path).await {
-            Ok(content) => values.extend(parse_dotenv(&content)),
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(_) => return None,
-        }
-    }
-    Some(values)
+fn app_data_dir() -> Option<PathBuf> {
+    nonempty_launch_path("MASTRA_APP_DATA_DIR")
+        .or_else(|| nonempty_launch_path("XDG_DATA_HOME").map(|path| path.join("mastracode")))
+        .or_else(|| nonempty_launch_path("HOME").map(|path| path.join(".local/share/mastracode")))
 }
 
-fn parse_dotenv(content: &str) -> impl Iterator<Item = (String, String)> + '_ {
-    content.lines().filter_map(|line| {
-        let line = line.trim();
-        if line.starts_with('#') {
-            return None;
-        }
-        let line = line.strip_prefix("export ").unwrap_or(line);
-        let (key, value) = line.split_once('=')?;
-        let value = value.trim();
-        let value = match value.chars().next() {
-            Some(quote @ ('"' | '\'')) => value
-                .strip_prefix(quote)
-                .and_then(|rest| rest.strip_suffix(quote))
-                .unwrap_or(value),
-            _ => value.split(" #").next().unwrap_or(value).trim_end(),
-        };
-        Some((key.trim().to_owned(), value.to_owned()))
-    })
-}
-
-async fn no_configuration_files(root: &Path) -> bool {
-    if app_data_dir(root).is_none() {
-        return false;
-    }
-    for path in dotenv_paths(root) {
-        if !is_absent(&path).await {
-            return false;
-        }
-    }
-    true
-}
-
-pub(crate) struct RuntimeFiles<const N: usize> {
-    paths: [PathBuf; N],
-    observed: AtomicBool,
-}
-
-impl<const N: usize> RuntimeFiles<N> {
-    pub(crate) async fn discover(paths: [PathBuf; N]) -> Option<Self> {
-        let files = Self {
-            paths,
-            observed: AtomicBool::new(false),
-        };
-        files.still_absent().await.then_some(files)
-    }
-
-    pub(crate) async fn still_absent(&self) -> bool {
-        if self.observed.load(Ordering::Relaxed) {
-            return false;
-        }
-        for path in &self.paths {
-            if !is_absent(path).await {
-                // The original can keep configuration in memory after a file is removed.
-                self.observed.store(true, Ordering::Relaxed);
-                return false;
-            }
-        }
-        !self.observed.load(Ordering::Relaxed)
-    }
-}
-
-pub(crate) fn dotenv_paths(root: &Path) -> [PathBuf; 3] {
-    [".env", ".env.local", ".env.development"].map(|name| root.join(name))
-}
-
-pub(crate) fn absolute_root(repo_root: &Path) -> Option<PathBuf> {
-    if repo_root.is_absolute() {
-        return Some(repo_root.to_path_buf());
-    }
-    env::current_dir().ok().map(|cwd| cwd.join(repo_root))
-}
-
-fn app_data_dir(root: &Path) -> Option<PathBuf> {
-    let candidate = nonempty_env_path("MASTRA_APP_DATA_DIR")
-        .or_else(|| nonempty_env_path("XDG_DATA_HOME").map(|path| path.join("mastracode")))
-        .or_else(|| nonempty_env_path("HOME").map(|path| path.join(".local/share/mastracode")))?;
-    Some(if candidate.is_absolute() {
-        candidate
-    } else {
-        root.join(candidate)
-    })
-}
-
-fn nonempty_env_path(name: &str) -> Option<PathBuf> {
-    env::var_os(name)
+fn nonempty_launch_path(name: &str) -> Option<PathBuf> {
+    launch_environment::var(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
-async fn is_absent(path: &Path) -> bool {
-    matches!(tokio::fs::symlink_metadata(path).await, Err(error) if error.kind() == ErrorKind::NotFound)
+fn stored_api_keys_only() -> bool {
+    app_data_dir().is_some_and(|dir| auth_file_holds_only_stored_api_keys(&dir.join("auth.json")))
+}
+
+fn auth_file_holds_no_credentials(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => auth_entries(&bytes).is_some_and(|entries| {
+            entries
+                .iter()
+                .all(|(key, value)| is_empty_stored_api_key_entry(key, value))
+        }),
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    }
+}
+
+fn auth_file_holds_only_stored_api_keys(path: &Path) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| auth_entries(&bytes))
+        .is_some_and(|entries| {
+            entries.iter().all(|(key, value)| {
+                is_stored_api_key_entry(key, value) || is_empty_stored_api_key_entry(key, value)
+            }) && entries
+                .iter()
+                .any(|(key, value)| is_stored_api_key_entry(key, value))
+        })
+}
+
+fn auth_entries(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
+    serde_json::from_slice(bytes).ok()
+}
+
+/// A stored API key with a non-empty secret. Matches the original's `hasStoredApiKey`, which checks
+/// `key.length > 0` without trimming.
+fn is_stored_api_key_entry(key: &str, value: &serde_json::Value) -> bool {
+    api_key_secret(key, value).is_some_and(|secret| !secret.is_empty())
+}
+
+fn is_empty_stored_api_key_entry(key: &str, value: &serde_json::Value) -> bool {
+    api_key_secret(key, value).is_some_and(str::is_empty)
+}
+
+fn api_key_secret<'a>(key: &str, value: &'a serde_json::Value) -> Option<&'a str> {
+    let provider = key.strip_prefix("apikey:")?;
+    if provider.is_empty()
+        || value.get("type").and_then(serde_json::Value::as_str) != Some("api_key")
+    {
+        return None;
+    }
+    value.get("key").and_then(serde_json::Value::as_str)
 }

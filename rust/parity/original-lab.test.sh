@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Self-test for replay-original-lab.sh scratch-directory guards.
+# Self-test for original-lab.sh scratch-directory guards.
 # Every refusal must exit 2 and leave the target's contents untouched.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
-script=$here/replay-original-lab.sh
+script=$here/original-lab.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -82,4 +82,4 @@ if ((failures > 0)); then
   echo "$failures failure(s)"
   exit 1
 fi
-echo "all replay-original-lab guard checks passed"
+echo "all original-lab guard checks passed"

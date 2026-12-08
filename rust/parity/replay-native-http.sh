@@ -9,6 +9,7 @@ if (($# != 4)); then
     exit 2
 fi
 expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The native HTTP replay requires the isolated Scarlett parity database.\n' >&2
     exit 2
@@ -51,7 +52,7 @@ printf '{"name":"native-ui-loader","method":"GET","path":"/%s"}\n' "$loader" >> 
 
 printf 'Native HTTP recording: %s\n' "$recording"
 "$recorder" app record "$recording" --name spa-intake --http --inputs "$inputs" --no-traps \
-    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases/http
 grep -Fq 'fixture-shared' "$cases/intake-registered-integration-settings.body"
 grep -Fq 'Everything else goes to Work' "$cases/intake-project-rules.body"
