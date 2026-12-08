@@ -4,7 +4,7 @@
 )]
 
 use chrono::{DateTime, Utc};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 
 use super::factory_work_item_split_migration::legacy_read_wire;
@@ -173,17 +173,45 @@ pub(super) async fn list_by_ids(
     many(rows)
 }
 
+/// The project's legacy cards, newest first, as dry-run lists them (cards.js:212-228). A row on a
+/// board other than Work is never listed on a work board, so only its `id`, `stages` and `board`
+/// are read for starter counts. `None` when a row the split refuses, which the port delegates.
 pub(super) async fn list<'c>(
     executor: impl sqlx::PgExecutor<'c>,
     org_id: &str,
     factory_project_id: &str,
-) -> Result<Vec<Value>, sqlx::Error> {
+) -> Result<Option<Vec<Value>>, sqlx::Error> {
     let rows = sqlx::query_as::<_, Row>(&format!("{SELECT} {LIST}"))
         .bind(org_id)
         .bind(factory_project_id)
         .fetch_all(executor)
         .await?;
-    many(rows)
+    let mut cards = Vec::with_capacity(rows.len());
+    for (Json(row), _) in &rows {
+        let board = row
+            .get("board")
+            .and_then(Value::as_str)
+            .filter(|board| *board != "work");
+        let card = match board {
+            Some(board) => {
+                let (Some(id), Some(stages)) =
+                    (row.get("id").and_then(Value::as_str), row.get("stages"))
+                else {
+                    return Ok(None);
+                };
+                if !stages.is_array() {
+                    return Ok(None);
+                }
+                json!({"id": id, "stages": stages, "board": board})
+            }
+            None => match legacy_read_wire(row) {
+                Some(wire) => wire,
+                None => return Ok(None),
+            },
+        };
+        cards.push(card);
+    }
+    Ok(Some(cards))
 }
 
 /// The parent (when linked) and up to `limit` children, newest first, as base.js `listLinked`.
@@ -338,7 +366,11 @@ mod replay {
             }
             "list" => {
                 let (org, project) = (field(input, "orgId")?, field(input, "factoryProjectId")?);
-                return Ok(Value::Array(list(pool, org, project).await?));
+                return Ok(Value::Array(
+                    list(pool, org, project)
+                        .await?
+                        .ok_or("legacy list refused")?,
+                ));
             }
             "listLinked" => {
                 let item: ItemInput = serde_json::from_value(input["item"].clone())?;
