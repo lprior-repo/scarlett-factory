@@ -15,6 +15,10 @@ const MS_PER_MINUTE: i64 = 60_000;
 const MS_PER_DAY: i64 = 86_400_000;
 /// ECMAScript `TimeClip` bound: |t| <= 8.64e15 ms from the epoch.
 const MAX_EPOCH_MS: i64 = 8_640_000_000_000_000;
+/// Inside chrono's calendar, which covers years ±262143; wall times beyond it are shifted in.
+const CHRONO_SAFE_MS: i64 = 8_000_000_000_000_000;
+/// 400 Gregorian years: 146097 days, the exact repeat of the calendar and weekdays.
+const GREGORIAN_CYCLE_MS: i64 = 146_097 * MS_PER_DAY;
 
 /// A `Date` value. Holds epoch milliseconds, so every equal instant has one representation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -203,16 +207,28 @@ fn parse_zone(cursor: &mut Cursor<'_>) -> Option<i64> {
 /// as if UTC). Ambiguous times take the earlier instant, as ECMAScript does; skipped times take
 /// the offset in force a day before, which is the offset before the transition.
 fn local_offset_ms(wall_ms: i64) -> Option<i64> {
+    let wall_ms = within_chrono_range(wall_ms);
     let wall = DateTime::from_timestamp_millis(wall_ms)?.naive_utc();
     let offset = match Local.offset_from_local_datetime(&wall) {
         LocalResult::Single(offset) => offset,
         LocalResult::Ambiguous(earliest, _) => earliest,
         LocalResult::None => {
-            let day_before = DateTime::from_timestamp_millis(wall_ms - 86_400_000)?.naive_utc();
+            let day_before = DateTime::from_timestamp_millis(wall_ms - MS_PER_DAY)?.naive_utc();
             Local.offset_from_utc_datetime(&day_before)
         }
     };
     Some(i64::from(offset.fix().local_minus_utc()) * 1000)
+}
+
+/// Moves `wall_ms` by whole 400-year Gregorian cycles into the span chrono's calendar covers.
+/// A cycle is 146097 days, so the calendar and weekdays repeat exactly, and a zone whose rules
+/// repeat yearly gives the same offset. ECMAScript reaches years chrono does not (±275760).
+fn within_chrono_range(wall_ms: i64) -> i64 {
+    if wall_ms.abs() <= CHRONO_SAFE_MS {
+        return wall_ms;
+    }
+    let cycles = (wall_ms.abs() - CHRONO_SAFE_MS + GREGORIAN_CYCLE_MS - 1) / GREGORIAN_CYCLE_MS;
+    wall_ms - wall_ms.signum() * cycles * GREGORIAN_CYCLE_MS
 }
 
 /// Days from 1970-01-01 to the first of `month` in `year` (proleptic Gregorian).

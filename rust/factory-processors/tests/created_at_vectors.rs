@@ -62,6 +62,15 @@ fn offset_less_time_of_day_is_read_as_host_local_time() -> Result<(), String> {
 }
 
 #[test]
+fn offset_less_extended_year_is_accepted_beyond_chrono_calendar() -> Result<(), String> {
+    let wall = CreatedAt::parse("+262144-01-01T00:00:00").ok_or("should parse")?;
+    let utc = CreatedAt::parse("+262144-01-01T00:00:00Z").ok_or("Z form should parse")?;
+    // The host-local offset is at most 14 hours from UTC, whatever the host zone.
+    assert!((wall.epoch_ms() - utc.epoch_ms()).abs() <= 14 * 3_600_000);
+    Ok(())
+}
+
+#[test]
 fn unparseable_created_at_is_rejected_by_message_from_value() {
     let wire = json!({
         "id": "m1",
