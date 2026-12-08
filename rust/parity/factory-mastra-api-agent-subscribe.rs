@@ -102,7 +102,12 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    if let Some(resource_id) = object.get("resourceId").and_then(Value::as_str)
+    // Original `getEffectiveResourceId` uses JS `||`, and the ownership check runs only for a
+    // truthy id (utils-D3t571cY.js:156-157, 207-209): an empty string is the same as no resourceId.
+    if let Some(resource_id) = object
+        .get("resourceId")
+        .and_then(Value::as_str)
+        .filter(|resource_id| !resource_id.is_empty())
         && has_memory(agent_id)
     {
         let Ok(owner) = sqlx::query_scalar::<_, Option<String>>(
@@ -114,7 +119,7 @@ pub(super) async fn handle(
         .map(|row| row.flatten()) else {
             return proxy_with_body(original, parts, bytes).await;
         };
-        if owner.is_some_and(|owner| owner != resource_id) {
+        if owner.is_some_and(|owner| !owner.is_empty() && owner != resource_id) {
             return native_json(
                 StatusCode::FORBIDDEN,
                 json!({"error":"Access denied: thread belongs to a different resource"}),
