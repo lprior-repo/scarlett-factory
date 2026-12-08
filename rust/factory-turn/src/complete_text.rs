@@ -39,13 +39,23 @@ pub async fn complete_text(
 async fn openai(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
     let api_key = api_key("openai")?;
     let base = models_dev::base_url("openai").unwrap_or_else(|| OPENAI_DEFAULT_BASE.to_owned());
+    responses_text(&api_key, &base, model_id, turns).await
+}
+
+/// One non-streamed OpenAI Responses call against `base`; the output text parts are joined.
+async fn responses_text(
+    api_key: &str,
+    base: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
     let exchange = Exchange {
         model: model_id,
         max_tokens: None,
         turns,
     };
-    let wire = responses_body(&api_key, &exchange, Mode::Unary)?;
-    let body = send_json(&RigHttp::new(origin(&base))?, &wire).await?;
+    let wire = responses_body(api_key, &exchange, Mode::Unary)?;
+    let body = send_json(&RigHttp::new(origin(base))?, &wire).await?;
     let text: String = body["output"]
         .as_array()
         .into_iter()
@@ -137,8 +147,11 @@ async fn models_dev_chat(
         )));
     }
     let api_key = api_key(provider)?;
-    let base = models_dev::base_url(provider)
+    let base = models_dev::model_base_url(provider, model_id)
         .ok_or_else(|| FactoryError::new(format!("no base url for provider {provider}")))?;
+    if models_dev::uses_responses(provider, model_id) {
+        return responses_text(&api_key, &base, model_id, turns).await;
+    }
     let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
     let wire = chat_request(&api_key, model_id, turns, ChatShape::Plain);
     let body = send_json(&http, &wire).await?;
