@@ -132,7 +132,7 @@ fn echo_saved(
             resource_id: (*resource_id).to_owned(),
             role: message.role.to_owned(),
             created_at: message.created_at.to_owned(),
-            content: content_value(message.content)?,
+            content: content_value(message.content),
             msg_type: message.msg_type.map(str::to_owned),
         };
         match saved.iter_mut().find(|s| s.id == entry.id) {
