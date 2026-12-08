@@ -23,6 +23,7 @@ use std::sync::OnceLock;
 
 use super::factory_request_gate;
 use super::{Original, native_json, original};
+use super::factory_mastra_api_builder::plain_not_found;
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
@@ -926,7 +927,6 @@ pub(super) fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) 
 
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.
 pub(super) async fn enhance_instructions(
-    State(original): State<Original>,
     Path(_agent_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -938,7 +938,7 @@ pub(super) async fn enhance_instructions(
         );
     }
     if request.method() != Method::POST {
-        return original::proxy(State(original), request).await;
+        return plain_not_found(request.headers());
     }
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
