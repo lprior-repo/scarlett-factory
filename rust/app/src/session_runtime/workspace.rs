@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use factory_live_sessions::sandbox_lifecycle::{
     Hooks, Lifecycle, LifecycleError, Outcome, Provider, Status,
@@ -63,6 +63,16 @@ impl LocalWorkspace {
     /// Start the sandbox; `hooks.on_start` runs once the provider start has succeeded.
     pub fn start(&mut self, hooks: &mut impl Hooks) -> Result<Outcome, LifecycleError> {
         self.lifecycle.start(&mut self.provider, hooks)
+    }
+
+    /// The session's working directory: the root its own skills and files are read from.
+    pub fn working_directory(&self) -> &Path {
+        &self.provider.working_directory
+    }
+
+    /// Whether the sandbox is running. The session's own skills are served only while it runs.
+    pub fn is_running(&self) -> bool {
+        self.lifecycle.status() == Status::Running
     }
 }
 

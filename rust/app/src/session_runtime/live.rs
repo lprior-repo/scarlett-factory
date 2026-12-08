@@ -1,5 +1,6 @@
 //! One live session: identity, thread binding, and state. Mirrors the session record `createSession` builds.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -13,6 +14,14 @@ use serde_json::{Map, Value};
 use super::start_hook::{RepoPlan, RepoStartHooks};
 use super::state::LiveSessionState;
 use super::workspace::{LocalWorkspace, NoStartHooks};
+
+/// A session's workspace as skill discovery sees it: the directory its skills live under, and
+/// whether the sandbox is running. Skills under a stopped sandbox are not served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRoot {
+    pub working_directory: PathBuf,
+    pub running: bool,
+}
 
 /// A session the registry tracks. Identity fields are fixed at creation; the thread, the
 /// turn count, the pending approvals and the state change through `&self`.
@@ -102,6 +111,17 @@ impl LiveSession {
             workspace: LocalWorkspace::new(spec),
             repo: repo.map(|plan| RepoStartHooks::new(spec.clone(), plan)),
         });
+    }
+
+    /// The session's workspace root: its working directory and whether its sandbox is running.
+    /// None when no workspace is attached. The lock is released before the caller touches disk.
+    pub fn workspace_root(&self) -> Option<WorkspaceRoot> {
+        let slot = self.workspace_slot();
+        let attached = slot.as_ref()?;
+        Some(WorkspaceRoot {
+            working_directory: attached.workspace.working_directory().to_path_buf(),
+            running: attached.workspace.is_running(),
+        })
     }
 
     /// Bind the session to `thread_id`, as `session.thread.switch` does.
