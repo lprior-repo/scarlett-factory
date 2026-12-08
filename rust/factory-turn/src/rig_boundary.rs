@@ -51,7 +51,9 @@ pub fn anthropic_body(
 ) -> Result<WireRequest, FactoryError> {
     let wire = anthropic_wire(api_key, false, exchange.model);
     let request = completion_request(exchange)?;
-    encode_request(&wire, request, mode, |_| {})
+    encode_request(&wire, request, mode, |body| {
+        restore_blank_prompt(body, exchange, "messages");
+    })
 }
 
 /// The OpenAI Responses body for `exchange`, with system turns as `system`
@@ -66,7 +68,10 @@ pub fn responses_body(
         exchange.model,
     );
     let request = completion_request(exchange)?;
-    encode_request(&wire, request, mode, restore_responses_items)
+    encode_request(&wire, request, mode, |body| {
+        restore_responses_items(body);
+        restore_blank_prompt(body, exchange, "input");
+    })
 }
 
 /// Decodes a Messages SSE reply into classified events.
@@ -95,9 +100,40 @@ fn completion_request(exchange: &Exchange<'_>) -> Result<CompletionRequest, Fact
         .turns
         .split_last()
         .ok_or_else(|| FactoryError::new("an exchange has at least one turn"))?;
-    Ok(CompletionRequest::new(to_rig(prompt))
+    // Rig drops a blank user turn, and a Responses body with no input item is refused.
+    // The encoder sees a stand-in and `restore_blank_prompt` puts the exact text back.
+    let rig_prompt = if is_blank_user(prompt) {
+        RigMessage::user(BLANK_PROMPT_STAND_IN)
+    } else {
+        to_rig(prompt)
+    };
+    Ok(CompletionRequest::new(rig_prompt)
         .messages(earlier.iter().map(to_rig))
         .max_tokens(exchange.max_tokens))
+}
+
+const BLANK_PROMPT_STAND_IN: &str = ".";
+
+fn is_blank_user(turn: &Turn<'_>) -> bool {
+    turn.speaker == Speaker::User && turn.text.trim().is_empty()
+}
+
+/// Writes a blank prompt's exact text into the last item under `key`, where rig's
+/// encoder placed the stand-in. Rig's `messages()` keeps the prompt last.
+fn restore_blank_prompt(body: &mut Value, exchange: &Exchange<'_>, key: &str) {
+    let Some(prompt) = exchange.turns.last().filter(|turn| is_blank_user(turn)) else {
+        return;
+    };
+    let part = body
+        .get_mut(key)
+        .and_then(Value::as_array_mut)
+        .and_then(|items| items.last_mut())
+        .and_then(|item| item.get_mut("content"))
+        .and_then(Value::as_array_mut)
+        .and_then(|parts| parts.last_mut());
+    if let Some(part) = part {
+        part["text"] = Value::String(prompt.text.to_owned());
+    }
 }
 
 fn to_rig(turn: &Turn<'_>) -> RigMessage {

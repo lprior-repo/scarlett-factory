@@ -30,7 +30,7 @@ Reachability: `Wire::encode` is public and returns the encoded request. `complet
 
 ## Streaming (SSE)
 
-- Rig: `Framing::Sse.split` (`rig_core::wire`) yields the event data; `MessagesDecoder` (Anthropic) and `ResponsesDecoder` (OpenAI) classify each frame. Wrapped in `rust/factory-turn/src/rig_boundary.rs` as `decode_anthropic_sse` and `decode_responses_sse`.
+- Rig: `Framing::Sse.split` (`rig_core::wire`) yields the event data; `MessagesDecoder` (Anthropic) and `ResponsesDecoder` (OpenAI) classify each frame. Wrapped in `rust/factory-turn/src/rig_boundary.rs` as `decode_anthropic_sse` and `decode_responses_sse`. Both take a complete buffered reply (`&[u8]`), not a live stream: they are not incremental, and nothing here proves behavior when a frame is split across network chunks.
 - Oracle: none. `original.provider.jsonl` holds 7 streamed request bodies and no stream replies, so `tests/replay_rig_sse.rs` decodes hand-authored replies in each provider's documented event sequence. Those tests pin rig's classification, not the original's bytes.
 - Status: **Adopted for decode.** The custom-provider stream check stays hand-rolled (see below).
 
