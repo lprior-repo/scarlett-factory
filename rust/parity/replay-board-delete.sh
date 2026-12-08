@@ -32,6 +32,7 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
 chmod +x "$wrapper"
 base=
 project=a5100000-0000-4000-8000-000000000001
+orphan_project=a5100000-0000-4000-8000-000000000002
 project_path=/web/factory/projects/$project
 headers=(-H 'User-Agent: scarlett-parity-board-delete' -H 'Accept: application/json')
 server=
@@ -99,6 +100,26 @@ COMMIT;
 SQL
 }
 
+# A second project keeps the orphan out of the first project's census. The original's
+# Cards.findMany throws on the orphaned board item, so DELETE answers 500 before any write.
+seed_orphan() {
+    start_server seed-orphan 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    local project_url=$base/web/factory/projects/$orphan_project
+    curl -fsS --max-time 10 "${headers[@]}" "$project_url/boards" >/dev/null
+    curl -fsS --max-time 10 "${headers[@]}" "$project_url/intake-routes" >/dev/null
+    curl -fsS --max-time 10 "${headers[@]}" -H 'Content-Type: application/json' \
+        --data '{"key":"custom-orphan","name":"custom-orphan","description":null,"phases":[{"key":"open","name":"Open","kind":"resting"},{"key":"done","name":"Done","kind":"terminal"}]}' \
+        "$project_url/boards" >/dev/null
+    stop_server
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<SQL
+INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+                                stage_history, sessions, created_by, created_at, updated_at)
+VALUES ('72000000-0000-4000-8000-000000000201', 'local', '$orphan_project',
+        '71000000-0000-4000-8000-000000000299', 'custom-orphan', '["open"]', '[]', '{}', 'local',
+        '2026-02-03T10:00:00Z', '2026-02-03T10:00:00Z');
+SQL
+}
+
 sql() {
     psql "$DATABASE_URL" -XAtq -F $'\t' -v ON_ERROR_STOP=1 "$@"
 }
@@ -121,6 +142,7 @@ SQL
 }
 
 seed_state
+seed_orphan
 dump_state "$root/before.tsv"
 "$recorder" app record "$root" --name board-delete --http --no-traps \
     --inputs "$source_dir/board-delete-inputs.jsonl" --ready 'GET /health' \
@@ -134,7 +156,7 @@ report=$root/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 17 and .total == 17 and
+jq -e '.passed == 18 and .total == 18 and
     .fallback.names == []' "$report" || {
     cat -- "$report"
     exit 1

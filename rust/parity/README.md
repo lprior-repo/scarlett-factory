@@ -200,7 +200,7 @@ With the disposable database populated and both servers stopped, compare manual 
 bash rust/parity/replay-build-history.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-All 17 cases matched without fallback or changes to stored build metadata. Scarlett's local sandbox cannot build templates: a project in the current organization returns `404 no_builds`, regardless of its stored build metadata or the POST body. Malformed, missing, and other-organization project IDs return `404 Project not found` first.
+All 18 cases matched without fallback or changes to stored build metadata. Scarlett's local sandbox cannot build templates: a project in the current organization returns `404 no_builds`, regardless of its stored build metadata or the POST body. Malformed, missing, and other-organization project IDs return `404 Project not found` first.
 
 With the same populated database and both servers stopped, record the intake and static UI cases:
 
