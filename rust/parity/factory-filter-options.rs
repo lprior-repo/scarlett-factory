@@ -16,15 +16,19 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use super::factory_http_snapshot::{self, Snapshot};
+use super::factory_js_fault::{JsFault, field, iterate, values_of};
 use super::factory_js_text::is_whitespace;
 
-/// Why the filter options cannot be served natively. Every variant delegates to the Node route.
+/// Why the filter options cannot be served natively. `Shape` delegates to the Node route; `Js`
+/// is the TypeError the original's card read throws, a 500 with V8's message.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub(super) enum FilterOptionsError {
     #[error("`{0}` has a shape the native filter options do not model")]
     Shape(&'static str),
     #[error("the filter collation data could not be loaded")]
     Collation,
+    #[error(transparent)]
+    Js(#[from] JsFault),
 }
 
 /// The actors `isHumanActorId` excludes outright; prefixed actors are excluded in `human_actor`.
@@ -275,19 +279,15 @@ fn actors_of<'a>(
     if let Some(actor) = human_actor(card.get("createdBy"))? {
         actors.push(actor);
     }
-    for entry in array(card.get("stageHistory"), "stageHistory")? {
-        let entry = object(Some(entry), "stageHistory entry")?;
-        for field in ["by", "exitedBy"] {
-            if let Some(actor) = human_actor(entry.get(field))? {
+    for entry in iterate(card.get("stageHistory"), "card.stageHistory")? {
+        for name in ["by", "exitedBy"] {
+            if let Some(actor) = human_actor(field(Some(entry), name)?)? {
                 actors.push(actor);
             }
         }
     }
-    for session in object(card.get("sessions"), "sessions")?.values() {
-        if session.is_null() {
-            return Err(FilterOptionsError::Shape("session"));
-        }
-        if let Some(actor) = human_actor(session.get("startedBy"))? {
+    for session in values_of(card.get("sessions"))? {
+        if let Some(actor) = human_actor(field(Some(session), "startedBy")?)? {
             actors.push(actor);
         }
     }

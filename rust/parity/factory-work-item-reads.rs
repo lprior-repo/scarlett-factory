@@ -13,9 +13,10 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row};
 use super::factory_board_cursors::{Board, CLOCK_SKEW_MS, Cache, Card};
 use super::factory_card_activity_read;
 use super::factory_card_search::CardSearch;
-use super::factory_filter_options;
+use super::factory_filter_options::{self, FilterOptionsError};
 use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_intake_registry::{RegistryError, review_board_in_use};
+use super::factory_js_fault::{JsFault, keys_len};
 use super::factory_js_text::is_whitespace;
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
@@ -93,6 +94,8 @@ pub(super) enum WorkItemReadError {
     },
     #[error("the board cursor is outside the supported time range")]
     CursorTimestamp,
+    #[error(transparent)]
+    Js(#[from] JsFault),
 }
 
 enum Filter<'a> {
@@ -356,7 +359,7 @@ async fn read(
         // The rows and cursor are now fixed; serialization doesn't need a database connection
         // or to block another request for this board.
         drop(refresh_lock);
-        return Ok(read_cached(&board, filter, since, removed));
+        return Ok(read_cached(&board, filter, since, removed)?);
     }
     cache.remove(scope);
     missing_work(&mut tx, scope, None).await?;
@@ -365,16 +368,20 @@ async fn read(
     } else {
         None
     };
-    let (limit, search) = match &filter {
-        Filter::Unstarted { query, limit } => {
-            let bad_sessions: bool = sqlx::query_scalar(BAD_SESSIONS)
+    let bad_sessions: bool = match &filter {
+        Filter::Unstarted { .. } => {
+            sqlx::query_scalar(BAD_SESSIONS)
                 .bind(org_id)
                 .bind(project_id)
                 .fetch_one(&mut *tx)
-                .await?;
-            if bad_sessions {
-                return Ok(WorkItemRead::Delegate);
-            }
+                .await?
+        }
+        _ => false,
+    };
+    let (limit, search) = match &filter {
+        // A non-object `sessions` anywhere makes the unstarted read whole: the original throws or
+        // counts per card (see factory-js-fault), which the SQL predicate cannot express.
+        Filter::Unstarted { query, limit } if !bad_sessions => {
             let search = (!query.chars().all(is_whitespace)).then(|| CardSearch::new(query));
             (Some(*limit), search)
         }
@@ -393,10 +400,14 @@ async fn read(
                 .push_bind(sources)
                 .push(")))");
         }
-        Filter::Whole | Filter::Sessions(_) | Filter::Activity(_) | Filter::Options => {}
-        Filter::Unstarted { .. } => {
+        Filter::Unstarted { .. } if !bad_sessions => {
             sql.push(" AND b.sessions::jsonb = '{}'::jsonb");
         }
+        Filter::Whole
+        | Filter::Sessions(_)
+        | Filter::Activity(_)
+        | Filter::Options
+        | Filter::Unstarted { .. } => {}
     }
     sql.push(" ORDER BY ");
     if limit.is_some() {
@@ -437,20 +448,28 @@ async fn read(
             factory_http_snapshot::board(&cards, &id, None),
         )));
     }
+    if let Filter::Unstarted { query, limit } = &filter
+        && bad_sessions
+    {
+        return Ok(unstarted(&cards, query, *limit)?);
+    }
     if let Filter::Sessions(wanted) = filter {
         return Ok(
-            match factory_session_cards::select(&cards, wanted.as_ref()) {
+            match factory_session_cards::select(&cards, wanted.as_ref())? {
                 Some(cards) => part(cards, None, false),
                 None => WorkItemRead::Delegate,
             },
         );
     }
     if let Filter::Activity(since) = filter {
-        return Ok(read_activity(&cards, since));
+        return Ok(read_activity(&cards, since)?);
     }
     if matches!(filter, Filter::Options) {
-        return Ok(factory_filter_options::snapshot(&cards)
-            .map_or(WorkItemRead::Delegate, WorkItemRead::Snapshot));
+        return match factory_filter_options::snapshot(&cards) {
+            Ok(snapshot) => Ok(WorkItemRead::Snapshot(snapshot)),
+            Err(FilterOptionsError::Js(fault)) => Err(fault.into()),
+            Err(_) => Ok(WorkItemRead::Delegate),
+        };
     }
     Ok(part(
         &cards,
@@ -459,9 +478,12 @@ async fn read(
     ))
 }
 
-fn read_activity<'a>(cards: impl IntoIterator<Item = &'a Value>, since: i64) -> WorkItemRead {
-    factory_card_activity_read::body(cards, since)
-        .map_or(WorkItemRead::Delegate, WorkItemRead::Hashed)
+fn read_activity<'a>(
+    cards: impl IntoIterator<Item = &'a Value>,
+    since: i64,
+) -> Result<WorkItemRead, JsFault> {
+    Ok(factory_card_activity_read::body(cards, since)?
+        .map_or(WorkItemRead::Delegate, WorkItemRead::Hashed))
 }
 
 fn part<'a>(
@@ -605,15 +627,15 @@ fn read_cached(
     filter: Filter<'_>,
     since: Option<Since>,
     mut removed: Vec<String>,
-) -> WorkItemRead {
+) -> Result<WorkItemRead, JsFault> {
     if let Some(since) = since {
         if since.canonical && since.millis == board.cursor {
-            return WorkItemRead::Delta(factory_http_snapshot::delta(
+            return Ok(WorkItemRead::Delta(factory_http_snapshot::delta(
                 [],
                 &[],
                 board.check(),
                 board.cursor,
-            ));
+            )));
         }
         if !removed.is_empty() {
             let live: HashSet<_> = board.cards.iter().map(|card| card.id()).collect();
@@ -627,21 +649,21 @@ fn read_cached(
                     .is_some_and(|stamp| stamp > since.millis - CLOCK_SKEW_MS)
             })
             .map(|card| &card.wire);
-        return WorkItemRead::Delta(factory_http_snapshot::delta(
+        return Ok(WorkItemRead::Delta(factory_http_snapshot::delta(
             changed,
             &removed,
             board.check(),
             board.cursor,
-        ));
+        )));
     }
     let cards = board.cards.iter().map(|card| &card.wire);
     match filter {
-        Filter::Whole => WorkItemRead::Snapshot(board.full()),
+        Filter::Whole => Ok(WorkItemRead::Snapshot(board.full())),
         Filter::Activity(since) => read_activity(cards, since),
-        Filter::Options => board
-            .filter_options()
-            .map_or(WorkItemRead::Delegate, WorkItemRead::Snapshot),
-        Filter::Ids(ids) => part(
+        Filter::Options => Ok(board
+            .filter_options()?
+            .map_or(WorkItemRead::Delegate, WorkItemRead::Snapshot)),
+        Filter::Ids(ids) => Ok(part(
             board
                 .cards
                 .iter()
@@ -649,35 +671,41 @@ fn read_cached(
                 .map(|card| &card.wire),
             None,
             true,
-        ),
-        Filter::Sources(sources) => part(
+        )),
+        Filter::Sources(sources) => Ok(part(
             cards.filter(|card| from_sources(card, &sources)),
             None,
             false,
+        )),
+        Filter::Sessions(wanted) => Ok(
+            match factory_session_cards::select(cards, wanted.as_ref())? {
+                Some(cards) => part(cards, None, false),
+                None => WorkItemRead::Delegate,
+            },
         ),
-        Filter::Sessions(wanted) => match factory_session_cards::select(cards, wanted.as_ref()) {
-            Some(cards) => part(cards, None, false),
-            None => WorkItemRead::Delegate,
-        },
-        Filter::Unstarted { query, limit } => {
-            let search = (!query.chars().all(is_whitespace)).then(|| CardSearch::new(query));
-            let mut found = Vec::new();
-            for card in cards {
-                let Some(sessions) = card["sessions"].as_object() else {
-                    return WorkItemRead::Delegate;
-                };
-                if sessions.is_empty() && search.as_ref().is_none_or(|search| search.matches(card))
-                {
-                    found.push(card);
-                }
-            }
-            let total = found.len();
-            // Four-digit UTC ISO timestamps sort by their JS millisecond value.
-            found.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
-            found.truncate(limit);
-            part(found, Some(total), false)
+        Filter::Unstarted { query, limit } => unstarted(cards, query, limit),
+    }
+}
+
+fn unstarted<'a>(
+    cards: impl IntoIterator<Item = &'a Value>,
+    query: &str,
+    limit: usize,
+) -> Result<WorkItemRead, JsFault> {
+    let search = (!query.chars().all(is_whitespace)).then(|| CardSearch::new(query));
+    let mut found = Vec::new();
+    for card in cards {
+        if keys_len(card.get("sessions"))? == 0
+            && search.as_ref().is_none_or(|search| search.matches(card))
+        {
+            found.push(card);
         }
     }
+    let total = found.len();
+    // Four-digit UTC ISO timestamps sort by their JS millisecond value.
+    found.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+    found.truncate(limit);
+    Ok(part(found, Some(total), false))
 }
 
 fn from_sources(card: &Value, wanted: &[&str]) -> bool {

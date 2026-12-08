@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::factory_filter_options::{self, FilterOptionsError};
 use super::factory_http_snapshot::{self, Snapshot};
+use super::factory_js_fault::JsFault;
 use super::factory_work_item_wire::CardWireError;
 
 const MAX_PROJECTS: usize = 100;
@@ -128,14 +129,16 @@ impl Board {
         }))
     }
 
-    pub(super) fn filter_options(&self) -> Option<Arc<Snapshot>> {
-        self.filter_options
-            .get_or_init(|| {
-                factory_filter_options::snapshot(self.cards.iter().map(|card| &card.wire))
-            })
-            .as_ref()
-            .ok()
-            .map(Arc::clone)
+    /// `Err` is a JavaScript fault the original throws (a 500); `Ok(None)` delegates a shape the
+    /// native read does not model.
+    pub(super) fn filter_options(&self) -> Result<Option<Arc<Snapshot>>, JsFault> {
+        match self.filter_options.get_or_init(|| {
+            factory_filter_options::snapshot(self.cards.iter().map(|card| &card.wire))
+        }) {
+            Ok(snapshot) => Ok(Some(Arc::clone(snapshot))),
+            Err(FilterOptionsError::Js(fault)) => Err(fault.clone()),
+            Err(_) => Ok(None),
+        }
     }
 
     pub(super) fn check(&self) -> &str {
