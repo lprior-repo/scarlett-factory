@@ -4,7 +4,7 @@
 //! `storage/domains/source-control/base.js:292-294` (`isSeenBy`), `:369-391` (`toSession`),
 //! `:1145-1148` (`sessions.list`), and `routes/project-sessions.js:8-68` (owner profiles).
 
-use super::factory_projects::is_uuid;
+use super::factory_request_gate::local_request;
 use super::factory_source_control_reads::date_string;
 use super::{ProjectReads, native_json};
 use axum::{
@@ -17,11 +17,24 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
-// Mirrors `resolveProjectRepository` (source-control-sessions.js:146-170): org-scoped through the connection.
+// The authenticated tenant. `LocalFactoryAuth` resolves the local request to org and user `local`
+// (`@mastra/factory/dist/local-auth.js:3-7,39-46`).
+struct Tenant {
+    org: &'static str,
+    user: &'static str,
+}
+
+const LOCAL_TENANT: Tenant = Tenant {
+    org: "local",
+    user: "local",
+};
+
+// Mirrors `resolveProjectRepository` (source-control-sessions.js:146-171): org-scoped through the connection and limited to the configured version-control integrations.
 const REPOSITORY: &str = "SELECT pr.id::text FROM factory_project_repositories pr \
 JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id \
 JOIN source_control_installations i ON i.id::text = c.installation_id \
-WHERE pr.id = $2::uuid AND i.org_id = $1 AND i.integration_id = c.integration_id \
+JOIN source_control_repositories r ON r.id::text = pr.repository_id AND r.installation_id = c.installation_id \
+WHERE pr.id = $2::uuid AND i.org_id = $1 AND i.integration_id = c.integration_id AND c.integration_id = ANY($3) \
 AND EXISTS (SELECT 1 FROM factory_projects p WHERE p.id::text = c.factory_project_id AND p.org_id = $1)";
 // `sessions.list` filters by project repository only (base.js:1145-1148); order is storage insertion order.
 const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, \
@@ -58,7 +71,7 @@ struct Session {
 enum Lookup {
     Found(Value),
     Missing,
-    // Postgres rejects a non-uuid bind for the `uuid` primary key before any row is read.
+    // Postgres rejects text its `uuid` parser refuses (`is_pg_uuid`) before any row is read.
     Malformed,
 }
 
@@ -66,8 +79,41 @@ fn is_private(session: &Session) -> bool {
     session.visibility.as_deref() == Some("private")
 }
 
-async fn sessions(pool: &PgPool, id: &str) -> Result<Lookup, sqlx::Error> {
-    if !is_uuid(id) {
+/// Accepts exactly the text PostgreSQL's `uuid_in` (`string_to_uuid`) accepts: optional braces, 32
+/// hex digits, and an optional hyphen after every four digits. The `::uuid` cast in `REPOSITORY`
+/// normalises the accepted text.
+fn is_pg_uuid(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let braced = bytes.first() == Some(&b'{');
+    let mut at = usize::from(braced);
+    for group in 0..16 {
+        let Some(&[high, low]) = bytes.get(at..at + 2) else {
+            return false;
+        };
+        if !high.is_ascii_hexdigit() || !low.is_ascii_hexdigit() {
+            return false;
+        }
+        at += 2;
+        if group % 2 == 1 && group < 15 && bytes.get(at) == Some(&b'-') {
+            at += 1;
+        }
+    }
+    if braced {
+        if bytes.get(at) != Some(&b'}') {
+            return false;
+        }
+        at += 1;
+    }
+    at == bytes.len()
+}
+
+async fn sessions(
+    pool: &PgPool,
+    integrations: &[&str],
+    tenant: &Tenant,
+    id: &str,
+) -> Result<Lookup, sqlx::Error> {
+    if !is_pg_uuid(id) {
         return Ok(Lookup::Malformed);
     }
     let mut tx = pool.begin().await?;
@@ -75,8 +121,9 @@ async fn sessions(pool: &PgPool, id: &str) -> Result<Lookup, sqlx::Error> {
         .execute(&mut *tx)
         .await?;
     let repository: Option<(String,)> = sqlx::query_as(REPOSITORY)
-        .bind("local")
+        .bind(tenant.org)
         .bind(id)
+        .bind(integrations)
         .fetch_optional(&mut *tx)
         .await?;
     let Some((repository_id,)) = repository else {
@@ -87,10 +134,10 @@ async fn sessions(pool: &PgPool, id: &str) -> Result<Lookup, sqlx::Error> {
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;
-    // `isSeenBy` (base.js:292-294) with viewer `local`.
+    // `isSeenBy` (base.js:292-294) with the authenticated user as viewer.
     let listed = rows
         .iter()
-        .filter(|session| !is_private(session) || session.user_id == "local")
+        .filter(|session| !is_private(session) || session.user_id == tenant.user)
         .map(wire)
         .collect::<Vec<_>>();
     Ok(Lookup::Found(json!({ "sessions": listed })))
@@ -132,7 +179,23 @@ pub(super) async fn source_control_sessions(
     Path(project_repository_id): Path<String>,
     request: Request,
 ) -> Response {
-    match sessions(&storage.pool, &project_repository_id).await {
+    // `resolveOrgTenant` (source-control-sessions.js:128-146): without a tenant the answer is
+    // auth_required before any project lookup.
+    if !local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized", "reason": "auth_required"}),
+            request.headers(),
+        );
+    }
+    match sessions(
+        &storage.pool,
+        storage.integrations,
+        &LOCAL_TENANT,
+        &project_repository_id,
+    )
+    .await
+    {
         Ok(Lookup::Found(body)) => native_json(StatusCode::OK, body, request.headers()),
         Ok(Lookup::Missing) => native_json(
             StatusCode::NOT_FOUND,
