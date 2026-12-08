@@ -31,8 +31,7 @@ const NEEDS_ORIGINAL: &str = "SELECT to_regclass('work_items') IS NOT NULL OR EX
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
         AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-        AND (w.id IS NULL OR b.board IS DISTINCT FROM 'work' \
-            OR b.sessions::jsonb IS DISTINCT FROM '{}'::jsonb)) OR EXISTS (\
+        AND (w.id IS NULL OR b.board IS DISTINCT FROM 'work')) OR EXISTS (\
     SELECT 1 FROM factory_work_item_subscriptions WHERE org_id = $1 AND factory_project_id = $2)";
 
 // Project membership uses the original text scope and primary repository link. The connection
@@ -95,6 +94,7 @@ struct Query<'a> {
     source: Option<&'a str>,
     pinned: HashSet<&'a str>,
     open: Option<&'a str>,
+    children: bool,
     windows: HashMap<&'a str, usize>,
 }
 
@@ -164,6 +164,7 @@ fn query<'a>(pairs: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<Query<'a>> {
             }
         },
         open: first("open"),
+        children: first("children").is_some(),
         pinned: HashSet::new(),
         windows: HashMap::new(),
     };
@@ -455,6 +456,10 @@ impl Session {
             card: None,
             item_id: None,
             thread_id: None,
+            card_session_ids: None,
+            card_status: None,
+            child_rows: None,
+            phase_label: None,
         }
     }
 }
@@ -506,6 +511,14 @@ struct Row<'a> {
     item_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thread_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    card_session_ids: Option<Vec<&'a str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    card_status: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child_rows: Option<Vec<Row<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase_label: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -565,24 +578,37 @@ impl GroupKey<'_> {
 }
 
 impl Query<'_> {
-    fn matches(&self, entry: &Entry<'_>, cutoff: Option<i64>) -> bool {
-        let session = entry.session;
+    fn matches(&self, unit: &Unit<'_>, cutoff: Option<i64>) -> bool {
+        let session = unit.lead.session;
         let owner = match self.owner {
             OwnerFilter::All => true,
             OwnerFilter::Mine => session.user_id == LOCAL,
             OwnerFilter::User(id) => session.user_id == id,
         };
+        let status = if self.children {
+            unit.lead.status
+        } else {
+            unit.status
+        };
         owner
             && self.source.is_none_or(|source| session.source() == source)
-            && self.status.is_none_or(|status| status == entry.status)
-            && cutoff.is_none_or(|min| session.updated_at.timestamp_millis() >= min)
+            && self.status.is_none_or(|wanted| wanted == status)
+            && cutoff.is_none_or(|min| unit.updated >= min)
     }
 
-    fn sort_time(&self, session: &Session) -> i64 {
-        match self.sort {
-            Sort::Created => session.created_at.timestamp_millis(),
-            Sort::Activity | Sort::Updated => session.updated_at.timestamp_millis(),
-        }
+    fn order(&self, a: &Unit<'_>, b: &Unit<'_>) -> std::cmp::Ordering {
+        let key = |unit: &Unit<'_>| match self.sort {
+            Sort::Created => unit.lead.session.created_at.timestamp_millis(),
+            Sort::Activity | Sort::Updated => unit.updated,
+        };
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| match self.sort {
+                Sort::Activity => activity_rank(a.status).cmp(&activity_rank(b.status)),
+                Sort::Updated | Sort::Created => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| key(b).cmp(&key(a)))
+            .then_with(|| b.lead.session.session_id.cmp(&a.lead.session.session_id))
     }
 
     fn group_key<'a>(&self, session: &'a Session) -> GroupKey<'a> {
@@ -595,11 +621,14 @@ impl Query<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
 struct CardLink<'a> {
     value: &'a Value,
     id: &'a str,
     thread_id: &'a str,
+    // The card's lead session, shown as the row itself rather than as a child.
+    lead: bool,
+    rank: i64,
+    phase_label: Option<String>,
 }
 
 // One visible session with its status and, when a card holds it, the card it renders under.
@@ -610,11 +639,15 @@ struct Entry<'a> {
 }
 
 impl<'a> Entry<'a> {
+    fn lead(&self) -> bool {
+        self.card.as_ref().is_none_or(|link| link.lead)
+    }
+
     fn wire(&self, pinned: bool) -> Row<'a> {
         let session: &'a Session = self.session;
         let mut row = session.wire(pinned);
         row.status = self.status;
-        if let Some(link) = self.card {
+        if let Some(link) = &self.card {
             let card = link.value;
             if let Some(updated) = card.get("updatedAt").and_then(Value::as_str) {
                 row.updated_at = updated.to_owned();
@@ -639,9 +672,11 @@ fn settled(card: &Value) -> bool {
     card.get("stages")
         .and_then(Value::as_array)
         .is_some_and(|stages| {
-            stages
-                .iter()
-                .any(|stage| stage.as_str().is_some_and(|key| WORK_TERMINAL.contains(&key)))
+            stages.iter().any(|stage| {
+                stage
+                    .as_str()
+                    .is_some_and(|key| WORK_TERMINAL.contains(&key))
+            })
         })
 }
 
@@ -660,23 +695,69 @@ fn has_change_request(card: &Value) -> bool {
             })
 }
 
-/// Oracle `indexSession` for a quiescent controller: a card-backed session takes its card's
-/// status (waiting for a person, else done once the card has a terminal stage) and time.
-/// Multi-session cards need the opened thread and delegate.
+/// Oracle `cardThreadSession`: the session of the first visited context, else the first session
+/// filed under a well-known key, else the first session in key order.
+fn card_lead<'a>(
+    card: &Value,
+    sessions: &'a Map<String, Value>,
+    column: &str,
+) -> Option<SessionRef<'a>> {
+    if let Some(context) = visited_contexts(card, sessions, column).first() {
+        return context_session(sessions, context);
+    }
+    ["triage", "plan", "work", "review", "chat"]
+        .iter()
+        .find_map(|key| sessions.get(*key).and_then(session_ref))
+        .or_else(|| sessions.values().next().and_then(session_ref))
+}
+
+/// One card's lead session, and each other session's position among the card's contexts with
+/// that context's label (oracle `cardRank` and `phaseLabel`).
+struct Lane<'a> {
+    lead: &'a str,
+    contexts: HashMap<&'a str, (usize, String)>,
+    len: usize,
+}
+
+fn card_lane(card: &Value) -> Option<Lane<'_>> {
+    let sessions = card_sessions(card)?;
+    let column = card
+        .get("stages")
+        .and_then(Value::as_array)
+        .and_then(|stages| stages.first())
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let lead = card_lead(card, sessions, column)?;
+    let contexts = card_context_sessions(card, column)?;
+    let len = contexts.len();
+    let contexts = contexts
+        .into_iter()
+        .enumerate()
+        .map(|(pos, context)| (context.reference.session_id, (pos, context.label)))
+        .collect();
+    Some(Lane {
+        lead: lead.session_id,
+        contexts,
+        len,
+    })
+}
+
 fn session_entries<'a>(
     sessions: &'a [Session],
     cards: &'a [Value],
     awaiting: &HashSet<String>,
 ) -> Option<Vec<Entry<'a>>> {
-    for card in cards {
-        if has_change_request(card) || card.get("sessions")?.as_object()?.len() > 1 {
-            return None;
-        }
+    if cards.iter().any(has_change_request) {
+        return None;
     }
     let placements = card_session_index(cards)?;
     let by_id: HashMap<&str, &Value> = cards
         .iter()
         .map(|card| Some((card.get("id")?.as_str()?, card)))
+        .collect::<Option<_>>()?;
+    let lanes: HashMap<&str, Lane<'a>> = cards
+        .iter()
+        .map(|card| Some((card.get("id")?.as_str()?, card_lane(card)?)))
         .collect::<Option<_>>()?;
     let mut entries = Vec::with_capacity(sessions.len());
     for session in sessions {
@@ -692,6 +773,13 @@ fn session_entries<'a>(
             continue;
         };
         let value = *by_id.get(id)?;
+        let lane = lanes.get(id)?;
+        let lead = session.session_id.as_str() == lane.lead;
+        let (rank, phase_label) = match lane.contexts.get(session.session_id.as_str()) {
+            Some((pos, label)) if !lead => (*pos as i64, Some(label.clone())),
+            _ if lead => (-1, None),
+            _ => (lane.len as i64, None),
+        };
         let status = if awaiting.contains(id) {
             "waiting"
         } else if settled(value) {
@@ -706,68 +794,206 @@ fn session_entries<'a>(
                 value,
                 id,
                 thread_id,
+                lead,
+                rank,
+                phase_label,
             }),
         });
     }
     Some(entries)
 }
 
+// Oracle `oneRowPerCard`: a card's sessions collapse into one unit shown under its lead.
+struct Unit<'a> {
+    lead: &'a Entry<'a>,
+    members: Vec<(&'a Entry<'a>, bool)>,
+    status: &'static str,
+    pinned: bool,
+    updated: i64,
+}
+
+impl<'a> Unit<'a> {
+    fn new(entries: Vec<&'a Entry<'a>>, query: &Query<'_>) -> Self {
+        let lead = entries
+            .iter()
+            .copied()
+            .find(|entry| entry.lead())
+            .unwrap_or(entries[0]);
+        let members: Vec<(&'a Entry<'a>, bool)> = entries
+            .iter()
+            .map(|&entry| {
+                (
+                    entry,
+                    query.pinned.contains(entry.session.session_id.as_str()),
+                )
+            })
+            .collect();
+        let pinned = members.iter().any(|(_, pinned)| *pinned);
+        let status = if entries.iter().any(|entry| entry.status == "waiting") {
+            "waiting"
+        } else {
+            lead.status
+        };
+        let updated = entries
+            .iter()
+            .find_map(|entry| entry.card.as_ref())
+            .and_then(|link| link.value.get("updatedAt")?.as_str())
+            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+            .map_or(lead.session.updated_at.timestamp_millis(), |time| {
+                time.timestamp_millis()
+            });
+        Self {
+            lead,
+            members,
+            status,
+            pinned,
+            updated,
+        }
+    }
+
+    fn holds(&self, session_id: Option<&str>) -> bool {
+        session_id.is_some_and(|id| {
+            self.members
+                .iter()
+                .any(|(entry, _)| entry.session.session_id == id)
+        })
+    }
+
+    fn wire(&self, children: bool) -> Row<'a> {
+        let mut row = self.lead.wire(self.pinned);
+        row.status = if children {
+            self.lead.status
+        } else {
+            self.status
+        };
+        if self.members.len() > 1 {
+            if children {
+                row.card_status = Some(self.status);
+                let mut others: Vec<(&'a Entry<'a>, bool)> = self
+                    .members
+                    .iter()
+                    .filter(|(entry, _)| !entry.lead())
+                    .copied()
+                    .collect();
+                others.sort_by_key(|(entry, _)| entry.card.as_ref().map_or(0, |link| link.rank));
+                row.child_rows = Some(
+                    others
+                        .into_iter()
+                        .map(|(entry, pinned)| {
+                            let mut child = entry.wire(pinned);
+                            child.phase_label = entry
+                                .card
+                                .as_ref()
+                                .and_then(|link| link.phase_label.clone());
+                            child
+                        })
+                        .collect(),
+                );
+            } else {
+                row.card_session_ids = Some(
+                    self.members
+                        .iter()
+                        .map(|(entry, _)| entry.session.session_id.as_str())
+                        .collect(),
+                );
+            }
+        }
+        row
+    }
+}
+
+fn activity_rank(status: &str) -> u8 {
+    match status {
+        "waiting" | "working" => 0,
+        "done" => 2,
+        _ => 1,
+    }
+}
+
 fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Snapshot<'a> {
-    use std::cmp::Reverse;
+    let mut cards: Vec<Vec<&'a Entry<'a>>> = Vec::new();
+    let mut by_card: HashMap<&str, usize> = HashMap::new();
+    for entry in entries {
+        match entry.card.as_ref() {
+            None => cards.push(vec![entry]),
+            Some(link) => match by_card.entry(link.id) {
+                std::collections::hash_map::Entry::Occupied(slot) => {
+                    cards[*slot.get()].push(entry);
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(cards.len());
+                    cards.push(vec![entry]);
+                }
+            },
+        }
+    }
+    let units: Vec<Unit<'a>> = cards
+        .into_iter()
+        .map(|members| Unit::new(members, query))
+        .collect();
 
     let mut any_factory = false;
     let mut owners = BTreeSet::new();
-    let cutoff = query.updated_hours.map(|hours| now - hours * HOUR_MS);
-    let mut matching = Vec::new();
-    for entry in entries {
-        let session = entry.session;
+    for unit in &units {
+        let session = unit.lead.session;
         any_factory |= session.source() == "board:work";
         owners.insert((session.user_id.as_str(), session.factory_owner()));
-        if query.matches(entry, cutoff) {
-            matching.push((entry, query.pinned.contains(session.session_id.as_str())));
-        }
     }
-    let matching_count = matching.len();
-    matching.sort_unstable_by_key(|&(entry, pinned)| {
-        (
-            Reverse(pinned),
-            Reverse(query.sort_time(entry.session)),
-            Reverse(&entry.session.session_id),
-        )
-    });
 
-    // Remember the first matching row of each group, not a key sort.
-    let mut by_key = HashMap::new();
-    let mut groups = Vec::<Group<'a>>::new();
-    for (entry, pinned) in matching {
-        let session = entry.session;
-        let (index, limit) = *by_key
-            .entry(query.group_key(session))
-            .or_insert_with_key(|key| {
-                let key = key.wire();
-                let limit = query.windows.get(key.as_ref()).copied().unwrap_or(WINDOW);
-                let index = groups.len();
-                groups.push(Group {
-                    key,
-                    total: 0,
-                    open_index: None,
-                    rows: Vec::new(),
-                });
-                (index, limit)
-            });
-        let group = &mut groups[index];
-        let open = query.open == Some(session.session_id.as_str());
-        if open {
-            group.open_index = Some(group.total);
-        }
-        if open || group.total < limit {
-            group.rows.push(entry.wire(pinned));
-        }
-        group.total += 1;
+    let cutoff = query.updated_hours.map(|hours| now - hours * HOUR_MS);
+    let mut matching: Vec<&Unit<'a>> = units
+        .iter()
+        .filter(|unit| query.matches(unit, cutoff))
+        .collect();
+    let matching_count = matching.len();
+    matching.sort_unstable_by(|a, b| query.order(a, b));
+
+    // Remember the first matching unit of each group, not a key sort.
+    let mut order: Vec<GroupKey<'a>> = Vec::new();
+    let mut by_group: HashMap<GroupKey<'a>, Vec<&Unit<'a>>> = HashMap::new();
+    for unit in matching {
+        let key = query.group_key(unit.lead.session);
+        by_group
+            .entry(key)
+            .or_insert_with(|| {
+                order.push(key);
+                Vec::new()
+            })
+            .push(unit);
     }
+    let groups = order
+        .into_iter()
+        .map(|key| {
+            let members = by_group.remove(&key).unwrap_or_default();
+            let name = key.wire();
+            let limit = query.windows.get(name.as_ref()).copied().unwrap_or(WINDOW);
+            let open_index = members.iter().position(|unit| unit.holds(query.open));
+            let rows: Vec<Row<'a>> = match open_index {
+                // The open unit replaces the last visible slot when it falls past the window.
+                Some(index) if index >= limit => members
+                    .iter()
+                    .take(limit.saturating_sub(1))
+                    .copied()
+                    .chain(std::iter::once(members[index]))
+                    .map(|unit| unit.wire(query.children))
+                    .collect(),
+                _ => members
+                    .iter()
+                    .take(limit)
+                    .map(|unit| unit.wire(query.children))
+                    .collect(),
+            };
+            Group {
+                key: name,
+                total: members.len(),
+                open_index,
+                rows,
+            }
+        })
+        .collect();
 
     Snapshot {
-        total: entries.len(),
+        total: units.len(),
         matching: matching_count,
         groups,
         boards: if any_factory { &[WORK] } else { &[] },
@@ -816,10 +1042,8 @@ struct SessionRef<'a> {
 
 /// One session a card holds, keyed by the context it serves (oracle `cardContextSessions`).
 struct CardContextSession<'a> {
-    context: &'a str,
     label: String,
     reference: SessionRef<'a>,
-    current: bool,
 }
 
 fn card_sessions(card: &Value) -> Option<&Map<String, Value>> {
@@ -912,10 +1136,6 @@ fn card_context_sessions<'a>(
     column_stage: &str,
 ) -> Option<Vec<CardContextSession<'a>>> {
     let sessions = card_sessions(card)?;
-    let current = WORK_PHASES
-        .iter()
-        .find(|phase| phase.id == column_stage)
-        .map(|phase| phase.context);
     let mut order: Vec<&'a str> = visited_contexts(card, sessions, column_stage);
     for key in sessions.keys() {
         if !order.contains(&key.as_str()) {
@@ -932,17 +1152,15 @@ fn card_context_sessions<'a>(
             continue;
         }
         out.push(CardContextSession {
-            context,
             label: context_label(context),
             reference,
-            current: current == Some(context),
         });
     }
     Some(out)
 }
 
-/// Oracle `cardSessionIndex`: session id to (card id, thread id). The `plan` key is indexed last
-/// so its thread wins. A session filed under two cards delegates to the original.
+/// Oracle `cardSessionIndex`: session id to (card id, thread id). Within a card the `plan` key is
+/// visited last and the first occurrence of a session wins. A session filed under two cards delegates.
 fn card_session_index(cards: &[Value]) -> Option<HashMap<&str, (&str, &str)>> {
     let mut index: HashMap<&str, (&str, &str)> = HashMap::new();
     for card in cards {
@@ -952,13 +1170,16 @@ fn card_session_index(cards: &[Value]) -> Option<HashMap<&str, (&str, &str)>> {
             .partition(|(key, _)| key.as_str() == "plan");
         for (_, value) in others.into_iter().chain(plan) {
             let reference = session_ref(value)?;
-            if index
-                .get(reference.session_id)
-                .is_some_and(|(owner, _)| *owner != id)
-            {
-                return None;
+            match index.entry(reference.session_id) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert((id, reference.thread_id));
+                }
+                std::collections::hash_map::Entry::Occupied(slot) => {
+                    if slot.get().0 != id {
+                        return None;
+                    }
+                }
             }
-            index.insert(reference.session_id, (id, reference.thread_id));
         }
     }
     Some(index)
@@ -979,9 +1200,9 @@ mod card_session_tests {
         });
         let contexts = card_context_sessions(&card, "planning").expect("sessions");
         assert_eq!(contexts.len(), 1);
-        assert_eq!(contexts[0].context, "work");
+        assert_eq!(contexts[0].label, "Work");
         assert_eq!(contexts[0].reference.session_id, "p");
-        assert!(contexts[0].current);
+        assert_eq!(contexts[0].reference.thread_id, "tp");
     }
 
     #[test]
@@ -995,15 +1216,15 @@ mod card_session_tests {
             }
         });
         let contexts = card_context_sessions(&card, "pr-review").expect("sessions");
-        let order: Vec<(&str, &str, bool)> = contexts
+        let order: Vec<(&str, &str)> = contexts
             .iter()
-            .map(|c| (c.context, c.label.as_str(), c.current))
+            .map(|c| (c.label.as_str(), c.reference.session_id))
             .collect();
-        assert_eq!(order, [("review", "Review", true), ("work", "Work", false)]);
+        assert_eq!(order, [("Review", "r"), ("Work", "w")]);
     }
 
     #[test]
-    fn plan_thread_wins_when_a_session_is_filed_under_plan_and_work() {
+    fn work_thread_wins_over_plan_for_one_session() {
         let cards = [json!({
             "id": "c1",
             "sessions": {
@@ -1012,7 +1233,7 @@ mod card_session_tests {
             }
         })];
         let index = card_session_index(&cards).expect("index");
-        assert_eq!(index.get("s"), Some(&("c1", "t1")));
+        assert_eq!(index.get("s"), Some(&("c1", "t2")));
     }
 
     #[test]
