@@ -100,7 +100,7 @@ pub struct CommitInput {
     pub actor_id: String,
     pub ingress_identity: String,
     pub transition_id: String,
-    pub causal_chain: Vec<String>,
+    pub causal_chain: Vec<Value>,
     pub evaluation: Evaluation,
 }
 

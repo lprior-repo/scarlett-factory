@@ -47,7 +47,7 @@ pub struct TransitionCall {
     pub factory_project_id: String,
     pub work_item_id: String,
     pub request: TransitionRequest,
-    pub causal_chain: Vec<String>,
+    pub causal_chain: Vec<Value>,
     pub plan_approved: bool,
     pub plans_auto_approved: bool,
     pub completed_tool: Option<String>,

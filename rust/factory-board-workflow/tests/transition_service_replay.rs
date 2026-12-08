@@ -8,11 +8,11 @@ use std::collections::HashMap;
 
 use factory_board_workflow::transition::actor::TransitionActor;
 use factory_board_workflow::transition::audit::{AuditEntry, AuditRecorder, AuditTarget};
-use factory_board_workflow::transition::board::{Phase, PhaseKind, TransitionBoard};
+use factory_board_workflow::transition::board::TransitionBoard;
+use factory_board_workflow::transition::consent::Autonomy;
 use factory_board_workflow::transition::evaluation::Evaluation;
 use factory_board_workflow::transition::rejection::Rejection;
 use factory_board_workflow::transition::request::{Ingress, TransitionRequest};
-use factory_board_workflow::transition::consent::Autonomy;
 use factory_board_workflow::transition::service::{
     InstalledBoard, TransitionCall, TransitionError, TransitionService,
 };
@@ -101,16 +101,11 @@ fn request_from_json(value: &Value) -> TransitionRequest {
     }
 }
 
-fn causal_chain_from_json(value: &Value) -> Vec<String> {
+fn causal_chain_from_json(value: &Value) -> Vec<Value> {
     value
         .get("causalChain")
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -191,7 +186,9 @@ fn commit_call_json(input: &CommitInput) -> Value {
 
 impl TransitionStore for MemoryStore {
     fn get(&self, _org_id: &str, id: &str) -> Option<WorkItem> {
-        self.calls.borrow_mut().push(json!({ "type": "get", "id": id }));
+        self.calls
+            .borrow_mut()
+            .push(json!({ "type": "get", "id": id }));
         self.items.borrow().get(id).cloned()
     }
 
@@ -244,320 +241,6 @@ impl TransitionStore for MemoryStore {
             .get(query.work_item_id)
             .cloned()
             .unwrap_or(false)
-    }
-}
-
-/// Construct a TransitionBoard from fixture JSON
-fn make_board_from_json(value: &Value) -> TransitionBoard {
-    let id = value["id"].as_str().unwrap_or("").to_owned();
-    let name = value["name"].as_str().unwrap_or("").to_owned();
-    let initial_phase = value["initialPhase"].as_str().unwrap_or("").to_owned();
-
-    let phases: Vec<(String, Phase)> = value["phases"]
-        .as_object()
-        .map(|obj| {
-            obj.iter()
-                .map(|(key, phase_val)| {
-                    let kind = match phase_val["kind"].as_str().unwrap_or("") {
-                        "resting" => PhaseKind::Resting,
-                        "working" => PhaseKind::Working,
-                        "terminal" => PhaseKind::Terminal,
-                        _ => PhaseKind::Working,
-                    };
-                    let name = phase_val["name"].as_str().unwrap_or("").to_owned();
-                    let context = phase_val["runner"]["context"].as_str().map(str::to_owned);
-                    let tools: Vec<String> = phase_val["tools"]
-                        .as_array()
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|v| v.as_str())
-                                .map(str::to_owned)
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let exit_tool = phase_val["exitTool"]
-                        .as_object()
-                        .map(|obj| obj["id"].as_str().unwrap_or("").to_owned())
-                        .or_else(|| phase_val["exitTool"].as_str().map(str::to_owned));
-                    let skill = phase_val["runner"]["skill"].as_str().map(str::to_owned);
-                    (
-                        key.to_owned(),
-                        Phase {
-                            kind,
-                            name,
-                            context,
-                            tools,
-                            exit_tool,
-                            exit_tool_auto_approve: false,
-                            exit_tool_auto_approve_when: None,
-                            skill,
-                            instructions: None,
-                            goal: None,
-                        },
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let transitions: Vec<(String, Vec<String>)> = value["transitions"]
-        .as_object()
-        .map(|obj| {
-            obj.iter()
-                .filter_map(|(key, trans_val)| {
-                    let targets: Vec<String> = trans_val
-                        .as_array()?
-                        .iter()
-                        .filter_map(|v| v.as_str())
-                        .map(str::to_owned)
-                        .collect();
-                    Some((key.to_owned(), targets))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    TransitionBoard {
-        id,
-        name,
-        initial_phase,
-        phases,
-        transitions,
-        source_closed: None,
-    }
-}
-
-fn make_work_board() -> TransitionBoard {
-    TransitionBoard {
-        id: "work".to_owned(),
-        name: "Work".to_owned(),
-        initial_phase: "intake".to_owned(),
-        phases: vec![
-            (
-                "intake".to_owned(),
-                Phase {
-                    kind: PhaseKind::Resting,
-                    name: "Intake".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "planning".to_owned(),
-                Phase {
-                    kind: PhaseKind::Working,
-                    name: "Planning".to_owned(),
-                    context: Some("work".to_owned()),
-                    tools: vec![],
-                    exit_tool: Some("submit_plan".to_owned()),
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: Some("factory-plan".to_owned()),
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "execute".to_owned(),
-                Phase {
-                    kind: PhaseKind::Working,
-                    name: "Building".to_owned(),
-                    context: Some("work".to_owned()),
-                    tools: vec![],
-                    exit_tool: Some("submit_build".to_owned()),
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: Some("factory-build".to_owned()),
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "pr-review".to_owned(),
-                Phase {
-                    kind: PhaseKind::Working,
-                    name: "Pr-review".to_owned(),
-                    context: Some("review".to_owned()),
-                    tools: vec!["factory_review_source".to_owned()],
-                    exit_tool: Some("factory_record_review_verdict".to_owned()),
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: Some("factory-review".to_owned()),
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "done".to_owned(),
-                Phase {
-                    kind: PhaseKind::Terminal,
-                    name: "Done".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "canceled".to_owned(),
-                Phase {
-                    kind: PhaseKind::Terminal,
-                    name: "Canceled".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-        ],
-        transitions: vec![
-            (
-                "intake".to_owned(),
-                vec![
-                    "planning".to_owned(),
-                    "pr-review".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            (
-                "planning".to_owned(),
-                vec![
-                    "execute".to_owned(),
-                    "intake".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            (
-                "execute".to_owned(),
-                vec![
-                    "pr-review".to_owned(),
-                    "planning".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            (
-                "pr-review".to_owned(),
-                vec![
-                    "execute".to_owned(),
-                    "intake".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            ("done".to_owned(), vec!["pr-review".to_owned()]),
-        ],
-        source_closed: None,
-    }
-}
-
-fn make_review_board() -> TransitionBoard {
-    TransitionBoard {
-        id: "review".to_owned(),
-        name: "Review".to_owned(),
-        initial_phase: "intake".to_owned(),
-        phases: vec![
-            (
-                "intake".to_owned(),
-                Phase {
-                    kind: PhaseKind::Resting,
-                    name: "Intake".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "review".to_owned(),
-                Phase {
-                    kind: PhaseKind::Working,
-                    name: "Reviewing".to_owned(),
-                    context: Some("review".to_owned()),
-                    tools: vec![
-                        "factory_record_review_verdict".to_owned(),
-                        "factory_review_source".to_owned(),
-                    ],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: Some("factory-review".to_owned()),
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "done".to_owned(),
-                Phase {
-                    kind: PhaseKind::Terminal,
-                    name: "Done".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-            (
-                "canceled".to_owned(),
-                Phase {
-                    kind: PhaseKind::Terminal,
-                    name: "Canceled".to_owned(),
-                    context: None,
-                    tools: vec![],
-                    exit_tool: None,
-                    exit_tool_auto_approve: false,
-                    exit_tool_auto_approve_when: None,
-                    skill: None,
-                    instructions: None,
-                    goal: None,
-                },
-            ),
-        ],
-        transitions: vec![
-            (
-                "intake".to_owned(),
-                vec![
-                    "review".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            (
-                "review".to_owned(),
-                vec![
-                    "intake".to_owned(),
-                    "done".to_owned(),
-                    "canceled".to_owned(),
-                ],
-            ),
-            ("done".to_owned(), vec!["review".to_owned()]),
-            ("canceled".to_owned(), vec!["review".to_owned()]),
-        ],
-        source_closed: None,
     }
 }
 
@@ -620,7 +303,9 @@ fn result_json(result: &Result<TransitionResult, TransitionError>) -> Value {
             "name": e.name,
             "message": e.message,
         }),
-        Ok(TransitionResult::Accepted { stage, revision, .. }) => json!({
+        Ok(TransitionResult::Accepted {
+            stage, revision, ..
+        }) => json!({
             "status": "accepted",
             "stage": stage,
             "revision": revision,
@@ -667,26 +352,21 @@ fn expected_audit_json(expected: &Value) -> Value {
     expected.clone()
 }
 
-fn installed_boards(fixture: &Value) -> Vec<InstalledBoard> {
-    match fixture.get("boards").and_then(Value::as_array) {
-        Some(boards) => boards
-            .iter()
-            .map(|b| InstalledBoard {
-                board: make_board_from_json(b),
-                policy: None,
-            })
-            .collect(),
-        None => vec![
-            InstalledBoard {
-                board: make_work_board(),
-                policy: None,
-            },
-            InstalledBoard {
-                board: make_review_board(),
-                policy: None,
-            },
-        ],
-    }
+fn installed_boards(fixture: &Value) -> Result<Vec<InstalledBoard>, String> {
+    let boards = fixture["boards"]
+        .as_array()
+        .ok_or("fixture has no boards array")?;
+    boards
+        .iter()
+        .map(|b| {
+            TransitionBoard::from_json(b)
+                .map(|board| InstalledBoard {
+                    board,
+                    policy: None,
+                })
+                .map_err(|error| format!("fixture board does not load: {error}"))
+        })
+        .collect()
 }
 
 fn work_item_from_json(iv: &Value) -> WorkItem {
@@ -774,7 +454,7 @@ fn run_scenario(scenario: &Value, fixture: &Value) -> Result<Option<String>, Str
     seed_store(&store, input, scenario.get("item"))?;
     let audit = RecordingAudit::new();
     let mint_id = || "test-id".to_owned();
-    let mut service = TransitionService::new(installed_boards(fixture), &store, &mint_id);
+    let mut service = TransitionService::new(installed_boards(fixture)?, &store, &mint_id);
     service.with_audit(&audit);
     let result = service.transition(transition_call(input));
 
@@ -792,7 +472,11 @@ fn run_scenario(scenario: &Value, fixture: &Value) -> Result<Option<String>, Str
         "audit": expected_audit.iter().map(expected_audit_json).collect::<Vec<_>>(),
         "journal": scenario.get("journal").ok_or("scenario has no journal")?,
     });
-    Ok(first_diff("", &normalize_uuids(&actual), &normalize_uuids(&expected)))
+    Ok(first_diff(
+        "",
+        &normalize_uuids(&actual),
+        &normalize_uuids(&expected),
+    ))
 }
 
 #[test]

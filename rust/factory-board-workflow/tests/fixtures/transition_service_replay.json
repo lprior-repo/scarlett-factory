@@ -3,154 +3,344 @@
     {
       "id": "work",
       "name": "Work",
+      "title": "Work",
       "initialPhase": "intake",
       "phases": {
         "intake": {
           "name": "Intake",
+          "title": "Intake",
           "kind": "resting",
-          "tools": [],
-          "exitToolAutoApprove": false
+          "nextPhases": [
+            "planning",
+            "pr-review",
+            "done",
+            "canceled"
+          ]
         },
         "planning": {
           "name": "Planning",
+          "title": "Planning",
           "kind": "working",
+          "nextPhases": [
+            "execute",
+            "intake",
+            "done",
+            "canceled"
+          ],
           "runner": {
+            "agentId": "code-agent",
             "context": "work",
             "skill": "factory-plan"
           },
-          "tools": [],
+          "role": "work",
           "exitTool": {
             "id": "submit_plan",
             "autoApprove": false
           },
-          "exitToolAutoApprove": false
+          "outcomes": [
+            {
+              "key": "advance",
+              "label": "Plan approved",
+              "to": "execute"
+            },
+            {
+              "key": "rest",
+              "label": "Needs a person before planning can go on",
+              "to": "intake"
+            },
+            {
+              "key": "done",
+              "label": "Already done; nothing to build",
+              "to": "done"
+            },
+            {
+              "key": "cancel",
+              "label": "Not worth doing",
+              "to": "canceled"
+            }
+          ]
         },
         "execute": {
           "name": "Building",
+          "title": "Building",
           "kind": "working",
+          "nextPhases": [
+            "pr-review",
+            "planning",
+            "done",
+            "canceled"
+          ],
           "runner": {
+            "agentId": "code-agent",
             "context": "work",
-            "skill": "factory-build"
+            "skill": "factory-build",
+            "goal": {
+              "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+              "maxRuns": 20
+            }
           },
-          "tools": [],
-          "exitToolAutoApprove": false
+          "role": "work",
+          "outcomes": [
+            {
+              "key": "review",
+              "label": "Change request opened for review",
+              "to": "pr-review"
+            },
+            {
+              "key": "replan",
+              "label": "The plan proved wrong",
+              "to": "planning"
+            },
+            {
+              "key": "done",
+              "label": "Nothing left to change",
+              "to": "done"
+            },
+            {
+              "key": "cancel",
+              "label": "Not worth doing",
+              "to": "canceled"
+            }
+          ]
         },
         "pr-review": {
           "name": "Review",
+          "title": "Review",
           "kind": "working",
+          "nextPhases": [
+            "intake",
+            "planning",
+            "execute",
+            "done",
+            "canceled"
+          ],
           "runner": {
+            "agentId": "code-agent",
             "context": "review",
             "skill": "factory-review"
           },
+          "role": "review",
           "tools": [
             "factory_record_review_verdict",
             "factory_review_source"
-          ],
-          "exitToolAutoApprove": false
+          ]
         },
         "done": {
           "name": "Done",
+          "title": "Done",
           "kind": "terminal",
-          "tools": [],
-          "exitToolAutoApprove": false
+          "nextPhases": [
+            "pr-review"
+          ]
         },
         "canceled": {
           "name": "Canceled",
+          "title": "Canceled",
           "kind": "terminal",
-          "tools": [],
-          "exitToolAutoApprove": false
+          "nextPhases": [
+            "intake",
+            "pr-review"
+          ]
         }
       },
       "transitions": {
         "intake": [
-          "planning",
-          "pr-review",
-          "done",
-          "canceled"
+          {
+            "outcome": null,
+            "to": "planning"
+          },
+          {
+            "outcome": null,
+            "to": "pr-review"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
         ],
         "planning": [
-          "execute",
-          "intake",
-          "done",
-          "canceled"
+          {
+            "outcome": null,
+            "to": "execute"
+          },
+          {
+            "outcome": null,
+            "to": "intake"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
         ],
         "execute": [
-          "pr-review",
-          "planning",
-          "done",
-          "canceled"
+          {
+            "outcome": null,
+            "to": "pr-review"
+          },
+          {
+            "outcome": null,
+            "to": "planning"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
         ],
         "pr-review": [
-          "intake",
-          "planning",
-          "execute",
-          "done",
-          "canceled"
+          {
+            "outcome": null,
+            "to": "intake"
+          },
+          {
+            "outcome": null,
+            "to": "planning"
+          },
+          {
+            "outcome": null,
+            "to": "execute"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
         ],
         "done": [
-          "pr-review"
+          {
+            "outcome": null,
+            "to": "pr-review"
+          }
         ],
         "canceled": [
-          "intake",
-          "pr-review"
+          {
+            "outcome": null,
+            "to": "intake"
+          },
+          {
+            "outcome": null,
+            "to": "pr-review"
+          }
         ]
+      },
+      "tools": {},
+      "events": {},
+      "sourceClosed": {
+        "completed": "done",
+        "canceled": "canceled"
       }
     },
     {
       "id": "review",
       "name": "Review",
+      "title": "Review",
       "initialPhase": "intake",
       "phases": {
         "intake": {
           "name": "Intake",
+          "title": "Intake",
           "kind": "resting",
-          "tools": [],
-          "exitToolAutoApprove": false
+          "nextPhases": [
+            "review",
+            "done",
+            "canceled"
+          ]
         },
         "review": {
           "name": "Reviewing",
+          "title": "Reviewing",
           "kind": "working",
+          "nextPhases": [
+            "intake",
+            "done",
+            "canceled"
+          ],
           "runner": {
+            "agentId": "code-agent",
             "context": "review",
             "skill": "factory-review"
           },
+          "role": "review",
           "tools": [
             "factory_record_review_verdict",
             "factory_review_source"
-          ],
-          "exitToolAutoApprove": false
+          ]
         },
         "done": {
           "name": "Done",
+          "title": "Done",
           "kind": "terminal",
-          "tools": [],
-          "exitToolAutoApprove": false
+          "nextPhases": [
+            "review"
+          ]
         },
         "canceled": {
           "name": "Canceled",
+          "title": "Canceled",
           "kind": "terminal",
-          "tools": [],
-          "exitToolAutoApprove": false
+          "nextPhases": [
+            "review"
+          ]
         }
       },
       "transitions": {
         "intake": [
-          "review",
-          "done",
-          "canceled"
+          {
+            "outcome": null,
+            "to": "review"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
         ],
         "review": [
-          "intake",
-          "done",
-          "canceled"
+          {
+            "outcome": null,
+            "to": "intake"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
         ],
         "done": [
-          "review"
+          {
+            "outcome": null,
+            "to": "review"
+          }
         ],
         "canceled": [
-          "review"
+          {
+            "outcome": null,
+            "to": "review"
+          }
         ]
-      }
+      },
+      "tools": {},
+      "events": {}
     }
   ],
   "scenarios": [
