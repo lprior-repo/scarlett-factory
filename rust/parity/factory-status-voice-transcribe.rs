@@ -23,8 +23,6 @@ use super::{
 const MAX_AUDIO_BYTES: usize = 8_388_608;
 /// The code-sdk transcriber's overall race and per-request timeout (code-sdk voice/transcribe.js:5).
 const STT_TIMEOUT: Duration = Duration::from_secs(60);
-/// The OpenAI SDK's `maxRetries: 1` back-off, approximated with a fixed delay (SDK jitter is not observable).
-const RETRY_DELAY: Duration = Duration::from_millis(500);
 /// `MINT_TIMEOUT_MS` (voice/realtime.js:5).
 const MINT_TIMEOUT: Duration = Duration::from_secs(10);
 const CLIENT_SESSIONS_URL: &str = "https://api.mistral.ai/v1/client/sessions";
@@ -423,14 +421,16 @@ async fn transcribe_audio(
     text_field(&bytes)
 }
 
-/// Sends a request up to `attempts` times, retrying only the SDKs' retryable failures.
+/// Sends a request up to `attempts` times with the OpenAI SDK's retry rules (`client.js:371-476`):
+/// any transport failure, or a response `shouldRetry` accepts, is retried after `retryRequest`'s
+/// delay (`client.js:580-608`).
 async fn send_with_retry(
     attempts: u32,
     build: impl Fn() -> reqwest::RequestBuilder,
 ) -> Result<Bytes, Failure> {
-    for attempt in 1..=attempts {
-        let retry = attempt < attempts;
-        match build().send().await {
+    for attempt in 0..attempts {
+        let last = attempt + 1 == attempts;
+        let delay = match build().send().await {
             Ok(response) if response.status().is_success() => {
                 return response
                     .bytes()
@@ -438,24 +438,128 @@ async fn send_with_retry(
                     .map_err(|error| Failure::from_transport(&error));
             }
             Ok(response) => {
-                let status = response.status().as_u16();
-                if !(retry && retryable_status(status)) {
-                    return Err(Failure::from_status(status));
+                if last || !should_retry(&response) {
+                    return Err(Failure::from_status(response.status().as_u16()));
                 }
+                retry_delay(response.headers(), attempt)
             }
             Err(error) => {
-                if !(retry && (error.is_timeout() || error.is_connect())) {
+                if last {
                     return Err(Failure::from_transport(&error));
                 }
+                default_backoff(attempt)
             }
-        }
-        tokio::time::sleep(RETRY_DELAY).await;
+        };
+        tokio::time::sleep(delay).await;
     }
     Err(Failure::Other)
 }
 
-fn retryable_status(status: u16) -> bool {
-    matches!(status, 408 | 409 | 429) || status >= 500
+/// `shouldRetry` (client.js:558-579): an explicit `x-should-retry` wins, else 408/409/429/5xx.
+fn should_retry(response: &reqwest::Response) -> bool {
+    match header_text(response.headers(), "x-should-retry") {
+        Some("true") => true,
+        Some("false") => false,
+        _ => {
+            let status = response.status().as_u16();
+            matches!(status, 408 | 409 | 429) || status >= 500
+        }
+    }
+}
+
+/// `retryRequest` delay (client.js:581-606): `retry-after-ms`, then `retry-after` (seconds or an
+/// HTTP date), else the default backoff. `attempt` is the SDK's `numRetries`.
+fn retry_delay(headers: &HeaderMap, attempt: u32) -> Duration {
+    let mut millis = header_text(headers, "retry-after-ms").and_then(js_parse_float);
+    if let Some(raw) = header_text(headers, "retry-after")
+        && millis.is_none_or(|value| value == 0.0)
+    {
+        millis = Some(match js_parse_float(raw) {
+            Some(seconds) => seconds * 1000.0,
+            None => chrono::DateTime::parse_from_rfc2822(raw).map_or(f64::NAN, |date| {
+                (date.timestamp_millis() - chrono::Utc::now().timestamp_millis()) as f64
+            }),
+        });
+    }
+    match millis {
+        Some(ms) => timer_delay(ms),
+        None => default_backoff(attempt),
+    }
+}
+
+/// `calculateDefaultRetryTimeoutMillis` (client.js:610-618): 0.5s doubling, capped at 8s, with
+/// up to 25% jitter.
+fn default_backoff(attempt: u32) -> Duration {
+    let seconds = (0.5 * 2f64.powi(attempt as i32)).min(8.0);
+    let jitter = 1.0 - jitter_fraction() * 0.25;
+    timer_delay(seconds * jitter * 1000.0)
+}
+
+/// Node's `setTimeout` clamp: a delay outside `[1, 2147483647]` (including NaN) fires after 1ms.
+fn timer_delay(ms: f64) -> Duration {
+    if (1.0..=2_147_483_647.0).contains(&ms) {
+        Duration::from_secs_f64(ms / 1000.0)
+    } else {
+        Duration::from_millis(1)
+    }
+}
+
+/// A uniform value in `[0, 1)` without a random-number dependency.
+fn jitter_fraction() -> f64 {
+    use std::hash::{BuildHasher, Hasher};
+    let hash = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    (hash >> 11) as f64 / (1u64 << 53) as f64
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get(name)?
+        .to_str()
+        .ok()
+        .filter(|value| !value.is_empty())
+}
+
+/// JavaScript `parseFloat`: the longest numeric prefix after leading whitespace, else `None` (NaN).
+fn js_parse_float(raw: &str) -> Option<f64> {
+    let text = raw.trim_start();
+    let (sign, rest) = match text.as_bytes().first() {
+        Some(b'-') => (-1.0, &text[1..]),
+        Some(b'+') => (1.0, &text[1..]),
+        _ => (1.0, text),
+    };
+    if rest.starts_with("Infinity") {
+        return Some(sign * f64::INFINITY);
+    }
+    let bytes = rest.as_bytes();
+    let digits = |from: usize| {
+        bytes[from..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let int_len = digits(0);
+    let mut end = int_len;
+    let mut frac_len = 0;
+    if bytes.get(end) == Some(&b'.') {
+        frac_len = digits(end + 1);
+        if int_len + frac_len == 0 {
+            return None;
+        }
+        end += 1 + frac_len;
+    }
+    if int_len + frac_len == 0 {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let exp_start = end + 1 + usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let exp_len = digits(exp_start);
+        if exp_len > 0 {
+            end = exp_start + exp_len;
+        }
+    }
+    rest[..end].parse::<f64>().ok().map(|value| sign * value)
 }
 
 fn multipart_body(model: &str, filetype: &str, audio: &[u8]) -> (String, Bytes) {
