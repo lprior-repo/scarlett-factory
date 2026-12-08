@@ -69,6 +69,70 @@ pub fn send_resume_data_must_be_object(
     }
 }
 
+/// Tool call ids on approval-gated suspensions in one stored workflow snapshot, in step order.
+///
+/// Mirrors the original's `#getSuspendedToolCalls` (run-registry-CCh16a_c.js:93046-93079): each
+/// suspended step's payload contributes its `requireToolApproval` call, or a `type: "approval"`
+/// payload's call. Foreach iterations replace the step payload when any are suspended. Calls
+/// without an id are dropped, since an approval can only target a known id.
+pub fn approval_gated_tool_call_ids(snapshot: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    let Some(context) = snapshot.get("context").and_then(Value::as_object) else {
+        return ids;
+    };
+    for step in context.values() {
+        if step.get("status").and_then(Value::as_str) != Some("suspended") {
+            continue;
+        }
+        let Some(payload) = step.get("suspendPayload").filter(|value| value.is_object()) else {
+            continue;
+        };
+        let iterations = suspended_foreach_payloads(payload);
+        if iterations.is_empty() {
+            push_gated_id(payload, &mut ids);
+        } else {
+            iterations
+                .iter()
+                .for_each(|iteration| push_gated_id(iteration, &mut ids));
+        }
+    }
+    ids
+}
+
+fn suspended_foreach_payloads(payload: &Value) -> Vec<&Value> {
+    let Some(output) = payload
+        .get("__workflow_meta")
+        .and_then(|meta| meta.get("foreachOutput"))
+    else {
+        return Vec::new();
+    };
+    let entries: Vec<&Value> = match output {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(map) => map.values().collect(),
+        _ => Vec::new(),
+    };
+    entries
+        .into_iter()
+        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("suspended"))
+        .filter_map(|entry| {
+            entry
+                .get("suspendPayload")
+                .filter(|value| value.is_object())
+        })
+        .collect()
+}
+
+fn push_gated_id(payload: &Value, ids: &mut Vec<String>) {
+    let call = match (payload.get("requireToolApproval"), payload.get("type")) {
+        (Some(call), _) if call.is_object() => call,
+        (_, Some(kind)) if kind.as_str() == Some("approval") => payload,
+        _ => return,
+    };
+    if let Some(id) = call.get("toolCallId").and_then(Value::as_str) {
+        ids.push(id.to_owned());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,7 +150,8 @@ mod tests {
 
     #[test]
     fn invalid_resume_data_keeps_the_schema_message_last() {
-        let rejection = invalid_resume_data("oracle", "resumeGenerate", "ask_user", "answer: required");
+        let rejection =
+            invalid_resume_data("oracle", "resumeGenerate", "ask_user", "answer: required");
         assert_eq!(rejection.code, "AGENT_RESUME_INVALID_DATA");
         assert_eq!(
             rejection.message,
@@ -104,13 +169,92 @@ mod tests {
 
     #[test]
     fn send_guard_requires_an_object_only_for_gated_calls_with_data() {
-        assert_eq!(send_resume_data_must_be_object("oracle", true, None), Ok(()));
-        assert_eq!(send_resume_data_must_be_object("oracle", true, Some(&json!({"a": 1}))), Ok(()));
-        assert_eq!(send_resume_data_must_be_object("oracle", false, Some(&json!("yes"))), Ok(()));
+        assert_eq!(
+            send_resume_data_must_be_object("oracle", true, None),
+            Ok(())
+        );
+        assert_eq!(
+            send_resume_data_must_be_object("oracle", true, Some(&json!({"a": 1}))),
+            Ok(())
+        );
+        assert_eq!(
+            send_resume_data_must_be_object("oracle", false, Some(&json!("yes"))),
+            Ok(())
+        );
         for bad in [json!(null), json!([1]), json!("yes"), json!(3)] {
             let rejection = send_resume_data_must_be_object("oracle", true, Some(&bad));
             let err = rejection.err().map(|e| e.code);
-            assert_eq!(err, Some("AGENT_SEND_TOOL_APPROVAL_INVALID_RESUME_DATA"), "{bad}");
+            assert_eq!(
+                err,
+                Some("AGENT_SEND_TOOL_APPROVAL_INVALID_RESUME_DATA"),
+                "{bad}"
+            );
         }
+    }
+
+    #[test]
+    fn reads_the_gated_call_from_a_parked_approval_snapshot() {
+        let snapshot = json!({
+            "context": {
+                "input": {"agentId": "oracle-agent"},
+                "executionWorkflow": {
+                    "status": "suspended",
+                    "suspendPayload": {
+                        "__agentId": "oracle-agent",
+                        "requireToolApproval": {
+                            "toolCallId": "call_6d63b77f348be2df829e",
+                            "toolName": "submit_plan",
+                            "args": {"path": "plans/a.md", "plan": "Do the thing"}
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            approval_gated_tool_call_ids(&snapshot),
+            vec!["call_6d63b77f348be2df829e".to_owned()]
+        );
+    }
+
+    #[test]
+    fn ignores_steps_that_are_not_suspended_and_plain_suspensions() {
+        let snapshot = json!({
+            "context": {
+                "done": {"status": "success", "suspendPayload": {"requireToolApproval": {"toolCallId": "call_1"}}},
+                "ask": {"status": "suspended", "suspendPayload": {"toolCallId": "call_2", "toolName": "ask_user"}}
+            }
+        });
+        assert!(approval_gated_tool_call_ids(&snapshot).is_empty());
+    }
+
+    #[test]
+    fn foreach_iterations_replace_the_step_payload() {
+        let snapshot = json!({
+            "context": {
+                "loop": {
+                    "status": "suspended",
+                    "suspendPayload": {
+                        "requireToolApproval": {"toolCallId": "outer"},
+                        "__workflow_meta": {"foreachOutput": [
+                            {"status": "success"},
+                            {"status": "suspended", "suspendPayload": {"type": "approval", "toolCallId": "item_1"}},
+                            {"status": "suspended", "suspendPayload": {"requireToolApproval": {"toolCallId": "item_2"}}}
+                        ]}
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            approval_gated_tool_call_ids(&snapshot),
+            vec!["item_1".to_owned(), "item_2".to_owned()]
+        );
+    }
+
+    #[test]
+    fn calls_without_an_id_are_not_approvable() {
+        let snapshot = json!({
+            "context": {"step": {"status": "suspended", "suspendPayload": {"requireToolApproval": {"toolName": "x"}}}}
+        });
+        assert!(approval_gated_tool_call_ids(&snapshot).is_empty());
     }
 }
