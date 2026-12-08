@@ -1,14 +1,14 @@
 {
   "schema": "rust-anything/bridge@1",
   "root": "../..",
-  "unit": "scripts/review-approval/",
+  "unit": "rust/parity/originals/review-approval/",
   "language": "ts",
   "kind": "napi",
   "crate_name": "review-approval-rs",
   "exports": [
     {
       "name": "approvesCurrentHead",
-      "file": "scripts/review-approval/eligibility.ts",
+      "file": "rust/parity/originals/review-approval/eligibility.ts",
       "line": 1,
       "params": [
         {
