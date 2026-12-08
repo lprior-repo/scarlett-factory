@@ -324,6 +324,57 @@ pub fn merge_active_observations(
     }
 }
 
+/// A new buffered chunk, as `appendBufferedObservations` receives it.
+pub struct NewChunk<'a> {
+    pub id: &'a str,
+    pub cycle_id: Option<&'a str>,
+    pub observations: &'a str,
+    pub token_count: f64,
+    pub message_ids: &'a [String],
+    pub message_tokens: Option<f64>,
+    pub last_observed_at_iso: &'a str,
+    pub created_at_iso: &'a str,
+    pub suggested_continuation: Option<&'a str>,
+    pub current_task: Option<&'a str>,
+    pub thread_title: Option<&'a str>,
+}
+
+/// The JSON object the PG adapter appends to `bufferedObservationChunks` (`@mastra/pg` `dist/index.js:15934-15946`).
+/// Token counts are rounded at write time, `messageTokens` defaults to 0, and absent optional
+/// fields are omitted, as `JSON.stringify` drops `undefined`.
+pub fn stored_chunk_json(chunk: &NewChunk<'_>) -> Value {
+    let mut obj = Map::new();
+    obj.insert("id".to_owned(), Value::from(chunk.id));
+    if let Some(cycle) = chunk.cycle_id {
+        obj.insert("cycleId".to_owned(), Value::from(cycle));
+    }
+    obj.insert("observations".to_owned(), Value::from(chunk.observations));
+    obj.insert(
+        "tokenCount".to_owned(),
+        Value::from(js_round(chunk.token_count)),
+    );
+    obj.insert("messageIds".to_owned(), Value::from(chunk.message_ids));
+    obj.insert(
+        "messageTokens".to_owned(),
+        Value::from(js_round(chunk.message_tokens.unwrap_or(0.0))),
+    );
+    obj.insert(
+        "lastObservedAt".to_owned(),
+        Value::from(chunk.last_observed_at_iso),
+    );
+    obj.insert("createdAt".to_owned(), Value::from(chunk.created_at_iso));
+    for (key, value) in [
+        ("suggestedContinuation", chunk.suggested_continuation),
+        ("currentTask", chunk.current_task),
+        ("threadTitle", chunk.thread_title),
+    ] {
+        if let Some(v) = value {
+            obj.insert(key.to_owned(), Value::from(v));
+        }
+    }
+    Value::Object(obj)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,5 +599,36 @@ mod tests {
             "obs-a"
         );
         Ok(())
+    }
+
+    #[test]
+    fn stored_chunk_rounds_tokens_and_omits_absent_optionals() {
+        let ids = vec!["m1".to_owned()];
+        let value = stored_chunk_json(&NewChunk {
+            id: "ombuf-1",
+            cycle_id: None,
+            observations: "o",
+            token_count: 10.6,
+            message_ids: &ids,
+            message_tokens: None,
+            last_observed_at_iso: "2026-12-07T00:00:00.000Z",
+            created_at_iso: "2026-12-07T00:00:01.000Z",
+            suggested_continuation: None,
+            current_task: Some("t"),
+            thread_title: None,
+        });
+        assert_eq!(
+            value,
+            json!({
+                "id": "ombuf-1",
+                "observations": "o",
+                "tokenCount": 11.0,
+                "messageIds": ["m1"],
+                "messageTokens": 0.0,
+                "lastObservedAt": "2026-12-07T00:00:00.000Z",
+                "createdAt": "2026-12-07T00:00:01.000Z",
+                "currentTask": "t"
+            })
+        );
     }
 }
