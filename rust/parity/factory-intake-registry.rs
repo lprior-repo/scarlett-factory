@@ -541,7 +541,7 @@ pub(crate) async fn preload(pool: &PgPool) {
         .await;
 }
 
-fn phase_kind(kind: &str) -> Option<PhaseKind> {
+pub(super) fn phase_kind(kind: &str) -> Option<PhaseKind> {
     match kind {
         "resting" => Some(PhaseKind::Resting),
         "working" => Some(PhaseKind::Working),

@@ -136,4 +136,24 @@ mod tests {
         let boards = installed("work", &[("done", PhaseKind::Terminal)]);
         assert!(open_pass_terminal(Some(&boards), None, &stages(&["done"])));
     }
+
+    #[test]
+    fn seeded_work_board_kinds_decide_terminal_cards() {
+        use super::super::factory_boards::WORK_CODE_PHASES;
+        use super::super::factory_intake_registry::phase_kind;
+        let phases: BTreeMap<String, PhaseKind> = WORK_CODE_PHASES
+            .iter()
+            .filter_map(|phase| phase_kind(phase.kind).map(|kind| (phase.key.to_owned(), kind)))
+            .collect();
+        assert_eq!(phases.len(), WORK_CODE_PHASES.len());
+        let boards = BTreeMap::from([(WORK_BOARD.to_owned(), phases)]);
+        for phase in WORK_CODE_PHASES {
+            assert_eq!(
+                is_terminal_work_item(&boards, None, &stages(&[phase.key])),
+                phase.kind == "terminal",
+                "phase {}",
+                phase.key
+            );
+        }
+    }
 }

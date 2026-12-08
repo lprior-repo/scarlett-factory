@@ -53,7 +53,7 @@ pub struct CodePhase {
     pub next: &'static [&'static str],
 }
 
-const WORK_CODE_PHASES: &[CodePhase] = &[
+pub(super) const WORK_CODE_PHASES: &[CodePhase] = &[
     CodePhase {
         key: "intake",
         kind: "resting",
