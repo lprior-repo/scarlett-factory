@@ -22,7 +22,7 @@ pub struct IntakeRoute {
     pub on: Vec<String>,
     #[serde(default)]
     pub pull_request_opened_moves_only: bool,
-    #[serde(default)]
+    #[serde(default, rename = "outsiderPullRequestsGated")]
     pub outsider_pull_request_gated: bool,
     #[serde(default)]
     pub when: Option<RuleGroup>,
