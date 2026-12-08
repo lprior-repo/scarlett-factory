@@ -15,6 +15,7 @@ pub mod pull_requests;
 pub mod relocate;
 pub mod requested_decision;
 pub mod rule_group;
+pub mod rules;
 pub mod store;
 pub mod transition_apply;
 pub mod transition_message;
