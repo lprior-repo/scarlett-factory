@@ -2,12 +2,13 @@
 //!
 //! Every request runs the native `ensureReady` port first (`factory_intake_init`), so the cold
 //! schema and legacy rows are initialized as the original's `intake.ensureReady()` does before the
-//! read (routes.js `reconcileGitLabSourceIdentity`, 217–247). Then reconciliation runs, and an
-//! empty canonical listing needs no reconciliation transaction.
+//! read (routes.js `reconcileGitLabSourceIdentity`, 217–247). Reconciliation then always runs, so
+//! malformed stored selections throw at the same access sites as the original.
 //!
 //! Pinned behavior: storage/domains/intake/base.js `migrateSourceIds` (553–625),
-//! `listBindings` (445–450), and routes.js GitLab project-list flow (217–247). The caller emits
-//! the returned owned receipt as an audit event only after this transaction succeeds.
+//! `inPrecedenceOrder` (171) behind `listBindings` (445–450), and routes.js GitLab project-list
+//! flow (217–247). The caller emits the returned owned receipt as an audit event only after this
+//! transaction succeeds.
 
 #[path = "factory-gitlab-project-identity-plan.rs"]
 mod plan;
@@ -29,10 +30,18 @@ pub(super) struct Receipt {
     pub(super) conflicts: Vec<(String, String)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
-    UseOriginal,
-    Ready(Receipt),
+/// Why reconciliation failed: a database error, or a JavaScript TypeError message the original
+/// throws from the same access site with the same text.
+#[derive(Debug)]
+pub(super) enum Failure {
+    Database(sqlx::Error),
+    Js(&'static str),
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -46,50 +55,32 @@ struct StoredBinding {
 struct StoredConfig {
     value: Option<Value>,
     selected_ids: Vec<String>,
+    /// Error `migrateSourceIds` throws when a migration must rewrite this stored config.
+    rewrite_error: Option<&'static str>,
 }
 
 /// Reconcile selected and bound identities against the listed canonical GitLab source ids.
-///
-/// `Ready` means initialization ran and the reconciliation committed, or needed no write.
-/// `UseOriginal` means the stored config or binding order cannot be reproduced natively.
 pub(super) async fn reconcile(
     pool: &PgPool,
     org: &str,
     canonical_source_ids: &[&str],
-) -> Result<Outcome, sqlx::Error> {
+) -> Result<Receipt, Failure> {
     factory_intake_init::ensure_intake_ready(pool).await?;
-    if canonical_source_ids.is_empty() {
-        return Ok(Outcome::Ready(empty_receipt()));
-    }
     reconcile_ready(pool, org, canonical_source_ids).await
-}
-
-fn empty_receipt() -> Receipt {
-    Receipt {
-        migrations: Vec::new(),
-        conflicts: Vec::new(),
-    }
 }
 
 async fn reconcile_ready(
     pool: &PgPool,
     org: &str,
     canonical_source_ids: &[&str],
-) -> Result<Outcome, sqlx::Error> {
+) -> Result<Receipt, Failure> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
         .execute(&mut *tx)
         .await?;
     let config = read_config(&mut tx, org).await?;
-    let Some(config) = config else {
-        tx.rollback().await?;
-        return Ok(Outcome::UseOriginal);
-    };
     let mut bindings = read_bindings(&mut tx, org).await?;
-    if !binding_order_is_reproducible(&mut bindings) {
-        tx.rollback().await?;
-        return Ok(Outcome::UseOriginal);
-    }
+    sort_in_precedence_order(&mut bindings);
     let subscriptions = bindings
         .iter()
         .map(|row| plan::Subscription {
@@ -113,13 +104,13 @@ async fn reconcile_ready(
         &decoded,
     );
     let receipt = owned_receipt(&plan.receipt);
-    if !receipt.conflicts.is_empty() {
+    if !receipt.conflicts.is_empty() || receipt.migrations.is_empty() {
         tx.rollback().await?;
-        return Ok(Outcome::Ready(receipt));
+        return Ok(receipt);
     }
-    if receipt.migrations.is_empty() {
+    if let Some(message) = config.rewrite_error {
         tx.rollback().await?;
-        return Ok(Outcome::Ready(receipt));
+        return Err(Failure::Js(message));
     }
     apply_subscription_writes(&mut tx, org, &plan.subscription_writes).await?;
     if let Some(next_config) = plan.config_rewrite {
@@ -130,47 +121,64 @@ async fn reconcile_ready(
             .await?;
     }
     tx.commit().await?;
-    Ok(Outcome::Ready(receipt))
+    Ok(receipt)
 }
 
+/// `reconcileGitLabSourceIdentity` reads `config.gitlab?.sourceIds ?? []`, then decodes each
+/// selected id (`[...selected]`), which throws for the first non-string array element, for any
+/// non-iterable value, and for a null root when a migration writes the config.
 async fn read_config(
     tx: &mut Transaction<'_, Postgres>,
     org: &str,
-) -> Result<Option<StoredConfig>, sqlx::Error> {
+) -> Result<StoredConfig, Failure> {
     let row = sqlx::query("SELECT config FROM intake_org_settings WHERE org_id = $1")
         .bind(org)
         .fetch_optional(&mut **tx)
         .await?;
     let Some(row) = row else {
-        return Ok(Some(StoredConfig {
+        return Ok(StoredConfig {
             value: None,
             selected_ids: Vec::new(),
-        }));
+            rewrite_error: None,
+        });
     };
     let config: Value = row.try_get("config")?;
-    let Some(root) = config.as_object() else {
-        return Ok(None);
-    };
-    let integration = root.get(INTEGRATION_ID);
-    if matches!(integration, Some(value) if !value.is_null() && !value.is_object()) {
-        return Ok(None);
-    }
-    let selected_value = integration
-        .and_then(Value::as_object)
+    let source_ids = config
+        .get(INTEGRATION_ID)
         .and_then(|entry| entry.get("sourceIds"));
-    let selected = match selected_value {
-        None | Some(Value::Null) => Some(Vec::new()),
-        Some(Value::Array(values)) => values
-            .iter()
-            .map(Value::as_str)
-            .collect::<Option<Vec<_>>>()
-            .map(|items| items.into_iter().map(str::to_owned).collect()),
-        Some(_) => None,
+    let (selected_ids, rewrite_error) = match source_ids {
+        None | Some(Value::Null) => (
+            Vec::new(),
+            config
+                .is_null()
+                .then_some("Cannot read properties of null (reading 'gitlab')"),
+        ),
+        Some(Value::Array(values)) => (selected_array(values)?, None),
+        // Spreading a string yields its code points; the rewrite then calls `.map` on the string.
+        Some(Value::String(text)) => (
+            text.chars().map(String::from).collect(),
+            Some("selected.map is not a function"),
+        ),
+        Some(_) => return Err(Failure::Js("selected is not iterable")),
     };
-    Ok(selected.map(|selected_ids| StoredConfig {
+    Ok(StoredConfig {
         value: Some(config),
         selected_ids,
-    }))
+        rewrite_error,
+    })
+}
+
+fn selected_array(values: &[Value]) -> Result<Vec<String>, Failure> {
+    values
+        .iter()
+        .map(|value| match value {
+            Value::String(text) => Ok(text.clone()),
+            Value::Null => Err(Failure::Js(
+                "Cannot read properties of null (reading 'startsWith')",
+            )),
+            _ => Err(Failure::Js("value.startsWith is not a function")),
+        })
+        .collect()
 }
 
 async fn read_bindings(
@@ -194,32 +202,17 @@ async fn read_bindings(
         .collect()
 }
 
-fn binding_order_is_reproducible(rows: &mut [StoredBinding]) -> bool {
-    if rows
-        .iter()
-        .any(|row| !is_lowercase_uuid(&row.factory_project_id))
-    {
-        return false;
-    }
+/// Node's `inPrecedenceOrder`: millisecond creation time, then `factoryProjectId` with
+/// `localeCompare`. Canonical lowercase UUIDs order identically under bytes, so a byte compare
+/// matches. The sort is stable, so exact ties keep the physical order of the unordered query,
+/// which the original's `findMany` also returns.
+fn sort_in_precedence_order(rows: &mut [StoredBinding]) {
     rows.sort_by(|left, right| {
         left.created_at
             .timestamp_millis()
             .cmp(&right.created_at.timestamp_millis())
             .then_with(|| left.factory_project_id.cmp(&right.factory_project_id))
     });
-    !rows.windows(2).any(|pair| {
-        pair[0].created_at.timestamp_millis() == pair[1].created_at.timestamp_millis()
-            && pair[0].factory_project_id == pair[1].factory_project_id
-            && pair[0].source_id != pair[1].source_id
-    })
-}
-
-fn is_lowercase_uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(index, byte)| match index {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
-        })
 }
 
 fn decoded_sources<'a>(

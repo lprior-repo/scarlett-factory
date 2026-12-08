@@ -108,7 +108,6 @@ use self::result::{
 use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
 use super::{
     Original, ProjectReads, factory_js_text, factory_projects, native_json, native_raw_json,
-    original,
 };
 
 const RESPONSE_BYTES: usize = 64 * 1024;
@@ -448,7 +447,7 @@ pub(super) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::GET)
     else {
-        return original::proxy(State(original), request).await;
+        return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
         return respond(refusal, request.headers());
