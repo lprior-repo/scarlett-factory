@@ -2,6 +2,8 @@
 
 Use a disposable copy of Scarlett with installed dependencies, no `.env*` files, and no credentials. Rust Anything runs the real app. Run the server, recorder, and disposable PostgreSQL (with `pgvector` installed) together in a network namespace with only loopback and a clean environment. Keep the repository and database on the writable scratch mount and use an empty `HOME`; do not mount the real service's database, sandbox, GitHub/JJ state, or sockets into the lab.
 
+On a Linux host set up with [Target Reaper scratch](https://github.com/lprior-repo/target-reaper/blob/main/docs/automation.md#linux-capped-scratch-for-heavy-jobs), `run-all-replays.sh` automatically uses the capped mount. It refuses to start if the launcher cannot run, and prints where it kept `summary.tsv`. Temporary PostgreSQL data, browser profiles, build outputs and intermediate files are not retained. For individual replays and Factory oracles, prefix the documented command with `target-reaper-scratch run --` to use the same cap and admission check.
+
 ## Install and discover
 
 ```sh
