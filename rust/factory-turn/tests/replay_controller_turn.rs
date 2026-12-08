@@ -208,8 +208,8 @@ fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(
         let accepted = hub.respond_to_approval(Response {
             decision: Some(approvals.decision.as_str()),
             call: Some(call.as_str()),
-            thread: Some(thread.as_str()),
-            run: Some(run.as_str()),
+            thread: thread.as_deref(),
+            run: run.as_deref(),
             decline_reason: approvals.reason.as_deref(),
         })?;
         if accepted != json!({ "accepted": true }) {

@@ -26,6 +26,7 @@ pub mod reply_credential;
 pub mod request;
 pub(crate) mod retry;
 pub mod routed_model_defaults;
+pub mod suspension_mirror;
 pub mod thread_history;
 pub mod turn_loop;
 pub mod turn_messages;

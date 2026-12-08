@@ -14,6 +14,10 @@
 //! declines; `approve`, `always_allow_category`, an unknown string, and an
 //! absent decision all approve. A decline's reason is the decline context's
 //! `reason` when it is not blank, else the JS default.
+//!
+//! Gate filters follow the JS `#matching`: a field the filter names constrains
+//! the gate, and a gate that never recorded the field (an untagged gate) matches
+//! any filter on it. See [`Field`].
 
 use crate::FactoryError;
 use crate::controller_turn::{ApprovalDecision, ApprovalGate};
@@ -25,33 +29,72 @@ use std::time::{Duration, Instant};
 /// `DEFAULT_TOOL_DECLINE_REASON`).
 pub const DEFAULT_DECLINE_REASON: &str = "Tool call was not approved by the user";
 
+/// A parked gate as (call, tool, thread, run, args); thread and run are `None` when untagged.
+pub type ParkedGate = (String, String, Option<String>, Option<String>, Value);
+
 fn poisoned() -> FactoryError {
     FactoryError::new("approval state lock poisoned")
 }
 
-/// The thread and run that own a gate or suspension, plus its tool call.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Owner {
-    call: String,
-    thread: String,
-    run: String,
+/// How a filter constrains one owner tag (thread or run).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Field<'a> {
+    /// The filter does not name the tag: every owner matches.
+    #[default]
+    Any,
+    /// The filter names this tag. An untagged gate matches, since it cannot be
+    /// attributed to a different owner.
+    Is(&'a str),
+    /// The filter names the tag with no value (JS `{ threadId: undefined }`):
+    /// only untagged gates match.
+    Untagged,
 }
 
-impl Owner {
-    /// Whether this owner matches the filter. A missing filter field matches
-    /// anything, as the JS `#matching` does for an absent key.
-    fn matches(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> bool {
-        call.is_none_or(|c| c == self.call)
-            && thread.is_none_or(|t| t == self.thread)
-            && run.is_none_or(|r| r == self.run)
+impl Field<'_> {
+    fn admits(self, tag: Option<&str>) -> bool {
+        match (self, tag) {
+            (Field::Any, _) | (_, None) => true,
+            (Field::Is(wanted), Some(owner)) => wanted == owner,
+            (Field::Untagged, Some(_)) => false,
+        }
     }
 }
 
-fn owner(call: &str, thread: &str, run: &str) -> Owner {
+/// A filter that names a tag only when the caller supplies a value.
+fn named(value: Option<&str>) -> Field<'_> {
+    value.map_or(Field::Any, Field::Is)
+}
+
+/// A filter over parked gates. A `call` of `None` names no call id.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GateScope<'a> {
+    pub call: Option<&'a str>,
+    pub thread: Field<'a>,
+    pub run: Field<'a>,
+}
+
+/// The thread and run that own a gate or suspension, plus its tool call. A
+/// thread or run of `None` is an untagged owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Owner {
+    call: String,
+    thread: Option<String>,
+    run: Option<String>,
+}
+
+impl Owner {
+    fn matches(&self, scope: &GateScope<'_>) -> bool {
+        scope.call.is_none_or(|c| c == self.call)
+            && scope.thread.admits(self.thread.as_deref())
+            && scope.run.admits(self.run.as_deref())
+    }
+}
+
+fn owner(call: &str, thread: Option<&str>, run: Option<&str>) -> Owner {
     Owner {
         call: call.to_owned(),
-        thread: thread.to_owned(),
-        run: run.to_owned(),
+        thread: thread.map(str::to_owned),
+        run: run.map(str::to_owned),
     }
 }
 
@@ -88,21 +131,44 @@ pub struct Response<'a> {
     pub decline_reason: Option<&'a str>,
 }
 
+impl Response<'_> {
+    fn scope(&self) -> GateScope<'_> {
+        GateScope {
+            call: self.call,
+            thread: named(self.thread),
+            run: named(self.run),
+        }
+    }
+}
+
 /// The approval and suspension state of one session.
 #[derive(Default)]
 pub struct ApprovalRegistry {
     gates: Vec<Gate>,
     resolved: Vec<(Owner, ApprovalDecision)>,
-    always_allow: Vec<(String, String)>,
+    always_allow: Vec<(String, Option<String>)>,
     suspensions: Vec<Suspension>,
     resumes: Vec<Resume>,
     closed: bool,
 }
 
 impl ApprovalRegistry {
-    /// Parks a gate. A second arm of the same call, thread and run keeps the
-    /// first gate and its tool name and args.
+    /// Parks a gate owned by a thread and run. A second arm of the same call,
+    /// thread and run keeps the first gate and its tool name and args.
     pub fn arm(&mut self, call: &str, tool: &str, thread: &str, run: &str, args: &Value) {
+        self.arm_tagged(call, tool, Some(thread), Some(run), args);
+    }
+
+    /// Parks a gate whose thread and run may be untagged (`None`), as the JS
+    /// producer does for a caller with no thread binding.
+    pub fn arm_tagged(
+        &mut self,
+        call: &str,
+        tool: &str,
+        thread: Option<&str>,
+        run: Option<&str>,
+        args: &Value,
+    ) {
         let owner = owner(call, thread, run);
         if self.gates.iter().any(|g| g.owner == owner) {
             return;
@@ -119,15 +185,33 @@ impl ApprovalRegistry {
         self.gates.len()
     }
 
-    /// Whether a gate matching every supplied filter is parked.
+    /// Whether a gate matching every supplied filter is parked. A `None` filter
+    /// names no tag.
     pub fn is_armed(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> bool {
-        self.gates
-            .iter()
-            .any(|g| g.owner.matches(call, thread, run))
+        self.is_armed_in(&GateScope {
+            call,
+            thread: named(thread),
+            run: named(run),
+        })
+    }
+
+    /// Whether a gate matching the scope is parked.
+    pub fn is_armed_in(&self, scope: &GateScope<'_>) -> bool {
+        self.gates.iter().any(|g| g.owner.matches(scope))
     }
 
     /// The decision delivered to an exact gate and not yet taken by its turn.
     pub fn decision_for(&self, call: &str, thread: &str, run: &str) -> Option<&ApprovalDecision> {
+        self.decision_for_gate(call, Some(thread), Some(run))
+    }
+
+    /// The decision delivered to an exact gate, where either tag may be untagged.
+    pub fn decision_for_gate(
+        &self,
+        call: &str,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Option<&ApprovalDecision> {
         let key = owner(call, thread, run);
         self.resolved
             .iter()
@@ -136,7 +220,7 @@ impl ApprovalRegistry {
     }
 
     /// The parked gates as (call, tool, thread, run, args).
-    pub fn parked(&self) -> Vec<(String, String, String, String, Value)> {
+    pub fn parked(&self) -> Vec<ParkedGate> {
         self.gates
             .iter()
             .map(|g| {
@@ -154,14 +238,12 @@ impl ApprovalRegistry {
     /// Applies a UI response. The response must match exactly one parked gate;
     /// a missing or ambiguous match is rejected and changes nothing.
     pub fn respond(&mut self, response: Response<'_>) -> Value {
+        let scope = response.scope();
         let matched: Vec<usize> = self
             .gates
             .iter()
             .enumerate()
-            .filter(|(_, g)| {
-                g.owner
-                    .matches(response.call, response.thread, response.run)
-            })
+            .filter(|(_, g)| g.owner.matches(&scope))
             .map(|(i, _)| i)
             .collect();
         let [index] = matched[..] else {
@@ -188,41 +270,29 @@ impl ApprovalRegistry {
         json!({ "accepted": true })
     }
 
-    /// Releases every parked gate matching the filter as a decline, so each
+    /// Releases every parked gate matching the scope as a decline, so each
     /// waiter rejects its tool call. Returns the released call ids in order.
-    pub fn cancel(
-        &mut self,
-        call: Option<&str>,
-        thread: Option<&str>,
-        run: Option<&str>,
-    ) -> Vec<String> {
-        self.release(call, thread, run, || ApprovalDecision::Denied {
+    pub fn cancel(&mut self, scope: &GateScope<'_>) -> Vec<String> {
+        self.release(scope, || ApprovalDecision::Denied {
             reason: decline_reason(None),
         })
     }
 
-    /// Releases every parked gate matching the filter without a decision, so
+    /// Releases every parked gate matching the scope without a decision, so
     /// each waiter sees `Detached`: its call is neither run nor declined.
-    pub fn detach(
-        &mut self,
-        call: Option<&str>,
-        thread: Option<&str>,
-        run: Option<&str>,
-    ) -> Vec<String> {
-        self.release(call, thread, run, || ApprovalDecision::Detached)
+    pub fn detach(&mut self, scope: &GateScope<'_>) -> Vec<String> {
+        self.release(scope, || ApprovalDecision::Detached)
     }
 
-    /// Removes the gates matching the filter and resolves each with `decision`.
+    /// Removes the gates matching the scope and resolves each with `decision`.
     fn release(
         &mut self,
-        call: Option<&str>,
-        thread: Option<&str>,
-        run: Option<&str>,
+        scope: &GateScope<'_>,
         decision: impl Fn() -> ApprovalDecision,
     ) -> Vec<String> {
         let (released, kept): (Vec<Gate>, Vec<Gate>) = std::mem::take(&mut self.gates)
             .into_iter()
-            .partition(|g| g.owner.matches(call, thread, run));
+            .partition(|g| g.owner.matches(scope));
         self.gates = kept;
         released
             .into_iter()
@@ -236,20 +306,26 @@ impl ApprovalRegistry {
 
     /// The decision delivered to an exact gate, if one was delivered. Taking it
     /// consumes it.
-    fn take_decision(&mut self, call: &str, thread: &str, run: &str) -> Option<ApprovalDecision> {
+    fn take_decision(
+        &mut self,
+        call: &str,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Option<ApprovalDecision> {
         let key = owner(call, thread, run);
         let index = self.resolved.iter().position(|(o, _)| *o == key)?;
         Some(self.resolved.remove(index).1)
     }
 
-    /// The (tool, thread) pairs a response asked to always allow.
-    pub fn always_allowed(&self) -> &[(String, String)] {
+    /// The (tool, thread) pairs a response asked to always allow. A thread of
+    /// `None` is an untagged gate's.
+    pub fn always_allowed(&self) -> &[(String, Option<String>)] {
         &self.always_allow
     }
 
     /// Parks a tool suspension.
     pub fn register_suspension(&mut self, call: &str, thread: &str, run: &str) {
-        let owner = owner(call, thread, run);
+        let owner = owner(call, Some(thread), Some(run));
         if self.suspensions.iter().any(|s| s.owner == owner) {
             return;
         }
@@ -261,18 +337,23 @@ impl ApprovalRegistry {
 
     /// Whether the exact suspension is parked.
     pub fn has_suspension(&self, call: &str, thread: &str, run: &str) -> bool {
-        let key = owner(call, thread, run);
+        let key = owner(call, Some(thread), Some(run));
         self.suspensions.iter().any(|s| s.owner == key)
     }
 
     /// The single suspension the call and run name, or none when the filter
     /// matches zero or several parked suspensions (JS `resolveAddress`).
     fn resolve_suspension(&self, call: Option<&str>, run: Option<&str>) -> Option<usize> {
+        let scope = GateScope {
+            call,
+            thread: Field::Any,
+            run: named(run),
+        };
         let mut found = self
             .suspensions
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.owner.matches(call, None, run))
+            .filter(|(_, s)| s.owner.matches(&scope))
             .map(|(i, _)| i);
         let index = found.next()?;
         found.next().is_none().then_some(index)
@@ -308,7 +389,7 @@ impl ApprovalRegistry {
         let suspension = self.suspensions.remove(index);
         let resume = Resume {
             call: suspension.owner.call,
-            run: suspension.owner.run,
+            run: suspension.owner.run.unwrap_or_default(),
             data,
         };
         self.resumes.push(resume.clone());
@@ -400,24 +481,14 @@ impl ApprovalHub {
         self.with_state(|state| state.respond(response))
     }
 
-    /// Declines every parked gate matching the filter and wakes the waiters.
-    pub fn cancel(
-        &self,
-        call: Option<&str>,
-        thread: Option<&str>,
-        run: Option<&str>,
-    ) -> Result<Vec<String>, FactoryError> {
-        self.with_state(|state| state.cancel(call, thread, run))
+    /// Declines every parked gate matching the scope and wakes the waiters.
+    pub fn cancel(&self, scope: &GateScope<'_>) -> Result<Vec<String>, FactoryError> {
+        self.with_state(|state| state.cancel(scope))
     }
 
-    /// Detaches every parked gate matching the filter and wakes the waiters.
-    pub fn detach(
-        &self,
-        call: Option<&str>,
-        thread: Option<&str>,
-        run: Option<&str>,
-    ) -> Result<Vec<String>, FactoryError> {
-        self.with_state(|state| state.detach(call, thread, run))
+    /// Detaches every parked gate matching the scope and wakes the waiters.
+    pub fn detach(&self, scope: &GateScope<'_>) -> Result<Vec<String>, FactoryError> {
+        self.with_state(|state| state.detach(scope))
     }
 
     /// Marks the hub closed and wakes every waiter, so a gate that will never
@@ -541,7 +612,9 @@ impl ApprovalGate for ParkingApprovalGate {
         state.arm(call_id, name, &self.thread, &self.run, args);
         self.hub.changed.notify_all();
         loop {
-            if let Some(decision) = state.take_decision(call_id, &self.thread, &self.run) {
+            if let Some(decision) =
+                state.take_decision(call_id, Some(&self.thread), Some(&self.run))
+            {
                 return Ok(decision);
             }
             if state.closed {

@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use factory_turn::FactoryError;
 use factory_turn::approval_park::{
-    ApprovalHub, ApprovalRegistry, ParkWait, ParkingApprovalGate, Response, Resume,
+    ApprovalHub, ApprovalRegistry, Field, GateScope, ParkWait, ParkingApprovalGate, Response,
+    Resume,
 };
 use factory_turn::controller_turn::{ApprovalDecision, ApprovalGate};
 use serde_json::{Value, json};
@@ -457,8 +458,8 @@ fn arm_stores_tool_name_and_args() -> TestResult {
     let want = vec![(
         "call-7".to_owned(),
         "ask_user".to_owned(),
-        "thread-a".to_owned(),
-        "run-9".to_owned(),
+        Some("thread-a".to_owned()),
+        Some("run-9".to_owned()),
         args,
     )];
     if registry.parked() != want {
@@ -501,7 +502,7 @@ fn always_allow_is_recorded_only_for_that_decision_as_tool_then_thread() -> Test
         call: Some("call-2"),
         ..Response::default()
     });
-    let want = vec![("bash".to_owned(), "thread-a".to_owned())];
+    let want = vec![("bash".to_owned(), Some("thread-a".to_owned()))];
     if registry.always_allowed() != want.as_slice() {
         return Err(format!("always-allow recorded {:?}", registry.always_allowed()).into());
     }
@@ -559,8 +560,8 @@ fn response_before_park_is_rejected_and_decide_then_parks() -> TestResult {
         let want = vec![(
             "call-1".to_owned(),
             "ask_user".to_owned(),
-            THREAD.to_owned(),
-            "run-1".to_owned(),
+            Some(THREAD.to_owned()),
+            Some("run-1".to_owned()),
             json!({ "question": "ok?" }),
         )];
         if parked != want {
@@ -826,7 +827,11 @@ fn cancel_declines_only_gates_matching_the_filter() -> TestResult {
     let mut registry = ApprovalRegistry::default();
     registry.arm("c1", TOOL, "t1", "r1", &Value::Null);
     registry.arm("c2", TOOL, "t2", "r2", &Value::Null);
-    let released = registry.cancel(None, Some("t1"), Some("r1"));
+    let released = registry.cancel(&GateScope {
+        call: None,
+        thread: Field::Is("t1"),
+        run: Field::Is("r1"),
+    });
     assert_eq!(released, vec!["c1".to_owned()]);
     assert_eq!(registry.gate_count(), 1);
     assert_eq!(
@@ -843,7 +848,7 @@ fn cancel_without_filter_releases_every_gate() -> TestResult {
     let mut registry = ApprovalRegistry::default();
     registry.arm("c1", TOOL, "t1", "r1", &Value::Null);
     registry.arm("c2", TOOL, "t2", "r2", &Value::Null);
-    let released = registry.cancel(None, None, None);
+    let released = registry.cancel(&GateScope::default());
     assert_eq!(released, vec!["c1".to_owned(), "c2".to_owned()]);
     assert_eq!(registry.gate_count(), 0);
     assert_eq!(registry.decision_for("c2", "t2", "r2"), Some(&declined()));
@@ -854,7 +859,10 @@ fn cancel_without_filter_releases_every_gate() -> TestResult {
 fn detach_releases_gate_without_a_decision() -> TestResult {
     let mut registry = ApprovalRegistry::default();
     registry.arm("c1", TOOL, "t1", "r1", &Value::Null);
-    let released = registry.detach(None, Some("t1"), None);
+    let released = registry.detach(&GateScope {
+        thread: Field::Is("t1"),
+        ..GateScope::default()
+    });
     assert_eq!(released, vec!["c1".to_owned()]);
     assert_eq!(registry.gate_count(), 0);
     assert_eq!(
@@ -862,5 +870,20 @@ fn detach_releases_gate_without_a_decision() -> TestResult {
         Some(&ApprovalDecision::Detached),
         "a detached gate resolves as detached, not declined"
     );
+    Ok(())
+}
+
+#[test]
+fn detach_scoped_to_thread_leaves_other_threads_parked() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("c1", TOOL, "t1", "r1", &Value::Null);
+    registry.arm("c2", TOOL, "t2", "r2", &Value::Null);
+    let released = registry.detach(&GateScope {
+        thread: Field::Is("t1"),
+        ..GateScope::default()
+    });
+    assert_eq!(released, vec!["c1".to_owned()]);
+    assert_eq!(registry.gate_count(), 1);
+    assert_eq!(registry.decision_for("c2", "t2", "r2"), None);
     Ok(())
 }
