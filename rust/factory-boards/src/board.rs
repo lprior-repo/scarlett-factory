@@ -1,6 +1,7 @@
 //! A board definition, validated as `buildBoard()` in `dist/boards/define-board.js` does, in the
 //! same order, so the first refusal matches the original's message.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
@@ -60,6 +61,17 @@ pub struct SourceClosed {
     pub canceled: String,
 }
 
+/// The `onResult` a board declares for a tool. The original's value is a function, which cannot
+/// cross into Rust, so the port records only that the rule is declared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OnResult;
+
+/// A tool rule a validated board declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRule {
+    pub on_result: OnResult,
+}
+
 /// A validated board: phases in declaration order plus the closure mapping, if declared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
@@ -68,6 +80,7 @@ pub struct Board {
     initial_phase: String,
     phases: Vec<Phase>,
     source_closed: Option<SourceClosed>,
+    tools: BTreeMap<String, ToolRule>,
     notices: Vec<String>,
 }
 
@@ -86,6 +99,7 @@ impl Board {
         if decl.transition_policy == Some(Callable::Other) {
             return refuse("Board transitionPolicy must be a function.");
         }
+        let tools = validate_tool_rules(decl)?;
         if decl.phases.is_empty() {
             return refuse("A board must define at least one phase.");
         }
@@ -126,6 +140,7 @@ impl Board {
             initial_phase: decl.initial_phase.clone(),
             phases,
             source_closed,
+            tools,
             notices,
         })
     }
@@ -153,6 +168,11 @@ impl Board {
     /// The deprecation warning the original prints for this board; empty when it uses none.
     pub fn notices(&self) -> &[String] {
         &self.notices
+    }
+
+    /// The tool rules the board declares, by tool name.
+    pub fn tools(&self) -> &BTreeMap<String, ToolRule> {
+        &self.tools
     }
 
     pub fn phase(&self, key: &str) -> Option<&Phase> {
@@ -219,6 +239,38 @@ fn in_object_order(decl: &BoardDecl) -> BoardDecl {
         phases,
         ..decl.clone()
     }
+}
+
+/// Board-level tool rules, checked in the original's `validateToolRules` order.
+fn validate_tool_rules(decl: &BoardDecl) -> BoardResult<BTreeMap<String, ToolRule>> {
+    let mut tools = BTreeMap::new();
+    for rule in &decl.tools {
+        if rule.name.is_empty() || rule.name.len() > 128 || !is_identifier(&rule.name) {
+            return refuse(format!(
+                "Tool rule \"{}\" has an invalid tool name.",
+                rule.name
+            ));
+        }
+        if rule.extra_keys {
+            return refuse(format!(
+                "Tool rule \"{}\" must be an object with only onResult.",
+                rule.name
+            ));
+        }
+        if rule.on_result != Callable::Function {
+            return refuse(format!(
+                "Tool rule \"{}\" must declare an onResult function.",
+                rule.name
+            ));
+        }
+        tools.insert(
+            rule.name.clone(),
+            ToolRule {
+                on_result: OnResult,
+            },
+        );
+    }
+    Ok(tools)
 }
 
 /// Board-level phase checks in the original's order: id, then role and working-only fields.

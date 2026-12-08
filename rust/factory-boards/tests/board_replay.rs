@@ -87,6 +87,7 @@ fn decl_from_json(value: &Value) -> Result<BoardDecl, Box<dyn Error>> {
         initial_phase: str_of(value, "initialPhase")?.to_owned(),
         source_closed,
         phases,
+        tools: Vec::new(),
     })
 }
 

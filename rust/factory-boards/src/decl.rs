@@ -72,6 +72,15 @@ pub struct SourceClosedDecl {
     pub canceled: String,
 }
 
+/// A board-level tool rule as written: `{ onResult }` and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRuleDecl {
+    pub name: String,
+    /// The rule object has keys besides `onResult`.
+    pub extra_keys: bool,
+    pub on_result: Callable,
+}
+
 /// A board declaration. Phases keep their declaration order, which the flow semantics depend on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardDecl {
@@ -83,4 +92,6 @@ pub struct BoardDecl {
     pub initial_phase: String,
     pub source_closed: Option<SourceClosedDecl>,
     pub phases: Vec<(String, PhaseDecl)>,
+    /// Board-level tool rules, in declaration order. Empty when the board declares none.
+    pub tools: Vec<ToolRuleDecl>,
 }

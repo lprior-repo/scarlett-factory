@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::board::Board;
+use crate::board::{Board, ToolRule};
 use crate::flow::board_flow;
 use factory_board_engine::factory_contract::{
     has_pull_request, is_pull_request_card, work_item_branch, work_item_branch_source,
@@ -399,25 +399,14 @@ fn phase_semantics_value(phase_info: &crate::phase::Phase) -> Value {
     value
 }
 
-/// Tool-result rule the installed board declares for `toolName`.
-pub fn resolve_board_tool_rule(
-    boards: &HashMap<String, Board>,
+/// Tool rule the installed board declares for `toolName`, or None when the board is not installed
+/// or declares none. Phase tool grants do not count: only the board-level `tools` map does.
+pub fn resolve_board_tool_rule<'a>(
+    boards: &'a HashMap<String, Board>,
     board_id: &str,
     tool_name: &str,
-) -> Option<String> {
-    let board = boards.get(board_id)?;
-    for phase in board.phases() {
-        if phase.kind == crate::phase::PhaseKind::Working
-            && phase.tools.iter().any(|t| t == tool_name)
-        {
-            // Return the first next phase, which is the target of the tool
-            if !phase.next_phases.is_empty() {
-                return Some(phase.next_phases[0].clone());
-            }
-            return Some(phase.key.clone());
-        }
-    }
-    None
+) -> Option<&'a ToolRule> {
+    boards.get(board_id)?.tools().get(tool_name)
 }
 
 /// Integration event handlers the installed board declares for cards on it.

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use factory_board_engine::factory_contract::{has_pull_request, source_external_id};
 use factory_boards::board::Board;
-use factory_boards::decl::{BoardDecl, PhaseDecl};
+use factory_boards::decl::{BoardDecl, Callable, PhaseDecl, ToolRuleDecl};
 use factory_boards::flow::board_flow;
 use factory_boards::semantics::{
     awaits_acceptance, board_event_handlers, board_for_work_item, board_phase_outcomes,
@@ -155,6 +155,7 @@ fn make_work_board() -> Result<Board, String> {
             canceled: "canceled".to_string(),
         }),
         phases,
+        tools: Vec::new(),
     })
 }
 
@@ -190,8 +191,40 @@ fn make_deploy_board() -> Result<Board, String> {
             canceled: "canceled".to_string(),
         }),
         phases,
+        tools: Vec::new(),
     })
 }
+
+/// A board that declares board-level `tools`; each `onResult` is a function in the original.
+fn make_tooled_board() -> Result<Board, String> {
+    let phases = vec![
+        (
+            "intake".to_string(),
+            make_phase("Intake", "resting", vec!["work", "done"]),
+        ),
+        (
+            "work".to_string(),
+            make_phase_with_runner("Work", "working", vec!["done"], "work"),
+        ),
+        ("done".to_string(), make_phase("Done", "terminal", vec![])),
+    ];
+    let tool_rule = |name: &str| ToolRuleDecl {
+        name: name.to_string(),
+        extra_keys: false,
+        on_result: Callable::Function,
+    };
+    define_board(BoardDecl {
+        id: "tooled".to_string(),
+        name: Some("tooled".to_string()),
+        initial_phase: "intake".to_string(),
+        phases,
+        tools: vec![tool_rule("factory_plan"), tool_rule("factory_review")],
+        ..BoardDecl::default()
+    })
+}
+
+/// The fixture form of a JS function: `JSON.stringify` drops functions, so the probe records this marker.
+const FUNCTION_MARKER: &str = "[function onResult]";
 
 type Boards = HashMap<String, Board>;
 
@@ -318,7 +351,9 @@ fn eval_rule_row(name: &str, inputs: &Value, boards: &Boards) -> Result<Value, S
         "resolveBoardToolRule" => {
             let board_id = field(inputs, "boardId", name)?;
             let tool = field(inputs, "tool", name)?;
-            Ok(json!(resolve_board_tool_rule(boards, board_id, tool)))
+            Ok(json!(
+                resolve_board_tool_rule(boards, board_id, tool).map(|_| FUNCTION_MARKER)
+            ))
         }
         "resolvePhaseSemantics" => {
             let board_id = field(inputs, "boardId", name)?;
@@ -436,6 +471,7 @@ fn run_fixture(fixtures: &[Value]) -> Result<(), String> {
     let mut boards = Boards::new();
     boards.insert("work".to_string(), make_work_board()?);
     boards.insert("deploy".to_string(), make_deploy_board()?);
+    boards.insert("tooled".to_string(), make_tooled_board()?);
     let failed = fixtures.iter().filter(|f| !replay_row(f, &boards)).count();
     let passed = fixtures.len() - failed;
     println!("Passed: {passed}, Failed: {failed}");

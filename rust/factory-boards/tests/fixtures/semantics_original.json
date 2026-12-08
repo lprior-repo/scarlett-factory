@@ -6327,5 +6327,69 @@
         "nextPhases": []
       }
     }
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "tooled",
+      "tool": "factory_plan"
+    },
+    "output": "[function onResult]"
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "tooled",
+      "tool": "factory_review"
+    },
+    "output": "[function onResult]"
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "tooled",
+      "tool": "unknown"
+    },
+    "output": null
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "tooled",
+      "tool": "constructor"
+    },
+    "output": null
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "tooled",
+      "tool": "toString"
+    },
+    "output": null
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "tooled",
+      "tool": "__proto__"
+    },
+    "output": null
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "missing",
+      "tool": "factory_plan"
+    },
+    "output": null
+  },
+  {
+    "fn": "resolveBoardToolRule",
+    "inputs": {
+      "boardId": "work",
+      "tool": "factory_record_review_verdict"
+    },
+    "output": null
   }
 ]
