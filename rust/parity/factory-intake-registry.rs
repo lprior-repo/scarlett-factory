@@ -339,17 +339,6 @@ async fn snapshot(
     })
 }
 
-/// Reads Work without seeding or migrating; the caller has checked the project is ready.
-pub(super) async fn load_work_board(
-    connection: &mut PgConnection,
-    org: &str,
-    project: &str,
-) -> Result<Option<StoredBoard>, RegistryError> {
-    Ok(load_boards(connection, Scope { org, project }, Some(WORK))
-        .await?
-        .pop())
-}
-
 /// The stored Review row the registry hides while it is the untouched seed. Detail still returns it.
 pub(super) async fn hidden_review_board(
     pool: &PgPool,
