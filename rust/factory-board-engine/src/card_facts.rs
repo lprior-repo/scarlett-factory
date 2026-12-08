@@ -133,12 +133,16 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     // Author: stored or normalized
     let author = if let Some(normalized) = &normalized {
         let (_, _, norm) = normalized;
-        if let Some(stored_author) = stored.and_then(|s| s.get("author")) {
-            Some(stored_author.clone())
-        } else if let Some(a) = &norm.author {
-            Some(json!(a))
+        if stored.is_some() {
+            // Stored workItem exists, use its author field
+            match stored.and_then(|s| s.get("author")) {
+                Some(Value::Null) => Some(json!(null)),
+                Some(stored_author) => Some(stored_author.clone()),
+                None => Some(json!(null)),
+            }
         } else {
-            Some(json!(null))
+            // No stored workItem, use normalized author
+            norm.author.clone().map(|a| json!(a)).or(Some(json!(null)))
         }
     } else {
         metadata
@@ -161,7 +165,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     // State: stored or normalized
     let state = stored
         .and_then(|s| s.get("state"))
-        .filter(|k| !k.is_null())
+        .filter(|s| !s.is_null())
         .cloned()
         .or_else(|| {
             normalized
