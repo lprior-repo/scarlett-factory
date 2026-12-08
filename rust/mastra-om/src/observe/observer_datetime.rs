@@ -7,7 +7,7 @@
 //! which is how ICU extends a zone's rules.
 
 use std::str::FromStr;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use chrono::{DateTime, NaiveDateTime, Offset, TimeZone};
 use chrono_tz::{TZ_VARIANTS, Tz};
@@ -66,10 +66,30 @@ pub fn observer_zone(requested: Option<&str>) -> ObserverZone {
 }
 
 /// The process zone: `TZ` as Node/ICU reads it (see [`process_zone_from`]), or the system zone when `TZ` is unset.
+/// `TZ` is read on every call, as Node does when `process.env.TZ` changes, so the resolved zone is cached per value.
 pub fn process_zone() -> ObserverZone {
-    static PROCESS: LazyLock<ObserverZone> =
-        LazyLock::new(|| process_zone_from(std::env::var("TZ").ok().as_deref(), host_zone));
-    *PROCESS
+    static CACHE: Mutex<Option<(Option<String>, ObserverZone)>> = Mutex::new(None);
+    resolve_process_zone(&CACHE, || std::env::var("TZ").ok(), || *HOST_ZONE)
+}
+
+static HOST_ZONE: LazyLock<ObserverZone> = LazyLock::new(host_zone);
+
+/// The zone for the `TZ` value `read` returns now, reusing `cache` while that value is unchanged.
+fn resolve_process_zone(
+    cache: &Mutex<Option<(Option<String>, ObserverZone)>>,
+    read: impl FnOnce() -> Option<String>,
+    host: impl FnOnce() -> ObserverZone,
+) -> ObserverZone {
+    let tz = read();
+    let mut cached = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((key, zone)) = cached.as_ref()
+        && *key == tz
+    {
+        return *zone;
+    }
+    let zone = process_zone_from(tz.as_deref(), host);
+    *cached = Some((tz, zone));
+    zone
 }
 
 /// The system zone from the OS, UTC when it names no zone.
@@ -276,4 +296,37 @@ fn digits(pair: &[u8; 2]) -> Option<i32> {
         b'0'..=b'9' => Some(acc * 10 + i32::from(byte - b'0')),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The process zone must follow each `TZ` value in turn, not keep the first one resolved. The expected zone for
+    /// each step is `process_zone_from` on that value, with the host zone the same for every step.
+    #[test]
+    fn process_zone_follows_each_tz_value_not_the_first() {
+        let cache = Mutex::new(None);
+        let host = || ObserverZone::Named(Tz::Europe__Paris);
+        let steps = [
+            Some("Asia/Kolkata"),
+            Some("EST5"),
+            None,
+            Some("Asia/Kolkata"),
+        ];
+        for tz in steps {
+            let expected = process_zone_from(tz, host);
+            let got = resolve_process_zone(&cache, || tz.map(str::to_owned), host);
+            assert_eq!(got, expected, "TZ={tz:?}");
+        }
+    }
+
+    /// Guards the test above: the sequence must actually change the zone, or a stale cache would pass.
+    #[test]
+    fn sequence_changes_the_resolved_zone() {
+        let host = || ObserverZone::Named(Tz::Europe__Paris);
+        let kolkata = process_zone_from(Some("Asia/Kolkata"), host);
+        assert_ne!(kolkata, process_zone_from(Some("EST5"), host));
+        assert_ne!(kolkata, process_zone_from(None, host));
+    }
 }
