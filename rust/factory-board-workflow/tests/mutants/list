@@ -77,18 +77,16 @@ repository-connections-wording @@@ src/start_coordinator/repository.rs @@@ conne
 repository-connection-null-element-tolerated @@@ src/start_coordinator/repository.rs @@@ read\(Some\(&connection\), "integrationId"\)\? @@@ read(Some(&connection), "integrationId").unwrap_or(None)
 repository-absent-project-id-sent-null @@@ src/start_coordinator/repository.rs @@@ fn connection_args\(args: &RepositoryArgs\) -> Value \{\s*object\(vec!\[\s*\("orgId", args\.org_id\.cloned\(\)\),\s*\("factoryProjectId", args\.factory_project_id\.cloned\(\)\) @@@ fn connection_args(args: &RepositoryArgs) -> Value { object(vec![("orgId", args.org_id.cloned()), ("factoryProjectId", Some(args.factory_project_id.cloned().unwrap_or(Value::Null)))
 credential-init-success-failure-not-cleared @@@ src/start_coordinator/credentials.rs @@@ self\.stores\.failed_init_at\.set\(None\); @@@ 
-credential-tenant-key-org-user-swapped @@@ src/start_coordinator/credentials.rs @@@ to_js_string\(&org_id\),\s+template\(user\), @@@ template(user),
-            to_js_string(&org_id),
+credential-tenant-key-org-user-swapped @@@ src/start_coordinator/credentials.rs @@@ to_js_string\(&org_id\),\s+template\(user\), @@@ template(user), to_js_string(&org_id),
 credential-store-cap-off-by-one @@@ src/start_coordinator/credentials.rs @@@ snapshots\.len\(\) >= MAX_CACHED_TENANTS @@@ snapshots.len() > MAX_CACHED_TENANTS
 credential-store-cap-one-short @@@ src/start_coordinator/credentials.rs @@@ MAX_CACHED_TENANTS: usize = 1_000; @@@ MAX_CACHED_TENANTS: usize = 999;
 credential-store-never-evicts @@@ src/start_coordinator/credentials.rs @@@ snapshots\.len\(\) >= MAX_CACHED_TENANTS @@@ snapshots.len() >= usize::MAX
 credential-store-evicts-newest @@@ src/start_coordinator/credentials.rs @@@ inserted\.pop_front\(\) @@@ inserted.pop_back()
-credential-init-error-always-logged @@@ src/start_coordinator/credentials.rs @@@ error\.identity\.is_some\(\) && \*last == error\.identity @@@ false
-credential-init-error-identity-never-remembered @@@ src/start_coordinator/credentials.rs @@@ last\.clone_from\(&error\.identity\); @@@ 
+credential-init-error-always-logged @@@ src/start_coordinator/credentials.rs @@@ error\.identity\.is_some\(\) && last\.get\(\) == error\.identity @@@ false
+credential-init-error-identity-never-remembered @@@ src/start_coordinator/credentials.rs @@@ last\.set\(error\.identity\); @@@ 
 credential-init-error-anonymous-errors-equal @@@ src/start_coordinator/credentials.rs @@@ error\.identity\.is_some\(\) &&  @@@ 
 js-path-no-optional-chain @@@ src/start_coordinator/js.rs @@@ fold\(value, \|at, key\| get\(at, key\)\) @@@ fold(value, |at, key| at.get(key).unwrap_or(value))
 js-length-utf8-bytes @@@ src/start_coordinator/js.rs @@@ text\.encode_utf16\(\)\.count\(\) @@@ text.len()
-js-length-code-points @@@ src/start_coordinator/js.rs @@@ text\.encode_utf16\(\)\.count\(\) @@@ text.chars().count()
 js-length-of-null-tolerated @@@ src/start_coordinator/js.rs @@@ match read\(value, "length"\)\? \{ @@@ match read(value, "length").unwrap_or(None) {
 semantics-grants-tool-prefix-matches @@@ src/start_coordinator/semantics.rs @@@ t\.as_str\(\) == Some\(tool\) @@@ t.as_str().is_some_and(|t| t.starts_with(tool))
 semantics-grants-tool-is-prefix-of-granted @@@ src/start_coordinator/semantics.rs @@@ t\.as_str\(\) == Some\(tool\) @@@ t.as_str().is_some_and(|t| tool.starts_with(t))
@@ -96,3 +94,5 @@ semantics-has-pull-request-early-exit @@@ src/start_coordinator/semantics.rs @@@
 # Equivalent under the real contract, so not mutated: `configure_thread` maps a null `session.thread.requireId()` answer to an
 # absent thread id (`Ok((!thread_id.is_null()).then_some(thread_id))`). The real call returns a string or throws, so neither null nor
 # undefined is ever answered, and the captured journal cannot tell `undefined` from `null` for a port answer.
+# Equivalent in the representable domain, so not mutated: a UTF-16 length of 2 (one astral code point) versus a code-point count of 1 only
+# changes `move_to_destination` if `stages[0]` (a lone surrogate) equals the destination, and JSON text for the port cannot hold one.

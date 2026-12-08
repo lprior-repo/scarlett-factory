@@ -38,14 +38,15 @@ impl Scripted {
     }
 
     fn thrown(&self, thrown: &Value) -> Result<Failure, Failure> {
-        let failure = Failure::named(
-            &self.text(thrown, "name")?,
-            self.text(thrown, "message")?,
-        );
-        Ok(match thrown.get("identity") {
-            Some(_) => failure.with_identity(&self.text(thrown, "identity")?),
-            None => failure,
-        })
+        let failure = Failure::named(&self.text(thrown, "name")?, self.text(thrown, "message")?);
+        let Some(identity) = thrown.get("identity") else {
+            return Ok(failure);
+        };
+        let identity = identity
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok())
+            .ok_or_else(|| self.fault(format!("thrown identity is not a number: {thrown}")))?;
+        Ok(failure.with_identity(identity))
     }
 }
 

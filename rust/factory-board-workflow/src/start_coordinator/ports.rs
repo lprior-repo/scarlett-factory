@@ -13,8 +13,8 @@ use serde_json::{Map, Value};
 pub struct Failure {
     pub name: String,
     pub message: String,
-    pub extra: Map<String, Value>,
-    pub identity: Option<String>,
+    pub extra: Box<Map<String, Value>>,
+    pub identity: Option<u32>,
 }
 
 impl Failure {
@@ -22,14 +22,14 @@ impl Failure {
         Self {
             name: name.to_string(),
             message: message.into(),
-            extra: Map::new(),
+            extra: Box::default(),
             identity: None,
         }
     }
 
     /// The same thrown object as every other failure carrying `identity`.
-    pub fn with_identity(mut self, identity: &str) -> Self {
-        self.identity = Some(identity.to_string());
+    pub fn with_identity(mut self, identity: u32) -> Self {
+        self.identity = Some(identity);
         self
     }
 
@@ -52,7 +52,7 @@ impl Failure {
         let mut map = Map::new();
         map.insert("name".into(), Value::String(self.name.clone()));
         map.insert("message".into(), Value::String(self.message.clone()));
-        for (key, value) in &self.extra {
+        for (key, value) in self.extra.iter() {
             map.insert(key.clone(), value.clone());
         }
         Value::Object(map)

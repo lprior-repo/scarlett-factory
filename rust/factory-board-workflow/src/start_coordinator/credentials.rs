@@ -68,7 +68,7 @@ pub struct TenantStores {
     inserted: RefCell<VecDeque<String>>,
     failed_init_at: Cell<Option<i64>>,
     /// The init error last written to the log, by identity.
-    last_reported: RefCell<Option<String>>,
+    last_reported: Cell<Option<u32>>,
 }
 
 /// One tenant's view of the shared credential state during a call.
@@ -147,10 +147,10 @@ impl<'a> TenantStore<'a> {
 
     /// `error === lastReportedInitError`; remembers `error` as the last reported.
     fn already_reported(&self, error: &Failure) -> bool {
-        let mut last = self.stores.last_reported.borrow_mut();
-        let same = error.identity.is_some() && *last == error.identity;
+        let last = &self.stores.last_reported;
+        let same = error.identity.is_some() && last.get() == error.identity;
         if !same {
-            last.clone_from(&error.identity);
+            last.set(error.identity);
         }
         same
     }

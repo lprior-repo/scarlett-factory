@@ -150,11 +150,11 @@ function makeFakes(world, config, cur) {
         if (spec && (spec.on === undefined || spec.on.includes(at))) {
           const id = spec.ids ? spec.ids[at - 1] : spec.shared;
           spec.cache ??= {};
-          if (id && spec.cache[id]) throw spec.cache[id];
+          if (id != null && spec.cache[id]) throw spec.cache[id];
           const e = spec.error.name === "SourceControlConnectionNotFoundError"
             ? new SourceControlConnectionNotFoundError()
             : Object.assign(new Error(spec.error.message), { name: spec.error.name ?? "Error" });
-          if (id) {
+          if (id != null) {
             spec.cache[id] = e;
             identities.set(e, id);
           }
@@ -853,13 +853,13 @@ const wide = (from) => Array.from({ length: 1000 }, (_v, n) => ({ at: 2_000, cha
 const stageDest = (stages, destination = "review") => ({ i, w }) => { i.destinationStage = destination; w.prepared.item.stages = stages; };
 const toolBoard = (tools) => brokenBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, (p) => { p.z.tools = tools; }, "m");
 const MULTI2 = [
-  ["multi_init_error_same_object_logged_once", ({ w }) => failShared(w, KEY, "db down", ["a", "a", "a"]), [{}, { at: 15_000 }, { at: 30_000 }]],
-  ["multi_init_error_alternating_objects_logged", ({ w }) => failShared(w, KEY, "db down", ["a", "b", "a", "a"]), [{}, { at: 15_000 }, { at: 30_000 }, { at: 45_000 }]],
-  ["multi_init_error_fresh_object_between_same_logged_again", ({ w }) => failShared(w, KEY, "db down", ["a", null, "a", "a"]), [{}, { at: 15_000 }, { at: 30_000 }, { at: 45_000 }]],
-  ["multi_init_error_same_object_other_tenant_logged_once", ({ w }) => failShared(w, KEY, "db down", ["a", "a"]), [{}, { at: 15_000, change: tenant("org-2", "user-2") }]],
+  ["multi_init_error_same_object_logged_once", ({ w }) => failShared(w, KEY, "db down", [1, 1, 1]), [{}, { at: 15_000 }, { at: 30_000 }]],
+  ["multi_init_error_alternating_objects_logged", ({ w }) => failShared(w, KEY, "db down", [1, 2, 1, 1]), [{}, { at: 15_000 }, { at: 30_000 }, { at: 45_000 }]],
+  ["multi_init_error_fresh_object_between_same_logged_again", ({ w }) => failShared(w, KEY, "db down", [1, null, 1, 1]), [{}, { at: 15_000 }, { at: 30_000 }, { at: 45_000 }]],
+  ["multi_init_error_same_object_other_tenant_logged_once", ({ w }) => failShared(w, KEY, "db down", [1, 1]), [{}, { at: 15_000, change: tenant("org-2", "user-2") }]],
   ["multi_init_success_clears_failure_when_clock_moves_back", ({ w }) => failNth(w, KEY, "db down", [1]), [{}, { at: 15_000, change: tenant("org-2", "user-2") }, { at: 5_000, change: tenant("org-3", "user-3") }]],
   ["multi_org_and_user_swapped_do_not_share_snapshot", () => {}, [{ change: tenant("org-a", "user-b") }, { at: 1_000, change: tenant("user-b", "org-a") }]],
-  ["multi_store_cap_evicts_oldest_inserted", () => {}, [{}, { at: 1_000 }, ...wide(1), { at: 3_000, change: tenant("org-1", "user-1") }, { at: 3_500, change: tenant("org-x500", "user-x500") }, { at: 3_600, change: tenant("org-x1", "user-x1") }, { at: 3_700, change: tenant("org-x2", "user-x2") }]],
+  ["multi_store_cap_evicts_oldest_inserted", () => {}, [{}, { at: 1_000 }, ...wide(1), { at: 3_000, change: tenant("org-1", "user-1") }, { at: 3_500, change: tenant("org-x500", "user-x500") }, { at: 3_600, change: tenant("org-x2", "user-x2") }, { at: 3_700, change: tenant("org-x1", "user-x1") }]],
 ];
 const EXTRA2 = [
   ["checkout_type_read_only_from_external_source", ({ i }) => { i.type = "pull-request"; }],
