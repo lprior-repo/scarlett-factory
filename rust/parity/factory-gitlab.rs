@@ -22,6 +22,8 @@ mod result;
 mod subscriptions_read;
 #[path = "factory-gitlab-subscriptions-result.rs"]
 mod subscriptions_result;
+#[path = "factory-gitlab-ingress-store.rs"]
+mod ingress_store;
 
 pub(super) async fn handle_issue(
     State(original): State<Original>,
