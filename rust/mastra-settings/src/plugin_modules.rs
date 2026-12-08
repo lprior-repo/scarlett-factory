@@ -1,5 +1,5 @@
 //! Native ES module loading for plugin entries. Resolution follows Node's ESM rules for what
-//! plugins use: `node:path`, relative files that must exist exactly, and bare packages found by
+//! plugins use: `path` or `node:path`, relative files that must exist exactly, and bare packages found by
 //! walking `node_modules` with `exports`, `main`, or `index.js`. `.ts` sources are erased by oxc.
 
 use std::fs;
@@ -85,12 +85,11 @@ fn path_text(path: &Path) -> String {
 /// Node's ESM resolution for the specifier forms plugins use. Returns the module name the
 /// loader receives: `node:path` or a `file:` href.
 fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
-    if let Some(builtin) = name.strip_prefix("node:") {
-        return if builtin == "path" {
-            Ok(PATH_SPECIFIER.to_owned())
-        } else {
-            Err(format!("No such built-in module: {name}"))
-        };
+    if name == "path" || name == "node:path" {
+        return Ok(PATH_SPECIFIER.to_owned());
+    }
+    if name.starts_with("node:") {
+        return Err(format!("No such built-in module: {name}"));
     }
     if name.starts_with(FILE_PREFIX) {
         let target = module_path(name);
