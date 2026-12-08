@@ -637,14 +637,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-board-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mastra-contracts",
+ "regex",
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
+ "factory-board-engine",
+ "factory-integration-core",
  "hmac 0.13.0",
  "mastra-contracts",
+ "regex",
  "ryu-js",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "factory-integration-core"
+version = "0.1.0"
+dependencies = [
+ "mastra-memory",
+ "serde_json",
 ]
 
 [[package]]
@@ -1337,6 +1360,13 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-memory"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
