@@ -24,6 +24,9 @@ const SWEEP_MS = 6e5;
 const ACTOR_SYSTEM = { type: "system", id: "factory-rule-dispatcher" };
 
 const s = await setup({ labDir, databaseUrl });
+// A separate client for reading rows back; the factory storage does not expose its pool.
+const { default: pgDriver } = await import(new URL(`file://${labDir}/node_modules/pg/lib/index.js`).href);
+const rowsPool = new pgDriver.Pool({ connectionString: databaseUrl });
 const { storage } = s;
 
 // Unmodelled collaborators (audit, openRuns, boardEngine, intakeRoutes) are the recording doubles from
@@ -123,6 +126,25 @@ const SEEDS = {
   },
 };
 
+// Rows the lease, settle and sweep steps write, read back after each cycle. Generated ids are dropped
+// (random uuids); timestamps stay so the Rust replay can compare them on the same fake clock.
+const ROW_TABLES = {
+  factory_deferred_decisions: "status, attempts, delivery_generation, failure_occurrence, lease_owner, lease_expires_at, failure_code, available_at, completed_at, decision->>'type' AS decision_type",
+  factory_pending_starts: "*",
+  factory_run_bindings: "*",
+};
+async function dumpRows(pool) {
+  const out = {};
+  for (const [table, cols] of Object.entries(ROW_TABLES)) {
+    const { rows } = await pool.query(`SELECT ${cols} FROM ${table} ORDER BY 1`);
+    out[table] = rows.map((row) => {
+      const { id: _id, ...rest } = row;
+      return rest;
+    });
+  }
+  return out;
+}
+
 const seed = SEEDS[scenario];
 if (!seed) throw new Error(`unknown scenario ${scenario}`);
 emit({ scenario, event: "begin", now: plain(clock.now()) });
@@ -134,6 +156,8 @@ for (const [cycle, advanceMs] of steps.entries()) {
   // Let fire-and-forget dispatches settle before the trace closes this cycle.
   for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
   s.recorder.drain((call) => emit({ scenario, ...call }));
+  emit({ scenario, event: "rows", cycle, rows: await dumpRows(rowsPool) });
 }
 emit({ scenario, event: "end", scope });
+await rowsPool.end();
 await s.close();

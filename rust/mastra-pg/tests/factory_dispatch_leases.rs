@@ -9,6 +9,7 @@ use mastra_contracts::factory_dispatch_policy::{
     DecisionLane, DecisionProvenance, POSTPONE_MS, decision_lane,
 };
 use mastra_contracts::factory_dispatch_policy::{IDLE_RECHECK_MS, POLL_MS, SlotsInUse};
+use mastra_contracts::factory_dispatch_settle::AttemptError;
 use mastra_pg::factory_dispatch_cycle::{ClaimedDecision, CycleLease, claim_cycle, cycle_delay_ms};
 use mastra_pg::factory_dispatch_leases::{
     DecisionClaim, DecisionFailure, DeferredDecisionRow, LeaseClaim, LeaseIdentity,
@@ -17,10 +18,14 @@ use mastra_pg::factory_dispatch_leases::{
     next_claimable_at_ms, postpone_deferred_decision, propose_deferred_decision,
     renew_deferred_decision, supersede_leased_decision,
 };
+use mastra_pg::factory_dispatch_settle::{
+    Admission, DecisionEffects, DispatchAttempt, Outcome, PgDecisionStore, dispatch_decision,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::error::Error;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -1001,5 +1006,121 @@ async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResul
         .await?
         .is_some();
     assert!(done, "owner must still hold the lease after renewals");
+    drop_schema(pool, &schema).await
+}
+
+/// Every seed in this file has no work item, so the dist's approval gate asks for approval and never executes.
+struct NoWorkItemEffects {
+    executed: AtomicBool,
+}
+
+impl DecisionEffects for NoWorkItemEffects {
+    async fn admit(&self, _row: &DeferredDecisionRow) -> Result<Admission, AttemptError> {
+        Ok(Admission::NeedsApproval)
+    }
+
+    async fn prepare(&self, _row: &DeferredDecisionRow) -> Result<(), AttemptError> {
+        Ok(())
+    }
+
+    async fn execute(&self, _row: &DeferredDecisionRow, _now_ms: i64) -> Result<(), AttemptError> {
+        self.executed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// `expired-lease` in `rust/parity/dispatcher-oracle/drive.mjs`: an owner claims with an already
+/// expired lease, a later cycle reclaims it, and the dispatcher proposes it for approval.
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn oracle_expired_lease_cycle_proposes_row_without_executing() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("oracle-expired-lease").await? else {
+        return Ok(());
+    };
+    seed_decision(
+        &pool,
+        Seed {
+            n: 1,
+            decision: json!({
+                "type": "invokeSkill",
+                "idempotencyKey": "k-exp",
+                "role": "r",
+                "skillName": "s",
+                "arguments": "x"
+            }),
+            causal_chain: json!([]),
+            actor: None,
+            status: "pending",
+            available_ms: T0,
+        },
+    )
+    .await?;
+    let seeded = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: LeaseClaim {
+                owner_id: "owner-0",
+                now_ms: T0,
+                lease_expires_at_ms: T0 - 1_000,
+                limit: 1,
+            },
+            lane: None,
+        },
+    )
+    .await?;
+    assert_eq!(ids(&seeded), vec![uuid(1)]);
+
+    let rows = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("owner-1", T0, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    assert_eq!(rows.len(), 1, "the expired lease must be reclaimable");
+    let clock = || T0;
+    let effects = NoWorkItemEffects {
+        executed: AtomicBool::new(false),
+    };
+    let outcome = dispatch_decision(
+        &PgDecisionStore { pool: &pool },
+        &effects,
+        &rows[0],
+        DispatchAttempt {
+            owner_id: "owner-1",
+            cycle_now_ms: T0,
+            clock: &clock,
+            lease_ms: LEASE,
+        },
+    )
+    .await
+    .map_err(|error| format!("dispatch failed: {error:?}"))?;
+    assert_eq!(outcome, Outcome::Proposed);
+    assert!(!effects.executed.load(Ordering::SeqCst));
+
+    let (status, attempts, generation, failures, owner, lease_cleared, code): (
+        String,
+        i32,
+        i32,
+        i32,
+        Option<String>,
+        bool,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT status, attempts, delivery_generation, failure_occurrence, lease_owner,
+                lease_expires_at IS NULL, failure_code
+         FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(uuid(1))
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "proposed");
+    assert_eq!(attempts, 0);
+    assert_eq!(generation, 0);
+    assert_eq!(failures, 0);
+    assert_eq!(owner, None);
+    assert!(lease_cleared);
+    assert_eq!(code, None);
     drop_schema(pool, &schema).await
 }
