@@ -382,29 +382,31 @@ async fn auto_refresh_runs_an_initial_sync_when_no_stamp_exists() -> TestResult 
 
 #[tokio::test]
 async fn auto_refresh_does_not_sync_on_an_unparseable_stamp() -> TestResult {
+    // Recorded from the shipped reader: `new Date(parseInt(ts, 10))` is an Invalid Date for these, `!lastRefresh`
+    // is false and `NaN > intervalMs` is false, so `startAutoRefresh` (provider-registry-B9YvVrng.js:25284-25287) does not sync.
     let (models_body, netlify_body) = fixture_upstreams_body()?;
     let models = Served::ok(models_body);
-    let upstreams = serve(models.clone(), Served::ok(netlify_body)).await?;
     let dir = tempfile::tempdir()?;
-    let targets = targets(dir.path());
     std::fs::create_dir_all(dir.path().join("global"))?;
-    std::fs::write(&targets.refresh_time, "not-a-time")?;
-    let client = reqwest::Client::new();
-    let task = tokio::spawn(async move {
-        run_auto_refresh(
-            &client,
-            &upstreams,
-            &targets,
-            Duration::from_secs(3600),
-            || {},
-        )
-        .await;
-    });
-
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    task.abort();
-
-    assert_eq!(models.hits(), 0);
+    for stamp in ["not-a-time", "8640000000000001", "99999999999999999999"] {
+        let upstreams = serve(models.clone(), Served::ok(netlify_body.clone())).await?;
+        let targets = targets(dir.path());
+        std::fs::write(&targets.refresh_time, stamp)?;
+        let client = reqwest::Client::new();
+        let task = tokio::spawn(async move {
+            run_auto_refresh(
+                &client,
+                &upstreams,
+                &targets,
+                Duration::from_secs(3600),
+                || {},
+            )
+            .await;
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        task.abort();
+        assert_eq!(models.hits(), 0, "stamp {stamp:?} must not sync");
+    }
     Ok(())
 }
 
