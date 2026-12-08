@@ -274,14 +274,17 @@ where
                     };
                     let signal_id = format!("notification:{}", row.id);
                     match send(sender, &route, group, &input).await {
-                        Ok(Acceptance::Delivered { .. }) => {
-                            mark_delivered(pool, &row.thread_id, &row.id, &signal_id, now_ms).await?;
-                            report.delivered.push(row.id.clone());
-                        }
-                        Ok(other) => {
-                            let error = unexpected(&other);
-                            fail(pool, row, now_ms, &error, &mut report).await?;
-                        }
+                        Ok(acceptance) => match settle(&acceptance) {
+                            Settled::Accepted => {
+                                mark_delivered(pool, &row.thread_id, &row.id, &signal_id, now_ms)
+                                    .await?;
+                                report.delivered.push(row.id.clone());
+                            }
+                            Settled::Pending => {}
+                            Settled::Refused(error) => {
+                                fail(pool, row, now_ms, &error, &mut report).await?
+                            }
+                        },
                         Err(error) => fail(pool, row, now_ms, &error, &mut report).await?,
                     }
                 }
@@ -297,19 +300,27 @@ where
                     };
                     let signal_id = input.id.clone();
                     match send(sender, &route, group, &input).await {
-                        Ok(Acceptance::Delivered { .. }) => {
-                            for row in rows {
-                                mark_summary_sent(pool, &row.thread_id, &row.id, &signal_id, now_ms)
+                        Ok(acceptance) => match settle(&acceptance) {
+                            Settled::Accepted => {
+                                for row in rows {
+                                    mark_summary_sent(
+                                        pool,
+                                        &row.thread_id,
+                                        &row.id,
+                                        &signal_id,
+                                        now_ms,
+                                    )
                                     .await?;
-                                report.summarized.push(row.id.clone());
+                                    report.summarized.push(row.id.clone());
+                                }
                             }
-                        }
-                        Ok(other) => {
-                            let error = unexpected(&other);
-                            for row in rows {
-                                fail(pool, row, now_ms, &error, &mut report).await?;
+                            Settled::Pending => {}
+                            Settled::Refused(error) => {
+                                for row in rows {
+                                    fail(pool, row, now_ms, &error, &mut report).await?;
+                                }
                             }
-                        }
+                        },
                         Err(error) => {
                             for row in rows {
                                 fail(pool, row, now_ms, &error, &mut report).await?;
@@ -360,8 +371,30 @@ async fn send<S: NotificationSender>(
         .map_err(|failure| failure.to_string())
 }
 
-fn unexpected(acceptance: &Acceptance) -> String {
-    format!("Notification was not delivered: {acceptance:?}")
+/// How an acceptance settles a row, mirroring `sendNotificationRecord` and
+/// `sendNotificationSummary` in the shipped core: any resolved acceptance counts,
+/// except a refusal raised before the record is persisted (the row fails and retries)
+/// and a deferral (the row stays pending with nothing written).
+enum Settled {
+    Accepted,
+    Pending,
+    Refused(String),
+}
+
+/// Refusals the sender returns before anything is persisted.
+const REFUSED_BEFORE_PERSIST: [&str; 2] = ["owner-not-claimed", "missing-organization"];
+
+fn settle(acceptance: &Acceptance) -> Settled {
+    match acceptance {
+        Acceptance::Delivered { .. } | Acceptance::Persisted | Acceptance::Discarded { .. } => {
+            Settled::Accepted
+        }
+        Acceptance::Blocked { reason } if REFUSED_BEFORE_PERSIST.contains(&reason.as_str()) => {
+            Settled::Refused(format!("Notification was refused: {reason}"))
+        }
+        Acceptance::Blocked { .. } => Settled::Accepted,
+        Acceptance::Deferred { .. } => Settled::Pending,
+    }
 }
 
 fn item_rows<'a>(item: &'a DueItem<'a>) -> Vec<&'a NotificationRow> {
