@@ -1,6 +1,6 @@
 # Verbatim SQL for malformed work-item JSON shapes. Usage: . sql/work-item-malformed-fixtures.sh; work_item_malformed_fixtures_sql | psql ...
 #
-# One disposable project per shape (ids a1000000-0000-4000-8000-0000000000e0..e9), so an original
+# One disposable project per shape (ids a1000000-0000-4000-8000-0000000000e0..ec), so an original
 # throw on one card cannot hide another shape's response. Each project holds exactly one card on
 # board 'work'. The JSON columns are NOT NULL but accept any JSON value
 # (storage/domains/work-items/work-item-schema.js:136-138). createdAt is a timestamp NOT NULL
@@ -11,13 +11,13 @@ BEGIN;
 INSERT INTO factory_projects (id, org_id, created_by, name, environment_backfilled_at, created_at, updated_at)
 SELECT ('a1000000-0000-4000-8000-0000000000' || p)::uuid, 'local', 'local', 'Malformed shape ' || p,
        '2026-02-01', '2026-02-01', '2026-02-01'
-FROM (VALUES ('e0'), ('e1'), ('e2'), ('e3'), ('e4'), ('e5'), ('e6'), ('e7'), ('e8'), ('e9')) AS cases(p)
+FROM (VALUES ('e0'), ('e1'), ('e2'), ('e3'), ('e4'), ('e5'), ('e6'), ('e7'), ('e8'), ('e9'), ('ea'), ('eb'), ('ec')) AS cases(p)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
 SELECT ('71600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-0000-4000-8000-0000000000' || p)::uuid,
        'Malformed shape ' || p, '2026-02-01', '2026-02-01'
-FROM (VALUES ('e0'), ('e1'), ('e2'), ('e3'), ('e4'), ('e5'), ('e6'), ('e7'), ('e8'), ('e9')) AS cases(p)
+FROM (VALUES ('e0'), ('e1'), ('e2'), ('e3'), ('e4'), ('e5'), ('e6'), ('e7'), ('e8'), ('e9'), ('ea'), ('eb'), ('ec')) AS cases(p)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
@@ -35,14 +35,17 @@ FROM (VALUES
   ('e6', '["done"]', 'null', '{}', '{}'),
   ('e7', '["done"]', '[null]', '{}', '{}'),
   ('e8', '5', '[]', '{}', '{}'),
-  ('e9', '["intake"]', '[]', '{}', '{"labels":5}')
+  ('e9', '["intake"]', '[]', '{}', '{"labels":5}'),
+  ('ea', '{}', '[]', '{}', '{}'),
+  ('eb', '"abc"', '[]', '{}', '{}'),
+  ('ec', 'null', '[]', '{}', '{}')
 ) AS cases(p, stages, history, sessions, metadata)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO factory_board_versions (id, org_id, factory_project_id, version, updated_at)
 SELECT ('74600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-0000-4000-8000-0000000000' || p)::uuid,
        'malformed-seed', '2026-02-01'
-FROM (VALUES ('e0'), ('e1'), ('e2'), ('e3'), ('e4'), ('e5'), ('e6'), ('e7'), ('e8'), ('e9')) AS cases(p)
+FROM (VALUES ('e0'), ('e1'), ('e2'), ('e3'), ('e4'), ('e5'), ('e6'), ('e7'), ('e8'), ('e9'), ('ea'), ('eb'), ('ec')) AS cases(p)
 ON CONFLICT (org_id, factory_project_id) DO NOTHING;
 COMMIT;
 SQL

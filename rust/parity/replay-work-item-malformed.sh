@@ -60,7 +60,7 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-ma
 # The original seeds the Work board on its first board read; the activity read requires it
 # (see replay-work-item-scopes.sh: activity_list boards read before verify_activity).
 start_server original 4131 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
-for project in e0 e1 e2 e3 e4 e5 e6 e7 e8 e9; do
+for project in e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec; do
     curl -fsS --max-time 10 -o /dev/null \
         "$base/web/factory/projects/a1000000-0000-4000-8000-0000000000$project/boards"
 done

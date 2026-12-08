@@ -18,7 +18,9 @@ use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_intake_registry::{RegistryError, review_board_in_use};
 use super::factory_js_fault::{JsFault, keys_len};
 use super::factory_js_text::is_whitespace;
-use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
+use super::factory_metrics_storage::{
+    MetricsStorageError, require_seeded_work, require_stored_work,
+};
 use super::factory_projects::is_uuid;
 use super::factory_session_cards;
 use super::factory_work_item_wire::{CardWireError, joined_card_wire, stored_on_review};
@@ -35,6 +37,9 @@ const ORPHAN_ACTIVITY_CARD: &str = "SELECT b.id::text, b.work_item_id \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL \
     ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
+const NON_ITERABLE_STAGES: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b \
+    WHERE b.org_id = $1 AND b.factory_project_id = $2 \
+      AND jsonb_typeof(b.stages::jsonb) NOT IN ('array', 'string'))";
 
 // The original joins the whole project before applying read filters, so the first board row
 // without its work row fails the read (`joinCard`, cards.js:57); a delta read joins only the rows
@@ -319,7 +324,24 @@ async fn read(
         match require_seeded_work(&mut *tx, org_id, project_id).await {
             Ok(()) => {}
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-            Err(_) => return Ok(WorkItemRead::Delegate),
+            // The board migrations iterate every card's `stages` (project-boards.js:82). A
+            // non-iterable one throws inside their transaction, which rolls back and leaves the
+            // marker unset, so the stored Work board answers (project-boards.js:318-322).
+            Err(_) => {
+                let blocked: bool = sqlx::query_scalar(NON_ITERABLE_STAGES)
+                    .bind(org_id)
+                    .bind(project_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                if !blocked {
+                    return Ok(WorkItemRead::Delegate);
+                }
+                match require_stored_work(&mut *tx, org_id, project_id).await {
+                    Ok(()) => {}
+                    Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
+                    Err(_) => return Ok(WorkItemRead::Delegate),
+                }
+            }
         }
     }
     let version: Option<String> = sqlx::query_scalar::<_, Option<String>>(BOARD_VERSION)
