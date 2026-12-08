@@ -24,6 +24,22 @@ pub fn load_settings(app_data_dir: &Path, settings_path: &Path) -> Result<Settin
     Ok(settings)
 }
 
+/// Boot-time read in `sdk/src/index.ts` (`applyModeDefaultsToModes`, called at startup): `modeDefaults[mode.id]`
+/// on a null or undefined `modeDefaults` throws a TypeError as soon as a mode is mapped. Any other value indexes without throwing.
+pub fn check_boot_mode_defaults(settings: &Settings) -> Result<(), SettingsError> {
+    match settings
+        .doc
+        .get("models")
+        .and_then(Value::as_object)
+        .and_then(|models| models.get("modeDefaults"))
+    {
+        Some(Value::Null) | None => Err(SettingsError::TypeError(
+            "Cannot read properties of null (reading 'modeDefaults')",
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Object or array: the shapes JS `typeof x === "object"` accepts and spreads from.
 fn object_or_array(v: Option<&Value>) -> Option<&Value> {
     v.filter(|x| matches!(x, Value::Object(_) | Value::Array(_)))
