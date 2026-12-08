@@ -134,7 +134,7 @@ report=$root/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 16 and .total == 16 and
+jq -e '.passed == 17 and .total == 17 and
     .fallback.names == []' "$report" || {
     cat -- "$report"
     exit 1

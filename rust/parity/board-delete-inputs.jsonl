@@ -14,3 +14,4 @@
 {"name":"board-delete-occupied-before-stale-revision","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/custom-occupied?expectedRevision=999"}
 {"name":"board-delete-code-board-before-invalid-revision","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/work?expectedRevision=bad"}
 {"name":"board-delete-first-revision-wins","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/custom-empty?expectedRevision=999&expectedRevision=1"}
+{"name":"board-delete-uppercase-project-id","method":"DELETE","path":"/web/factory/projects/A5100000-0000-4000-8000-000000000001/boards/custom-empty?expectedRevision=1"}

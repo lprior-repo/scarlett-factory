@@ -100,10 +100,8 @@ async fn preflight(
     if !is_uuid(project_id) {
         return Ok(refuse(StatusCode::NOT_FOUND, project_not_found_body()));
     }
-    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // The project lookup uses UUID, but the vendor scopes the board by the raw text.
-        return Ok(Preflight::Delegate);
-    }
+    // Boards are stored under the lowercase project id and the vendor matches the raw text,
+    // so an uppercase id finds no board below and takes the missing-board refusal.
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
