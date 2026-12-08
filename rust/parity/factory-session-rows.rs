@@ -340,7 +340,10 @@ pub(super) async fn activity(
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
     tx.commit().await?;
-    if cards.iter().any(has_null_session_ref) {
+    if cards
+        .iter()
+        .any(|card| has_null_sessions(card) || has_null_session_ref(card))
+    {
         return Ok(null_session_read(&cards));
     }
     let Some(activity) = cold_activity(&sessions, &cards, &awaiting) else {
@@ -401,12 +404,12 @@ fn cold_activity<'a>(
     // Index even cards without a decision before filtering, since one can own that session.
     let placements = cards.iter().try_fold(HashMap::new(), |mut index, card| {
         let id = card.get("id")?.as_str()?;
-        let refs = card.get("sessions")?.as_object()?;
-        if refs.values().any(Value::is_null) {
+        let refs = session_refs(card)?;
+        if refs.iter().any(|reference| reference.is_null()) {
             return None;
         }
         index.extend(
-            refs.values()
+            refs.iter()
                 .filter_map(|reference| reference.get("sessionId")?.as_str())
                 .map(|session| (session, id)),
         );
@@ -433,23 +436,35 @@ fn cold_activity<'a>(
     })
 }
 
-fn has_null_session_ref(card: &Value) -> bool {
-    card.get("sessions")
-        .and_then(Value::as_object)
-        .is_some_and(|refs| refs.values().any(Value::is_null))
+fn session_refs(card: &Value) -> Option<Vec<&Value>> {
+    match card.get("sessions")? {
+        Value::Object(refs) => Some(refs.values().collect()),
+        Value::Array(refs) => Some(refs.iter().collect()),
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => Some(Vec::new()),
+        Value::Null => None,
+    }
 }
 
-/// The original indexes non-pull-request cards before any others, so the first null reference
-/// there is the one it reports. Pull-request-only null references stay delegated: no replay covers them.
+fn has_null_session_ref(card: &Value) -> bool {
+    session_refs(card).is_some_and(|refs| refs.iter().any(|reference| reference.is_null()))
+}
+
+fn has_null_sessions(card: &Value) -> bool {
+    card.get("sessions") == Some(&Value::Null)
+}
+
+/// The original indexes non-pull-request cards before any others, so the first failing one in that
+/// order is the one it reports. Pull-request-only failures stay delegated: no replay covers them.
 fn null_session_read(cards: &[Value]) -> Read {
-    if cards
-        .iter()
-        .any(|card| !is_pull_request(card) && has_null_session_ref(card))
-    {
-        Read::ServerError("Cannot read properties of null (reading 'branch')")
-    } else {
-        Read::Delegate
+    for card in cards.iter().filter(|card| !is_pull_request(card)) {
+        if has_null_sessions(card) {
+            return Read::ServerError("Cannot convert undefined or null to object");
+        }
+        if has_null_session_ref(card) {
+            return Read::ServerError("Cannot read properties of null (reading 'branch')");
+        }
     }
+    Read::Delegate
 }
 
 impl Session {
