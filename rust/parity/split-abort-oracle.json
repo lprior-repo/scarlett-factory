@@ -121,5 +121,81 @@
         }
       ]
     }
+  },
+  "priorMarkerFinalRow": {
+    "seedLegacyIds": [
+      "d6000000-0000-4000-8000-000000000201"
+    ],
+    "lateLegacyIds": [
+      "d6000000-0000-4000-8000-000000000202"
+    ],
+    "prior": {
+      "report": {
+        "cards": 1,
+        "workItems": 1,
+        "unchanged": 0,
+        "boardItems": 1,
+        "sources": 0,
+        "skipped": 0,
+        "aborted": false
+      },
+      "boardItemIds": [
+        "d6000000-0000-4000-8000-000000000201"
+      ],
+      "workItemCount": 1,
+      "markerRows": [
+        {
+          "id": "work_item_split",
+          "legacy_id": "d6000000-0000-4000-8000-000000000201",
+          "legacy_updated_at": "2026-01-10T00:00:00.000000Z"
+        }
+      ]
+    },
+    "aborted": {
+      "report": {
+        "cards": 1,
+        "workItems": 1,
+        "unchanged": 0,
+        "boardItems": 1,
+        "sources": 0,
+        "skipped": 0,
+        "aborted": true
+      },
+      "boardItemIds": [
+        "d6000000-0000-4000-8000-000000000201",
+        "d6000000-0000-4000-8000-000000000202"
+      ],
+      "workItemCount": 2,
+      "markerRows": [
+        {
+          "id": "work_item_split",
+          "legacy_id": "d6000000-0000-4000-8000-000000000201",
+          "legacy_updated_at": "2026-01-10T00:00:00.000000Z"
+        }
+      ]
+    },
+    "resumed": {
+      "report": {
+        "cards": 1,
+        "workItems": 0,
+        "unchanged": 1,
+        "boardItems": 0,
+        "sources": 0,
+        "skipped": 0,
+        "aborted": false
+      },
+      "boardItemIds": [
+        "d6000000-0000-4000-8000-000000000201",
+        "d6000000-0000-4000-8000-000000000202"
+      ],
+      "workItemCount": 2,
+      "markerRows": [
+        {
+          "id": "work_item_split",
+          "legacy_id": "d6000000-0000-4000-8000-000000000202",
+          "legacy_updated_at": "2026-01-11T00:00:00.000000Z"
+        }
+      ]
+    }
   }
 }

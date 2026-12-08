@@ -1,11 +1,13 @@
 // Split-backfill abort oracle. Drives the shipped @mastra/factory WorkItemsStorage backfill in-process
 // (PgFactoryStorage from @mastra/pg) against disposable PostgreSQL databases. Each scenario's first
 // card transaction is allowed to commit, the pass is aborted through its AbortSignal before the next
-// card, the snapshot is taken, and a resumed pass runs to completion. Two scenarios:
-//   fresh        – no marker; both legacy cards are pending on the first boot.
-//   priorMarker  – boot 1 completes a pass over card 201 and records the marker; cards 202 and 203
-//                  arrive afterwards; boot 2 (a new storage, so init reads the marker) aborts after
-//                  202 and resumes. The marker must stay at 201 while the aborted pass is open.
+// card, the snapshot is taken, and a resumed pass runs to completion. Three scenarios:
+//   fresh             – no marker; both legacy cards are pending on the first boot.
+//   priorMarker       – boot 1 completes a pass over card 201 and records the marker; cards 202 and
+//                       203 arrive afterwards; boot 2 (a new storage, so init reads the marker) aborts
+//                       after 202 and resumes. The marker must stay at 201 while the aborted pass is open.
+//   priorMarkerFinalRow – as priorMarker with only card 202 arriving: the stop lands on the walk's last
+//                       row, which must still leave the marker at 201.
 // The output is the fixture the native lab test (factory-work-item-split-pass.rs) asserts against.
 //
 // Run with node 24 against a disposable server:
@@ -104,31 +106,37 @@ await fresh.storage.close();
 await freshSnap.end();
 await adminClient.query("DROP DATABASE IF EXISTS scarlett_split_abort_oracle_fresh WITH (FORCE)");
 
-// Prior marker: boot 1 completes over card 201; cards 202 and 203 arrive; boot 2 aborts and resumes.
-const priorUrl = await freshDatabase("scarlett_split_abort_oracle_prior", [201]);
-const priorSnap = await snapshotter(priorUrl);
-const first = await boot(priorUrl);
-const firstReport = await first.work.backfillLegacyCards({});
-if (!firstReport || firstReport.aborted) throw new Error(`boot 1 did not complete: ${JSON.stringify(firstReport)}`);
-const prior = { report: report(firstReport), ...(await priorSnap.snapshot()) };
-await first.storage.close();
+// Prior marker: boot 1 completes over card 201 and records the marker; the late cards then arrive;
+// boot 2 (a new storage, so init reads the marker) aborts after the first late card and resumes.
+async function priorMarkerRun(label, lateNs) {
+	const url = await freshDatabase(`scarlett_split_abort_oracle_${label}`, [201]);
+	const snap = await snapshotter(url);
+	const first = await boot(url);
+	const firstReport = await first.work.backfillLegacyCards({});
+	if (!firstReport || firstReport.aborted) throw new Error(`boot 1 did not complete: ${JSON.stringify(firstReport)}`);
+	const prior = { report: report(firstReport), ...(await snap.snapshot()) };
+	await first.storage.close();
 
-const late = new pg.Client({ connectionString: priorUrl });
-await late.connect();
-await late.query(legacyRowSql(202));
-await late.query(legacyRowSql(203));
-await late.end();
+	const late = new pg.Client({ connectionString: url });
+	await late.connect();
+	for (const n of lateNs) await late.query(legacyRowSql(n));
+	await late.end();
 
-const second = await boot(priorUrl);
-const priorResult = await abortThenResume(second.storage, second.work, priorSnap);
-await second.storage.close();
-await priorSnap.end();
-await adminClient.query("DROP DATABASE IF EXISTS scarlett_split_abort_oracle_prior WITH (FORCE)");
-await adminClient.end();
+	const second = await boot(url);
+	const result = await abortThenResume(second.storage, second.work, snap);
+	await second.storage.close();
+	await snap.end();
+	await adminClient.query(`DROP DATABASE IF EXISTS scarlett_split_abort_oracle_${label} WITH (FORCE)`);
+	return { seedLegacyIds: [cardId(201)], lateLegacyIds: lateNs.map(cardId), prior, ...result };
+}
+
+const priorMarker = await priorMarkerRun("prior", [202, 203]);
+const priorMarkerFinalRow = await priorMarkerRun("final", [202]);
 
 const out = {
 	fresh: { seedLegacyIds: [cardId(201), cardId(202)], ...freshResult },
-	priorMarker: { seedLegacyIds: [cardId(201)], lateLegacyIds: [cardId(202), cardId(203)], prior, ...priorResult },
+	priorMarker,
+	priorMarkerFinalRow,
 };
 
 const outPath = process.argv[2] ?? join(import.meta.dirname, "split-abort-oracle.json");

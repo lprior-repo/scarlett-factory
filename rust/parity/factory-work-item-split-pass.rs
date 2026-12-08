@@ -204,6 +204,11 @@ pub(crate) async fn backfill_legacy_cards(
             break;
         }
     }
+    // The original reads its signal once more after the walk (split-migration.js `report.aborted`),
+    // so a stop that lands during the last card's write still leaves the marker unrecorded.
+    if stop_requested(stop) {
+        return Ok(None);
+    }
     let updated_at: String = sqlx::query_scalar(RECORD_SQL)
         .bind(&watermark.updated_at)
         .bind(&watermark.id)
@@ -394,6 +399,8 @@ mod tests {
         fresh: OracleRun,
         #[serde(rename = "priorMarker")]
         prior_marker: OraclePriorMarker,
+        #[serde(rename = "priorMarkerFinalRow")]
+        prior_marker_final_row: OraclePriorMarker,
     }
 
     /// Snapshots recorded by node 24 driving the shipped `WorkItemsStorage`
@@ -611,19 +618,19 @@ mod tests {
         stop_mid_pass_then_resume(&pool, &options, &expected.aborted, &expected.resumed, 1).await
     }
 
-    /// Prior marker: boot 1 completes a pass over card 201 and records the marker at it. Cards 202
-    /// and 203 arrive afterwards. Boot 2 reads that marker, so its pass starts after 201; the abort
-    /// lands after 202 and must leave the marker at 201, and the resumed pass moves it to 203.
-    #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn stop_after_prior_marker_keeps_marker_and_resumed_pass_completes()
-    -> Result<(), Box<dyn Error>> {
+    /// Boot 1 completes a pass over card 201 and records the marker at it; the `late` cards then
+    /// arrive. Boot 2 reads that marker, so its pass starts after 201. The abort lands after the
+    /// first late card and the resumed pass finishes the rest.
+    async fn prior_marker_case(
+        label: &str,
+        late: &[(u8, &str, u8)],
+        expected: &OraclePriorMarker,
+        resumed_copies: usize,
+    ) -> Result<(), Box<dyn Error>> {
         let seed = [legacy_row(1, "First legacy card", 10)];
-        let Some((pool, options)) = disposable_db("prior", &seed).await? else {
+        let Some((pool, options)) = disposable_db(label, &seed).await? else {
             return Ok(());
         };
-        let expected = oracle_fixture()?.prior_marker;
-
         let boot_one = SplitWindow::default();
         begin_split_window(&pool, &boot_one).await?;
         let (_keep_running, never_stop) = watch::channel(false);
@@ -637,13 +644,41 @@ mod tests {
             expected.prior,
             "boot 1 records the marker at card 201"
         );
+        for &(card, title, day) in late {
+            sqlx::query(&legacy_row(card, title, day))
+                .execute(&pool)
+                .await?;
+        }
+        stop_mid_pass_then_resume(
+            &pool,
+            &options,
+            &expected.aborted,
+            &expected.resumed,
+            resumed_copies,
+        )
+        .await
+    }
 
-        sqlx::query(&legacy_row(2, "Second legacy card", 11))
-            .execute(&pool)
-            .await?;
-        sqlx::query(&legacy_row(3, "Third legacy card", 12))
-            .execute(&pool)
-            .await?;
-        stop_mid_pass_then_resume(&pool, &options, &expected.aborted, &expected.resumed, 1).await
+    /// Prior marker, two late cards: the abort after 202 must leave the marker at 201 and the
+    /// resumed pass must copy 203 and move the marker there.
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn stop_after_prior_marker_keeps_marker_and_resumed_pass_completes()
+    -> Result<(), Box<dyn Error>> {
+        let expected = oracle_fixture()?.prior_marker;
+        let late = [(2, "Second legacy card", 11), (3, "Third legacy card", 12)];
+        prior_marker_case("prior", &late, &expected, 1).await
+    }
+
+    /// Prior marker, one late card: card 202 is both the first commit after boot 2 starts and the
+    /// walk's only row on a short page. The post-walk signal read reports `aborted`, so the marker
+    /// stays at 201; the resumed pass copies nothing and moves the marker to 202.
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn stop_during_final_row_keeps_prior_marker_and_resumed_pass_completes()
+    -> Result<(), Box<dyn Error>> {
+        let expected = oracle_fixture()?.prior_marker_final_row;
+        let late = [(2, "Second legacy card", 11)];
+        prior_marker_case("final", &late, &expected, 0).await
     }
 }
