@@ -54,9 +54,6 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     if request.method() == Method::PUT {
         return update(original, storage, path, request).await;
     }
@@ -93,9 +90,6 @@ pub(super) async fn reroute(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let operation = match *request.method() {
         Method::GET => Reroute::Preview,
         Method::POST => Reroute::Apply,
@@ -194,9 +188,6 @@ async fn update(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project)) = path else {
         return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
