@@ -575,80 +575,94 @@ fn check_outputs(
     ids: &QueueIds,
 ) -> TestResult {
     let masked = case["maskIds"].as_bool().unwrap_or(false);
-    let mut normalizer = UuidNormalizer::new();
-
-    // Pre-seed the normalizer with all queue IDs so the mapping is established
-    // before either expected or actual is normalized. This ensures the same
-    // original UUID always maps to the same token regardless of encounter order.
-    for id in &ids.queue {
-        let _ = normalizer.token(id);
-    }
-
     let expected_bodies: Vec<Value> = case["requests"]
         .as_array()
         .ok_or("requests is not an array")?
         .iter()
         .map(|request| request["body"].clone())
         .collect();
-
     if masked {
-        let expected_bodies_raw = Value::Array(expected_bodies);
-        let expected_events_raw = normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS);
-        let expected_rows_raw = normalize(&case["messages"], ROW_MASKS);
-
-        // Normalize expected with the pre-seeded mapping.
-        let expected_bodies_norm = normalize_uuids(&expected_bodies_raw, &mut normalizer);
-        let expected_events_norm = normalize_uuids(&expected_events_raw, &mut normalizer);
-        let expected_rows_norm = normalize_uuids(&expected_rows_raw, &mut normalizer);
-
-        // Normalize actual with the same mapping and compare.
-        let actual_bodies = Value::Array(bodies.to_vec());
-        assert_eq_json(
-            &normalize_uuids(&actual_bodies, &mut normalizer),
-            &expected_bodies_norm,
-        )?;
-
-        let actual_events = normalize(&Value::Array(events), EVENT_MASKS);
-        assert_eq_json(
-            &normalize_uuids(&actual_events, &mut normalizer),
-            &expected_events_norm,
-        )?;
-
-        let actual_rows = normalize(&Value::Array(rows), ROW_MASKS);
-        assert_eq_json(
-            &normalize_uuids(&actual_rows, &mut normalizer),
-            &expected_rows_norm,
-        )?;
-
-        let actual_saved = normalize(&Value::Array(saved.to_vec()), ROW_MASKS);
-        assert_eq_json(
-            &normalize_uuids(&actual_saved, &mut normalizer),
-            &expected_rows_norm,
-        )?;
+        check_masked(case, bodies, expected_bodies, events, rows, saved, ids)?;
     } else {
-        // No masking: compare directly.
-        assert_eq_json(
-            &Value::Array(bodies.to_vec()),
-            &Value::Array(expected_bodies),
-        )?;
-        assert_eq_json(
-            &normalize(&Value::Array(events), EVENT_MASKS),
-            &normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS),
-        )?;
-        assert_eq_json(
-            &normalize(&Value::Array(rows), ROW_MASKS),
-            &normalize(&case["messages"], ROW_MASKS),
-        )?;
-        assert_eq_json(
-            &normalize(&Value::Array(saved.to_vec()), ROW_MASKS),
-            &normalize(&case["messages"], ROW_MASKS),
-        )?;
-    }
-
-    if !masked && ids.next != ids.queue.len() {
-        return Err(format!("drew {} ids, capture has {}", ids.next, ids.queue.len()).into());
+        check_unmasked(case, bodies, expected_bodies, events, rows, saved)?;
+        if ids.next != ids.queue.len() {
+            return Err(format!("drew {} ids, capture has {}", ids.next, ids.queue.len()).into());
+        }
     }
     Ok(())
+}
+
+/// Compares outputs with UUIDs masked. The queue ids are pre-seeded so each
+/// original id maps to one token regardless of encounter order.
+fn check_masked(
+    case: &Value,
+    bodies: &[Value],
+    expected_bodies: Vec<Value>,
+    events: Vec<Value>,
+    rows: Vec<Value>,
+    saved: &[Value],
+    ids: &QueueIds,
+) -> TestResult {
+    let mut normalizer = UuidNormalizer::new();
+    for id in &ids.queue {
+        let _ = normalizer.token(id);
+    }
+
+    let expected_bodies_norm = normalize_uuids(&Value::Array(expected_bodies), &mut normalizer);
+    let expected_events_raw = normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS);
+    let expected_events_norm = normalize_uuids(&expected_events_raw, &mut normalizer);
+    let expected_rows_raw = normalize(&case["messages"], ROW_MASKS);
+    let expected_rows_norm = normalize_uuids(&expected_rows_raw, &mut normalizer);
+
+    assert_eq_json(
+        &normalize_uuids(&Value::Array(bodies.to_vec()), &mut normalizer),
+        &expected_bodies_norm,
+    )?;
+    assert_eq_json(
+        &normalize_uuids(
+            &normalize(&Value::Array(events), EVENT_MASKS),
+            &mut normalizer,
+        ),
+        &expected_events_norm,
+    )?;
+    assert_eq_json(
+        &normalize_uuids(&normalize(&Value::Array(rows), ROW_MASKS), &mut normalizer),
+        &expected_rows_norm,
+    )?;
+    assert_eq_json(
+        &normalize_uuids(
+            &normalize(&Value::Array(saved.to_vec()), ROW_MASKS),
+            &mut normalizer,
+        ),
+        &expected_rows_norm,
+    )
+}
+
+/// Compares outputs directly, with no masking.
+fn check_unmasked(
+    case: &Value,
+    bodies: &[Value],
+    expected_bodies: Vec<Value>,
+    events: Vec<Value>,
+    rows: Vec<Value>,
+    saved: &[Value],
+) -> TestResult {
+    assert_eq_json(
+        &Value::Array(bodies.to_vec()),
+        &Value::Array(expected_bodies),
+    )?;
+    assert_eq_json(
+        &normalize(&Value::Array(events), EVENT_MASKS),
+        &normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS),
+    )?;
+    assert_eq_json(
+        &normalize(&Value::Array(rows), ROW_MASKS),
+        &normalize(&case["messages"], ROW_MASKS),
+    )?;
+    assert_eq_json(
+        &normalize(&Value::Array(saved.to_vec()), ROW_MASKS),
+        &normalize(&case["messages"], ROW_MASKS),
+    )
 }
 
 /// Replays a case's turns on one thread: its `input`, then its `second` message
@@ -960,100 +974,92 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
     let (events, rows, stored) = (run.record.events, run.record.rows, sink.0);
     let (bodies, ids) = (run.bodies, run.ids);
 
-    // Mutation 1: Update targets user message (wrong message id).
-    {
-        let user_id = events[1]["message"]["id"].clone();
-        let mut mutated_events = events.clone();
-        for event in mutated_events.iter_mut() {
-            if event["type"] == json!("tool_input_start") {
-                event["messageId"] = user_id.clone();
-                break;
-            }
-        }
-        let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
-        assert!(result.is_err(), "mutation 1 (wrong message id) should fail");
-    }
+    event_mutations(case, &bodies, &events, &rows, &stored, &ids)?;
+    save_mutations(case, &bodies, &events, &rows, &stored, &ids)
+}
 
-    // Mutation 2: Wrong thread uuid.
-    {
-        let mut mutated_events = events.clone();
-        for event in mutated_events.iter_mut() {
-            if event["type"] == json!("tool_input_start") {
-                event["threadId"] = json!("wrong-thread-uuid");
-                break;
-            }
-        }
-        let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
-        assert!(
-            result.is_err(),
-            "mutation 2 (wrong thread uuid) should fail"
-        );
-    }
+/// Corrupts the captured events and approval rows; each corruption must fail.
+fn event_mutations(
+    case: &Value,
+    bodies: &[Value],
+    events: &[Value],
+    rows: &[Value],
+    stored: &[Value],
+    ids: &QueueIds,
+) -> TestResult {
+    // Wrong message id: the tool update targets the user message.
+    let user_id = events[1]["message"]["id"].clone();
+    let mut wrong_message = events.to_vec();
+    set_first_event(&mut wrong_message, "tool_input_start", "messageId", user_id);
+    let result = check_outputs(case, bodies, wrong_message, rows.to_vec(), stored, ids);
+    expect_rejected("mutation 1 (wrong message id)", result)?;
 
-    // Mutation 3: Shared message ids (the second message reuses the first's id).
-    {
-        let mut mutated_events = events.clone();
-        let starts: Vec<usize> = mutated_events
-            .iter()
-            .enumerate()
-            .filter(|(_, event)| event["type"] == json!("message_start"))
-            .map(|(index, _)| index)
-            .collect();
-        let [first, second, ..] = starts[..] else {
-            return Err("fewer than two message_start events to corrupt".into());
-        };
-        let first_id = mutated_events[first]["message"]["id"].clone();
-        mutated_events[second]["message"]["id"] = first_id;
-        let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
-        assert!(
-            result.is_err(),
-            "mutation 3 (shared message ids) should fail"
-        );
-    }
+    let mut wrong_thread = events.to_vec();
+    let thread = json!("wrong-thread-uuid");
+    set_first_event(&mut wrong_thread, "tool_input_start", "threadId", thread);
+    let result = check_outputs(case, bodies, wrong_thread, rows.to_vec(), stored, ids);
+    expect_rejected("mutation 2 (wrong thread uuid)", result)?;
 
-    // Mutation 4: Dropped save (missing stored row).
-    {
-        let mut mutated_stored = stored.clone();
-        mutated_stored.pop();
-        let result = check_outputs(
-            case,
-            &bodies,
-            events.clone(),
-            rows.clone(),
-            &mutated_stored,
-            &ids,
-        );
-        assert!(result.is_err(), "mutation 4 (dropped save) should fail");
-    }
+    // Shared message ids: the second message reuses the first's id.
+    let mut shared = events.to_vec();
+    let starts: Vec<usize> = shared
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| event["type"] == json!("message_start"))
+        .map(|(index, _)| index)
+        .collect();
+    let [first, second, ..] = starts[..] else {
+        return Err("fewer than two message_start events to corrupt".into());
+    };
+    let first_id = shared[first]["message"]["id"].clone();
+    shared[second]["message"]["id"] = first_id;
+    let result = check_outputs(case, bodies, shared, rows.to_vec(), stored, ids);
+    expect_rejected("mutation 3 (shared message ids)", result)?;
 
-    // Mutation 5: Reordered save (stored rows out of order).
-    {
-        let len = stored.len();
-        let mut mutated_stored = stored.clone();
-        mutated_stored.swap(0, len - 1);
-        let result = check_outputs(
-            case,
-            &bodies,
-            events.clone(),
-            rows.clone(),
-            &mutated_stored,
-            &ids,
-        );
-        assert!(result.is_err(), "mutation 5 (reordered save) should fail");
-    }
+    let mut wrong_tool = events.to_vec();
+    let tool = json!("wrong_tool");
+    set_first_event(&mut wrong_tool, "tool_approval_required", "toolName", tool);
+    let result = check_outputs(case, bodies, wrong_tool, rows.to_vec(), stored, ids);
+    expect_rejected("mutation 6 (wrong tool name)", result)
+}
 
-    // Mutation 6: Wrong tool name in approval event.
-    {
-        let mut mutated_events = events.clone();
-        for event in mutated_events.iter_mut() {
-            if event["type"] == json!("tool_approval_required") {
-                event["toolName"] = json!("wrong_tool");
-                break;
-            }
-        }
-        let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
-        assert!(result.is_err(), "mutation 6 (wrong tool name) should fail");
-    }
+/// Corrupts the stored rows; each corruption must fail.
+fn save_mutations(
+    case: &Value,
+    bodies: &[Value],
+    events: &[Value],
+    rows: &[Value],
+    stored: &[Value],
+    ids: &QueueIds,
+) -> TestResult {
+    let mut dropped = stored.to_vec();
+    dropped.pop();
+    let result = check_outputs(case, bodies, events.to_vec(), rows.to_vec(), &dropped, ids);
+    expect_rejected("mutation 4 (dropped save)", result)?;
 
-    Ok(())
+    let mut reordered = stored.to_vec();
+    reordered.swap(0, stored.len() - 1);
+    let result = check_outputs(
+        case,
+        bodies,
+        events.to_vec(),
+        rows.to_vec(),
+        &reordered,
+        ids,
+    );
+    expect_rejected("mutation 5 (reordered save)", result)
+}
+
+/// Sets `field` on the first event of `kind`, if there is one.
+fn set_first_event(events: &mut [Value], kind: &str, field: &str, value: Value) {
+    if let Some(event) = events.iter_mut().find(|event| event["type"] == json!(kind)) {
+        event[field] = value;
+    }
+}
+
+fn expect_rejected(label: &str, result: TestResult) -> TestResult {
+    match result {
+        Err(_) => Ok(()),
+        Ok(()) => Err(format!("{label} should fail").into()),
+    }
 }

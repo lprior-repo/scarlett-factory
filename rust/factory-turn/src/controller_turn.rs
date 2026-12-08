@@ -39,7 +39,9 @@ pub trait ToolRunner {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ApprovalDecision {
     Approved,
-    Denied { reason: String },
+    Denied {
+        reason: String,
+    },
     /// Released by a host detaching from the thread: the call is neither run
     /// nor declined, and the run stops without a further event.
     Detached,
@@ -617,7 +619,9 @@ impl Turn<'_> {
             "args": call.args,
         }));
         if self.config.yolo {
-            return self.run_approved(thread, mid, index, call, now, false).map(Some);
+            return self
+                .run_approved(thread, mid, index, call, now, false)
+                .map(Some);
         }
         self.events.push(json!({
             "type": "tool_approval_required",
@@ -631,9 +635,9 @@ impl Turn<'_> {
             .approval
             .decide(&call.id, &call.name, &call.args)?
         {
-            ApprovalDecision::Approved => {
-                self.run_approved(thread, mid, index, call, now, true).map(Some)
-            }
+            ApprovalDecision::Approved => self
+                .run_approved(thread, mid, index, call, now, true)
+                .map(Some),
             ApprovalDecision::Denied { reason } => {
                 Ok(Some(self.deny_call(thread, mid, index, call, &reason, now)))
             }
