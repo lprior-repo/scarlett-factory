@@ -1,0 +1,1019 @@
+[
+ {
+  "name": "threshold gate closed",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "u-1799999940000",
+    "role": "user",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "question",
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:1f5087db919ced5c123c7f507d3fcce818cb0cf6e77c2f95a8a35e951e03fdb9",
+          "tokens": 2
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "threshold passes, no ttl",
+  "config": {
+   "activateAfterIdle": false,
+   "activateOnProviderChange": false,
+   "messageTokens": 1,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "u-1799999940000",
+    "role": "user",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "question",
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:1f5087db919ced5c123c7f507d3fcce818cb0cf6e77c2f95a8a35e951e03fdb9",
+          "tokens": 2
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1
+  },
+  "expected": {
+   "activated": true,
+   "triggeredBy": "threshold"
+  }
+ },
+ {
+  "name": "ttl exactly at 1h",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799996400000",
+    "role": "assistant",
+    "createdAt": 1799996400000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799996400000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl"
+  }
+ },
+ {
+  "name": "ttl one ms short",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799996400001",
+    "role": "assistant",
+    "createdAt": 1799996400001,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799996400001,
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:5782b18687e6cf8a482fc32d2db5b196d8821c458a0c069c6acf3953446e7bb5",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "ttl beats gate closed",
+  "config": {
+   "activateAfterIdle": "5m",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999640000",
+    "role": "assistant",
+    "createdAt": 1799999640000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799999640000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl"
+  }
+ },
+ {
+  "name": "map anthropic 1h expired",
+  "config": {
+   "activateAfterIdle": {
+    "default": "auto",
+    "anthropic": "1h"
+   },
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799992800000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl"
+  }
+ },
+ {
+  "name": "map default auto gemini 24h not expired",
+  "config": {
+   "activateAfterIdle": {
+    "default": "auto",
+    "anthropic": "1h"
+   },
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "google",
+   "modelId": "gemini-3.5-flash"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799992800000,
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:5782b18687e6cf8a482fc32d2db5b196d8821c458a0c069c6acf3953446e7bb5",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "map without default unlisted provider",
+  "config": {
+   "activateAfterIdle": {
+    "anthropic": "1h"
+   },
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "google",
+   "modelId": "g"
+  },
+  "messages": [
+   {
+    "id": "a-1799982000000",
+    "role": "assistant",
+    "createdAt": 1799982000000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799982000000,
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:5782b18687e6cf8a482fc32d2db5b196d8821c458a0c069c6acf3953446e7bb5",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "auto anthropic 5m expired",
+  "config": {
+   "activateAfterIdle": "auto",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999640000",
+    "role": "assistant",
+    "createdAt": 1799999640000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799999640000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl"
+  }
+ },
+ {
+  "name": "auto openai gpt-5.5 1h boundary",
+  "config": {
+   "activateAfterIdle": "auto",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "openai",
+   "modelId": "gpt-5.5"
+  },
+  "messages": [
+   {
+    "id": "a-1799996400000",
+    "role": "assistant",
+    "createdAt": 1799996400000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799996400000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl"
+  }
+ },
+ {
+  "name": "provider change beats ttl",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": true,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799992800000
+      }
+     ],
+     "metadata": {
+      "provider": "openai",
+      "modelId": "gpt-4o"
+     }
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "provider_change"
+  }
+ },
+ {
+  "name": "provider change flag off, ttl applies",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799992800000
+      }
+     ],
+     "metadata": {
+      "provider": "openai",
+      "modelId": "gpt-4o"
+     }
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl"
+  }
+ },
+ {
+  "name": "same provider new model id",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": true,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "google",
+   "modelId": "gemini-b"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799999940000
+      }
+     ],
+     "metadata": {
+      "provider": "google",
+      "modelId": "gemini-a"
+     }
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "provider_change"
+  }
+ },
+ {
+  "name": "bare persisted modelId equals actor",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": true,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799999940000,
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:5782b18687e6cf8a482fc32d2db5b196d8821c458a0c069c6acf3953446e7bb5",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ],
+     "metadata": {
+      "modelId": "claude-sonnet"
+     }
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "step-start model wins over metadata",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": true,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "step-start",
+       "model": "anthropic/claude-sonnet"
+      },
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": 1799999940000,
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ],
+     "metadata": {
+      "provider": "openai",
+      "modelId": "gpt-4o"
+     }
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "dotted provider base compares equal",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": true,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "openai",
+   "modelId": "gpt-5.5"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "step-start",
+       "model": "openai.responses/gpt-5.5"
+      },
+      {
+       "type": "text",
+       "text": "r",
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "data parts skipped for activity",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": 1799992800000
+      },
+      {
+       "type": "data-om-status",
+       "createdAt": 1799999940000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl"
+  }
+ },
+ {
+  "name": "createdAt zero is falsy",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-0",
+    "role": "assistant",
+    "createdAt": 0,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "latest assistant wins over stale",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799992800000,
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:5782b18687e6cf8a482fc32d2db5b196d8821c458a0c069c6acf3953446e7bb5",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799999940000,
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:5782b18687e6cf8a482fc32d2db5b196d8821c458a0c069c6acf3953446e7bb5",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 38,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "user after assistant ignored",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799992800000
+      }
+     ]
+    }
+   },
+   {
+    "id": "u-1799999940000",
+    "role": "user",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "question"
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl"
+  }
+ },
+ {
+  "name": "no buffered chunks never activates",
+  "config": {
+   "activateAfterIdle": "5m",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": false,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "reply",
+       "createdAt": 1799992800000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": false,
+   "triggeredBy": null
+  }
+ },
+ {
+  "name": "checkThreshold off activates",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": false
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "u-1799999940000",
+    "role": "user",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "question"
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "threshold"
+  }
+ }
+]
