@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 
 use super::js_text::{is_js_space, js_trim, utf16_len};
-use super::observation_lines::{MAX_OBSERVATION_LINE_UNITS, collapse_bounded_line_runs};
+use super::observation_lines::{
+    MAX_OBSERVATION_LINE_UNITS, collapse_bounded_line_runs, sanitize_observation_lines,
+};
 
 /// `windowSize` in `analyzeDegenerateRepetition`.
 const WINDOW_UNITS: usize = 200;
@@ -166,4 +168,122 @@ pub fn detect_degenerate_repetition(text: &str) -> bool {
     }
     let analysis = analyze(text);
     analysis.window_fired || analysis.line_fired || analysis.short_line_fired
+}
+
+/// `JSON.stringify` of a UTF-16 string: lone surrogates escape as `\uXXXX` (lowercase), so the
+/// snippets of a degenerate output survive a split pair the way the dist's log lines do.
+fn json_string_units(units: &[u16]) -> String {
+    let mut out = String::with_capacity(units.len() + 2);
+    out.push('"');
+    let mut index = 0;
+    while index < units.len() {
+        let unit = units[index];
+        index += 1;
+        match unit {
+            0x22 => out.push_str("\\\""),
+            0x5c => out.push_str("\\\\"),
+            0x08 => out.push_str("\\b"),
+            0x0c => out.push_str("\\f"),
+            0x0a => out.push_str("\\n"),
+            0x0d => out.push_str("\\r"),
+            0x09 => out.push_str("\\t"),
+            0x00..=0x1f => out.push_str(&format!("\\u{unit:04x}")),
+            0xd800..=0xdbff => match units.get(index) {
+                Some(&low) if (0xdc00..=0xdfff).contains(&low) => {
+                    index += 1;
+                    let code =
+                        0x10000 + ((u32::from(unit) - 0xd800) << 10) + (u32::from(low) - 0xdc00);
+                    out.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                }
+                _ => out.push_str(&format!("\\u{unit:04x}")),
+            },
+            0xdc00..=0xdfff => out.push_str(&format!("\\u{unit:04x}")),
+            _ => out.push(char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER)),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `Number.prototype.toFixed(2)` for a ratio in `[0, 1]`. An exact tie rounds to the larger
+/// candidate, where Rust's formatter would round to even (`0.125` is `0.13` in JavaScript).
+fn to_fixed_2(value: f64) -> String {
+    let exact = format!("{value:.40}");
+    let is_tie = exact
+        .split_once('.')
+        .and_then(|(_, fraction)| fraction.as_bytes().get(2..))
+        .is_some_and(|digits| {
+            digits.first() == Some(&b'5') && digits[1..].iter().all(|&b| b == b'0')
+        });
+    if is_tie {
+        let lower = (value * 100.0).floor();
+        return format!("{:.2}", (lower + 1.0) / 100.0);
+    }
+    format!("{value:.2}")
+}
+
+/// `describeDegenerateOutput` (`dist/src-CHDmfrJu.js:27850`): one diagnostic line for output the
+/// detector flags. The analysis runs on the sanitized text; `length`, `longestLine` and the
+/// snippets describe the raw output, with snippets sliced by UTF-16 code unit.
+pub fn describe_degenerate_output(text: &str) -> String {
+    const SNIPPET_UNITS: usize = 400;
+    let analysis = analyze(&sanitize_observation_lines(text));
+    let longest_line = text.split('\n').map(utf16_len).max().unwrap_or(0);
+    let mut fired: Vec<&str> = Vec::new();
+    if analysis.window_fired {
+        fired.push("window");
+    }
+    if analysis.line_fired {
+        fired.push("duplicateLines");
+    }
+    if analysis.short_line_fired {
+        fired.push("shortLineLoop");
+    }
+    let strategy = if fired.is_empty() {
+        "none".to_owned()
+    } else {
+        fired.join("+")
+    };
+    let ratio = |count: usize, total: usize| {
+        if total > 0 {
+            to_fixed_2(count as f64 / total as f64)
+        } else {
+            "n/a".to_owned()
+        }
+    };
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut parts = vec![
+        format!("strategy={strategy}"),
+        format!("length={}", units.len()),
+        format!("windowTextLength={}", analysis.window_text_units),
+        format!("sampledWindows={}", analysis.total_windows),
+        format!(
+            "duplicateRatio={}",
+            ratio(analysis.duplicate_windows, analysis.total_windows)
+        ),
+        format!(
+            "duplicateLineRatio={}",
+            ratio(analysis.duplicate_lines, analysis.total_counted_lines)
+        ),
+        format!("countedLines={}", analysis.total_counted_lines),
+        format!("longestLine={longest_line}"),
+        format!("topWindowCount={}", analysis.top_window_count),
+    ];
+    if analysis.top_window_count > 1 {
+        parts.push(format!(
+            "topWindow={}",
+            json_string_units(&analysis.top_window)
+        ));
+    }
+    parts.push(format!(
+        "head={}",
+        json_string_units(&units[..units.len().min(SNIPPET_UNITS)])
+    ));
+    if units.len() > SNIPPET_UNITS * 2 {
+        parts.push(format!(
+            "tail={}",
+            json_string_units(&units[units.len() - SNIPPET_UNITS..])
+        ));
+    }
+    parts.join(" ")
 }
