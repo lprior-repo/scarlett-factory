@@ -3,22 +3,28 @@
 //! Code Agent runs can suspend without any `requireApproval` tool: the built-in `ask_user` and
 //! `submit_plan` tools call `suspend()` and are registered for `code-agent` (Scarlett never sets
 //! `disableBuiltinTools`). The original's approve, decline and send paths resume such a run by
-//! `runId`, so the native not-found responses are correct only when no suspended run exists.
-//! The suspended-run lookup is NOT ported yet; it waits on ThreadMoveH2's park-snapshot reader.
+//! `runId`. A resume checks the stored suspended runs: an unknown run gets the not-found response,
+//! and a run that does not suspend the named tool call gets `tool_call_not_suspended`. Resuming a
+//! run that does suspend it is not ported yet and keeps the not-found response.
 
+use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
+use mastra_harness::resume::{StoredRun, stored_run, target_is_suspended, tool_call_not_suspended};
+use mastra_pg::workflow_legacy_snapshot::load_suspended_snapshots_by_run_id;
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agents::{malformed_json, root_not_object};
-use super::{Original, local_mutation_request, native_json, original};
+use super::{Original, ProjectReads, local_mutation_request, native_json, original};
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 /// Code Agent resolves model credentials per authenticated user before its network check.
 const CODE_AGENT: &str = "code-agent";
+/// Scarlett's workflow snapshots live in the `public` schema (`factory_board_workflow`).
+const WORKFLOW_SCHEMA: &str = "public";
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -36,7 +42,11 @@ enum Kind {
     Bool,
 }
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
     if !local_mutation_request(&request) {
@@ -106,13 +116,43 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         ),
         Action::Resume(method) => {
             let run_id = field("runId");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": format!(
-                    "Agent \"{name}\" {method}() could not find a suspended run for runId \"{run_id}\". The run has already finished (for example, an earlier approval or resume already handled it), never suspended, or the runId is invalid. Ensure you are calling {method}() only with a runId from a currently-suspended run."
-                )}),
-                &headers,
-            )
+            let tool_call_id = field("toolCallId");
+            let snapshots =
+                match load_suspended_snapshots_by_run_id(&storage.pool, WORKFLOW_SCHEMA, run_id)
+                    .await
+                {
+                    Ok(rows) => rows
+                        .into_iter()
+                        .map(|(_, snapshot)| snapshot)
+                        .collect::<Vec<_>>(),
+                    Err(error) => {
+                        eprintln!("Tool approval suspended-run lookup failed: {error}");
+                        return native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":"Internal server error."}),
+                            &headers,
+                        );
+                    }
+                };
+            match stored_run(&snapshots) {
+                StoredRun::NotSuspended => no_suspended_run(name, method, run_id, &headers),
+                StoredRun::Suspended {
+                    suspended_tool_call_ids,
+                } => {
+                    let ids: Vec<&str> =
+                        suspended_tool_call_ids.iter().map(String::as_str).collect();
+                    if target_is_suspended(&ids, Some(tool_call_id)) {
+                        // Resuming a run that suspends the named call is not ported yet.
+                        no_suspended_run(name, method, run_id, &headers)
+                    } else {
+                        native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error": tool_call_not_suspended(name, method, tool_call_id).message}),
+                            &headers,
+                        )
+                    }
+                }
+            }
         }
         Action::Network if agent_id == CODE_AGENT => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -136,6 +176,17 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             )
         }
     }
+}
+
+/// The not-found response for a resume whose `runId` names no run it can act on.
+fn no_suspended_run(name: &str, method: &str, run_id: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": format!(
+            "Agent \"{name}\" {method}() could not find a suspended run for runId \"{run_id}\". The run has already finished (for example, an earlier approval or resume already handled it), never suspended, or the runId is invalid. Ensure you are calling {method}() only with a runId from a currently-suspended run."
+        )}),
+        headers,
+    )
 }
 
 fn parse_route(path: &str) -> Option<(&str, Action)> {
