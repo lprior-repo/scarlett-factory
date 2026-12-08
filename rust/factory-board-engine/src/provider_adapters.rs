@@ -166,7 +166,13 @@ impl ProviderAdapter for GithubAdapter {
             .and_then(|m| m.get(number_key))
             .or_else(|| metadata.and_then(|m| m.get("number")))
             .and_then(Value::as_f64)
-            .map(|n| format!("#{:.0}", n))
+            .map(|n| {
+                if n.fract() == 0.0 {
+                    format!("#{}", n as i64)
+                } else {
+                    format!("#{}", n)
+                }
+            })
     }
 
     fn state(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
