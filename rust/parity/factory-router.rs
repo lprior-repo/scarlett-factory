@@ -869,6 +869,14 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/generate/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
             "/api/auth/capabilities",
             any(factory_mastra_api_auth::capabilities),
         )

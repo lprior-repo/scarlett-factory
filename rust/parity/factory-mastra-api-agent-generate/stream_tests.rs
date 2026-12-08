@@ -119,6 +119,7 @@ async fn check_stream(
             headers: &HeaderMap::new(),
             retry: None,
             memory: None,
+            framing: Framing::Sse,
         }),
     )
     .await?;
@@ -189,6 +190,7 @@ async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
             headers: &HeaderMap::new(),
             retry: None,
             memory: None,
+            framing: Framing::Sse,
         }),
     )
     .await?;
@@ -220,6 +222,7 @@ async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
             headers: &HeaderMap::new(),
             retry: None,
             memory: None,
+            framing: Framing::Sse,
         }),
     )
     .await?;

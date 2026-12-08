@@ -573,6 +573,33 @@ impl Relay {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Framing {
+    Sse,
+    RecordSeparator,
+}
+
+impl Framing {
+    fn apply(self, chunk: String) -> String {
+        match self {
+            Self::Sse => chunk,
+            Self::RecordSeparator => chunk
+                .split("\n\n")
+                .filter_map(|frame| frame.strip_prefix("data: "))
+                .filter(|data| *data != "[DONE]")
+                .flat_map(|data| [data, "\u{1e}"])
+                .collect(),
+        }
+    }
+
+    fn content_type(self) -> &'static str {
+        match self {
+            Self::Sse => "text/event-stream",
+            Self::RecordSeparator => "text/plain",
+        }
+    }
+}
+
 pub(super) struct RelayInput<'a> {
     pub(super) provider: WireKind,
     pub(super) upstream: StreamReply,
@@ -582,6 +609,7 @@ pub(super) struct RelayInput<'a> {
     pub(super) headers: &'a HeaderMap,
     pub(super) retry: Option<(RigHttp, WireRequest)>,
     pub(super) memory: Option<StreamTurn>,
+    pub(super) framing: Framing,
 }
 
 fn start_relay(input: RelayInput<'_>) -> Relay {
@@ -653,11 +681,13 @@ fn is_json(headers: &HeaderMap) -> bool {
 
 pub(super) async fn relay(input: RelayInput<'_>) -> Response {
     let headers = input.headers;
+    let framing = input.framing;
     let relay = start_relay(input);
     let chunks = stream::unfold(
         Some(relay),
         |state| async move { Some(state?.next().await) },
     )
+    .map(move |chunk| chunk.map(|chunk| framing.apply(chunk)))
     .filter_map(|chunk| {
         future::ready(match chunk {
             Ok(chunk) if chunk.is_empty() => None,
@@ -685,7 +715,7 @@ pub(super) async fn relay(input: RelayInput<'_>) -> Response {
     let mut downstream = native_raw_json(StatusCode::OK, body, headers);
     downstream.headers_mut().insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream"),
+        HeaderValue::from_static(framing.content_type()),
     );
     downstream
 }

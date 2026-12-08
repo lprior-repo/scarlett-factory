@@ -92,7 +92,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let Some((agent_id, action)) = parse_path(&path) else {
+    let Some((agent_id, action, framing)) = parse_path(&path) else {
         return plain_not_found(&headers);
     };
     let Some(agent) = super::factory_mastra_api_agents::registry()
@@ -338,6 +338,7 @@ pub(super) async fn handle(
             headers: &headers,
             retry: matches!(provider, WireKind::OpenAi).then_some((http, wire)),
             memory,
+            framing,
         })
         .await;
     }
@@ -486,10 +487,17 @@ async fn tool_run_result(
     }
 }
 
-fn parse_path(path: &str) -> Option<(&str, &str)> {
+fn parse_path(path: &str) -> Option<(&str, &str, stream::Framing)> {
     let rest = path.strip_prefix("/api/agents/")?;
     let (agent_id, action) = rest.split_once('/')?;
-    (agent_id.find('/').is_none() && action.find('/').is_none()).then_some((agent_id, action))
+    if agent_id.contains('/') {
+        return None;
+    }
+    match action {
+        "generate/vnext" => Some((agent_id, "generate", stream::Framing::Sse)),
+        "stream/vnext" => Some((agent_id, "stream", stream::Framing::RecordSeparator)),
+        _ => (!action.contains('/')).then_some((agent_id, action, stream::Framing::Sse)),
+    }
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
