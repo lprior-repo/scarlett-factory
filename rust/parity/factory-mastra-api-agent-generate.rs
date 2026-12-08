@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
 
+use super::factory_mastra_model_dispatch::{anthropic_max_output_tokens, anthropic_text};
 use super::{Original, local_mutation_request, native_json, native_raw_json, original};
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -90,6 +91,17 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let Some((provider, model_id)) = model.split_once('/') else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
+    if provider == "anthropic" && !model_id.is_empty() {
+        let native = if action == "generate" {
+            anthropic_generate(&headers, &input, messages, &agent, model_id).await
+        } else {
+            None
+        };
+        return match native {
+            Some(response) => response,
+            None => proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
+        };
+    }
     if provider != "openai" || model_id.is_empty() {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
@@ -212,7 +224,7 @@ pub(super) async fn post_responses(
     provider_body: &Value,
 ) -> Option<reqwest::Result<reqwest::Response>> {
     let base_url = std::env::var("OPENAI_BASE_URL").unwrap_or_default();
-    let provider_url = provider_url(&base_url)?;
+    let provider_url = provider_url(&base_url, "responses")?;
     let api_key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
     Some(
         reqwest::Client::new()
@@ -225,13 +237,13 @@ pub(super) async fn post_responses(
     )
 }
 
-fn provider_url(base: &str) -> Option<String> {
+fn provider_url(base: &str, endpoint: &str) -> Option<String> {
     let url = reqwest::Url::parse(base).ok()?;
     let host = url.host_str()?;
     if !url.scheme().eq_ignore_ascii_case("http") || !matches!(host, "127.0.0.1" | "::1") {
         return None;
     }
-    Some(format!("{}/responses", base.trim_end_matches('/')))
+    Some(format!("{}/{endpoint}", base.trim_end_matches('/')))
 }
 
 fn invalid_request(headers: &HeaderMap, field: &str, message: &str) -> Response {
@@ -357,6 +369,194 @@ fn generate_result(
         "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":[]
+    });
+    native_json(StatusCode::OK, body, headers)
+}
+
+/// Native `@ai-sdk/anthropic` Messages call for a non-streaming `anthropic/<model>` generate. Like
+/// the openai path it needs a loopback `ANTHROPIC_BASE_URL`. `None` is returned before any request
+/// is sent, so the caller falls back to the original server.
+async fn anthropic_generate(
+    headers: &HeaderMap,
+    input: &Value,
+    messages: &[Value],
+    agent: &Value,
+    model_id: &str,
+) -> Option<Response> {
+    if messages
+        .iter()
+        .any(|message| !matches!(message["role"].as_str(), Some("user" | "assistant")))
+    {
+        return None;
+    }
+    let max_tokens = anthropic_max_output_tokens(model_id)?;
+    let base_url = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
+    let provider_url = provider_url(&base_url, "messages")?;
+    let instructions = input
+        .get("instructions")
+        .and_then(Value::as_str)
+        .or_else(|| agent.get("instructions").and_then(Value::as_str))
+        .unwrap_or_default();
+    let mut provider_body = json!({
+        "max_tokens":max_tokens,
+        "messages":messages
+            .iter()
+            .map(|message| json!({
+                "role":message["role"],
+                "content":[{"type":"text","text":message["content"]}]
+            }))
+            .collect::<Vec<_>>(),
+        "model":model_id,
+    });
+    if !instructions.is_empty() {
+        provider_body["system"] = json!([{"type":"text","text":instructions}]);
+    }
+    let user_text = messages
+        .iter()
+        .rev()
+        .find(|message| message["role"] == "user")
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or_default();
+    let api_key = std::env::var("ANTHROPIC_API_KEY").unwrap_or_default();
+    let response = match reqwest::Client::new()
+        .post(provider_url)
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2023-06-01")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(serde_json::to_vec(&provider_body).unwrap_or_default())
+        .send()
+        .await
+    {
+        Ok(response) if response.status().is_success() => response,
+        Ok(response) => {
+            return Some(native_json(
+                StatusCode::BAD_GATEWAY,
+                json!({"error":format!("Model provider returned HTTP {}", response.status().as_u16())}),
+                headers,
+            ));
+        }
+        Err(error) => {
+            eprintln!("Native model provider error: {error}");
+            return Some(native_json(
+                StatusCode::BAD_GATEWAY,
+                json!({"error":"Model provider request failed"}),
+                headers,
+            ));
+        }
+    };
+    let response_headers = response.headers().clone();
+    let raw = match response.bytes().await {
+        Ok(raw) => raw,
+        Err(error) => {
+            eprintln!("Native model provider response error: {error}");
+            return Some(native_json(
+                StatusCode::BAD_GATEWAY,
+                json!({"error":"Model provider response failed"}),
+                headers,
+            ));
+        }
+    };
+    let Ok(provider_response) = serde_json::from_slice::<Value>(&raw) else {
+        return Some(native_json(
+            StatusCode::BAD_GATEWAY,
+            json!({"error":"Invalid response from model provider"}),
+            headers,
+        ));
+    };
+    Some(anthropic_generate_result(
+        model_id,
+        &provider_body,
+        user_text,
+        &provider_response,
+        &response_headers,
+        headers,
+    ))
+}
+
+/// `@ai-sdk/anthropic`'s usage conversion. The raw Messages usage object is kept under `raw`.
+fn anthropic_usage(usage: &Value) -> Value {
+    let input = usage["input_tokens"].as_u64().unwrap_or_default();
+    let output = usage["output_tokens"].as_u64().unwrap_or_default();
+    let cache_read = usage["cache_read_input_tokens"]
+        .as_u64()
+        .unwrap_or_default();
+    let cache_write = usage["cache_creation_input_tokens"]
+        .as_u64()
+        .unwrap_or_default();
+    json!({
+        "cacheCreationInputTokens":cache_write,
+        "cachedInputTokens":cache_read,
+        "inputTokens":input,
+        "outputTokens":output,
+        "raw":{
+            "inputTokens":{"cacheRead":cache_read,"cacheWrite":cache_write,"noCache":input,"total":input},
+            "outputTokens":{"total":output},
+            "raw":usage
+        },
+        "totalTokens":input + output
+    })
+}
+
+fn anthropic_generate_result(
+    model_id: &str,
+    request: &Value,
+    user_text: &str,
+    provider_response: &Value,
+    response_headers: &HeaderMap,
+    headers: &HeaderMap,
+) -> Response {
+    let text = anthropic_text(provider_response).unwrap_or_default();
+    let response_id = provider_response["id"].as_str().unwrap_or_default();
+    let timestamp = chrono::Utc::now().timestamp_millis();
+    let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let usage_raw = &provider_response["usage"];
+    let usage = anthropic_usage(usage_raw);
+    let provider_meta = json!({"anthropic":{
+        "cacheCreationInputTokens":usage_raw["cache_creation_input_tokens"],
+        "container":provider_response["container"],
+        "contextManagement":provider_response["context_management"],
+        "iterations":usage_raw["iterations"],
+        "stopSequence":provider_response["stop_sequence"],
+        "usage":usage_raw
+    }});
+    let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
+    let request_data = json!({"body":request});
+    let response_data = json!({
+        "id":response_id,
+        "modelId":model_id,
+        "modelMetadata":model_meta,
+        "timestamp":created_at,
+        "headers":provider_headers(response_headers),
+        "body":provider_response,
+        "messages":[{"role":"assistant","content":[{"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":timestamp}}}]}],
+        "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"createdAt":timestamp,"modelId":model_id,"provider":"anthropic"},"parts":[{"type":"text","text":text,"providerMetadata":{"mastra":{"createdAt":timestamp}}}]}],
+        "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"content":text,"format":2,"metadata":{"modelId":model_id,"provider":"anthropic"},"parts":[{"createdAt":timestamp,"text":text,"type":"text"}]},"createdAt":created_at}]
+    });
+    let message_user = json!({
+        "id":STABLE_UUID,
+        "role":"user",
+        "createdAt":timestamp - 1,
+        "content":{"content":user_text,"format":2,"parts":[{"createdAt":timestamp - 1,"text":user_text,"type":"text"}]}
+    });
+    let message_assistant = json!({
+        "id":STABLE_UUID,
+        "role":"assistant",
+        "createdAt":timestamp,
+        "content":{"content":text,"format":2,"metadata":{"modelId":model_id,"provider":"anthropic"},"parts":[{"createdAt":timestamp,"text":text,"type":"text"}]}
+    });
+    let step = json!({
+        "content":[{"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":timestamp}}}],
+        "dynamicToolCalls":[],"dynamicToolResults":[],"files":[],"finishReason":"stop",
+        "providerMetadata":provider_meta,"reasoning":[],"reasoningText":"","request":request_data,
+        "response":response_data,"sources":[],"staticToolCalls":[],"staticToolResults":[],
+        "stepType":"initial","text":text,"toolCalls":[],"toolResults":[],"usage":usage,"warnings":[]
+    });
+    let body = json!({
+        "files":[],"finishReason":"stop","messages":[message_user,message_assistant],
+        "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
+        "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
+        "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
+        "usage":usage,"usedFallbackValue":false,"warnings":[]
     });
     native_json(StatusCode::OK, body, headers)
 }
@@ -489,6 +689,10 @@ mod tests {
 
     #[test]
     fn rejects_non_loopback_provider_url() {
-        assert_eq!(provider_url("https://api.openai.com/v1"), None);
+        assert_eq!(provider_url("https://api.openai.com/v1", "responses"), None);
+        assert_eq!(
+            provider_url("http://127.0.0.1:4010/v1/", "messages"),
+            Some("http://127.0.0.1:4010/v1/messages".to_owned())
+        );
     }
 }

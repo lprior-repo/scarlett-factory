@@ -377,7 +377,7 @@ async fn anthropic_messages(
 }
 
 /// Concatenates the `text` content blocks of a Messages API response.
-fn anthropic_text(response: &Value) -> Option<String> {
+pub(super) fn anthropic_text(response: &Value) -> Option<String> {
     let blocks = response.get("content")?.as_array()?;
     let text: Vec<&str> = blocks
         .iter()
@@ -388,7 +388,7 @@ fn anthropic_text(response: &Value) -> Option<String> {
 }
 
 /// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
-fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
+pub(super) fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
     const LIMITS: &[(&[&str], u64)] = &[
         (
             &[
