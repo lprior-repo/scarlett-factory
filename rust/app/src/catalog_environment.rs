@@ -51,8 +51,9 @@ pub(crate) fn catalog_state() -> CatalogState {
 }
 
 /// The original's `getAppDataDir()`: `MASTRA_APP_DATA_DIR`, else `XDG_DATA_HOME/mastracode`, else
-/// `$HOME/.local/share/mastracode`. A missing file or an empty JSON object holds no credentials, so
-/// the state stays native. Any other content may serve credentials, so it is not answered natively.
+/// `$HOME/.local/share/mastracode`. A missing file, an empty JSON object, or only empty stored API
+/// keys holds no credentials, so the state stays native. Any other content may serve credentials, so
+/// it is not answered natively.
 fn no_auth_credentials() -> bool {
     app_data_dir().is_some_and(|dir| auth_file_holds_no_credentials(&dir.join("auth.json")))
 }
@@ -75,8 +76,11 @@ fn stored_api_keys_only() -> bool {
 
 fn auth_file_holds_no_credentials(path: &Path) -> bool {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
-            .is_ok_and(|entries| entries.is_empty()),
+        Ok(bytes) => auth_entries(&bytes).is_some_and(|entries| {
+            entries
+                .iter()
+                .all(|(key, value)| is_empty_stored_api_key_entry(key, value))
+        }),
         Err(error) => error.kind() == ErrorKind::NotFound,
     }
 }
@@ -84,23 +88,36 @@ fn auth_file_holds_no_credentials(path: &Path) -> bool {
 fn auth_file_holds_only_stored_api_keys(path: &Path) -> bool {
     std::fs::read(path)
         .ok()
-        .and_then(|bytes| {
-            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()
-        })
+        .and_then(|bytes| auth_entries(&bytes))
         .is_some_and(|entries| {
-            !entries.is_empty()
-                && entries
-                    .iter()
-                    .all(|(key, value)| is_stored_api_key_entry(key, value))
+            entries.iter().all(|(key, value)| {
+                is_stored_api_key_entry(key, value) || is_empty_stored_api_key_entry(key, value)
+            }) && entries
+                .iter()
+                .any(|(key, value)| is_stored_api_key_entry(key, value))
         })
 }
 
+fn auth_entries(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
+    serde_json::from_slice(bytes).ok()
+}
+
+/// A stored API key with a non-empty secret. Matches the original's `hasStoredApiKey`, which checks
+/// `key.length > 0` without trimming.
 fn is_stored_api_key_entry(key: &str, value: &serde_json::Value) -> bool {
-    key.strip_prefix("apikey:")
-        .is_some_and(|provider| !provider.is_empty())
-        && value.get("type").and_then(serde_json::Value::as_str) == Some("api_key")
-        && value
-            .get("key")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|key| !key.trim().is_empty())
+    api_key_secret(key, value).is_some_and(|secret| !secret.is_empty())
+}
+
+fn is_empty_stored_api_key_entry(key: &str, value: &serde_json::Value) -> bool {
+    api_key_secret(key, value).is_some_and(str::is_empty)
+}
+
+fn api_key_secret<'a>(key: &str, value: &'a serde_json::Value) -> Option<&'a str> {
+    let provider = key.strip_prefix("apikey:")?;
+    if provider.is_empty()
+        || value.get("type").and_then(serde_json::Value::as_str) != Some("api_key")
+    {
+        return None;
+    }
+    value.get("key").and_then(serde_json::Value::as_str)
 }
