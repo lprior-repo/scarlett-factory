@@ -155,14 +155,15 @@ async fn commit_once(
     }
     // The service evaluates an unlocked snapshot and checks the receipt again before
     // attempting the write. A waiting human whose revision loses is stale, not a replay.
-    let snapshot: Option<(String, Value)> = sqlx::query_as(card_query!("w.title, b.stages"))
-        .bind(org)
-        .bind(project)
-        .bind(request.card)
-        .bind(request.board)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some((title, stages)) = snapshot else {
+    let snapshot: Option<(String, Value, i32)> =
+        sqlx::query_as(card_query!("w.title, b.stages, b.revision"))
+            .bind(org)
+            .bind(project)
+            .bind(request.card)
+            .bind(request.board)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((title, stages, snapshot_revision)) = snapshot else {
         // A card with no row in the project is a rejected move; a card that exists but fails the local-card subset stays outside it.
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid)",
@@ -183,6 +184,10 @@ async fn commit_once(
     match verdict(from, allows) {
         Ok(()) => {}
         Err(None) => return Ok(Outcome::OutsideContract),
+        // The shipped engine checks the expected revision before it judges the stage (transition-service.js:194-214).
+        Err(Some(_)) if i64::from(snapshot_revision) != request.expected => {
+            return stale_before_verdict(tx, request, title, from, snapshot_revision).await;
+        }
         Err(Some(reason)) => return refuse(tx, request, title, from, &reason).await,
     }
     // Board definition writers lock the board row before changing any phases.
@@ -308,6 +313,11 @@ async fn commit_legacy(
     match verdict(from, allows) {
         Ok(()) => {}
         Err(None) => return Ok(Some(Outcome::OutsideContract)),
+        Err(Some(_)) if i64::from(revision) != request.expected => {
+            return Ok(Some(
+                stale_before_verdict(tx, request, title, from, revision).await?,
+            ));
+        }
         Err(Some(reason)) => return Ok(Some(refuse(tx, request, title, from, &reason).await?)),
     }
     if !lock_board(&mut tx, request).await? {
@@ -392,7 +402,10 @@ fn verdict(from: &str, allows: &impl Fn(&str) -> Option<Allowance>) -> Result<()
 }
 
 /// Board definition writers lock the board row before changing any phases.
-async fn lock_board(connection: &mut PgConnection, request: &Move<'_>) -> Result<bool, sqlx::Error> {
+async fn lock_board(
+    connection: &mut PgConnection,
+    request: &Move<'_>,
+) -> Result<bool, sqlx::Error> {
     let locked: Option<bool> = sqlx::query_scalar(
         "SELECT true FROM factory_boards WHERE id = $1::uuid AND org_id = $2
          AND factory_project_id = $3 AND board_key = $4 AND revision = $5 FOR SHARE",
@@ -465,6 +478,26 @@ async fn settle(
         title: Some(title),
         changed,
         queued,
+    })
+}
+
+/// A move whose expected revision is already past is stale before its stage is judged, as the original's revision check runs first.
+async fn stale_before_verdict(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    title: String,
+    from: &str,
+    revision: i32,
+) -> Result<Outcome, sqlx::Error> {
+    let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(&mut *tx)
+        .await?;
+    Ok(Outcome::Evaluated {
+        result: stale(&transition, request.card, revision, from),
+        from: Some(from.to_owned()),
+        title: Some(title),
+        changed: false,
+        queued: false,
     })
 }
 

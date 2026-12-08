@@ -190,8 +190,11 @@ pub(super) async fn handle(
     let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
     let is_terminal = |stage: &str| phase_kind(stage) == Some("terminal");
     // The installed Work board allows explicit intake-to-terminal moves (work.js:24-32).
-    if !is_resting(input.stage) && !(input.board == "work" && is_terminal(input.stage)) {
-        // Working targets can start or interrupt a runner and use the asynchronous input path (workflow-engine.js:159-190; board-work-items.js:334-363).
+    // Unknown stages reach the commit, whose revision check reports a stale card before the stage is judged (transition-service.js:194-214).
+    // Known working targets can start or interrupt a runner and use the asynchronous input path (workflow-engine.js:159-190; board-work-items.js:334-363).
+    if phase_kind(input.stage).is_some_and(|kind| kind != "resting")
+        && !(input.board == "work" && is_terminal(input.stage))
+    {
         return unavailable();
     }
     let request = Move {
