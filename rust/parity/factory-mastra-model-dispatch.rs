@@ -84,18 +84,12 @@ pub(super) async fn structured_output_text(
         return gemini_generate_content(model_id, system, user, schema, &api_key).await;
     }
     let base_url = models_dev_base_url(provider).ok_or_else(provider_failed)?;
-    let (body, user_agent) = if provider == "deepseek" {
-        (
-            deepseek_chat_body(model_id, system, user, schema),
-            DEEPSEEK_USER_AGENT,
-        )
-    } else {
-        (
-            json_schema_chat_body(model_id, system, user, schema),
-            OPENAI_COMPATIBLE_USER_AGENT,
-        )
-    };
-    post_chat_completions(&base_url, &api_key, &body, user_agent).await
+    if provider == "deepseek" {
+        let body = deepseek_chat_body(model_id, system, user, schema);
+        return post_chat_completions(&base_url, &api_key, &body, DEEPSEEK_USER_AGENT).await;
+    }
+    let body = chat_json_schema_body(model_id, system, user, schema)?;
+    post_chat_completions(&base_url, &api_key, &body, OPENAI_COMPATIBLE_USER_AGENT).await
 }
 
 /// User agents the original `ai-sdk` packages send per route (fixture log `user-agent`; the
@@ -149,15 +143,16 @@ async fn mastra_gateway_text(
         .unwrap_or_else(|| MASTRA_GATEWAY_DEFAULT_URL.to_owned());
     let gateway = gateway.trim_end_matches('/');
     let base_url = format!("{}/v1", gateway.strip_suffix("/v1").unwrap_or(gateway));
-    let body = openrouter_chat_body(model_id, system, user, schema)?;
+    let body = chat_json_schema_body(model_id, system, user, schema)?;
     post_chat_completions(&base_url, api_key, &body, MASTRA_GATEWAY_USER_AGENT).await
 }
 
-/// The OpenRouter-style body the Mastra gateway receives: the system prompt as a text part.
-/// Encoded by rig-core's OpenAI chat wire, which writes the system prompt as a text part and the
-/// user prompt as a string. The schema is passed through as built here; `output_schema` would have
-/// rig rewrite it (it adds `additionalProperties: false`).
-fn openrouter_chat_body(
+/// The json_schema chat completions body for the Mastra gateway and openai-compatible models:
+/// the system prompt as a text part and the user prompt as a string. Recorded gateway requests
+/// (`fake.provider.original.jsonl`, `/v1/chat/completions` with `json_schema`) carry that shape,
+/// and rig's OpenAI chat wire produces it. The schema is passed through as built here;
+/// `output_schema` would have rig rewrite it (it adds `additionalProperties: false`).
+fn chat_json_schema_body(
     model_id: &str,
     system: &str,
     user: &str,
@@ -215,9 +210,10 @@ async fn gemini_generate_content(
     } else {
         format!("models/{model_id}")
     };
-    // Built by hand: rig's Gemini wire adds `thought: false`, `safetySettings: null` and
-    // `toolConfig: null`, and sends the system prompt as `systemInstruction.role: "model"`; the
-    // original's `@ai-sdk/google` body has none of these, so rig's bytes would differ.
+    // Built by hand: the recorded `@ai-sdk/google` generateContent request
+    // (`fake.provider.original.jsonl`) has `systemInstruction` with `parts` only and no `role`, and
+    // its `parts` carry no `thought` key. rig's Gemini wire sets `systemInstruction.role: "model"`,
+    // adds `thought: false` and writes `safetySettings`/`toolConfig` as null, so its bytes differ.
     let body = json!({
         "contents": [{"role":"user","parts":[{"text":user}]}],
         "systemInstruction": {"parts":[{"text":system}]},
@@ -401,8 +397,9 @@ fn models_dev_base_url(provider: &str) -> Option<String> {
 }
 
 /// Mastra's `createDeepSeek` chat model has no json_schema support: it injects the schema into a
-/// leading system message and asks for `json_object`.
-/// Built by hand: the body has no json_schema, which rig's chat wire would not produce.
+/// leading system message and asks for `json_object`. Built by hand because the recorded
+/// deepseek request (`fake.provider.original.jsonl`, `/v1/chat/completions`, `json_object`) sends
+/// both system messages with string `content`, which rig's chat wire does not write.
 fn deepseek_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
     json!({
         "model": model_id,
@@ -412,24 +409,6 @@ fn deepseek_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) 
             {"role":"user","content":user}
         ],
         "response_format": {"type":"json_object"}
-    })
-}
-
-/// The json_schema chat completions body for openai-compatible models.
-/// Built by hand: rig's chat wire writes the system prompt as a content-part array, while
-/// `@ai-sdk/openai-compatible` sends it as a plain string, so rig's bytes would differ.
-fn json_schema_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
-    json!({
-        "model": model_id,
-        "messages": [
-            {"role":"system","content":system},
-            {"role":"user","content":user}
-        ],
-        "response_format": {"type":"json_schema","json_schema":{
-            "schema":openai_strict_schema(schema),
-            "strict":true,
-            "name":"response"
-        }}
     })
 }
 
@@ -511,9 +490,9 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_body_is_the_chat_shape_the_gateway_receives() {
+    fn chat_json_schema_body_is_the_chat_shape_the_gateway_receives() {
         let schema = json!({"type":"object","properties":{"a":{"type":"string"}},"required":["a"]});
-        let body = openrouter_chat_body("gpt-x", "SYS", "USER", &schema);
+        let body = chat_json_schema_body("gpt-x", "SYS", "USER", &schema);
         assert_eq!(
             body.ok(),
             Some(json!({
