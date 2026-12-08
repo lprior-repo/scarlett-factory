@@ -134,6 +134,7 @@ fn start_session(value: &Value) -> Result<StartSession, Box<dyn Error>> {
         user_id: text(value, "userId")?.to_owned(),
         factory_project_id: opt(value, "factoryProjectId"),
         project_repository_id: opt(value, "projectRepositoryId"),
+        sandbox_available: true,
     })
 }
 
