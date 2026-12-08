@@ -4,6 +4,7 @@ set -euo pipefail
 app=$(realpath -e -- "${1:?usage: $0 SHIPPED_FACTORY_APP NATIVE_BINARY}")
 binary=$(realpath -e -- "${2:?usage: $0 SHIPPED_FACTORY_APP NATIVE_BINARY}")
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+: "${SCARLETT_PARITY_PG_PORT:?set SCARLETT_PARITY_PG_PORT to a disposable scoped Postgres port}"
 [[ -x $binary ]] || { printf 'Rust binary is not executable: %s\n' "$binary" >&2; exit 2; }
 for file in "$app"/.env*; do
   [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
@@ -20,6 +21,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
   --bind "$lab/mastra" "$app/.mastra" --proc /proc --dev /dev \
   --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$app" \
   --setenv BINARY "$binary" --setenv LAB "$lab" --setenv ROOT "$root" \
+  --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" \
   /bin/bash -euo pipefail -c '
     pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
     pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
@@ -69,7 +71,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
       start_app "$kind"
       replay >"$LAB/$kind.jsonl"
       stop_app
-      psql -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -At -c "select to_jsonb(t) from (select id, \"resourceId\", title, metadata, (\"createdAt\" is not null) as has_created_at, (\"updatedAt\" is not null) as has_updated_at from mastra_threads order by id) t" >"$LAB/$kind.threads"
+      psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -At -c "select to_jsonb(t) from (select id, \"resourceId\", title, metadata, (\"createdAt\" is not null) as has_created_at, (\"updatedAt\" is not null) as has_updated_at from mastra_threads order by id) t" >"$LAB/$kind.threads"
     done
     diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl")
     uuid="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"; diff -u <(jq -cS . "$LAB/original.threads" | sed -E "s/$uuid/UUID/g" | sort) <(jq -cS . "$LAB/native.threads" | sed -E "s/$uuid/UUID/g" | sort)
