@@ -1,0 +1,24 @@
+[package]
+name = "mastra-embed"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
+tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10.9"
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"

@@ -1,0 +1,58 @@
+{
+ "compat": {
+  "request": {
+   "method": "POST",
+   "url": "/v1/embeddings",
+   "headers": {
+    "authorization": "Bearer sk-fixture",
+    "content-type": "application/json",
+    "user-agent": "ai-sdk/openai-compatible/2.0.88 ai-sdk/provider-utils/4.0.67 runtime/node.js/26",
+    "accept": "*/*",
+    "accept-language": "*",
+    "sec-fetch-mode": "cors",
+    "accept-encoding": "gzip, deflate"
+   },
+   "body": "{\"model\":\"embed-small\",\"input\":[\"alpha\",\"beta gamma\"],\"encoding_format\":\"float\"}"
+  },
+  "embeddings": [
+   [
+    0.25,
+    -0.5,
+    1
+   ],
+   [
+    0.5,
+    -0.5,
+    1
+   ]
+  ]
+ },
+ "openai": {
+  "request": {
+   "method": "POST",
+   "url": "/v1/embeddings",
+   "headers": {
+    "authorization": "Bearer sk-openai-fixture",
+    "content-type": "application/json",
+    "user-agent": "ai-sdk/openai/3.0.135 ai-sdk/provider-utils/4.0.67 runtime/node.js/26",
+    "accept": "*/*",
+    "accept-language": "*",
+    "sec-fetch-mode": "cors",
+    "accept-encoding": "gzip, deflate"
+   },
+   "body": "{\"model\":\"text-embedding-3-small\",\"input\":[\"alpha\",\"beta gamma\"],\"encoding_format\":\"float\"}"
+  },
+  "embeddings": [
+   [
+    0.25,
+    -0.5,
+    1
+   ],
+   [
+    0.5,
+    -0.5,
+    1
+   ]
+  ]
+ }
+}
