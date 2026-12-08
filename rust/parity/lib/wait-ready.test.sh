@@ -5,9 +5,9 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$here/wait-ready.sh"
 
 fail=0
-us() { local t=${EPOCHREALTIME/./}; echo $((10#$t)); }
+us() { mono_cs; }  # hundredths of a second, same clock as the helper
 check() { # name want_rc max_s rc t0_us
-    local elapsed_s=$(( ($(us) - $5) / 1000000 ))
+    local elapsed_s=$(( ($(us) - $5) / 100 ))
     if [[ $4 -ne $2 ]] || (( elapsed_s > $3 )); then
         echo "FAIL $1: rc=$4 (want $2) elapsed=${elapsed_s}s (max $3s)"; fail=1
     else
@@ -29,10 +29,8 @@ PY
 hung=$!
 sleep 0.5
 
-live_sleep() { sleep 300 & echo $!; }
-
 WAIT_READY_TIMEOUT_S=5
-p=$(live_sleep)
+sleep 300 & p=$!
 t0=$(us)
 wait_ready "http://127.0.0.1:$port/" "$p"; rc=$?
 check "hung endpoint, live pid, 5s budget" 1 7 "$rc" "$t0"
