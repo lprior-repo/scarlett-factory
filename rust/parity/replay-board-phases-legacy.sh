@@ -51,6 +51,9 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-st
 curl -fsS --max-time 5 "$base" >"$root/oracle.json"
 curl -fsS --max-time 5 "$base?cursor=ignored" >"$root/ignored-query.json"
 cmp -- "$root/oracle.json" "$root/ignored-query.json"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/board-phases-odd-metadata-fixtures.sh"; board_phases_odd_metadata_fixtures_sql)
+odd="$url/web/factory/projects/d5000000-0000-4000-8000-000000000008/boards/work/phases"
+curl -fsS --max-time 5 "$odd" >"$root/odd-oracle.json"
 stop_server
 trap - EXIT
 native="$root/run-native-only"
@@ -73,4 +76,6 @@ for ((attempt=0; attempt<100; attempt++)); do
 done
 curl -fsS --max-time 5 "$base" >"$root/native.json"
 cmp -- "$root/oracle.json" "$root/native.json"
+curl -fsS --max-time 5 "$odd" >"$root/odd-native.json"
+cmp -- "$root/odd-oracle.json" "$root/odd-native.json"
 printf 'PASS: %s exact legacy board-phases responses, native-only with Node off PATH. %s\n' "$count" "$root"
