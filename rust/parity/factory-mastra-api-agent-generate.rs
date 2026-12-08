@@ -44,7 +44,7 @@ use code_agent::code_agent_stream_error;
 use completion::invalid_request;
 use memory::Memory;
 pub(super) use openai::output_text;
-use openai::{generate_result, stream_response, stream_result};
+use openai::{generate_body, generate_result, stream_response, stream_result};
 pub(super) use provider::post_responses;
 use provider::{Provider, post_provider};
 use request::{Turns, active_tools_are_inert, parse_turns, provider_message};
@@ -297,11 +297,9 @@ pub(super) async fn handle(
     };
     if agent_id == "code-agent" && memory_run.is_none() {
         if action == "stream" {
-            if turns.is_empty()
-                || turns
-                    .iter()
-                    .any(|turn| !matches!(turn.role, "user" | "assistant") || turn.parts.len() != 1)
-            {
+            if turns.iter().any(|turn| {
+                !matches!(turn.role, "user" | "assistant" | "system") || turn.parts.len() != 1
+            }) {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
             return code_agent_stream_error(&turns, &headers);
@@ -407,13 +405,22 @@ pub(super) async fn handle(
             .await;
         }
         Some(Memory::Ephemeral { thread, resource }) => {
-            let body = anthropic_generate_body(
-                model_id,
-                &provider_body,
-                &turns,
-                &provider_response,
-                &provider_headers,
-            );
+            let body = match provider {
+                Provider::OpenAi => generate_body(
+                    model_id,
+                    &provider_body,
+                    &turns,
+                    &provider_response,
+                    &provider_headers,
+                ),
+                Provider::Anthropic => anthropic_generate_body(
+                    model_id,
+                    &provider_body,
+                    &turns,
+                    &provider_response,
+                    &provider_headers,
+                ),
+            };
             return native_json(
                 StatusCode::OK,
                 memory::attach_ids(body, &thread, &resource),

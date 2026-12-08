@@ -1,6 +1,6 @@
 //! Memory-backed `generate`: thread history feeds the provider input, and the
-//! turn plus the reply are stored after the provider call succeeds. Anthropic
-//! generate outside `code-agent` is not stored; it only echoes the ids.
+//! turn plus the reply are stored after the provider call succeeds. Generate
+//! outside `code-agent` is not stored; it only echoes the ids.
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -15,7 +15,7 @@ use super::super::native_json;
 use super::anthropic::{
     anthropic_provider_metadata, anthropic_request, anthropic_text, anthropic_warnings,
 };
-use super::completion::provider_headers;
+use super::completion::{invalid_request, provider_headers};
 use super::provider::Provider;
 use super::request::{Turn, provider_message};
 use super::usage::{anthropic_usage, usage};
@@ -56,6 +56,18 @@ pub(super) struct Run {
     history: Vec<Value>,
 }
 
+/// The zod type name of a JSON value, as the route's validation messages name it.
+fn received(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
 /// Decides how a memory-bearing generate request is served. `Ok(None)` means the
 /// request falls back to the proxy; no row has been written at that point.
 pub(super) async fn prepare(
@@ -65,14 +77,34 @@ pub(super) async fn prepare(
     turns: &[Turn<'_>],
     headers: &HeaderMap,
 ) -> Result<Option<Memory>, Response> {
-    let Some(memory) = input.get("memory").and_then(Value::as_object) else {
-        return Ok(None);
+    let memory = match input.get("memory") {
+        None => return Ok(None),
+        Some(Value::Object(memory)) => memory,
+        Some(other) => {
+            return Err(invalid_request(
+                headers,
+                "memory",
+                &format!(
+                    "Invalid input: expected object, received {}",
+                    received(other)
+                ),
+            ));
+        }
     };
     // The route rejects a memory object without a resource before any thread check, for every provider.
     let resource = match memory.get("resource") {
         None => "",
         Some(Value::String(resource)) => resource.as_str(),
-        Some(_) => return Ok(None),
+        Some(other) => {
+            return Err(invalid_request(
+                headers,
+                "memory.resource",
+                &format!(
+                    "Invalid input: expected string, received {}",
+                    received(other)
+                ),
+            ));
+        }
     };
     if resource.is_empty() {
         return Err(native_json(
@@ -92,19 +124,23 @@ pub(super) async fn prepare(
             ));
         }
         Some(Value::String(thread)) => thread.as_str(),
-        _ => return Ok(None),
+        _ => return Err(invalid_request(headers, "memory.thread", "Invalid input")),
     };
-    let [turn] = turns else {
-        return Ok(None);
-    };
-    if turn.role != "user" || !call.provider.reachable() {
+    if !call.provider.reachable() {
         return Ok(None);
     }
-    if matches!(call.provider, Provider::Anthropic) && call.agent_id != "code-agent" {
+    // Only code-agent stores its turns; other agents echo the thread ids and keep nothing.
+    if call.agent_id != "code-agent" {
         return Ok(Some(Memory::Ephemeral {
             thread: thread.to_owned(),
             resource: resource.to_owned(),
         }));
+    }
+    let [turn] = turns else {
+        return Ok(None);
+    };
+    if turn.role != "user" {
+        return Ok(None);
     }
     let Ok(exists) = mastra_memory::thread_exists(pool, thread, resource).await else {
         return Ok(None);

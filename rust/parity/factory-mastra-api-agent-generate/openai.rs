@@ -36,6 +36,27 @@ pub(super) fn generate_result(
     response_headers: &HeaderMap,
     headers: &HeaderMap,
 ) -> Response {
+    native_json(
+        StatusCode::OK,
+        generate_body(
+            model_id,
+            request,
+            turns,
+            provider_response,
+            response_headers,
+        ),
+        headers,
+    )
+}
+
+/// The OpenAI generate reply body, also used for memory replies that are not stored.
+pub(super) fn generate_body(
+    model_id: &str,
+    request: &Value,
+    turns: &[Turn<'_>],
+    provider_response: &Value,
+    response_headers: &HeaderMap,
+) -> Value {
     let text = output_text(provider_response).unwrap_or_default();
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let item_id = provider_response["output"][0]["id"]
@@ -113,7 +134,7 @@ pub(super) fn generate_result(
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":[]
     });
-    native_json(StatusCode::OK, body, headers)
+    body
 }
 
 pub(super) fn stream_result(
