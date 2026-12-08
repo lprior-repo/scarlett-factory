@@ -326,6 +326,8 @@ mod factory_skill_yaml;
 mod factory_source_control_connection_create;
 #[path = "factory-source-control-reads.rs"]
 mod factory_source_control_reads;
+#[path = "factory-source-control-session-create.rs"]
+mod factory_source_control_session_create;
 #[path = "factory-source-control-sessions.rs"]
 mod factory_source_control_sessions;
 #[path = "factory-source-control-settings-write.rs"]
@@ -505,6 +507,9 @@ pub struct ProjectReads {
     pub integrations: &'static [&'static str],
     /// Whether `sessionRepository` is registered (`surface.js` needs a source-control registration).
     pub session_repository_registered: bool,
+    /// Whether a version-control integration is configured. The shipped workspace only has a
+    /// sandbox when one is, so a session without one answers sandbox start with a 409.
+    pub version_control_configured: bool,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
     pub absent_integration_status: bool,
@@ -519,6 +524,7 @@ pub struct ProjectReads {
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,
+    pub(crate) sessions: Arc<dev::session_runtime::SessionRegistry>,
 }
 
 #[derive(serde::Deserialize)]

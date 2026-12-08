@@ -104,7 +104,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{PARKED, TurnRunner, send_message};
-    use crate::session_runtime::{SessionRegistry, SessionSpec};
+    use crate::session_runtime::{SessionRegistry, SessionSpec, test_registry};
     use factory_live_sessions::live_runs::LiveRunRegistry;
 
     /// The real-dist recorded events of the `tool-then-text` case, where `ask_user` parks.
@@ -161,13 +161,14 @@ mod tests {
                 thread_id: Some(thread.to_owned()),
                 project_id: None,
                 initial_state: Map::new(),
+                repo: None,
             })
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
     #[tokio::test]
     async fn a_parked_tool_call_is_listed_as_a_pending_suspension() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let runs = Arc::new(LiveRunRegistry::default());
         let session = session_on(&registry, "t1");
         let runner = Scripted {
@@ -187,7 +188,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_tool_end_clears_its_pending_suspension() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let runs = Arc::new(LiveRunRegistry::default());
         let session = session_on(&registry, "t1");
         let mut events = recorded_events("tool-then-text");
@@ -209,7 +210,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_turn_runs_on_the_session_thread_after_a_switch() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let runs = Arc::new(LiveRunRegistry::default());
         let session = session_on(&registry, "t1");
         let switched = registry
@@ -222,6 +223,7 @@ mod tests {
                 thread_id: Some("t2".to_owned()),
                 project_id: None,
                 initial_state: Map::new(),
+                repo: None,
             })
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(std::sync::Arc::ptr_eq(&session, &switched));
@@ -241,7 +243,7 @@ mod tests {
 
     #[test]
     fn an_earlier_turn_ending_does_not_clear_running_during_a_later_turn() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let session = session_on(&registry, "t1");
         session.begin_turn();
         session.begin_turn();
@@ -253,7 +255,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_send_waits_for_another_run_on_its_thread_to_end() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let session = session_on(&registry, "t1");
         let runs = Arc::new(LiveRunRegistry::default());
         runs.register_run("t1", "other", true);
@@ -278,7 +280,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_send_fails_when_another_run_on_its_thread_is_parked() {
-        let registry = SessionRegistry::new();
+        let registry = test_registry();
         let session = session_on(&registry, "t1");
         let runs = Arc::new(LiveRunRegistry::default());
         runs.register_run("t1", "other", true);

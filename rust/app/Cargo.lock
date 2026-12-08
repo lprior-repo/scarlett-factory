@@ -653,6 +653,8 @@ dependencies = [
  "mastra-harness",
  "mastra-memory",
  "mastra-pg",
+ "mastra-sandbox",
+ "mastra-sessions",
  "mastra-settings",
  "reqwest 0.12.28",
  "rig-core",
@@ -823,6 +825,7 @@ dependencies = [
 name = "factory-live-sessions"
 version = "0.1.0"
 dependencies = [
+ "mastra-agent",
  "mastra-contracts",
  "mastra-sessions",
  "mastra-workspace",
@@ -1752,6 +1755,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "mastra-agent"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "icu_collator",
+ "icu_locale",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mastra-contracts"
 version = "0.1.0"
 dependencies = [
@@ -1802,6 +1817,14 @@ dependencies = [
  "thiserror",
  "tokio",
  "unicode-normalization",
+]
+
+[[package]]
+name = "mastra-sandbox"
+version = "0.1.0"
+dependencies = [
+ "mastra-workspace",
+ "serde_json",
 ]
 
 [[package]]

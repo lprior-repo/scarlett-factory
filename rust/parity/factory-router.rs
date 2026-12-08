@@ -1555,6 +1555,10 @@ pub fn router(
             any(factory_session_mutations::sandbox_recreate),
         )
         .route(
+            "/web/user-sessions/{session_id}/sandbox/start",
+            any(factory_session_mutations::sandbox_start),
+        )
+        .route(
             "/web/user-sessions/{session_id}/visibility",
             any(factory_session_mutations::visibility),
         )
@@ -1781,7 +1785,9 @@ pub fn router(
         )
         .route(
             "/web/source-control/projects/{id}/sessions",
-            any(original::proxy).get(factory_source_control_sessions::source_control_sessions),
+            any(original::proxy)
+                .get(factory_source_control_sessions::source_control_sessions)
+                .post(factory_source_control_sessions::create_source_control_session),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),

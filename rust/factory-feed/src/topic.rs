@@ -13,6 +13,10 @@ pub const FEED_TOUCHED_EVENT: &str = "factory.feed.touched";
 pub const BOARD_CHANGED_EVENT: &str = "factory.board.changed";
 /// Event type for a dispatcher wake (`factory.dispatch.wake`).
 pub const DISPATCH_WAKE_EVENT: &str = "factory.dispatch.wake";
+/// One topic for every project's session-list changes (`SESSION_LIST_CHANGES_TOPIC`).
+pub const SESSION_LIST_CHANGES_TOPIC: &str = "factory.session-list-changes";
+/// Event type for a session-list change (`factory.session-list.changed`).
+pub const SESSION_LIST_CHANGED_EVENT: &str = "factory.session-list.changed";
 
 /// The scope a publication or a subscription is about: one Factory project of
 /// one organization.
