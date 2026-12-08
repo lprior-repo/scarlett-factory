@@ -10,7 +10,8 @@ const OCTET_STREAM: &str = "application/octet-stream";
 static NULL: Value = Value::Null;
 
 pub(super) fn to_aiv4_ui_messages(messages: &[Value]) -> Vec<Value> {
-    merge_signal_data_parts(messages.iter().map(to_ui_message).collect())
+    let visible = messages.iter().filter(|message| field(message, "role").as_str() != Some("system"));
+    merge_signal_data_parts(visible.map(to_ui_message).collect())
 }
 
 fn to_ui_message(message: &Value) -> Value {
