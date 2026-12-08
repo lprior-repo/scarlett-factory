@@ -202,6 +202,35 @@ fn now_millis() -> i64 {
         })
 }
 
+/// `getPackageRoot()` (provider-registry-B9YvVrng.js:24800): the directory of `@mastra/core/package.json` as Node's
+/// `createRequire(...).resolve` finds it from `start`, or the working directory when that resolution throws.
+/// Node takes the first ancestor `node_modules/@mastra/core` whose `package.json` exists, and fails when `exports`
+/// does not expose `./package.json`.
+pub fn package_root(start: &Path) -> PathBuf {
+    let resolved = start.ancestors().find_map(|dir| {
+        let root = dir.join("node_modules/@mastra/core");
+        root.join("package.json").is_file().then_some(root)
+    });
+    resolved
+        .filter(|root| exposes_package_json(&root.join("package.json")))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
+}
+
+fn exposes_package_json(manifest: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(manifest) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    match value.get("exports") {
+        None => true,
+        Some(serde_json::Value::Object(map)) => map.contains_key("./package.json"),
+        Some(_) => false,
+    }
+}
+
 /// `startAutoRefresh`'s gate (provider-registry-B9YvVrng.js:25282, :25331). Each argument is the raw environment value.
 /// `startAutoRefresh` returns unless dynamic loading is on, which is `MASTRA_DEV`, so `MASTRA_AUTO_REFRESH_PROVIDERS=true`
 /// alone does nothing outside dev.
