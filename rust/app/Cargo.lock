@@ -592,6 +592,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cron",
+ "factory-decisions",
  "factory-github",
  "factory-run-start",
  "factory-turn",
@@ -733,6 +734,16 @@ checksum = "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2"
 dependencies = [
  "parking",
  "pin-project-lite",
+]
+
+[[package]]
+name = "factory-decisions"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "mastra-contracts",
+ "serde_json",
 ]
 
 [[package]]

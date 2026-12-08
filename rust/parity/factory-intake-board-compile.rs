@@ -6,6 +6,7 @@ pub(super) struct CompiledBoard {
     pub phases: Vec<(String, String)>,
     pub pr_review_phase: Option<String>,
     pub build_phase: Option<String>,
+    pub roles: Vec<(String, String)>,
 }
 
 /// Ports the stored-row compilation path: raw rows are projected by `storedBoardConfig`, then
@@ -104,6 +105,11 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
             })
         })
         .map(|phase| phase.key.clone());
+    let roles = ordered
+        .iter()
+        .filter(|phase| phase.kind == "working")
+        .map(|phase| (phase.key.clone(), phase.context.clone()))
+        .collect();
     Some(CompiledBoard {
         initial_phase,
         phases: ordered
@@ -112,6 +118,7 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
             .collect(),
         pr_review_phase,
         build_phase,
+        roles,
     })
 }
 
