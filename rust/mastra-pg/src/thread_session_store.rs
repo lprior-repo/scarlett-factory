@@ -13,8 +13,17 @@ use sqlx::{PgPool, Row};
 
 use crate::workflow_legacy_snapshot::{decode_snapshot, status_expression};
 
-/// Workflow names the run registry lists suspended runs under.
-pub const SUSPENDED_RUN_WORKFLOWS: [&str; 2] = ["agentic-loop", "durable-agentic-loop"];
+/// Workflow names the run registry lists suspended runs under, in its iteration order
+/// (run-registry-CCh16a_c.js:94452-94455): the two fixed names, then the agent's runtime loop name.
+pub fn suspended_workflow_names(durable_loop_workflow: Option<&str>) -> Vec<&str> {
+    let mut names = vec!["agentic-loop", "durable-agentic-loop"];
+    if let Some(name) = durable_loop_workflow
+        && !names.contains(&name)
+    {
+        names.push(name);
+    }
+    names
+}
 
 /// A suspended agentic-loop run that belongs to the requested thread.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +92,7 @@ pub fn runs_for_thread(
 pub async fn suspended_runs_for_thread(
     pool: &PgPool,
     agent_id: &str,
+    durable_loop_workflow: Option<&str>,
     thread_id: Option<&str>,
     resource_id: Option<&str>,
 ) -> Result<Vec<SuspendedRun>, sqlx::Error> {
@@ -105,9 +115,9 @@ pub async fn suspended_runs_for_thread(
         "SELECT run_id, workflow_name, \"resourceId\", snapshot::text AS snapshot \
          FROM mastra_workflow_snapshot \
          WHERE workflow_name = ANY($1::text[]) AND {status} = 'suspended'{resource_filter} \
-         ORDER BY \"createdAt\" DESC"
+         ORDER BY array_position($1::text[], workflow_name), \"createdAt\" DESC"
     );
-    let workflows: Vec<&str> = SUSPENDED_RUN_WORKFLOWS.to_vec();
+    let workflows = suspended_workflow_names(durable_loop_workflow);
     let mut statement = sqlx::query(&query).bind(workflows);
     if let Some(resource) = resource {
         statement = statement.bind(resource);
@@ -116,7 +126,8 @@ pub async fn suspended_runs_for_thread(
     let mut rows = Vec::with_capacity(raw_rows.len());
     for row in raw_rows {
         let raw: String = row.try_get("snapshot")?;
-        let snapshot = decode_snapshot(&raw).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+        let snapshot =
+            decode_snapshot(&raw).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
         rows.push(SuspendedRow {
             run_id: row.try_get("run_id")?,
             workflow_name: row.try_get("workflow_name")?,
@@ -188,8 +199,34 @@ mod tests {
 
     #[test]
     fn absent_thread_and_resource_filters_match_every_run_of_the_agent() {
-        let rows = vec![row("a", "agent-1", "t1", Some("r1")), row("b", "agent-1", "t2", Some("r9"))];
+        let rows = vec![
+            row("a", "agent-1", "t1", Some("r1")),
+            row("b", "agent-1", "t2", Some("r9")),
+        ];
         let runs = runs_for_thread(rows, "agent-1", None, None);
         assert_eq!(ids(&runs), vec!["a", "b"]);
+    }
+    #[test]
+    fn workflow_names_list_fixed_names_then_runtime_loop_name() {
+        assert_eq!(
+            suspended_workflow_names(Some("custom-loop")),
+            vec!["agentic-loop", "durable-agentic-loop", "custom-loop"]
+        );
+    }
+
+    #[test]
+    fn runtime_loop_name_equal_to_a_fixed_name_is_not_listed_twice() {
+        assert_eq!(
+            suspended_workflow_names(Some("durable-agentic-loop")),
+            vec!["agentic-loop", "durable-agentic-loop"]
+        );
+    }
+
+    #[test]
+    fn absent_runtime_loop_name_lists_only_fixed_names() {
+        assert_eq!(
+            suspended_workflow_names(None),
+            vec!["agentic-loop", "durable-agentic-loop"]
+        );
     }
 }
