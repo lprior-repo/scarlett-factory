@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::SyncCardError;
 use factory_reconcile::card::Card;
 use serde_json::{Map, Number, Value};
 
@@ -74,6 +75,7 @@ pub(crate) struct SourceRow {
     pub url: Option<String>,
     pub metadata: Option<Value>,
     pub role: Option<String>,
+    pub revision: i32,
 }
 
 /// The origin source, or the first attached one when no origin exists.
@@ -247,8 +249,8 @@ pub(crate) struct SourceWrite {
     pub metadata: Map<String, Value>,
 }
 
-/// The writes one card sync makes: the primary source row (when provider-owned keys were patched)
-/// and the board row's new metadata (when a board-side key changed, or with no source at all).
+/// The writes one card sync makes: the primary source row (when provider-owned keys were written),
+/// and the board metadata (`None` when the sync leaves the stored metadata as it is).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SyncPlan {
     pub source: Option<SourceWrite>,
@@ -395,32 +397,61 @@ fn source_write(
     })
 }
 
-/// The writes a metadata patch makes to a card.
+/// Whether a JSON value differs from the current one by serialized text, as the store compares
+/// them. An absent current value always differs.
+fn json_text_differs(current: Option<&Value>, next: &Value) -> bool {
+    match current {
+        Some(current) => serde_json::to_string(current).ok() != serde_json::to_string(next).ok(),
+        None => true,
+    }
+}
+
+/// Keeps the patch entries a fill-only sync writes: those whose key the target does not have yet.
+fn fill_absent(
+    patch: &BTreeMap<String, Option<Value>>,
+    target: &Map<String, Value>,
+) -> BTreeMap<String, Option<Value>> {
+    patch
+        .iter()
+        .filter(|(key, _)| !target.contains_key(key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// The writes a metadata patch makes to a card, and the board metadata they leave.
 ///
-/// Without a primary source the patch is applied to the board metadata as is and is always
-/// written. With one, the provider-owned keys of the patch are written to that source, and the
-/// board-side keys are written to the board only where they differ from the card's current values.
+/// Without a primary source the patch is applied to the board metadata and written whole. With one,
+/// the provider-owned keys of the patch are written to that source (after the source revision
+/// check), and the board-side keys are applied only where they differ from the card's current
+/// values. `fill_only` keeps every key the target already has. `board` is `None` when the stored
+/// board metadata is left as it is.
 pub(crate) fn sync_plan(
     board: Option<&Value>,
     sources: &[SourceRow],
     patch: &BTreeMap<String, Option<Value>>,
-) -> Result<SyncPlan, String> {
-    let primary = primary_source(sources);
-    let current = object(board, "board metadata")?;
-    let Some(source) = primary else {
-        let changes = guard_pr_reconciliation(board, patch.clone());
+    fill_only: bool,
+    expected_source_revision: Option<i64>,
+) -> Result<SyncPlan, SyncCardError> {
+    let current = object(board, "board metadata").map_err(SyncCardError::Other)?;
+    let Some(source) = primary_source(sources) else {
+        let changes = if fill_only {
+            fill_absent(patch, &current)
+        } else {
+            patch.clone()
+        };
+        if fill_only && changes.is_empty() {
+            return Ok(SyncPlan {
+                source: None,
+                board: None,
+            });
+        }
+        let changes = guard_pr_reconciliation(board, changes);
         return Ok(SyncPlan {
             source: None,
             board: Some(apply(current, &changes)),
         });
     };
-    if patch.is_empty() {
-        return Ok(SyncPlan {
-            source: None,
-            board: None,
-        });
-    }
-    let keys = provider_keys(Some(source))?;
+    let keys = provider_keys(Some(source)).map_err(SyncCardError::Other)?;
     let (owned, rest): (
         BTreeMap<String, Option<Value>>,
         BTreeMap<String, Option<Value>>,
@@ -431,20 +462,37 @@ pub(crate) fn sync_plan(
     let source_write = if owned.is_empty() {
         None
     } else {
-        Some(source_write(source, &owned)?)
+        if expected_source_revision.is_some_and(|expected| expected != i64::from(source.revision)) {
+            return Err(SyncCardError::Conflict("revision"));
+        }
+        let owned = if fill_only {
+            let stored = object(source.metadata.as_ref(), "source metadata")
+                .map_err(SyncCardError::Other)?;
+            fill_absent(&owned, &stored)
+        } else {
+            owned
+        };
+        if owned.is_empty() {
+            None
+        } else {
+            Some(source_write(source, &owned).map_err(SyncCardError::Other)?)
+        }
     };
     let card: Map<String, Value> = current
         .iter()
         .filter(|(key, _)| !keys.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    let board_changes: BTreeMap<String, Option<Value>> = rest
-        .into_iter()
-        .filter(|(key, value)| match value {
-            Some(value) => card.get(key) != Some(value),
-            None => card.contains_key(key),
-        })
-        .collect();
+    let board_changes: BTreeMap<String, Option<Value>> = if fill_only {
+        fill_absent(&rest, &card)
+    } else {
+        rest.into_iter()
+            .filter(|(key, value)| match value {
+                Some(value) => json_text_differs(card.get(key), value),
+                None => card.contains_key(key),
+            })
+            .collect()
+    };
     if board_changes.is_empty() {
         return Ok(SyncPlan {
             source: source_write,
@@ -464,6 +512,18 @@ mod tests {
 
     use super::*;
 
+    /// The plan as the tests read it: a refused sync is its message.
+    fn sync_plan(
+        board: Option<&Value>,
+        sources: &[SourceRow],
+        patch: &BTreeMap<String, Option<Value>>,
+        fill_only: bool,
+        expected_source_revision: Option<i64>,
+    ) -> Result<SyncPlan, String> {
+        super::sync_plan(board, sources, patch, fill_only, expected_source_revision)
+            .map_err(|error| format!("{error:?}"))
+    }
+
     fn github(external_id: &str, metadata: Option<Value>, role: Option<&str>) -> SourceRow {
         SourceRow {
             id: "source-1".into(),
@@ -474,6 +534,7 @@ mod tests {
             url: Some("https://example.test/1".into()),
             metadata,
             role: role.map(str::to_owned),
+            revision: 1,
         }
     }
 
@@ -602,14 +663,14 @@ mod tests {
     #[test]
     fn factory_sync_always_writes_and_removes_undefined_keys() -> Result<(), String> {
         let board = json!({"a": 1, "b": 2});
-        let plan = sync_plan(Some(&board), &[], &patch(&[("b", None)]))?;
+        let plan = sync_plan(Some(&board), &[], &patch(&[("b", None)]), false, None)?;
         assert!(plan.source.is_none());
         let Some(map) = plan.board else {
             return Err("factory sync must write".into());
         };
         assert_eq!(Value::Object(map), json!({"a": 1}));
         assert!(
-            sync_plan(Some(&board), &[], &BTreeMap::new())?
+            sync_plan(Some(&board), &[], &BTreeMap::new(), false, None)?
                 .board
                 .is_some()
         );
@@ -624,6 +685,8 @@ mod tests {
             Some(&board),
             &sources,
             &patch(&[("note", Some(json!("kept")))]),
+            false,
+            None,
         )?;
         assert_eq!(unchanged.board, None);
         assert_eq!(unchanged.source, None);
@@ -631,6 +694,8 @@ mod tests {
             Some(&board),
             &sources,
             &patch(&[("note", Some(json!("new"))), ("draft", Some(json!(true)))]),
+            false,
+            None,
         )?;
         assert_eq!(
             changed.board.map(Value::Object),
@@ -651,6 +716,8 @@ mod tests {
             Some(&board),
             &sources,
             &patch(&[("draft", Some(json!(true)))]),
+            false,
+            None,
         )?;
         assert!(plan.source.is_some());
         assert_eq!(plan.board, None);
@@ -661,7 +728,13 @@ mod tests {
     fn non_github_provider_keys_fail_closed() {
         let mut source = github("issue:acme:1", None, None);
         source.integration_id = "gitlab".into();
-        let result = sync_plan(None, &[source], &patch(&[("draft", Some(json!(true)))]));
+        let result = sync_plan(
+            None,
+            &[source],
+            &patch(&[("draft", Some(json!(true)))]),
+            false,
+            None,
+        );
         assert!(result.is_err());
     }
 
@@ -672,6 +745,8 @@ mod tests {
             Some(&board),
             &[],
             &patch(&[(PULL_REQUEST_RECONCILIATION_KEY, Some(Value::Null))]),
+            false,
+            None,
         )?;
         assert_eq!(
             plan.board.map(Value::Object),
@@ -687,6 +762,8 @@ mod tests {
             Some(&board),
             &[],
             &patch(&[(PULL_REQUEST_RECONCILIATION_KEY, Some(Value::Null))]),
+            false,
+            None,
         )?;
         assert_eq!(
             plan.board.map(Value::Object),
@@ -702,8 +779,71 @@ mod tests {
             Some(&board),
             &[],
             &patch(&[(PULL_REQUEST_RECONCILIATION_KEY, None)]),
+            false,
+            None,
         )?;
         assert_eq!(plan.board.map(Value::Object), Some(json!({"n": 1})));
+        Ok(())
+    }
+
+    #[test]
+    fn fill_only_keeps_the_board_value_and_fills_absent_keys() -> Result<(), String> {
+        let board = json!({"note": "kept"});
+        let plan = sync_plan(
+            Some(&board),
+            &[],
+            &patch(&[("note", Some(json!("new"))), ("extra", Some(json!(1)))]),
+            true,
+            None,
+        )?;
+        assert_eq!(
+            plan.board.map(Value::Object),
+            Some(json!({"note": "kept", "extra": 1}))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fill_only_with_nothing_absent_writes_nothing() -> Result<(), String> {
+        let board = json!({"note": "kept"});
+        let plan = sync_plan(
+            Some(&board),
+            &[],
+            &patch(&[("note", Some(json!("new")))]),
+            true,
+            None,
+        )?;
+        assert_eq!(plan.board, None);
+        Ok(())
+    }
+
+    #[test]
+    fn stale_source_revision_conflicts_only_when_a_provider_key_is_written() -> Result<(), String> {
+        let sources = [github("issue:acme:1", None, None)];
+        let stale = super::sync_plan(
+            None,
+            &sources,
+            &patch(&[("draft", Some(json!(true)))]),
+            false,
+            Some(0),
+        );
+        assert!(matches!(stale, Err(SyncCardError::Conflict("revision"))));
+        let current = super::sync_plan(
+            None,
+            &sources,
+            &patch(&[("draft", Some(json!(true)))]),
+            false,
+            Some(1),
+        );
+        assert!(current.is_ok());
+        let board_only = super::sync_plan(
+            None,
+            &sources,
+            &patch(&[("note", Some(json!("x")))]),
+            false,
+            Some(0),
+        );
+        assert!(board_only.is_ok());
         Ok(())
     }
 }

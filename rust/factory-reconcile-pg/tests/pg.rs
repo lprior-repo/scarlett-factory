@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use factory_reconcile::issue_reconciler::WorkItemStore;
 use factory_reconcile::kept_cards::{KeptStorage, Scope};
-use factory_reconcile_pg::PgWorkItemStore;
+use factory_reconcile_pg::{PgWorkItemStore, SyncCardError, SyncCardRequest, sync_card_in};
 use serde_json::{Value, json};
 use sqlx::Row;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
@@ -37,6 +37,15 @@ CREATE TABLE factory_board_items (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     changed_at timestamptz
+);
+CREATE TABLE factory_work_items (
+    id uuid PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    title text NOT NULL,
+    revision integer NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE factory_work_item_sources (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -361,6 +370,99 @@ async fn factory_sync_merges_removes_and_always_bumps_revision() -> Result<(), S
         board_row(pool, "item").await?,
         (Some(json!({"a": 9, "c": "x"})), 2)
     );
+    fixture.close().await
+}
+
+#[tokio::test]
+async fn title_and_revision_checks_apply_to_the_work_item_and_board() -> Result<(), String> {
+    let fixture = Fixture::new().await?;
+    let pool = &fixture.pool;
+    let id = "6f1d2c3a-0000-4000-8000-000000000001";
+    sqlx::query(
+        "INSERT INTO factory_work_items (id, org_id, factory_project_id, title) \
+         VALUES ($1::uuid, 'org-a', 'p1', 'old')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+    insert_board(pool, "org-a", "p1", id, None, Some(json!({"a": 1})), 100).await?;
+    let store = PgWorkItemStore::new(pool.clone());
+
+    let stale = store
+        .sync_card_request(
+            "org-a",
+            id,
+            SyncCardRequest {
+                title: Some("new".into()),
+                expected_revision: Some(7),
+                ..SyncCardRequest::default()
+            },
+        )
+        .await;
+    assert!(matches!(stale, Err(SyncCardError::Conflict("revision"))));
+    assert_eq!(board_row(pool, id).await?, (Some(json!({"a": 1})), 0));
+
+    store
+        .sync_card_request(
+            "org-a",
+            id,
+            SyncCardRequest {
+                title: Some("new".into()),
+                expected_revision: Some(0),
+                ..SyncCardRequest::default()
+            },
+        )
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(board_row(pool, id).await?, (Some(json!({"a": 1})), 1));
+    let title: String =
+        sqlx::query_scalar("SELECT title FROM factory_work_items WHERE id::text = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .map_err(err)?;
+    assert_eq!(title, "new");
+    fixture.close().await
+}
+
+#[tokio::test]
+async fn sync_card_in_writes_nothing_when_the_callers_transaction_rolls_back() -> Result<(), String>
+{
+    let fixture = Fixture::new().await?;
+    let pool = &fixture.pool;
+    let id = "6f1d2c3a-0000-4000-8000-000000000002";
+    sqlx::query(
+        "INSERT INTO factory_work_items (id, org_id, factory_project_id, title) \
+         VALUES ($1::uuid, 'org-a', 'p1', 'old')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+    insert_board(pool, "org-a", "p1", id, None, Some(json!({"a": 1})), 100).await?;
+    let mut tx = pool.begin().await.map_err(err)?;
+    sync_card_in(
+        &mut tx,
+        "org-a",
+        id,
+        SyncCardRequest {
+            metadata: patch(&[("note", Some(json!("x")))]),
+            title: Some("new".into()),
+            ..SyncCardRequest::default()
+        },
+    )
+    .await
+    .map_err(|error| format!("{error:?}"))?;
+    tx.rollback().await.map_err(err)?;
+    assert_eq!(board_row(pool, id).await?, (Some(json!({"a": 1})), 0));
+    let title: String =
+        sqlx::query_scalar("SELECT title FROM factory_work_items WHERE id::text = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .map_err(err)?;
+    assert_eq!(title, "old");
     fixture.close().await
 }
 

@@ -16,7 +16,7 @@ use factory_reconcile::card::Card;
 use factory_reconcile::issue_reconciler::WorkItemStore;
 use factory_reconcile::kept_cards::{KeptStorage, Project, Scope};
 use serde_json::Value;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::mapping::{BoardRow, SourceRow};
 
@@ -76,13 +76,14 @@ fn source_row(row: &sqlx::postgres::PgRow) -> Result<SourceRow, String> {
         url: row.try_get("url").map_err(storage_error)?,
         metadata: row.try_get("source_metadata").map_err(storage_error)?,
         role: row.try_get("role").map_err(storage_error)?,
+        revision: row.try_get("source_revision").map_err(storage_error)?,
     })
 }
 
 const SHARED_CARDS_SQL: &str = "\
 SELECT b.work_item_id, b.factory_project_id, b.board, b.stages, b.metadata, \
        s.id::text AS source_id, s.integration_id, s.source_type, s.workspace_id, \
-       s.external_id, s.url, s.metadata AS source_metadata, s.role \
+       s.external_id, s.url, s.metadata AS source_metadata, s.role, s.revision AS source_revision \
 FROM factory_board_items b \
 LEFT JOIN factory_work_item_sources s \
        ON s.org_id = b.org_id \
@@ -94,7 +95,7 @@ ORDER BY b.created_at DESC, b.id DESC, s.created_at, s.id";
 const ONE_CARD_SQL: &str = "\
 SELECT b.work_item_id, b.factory_project_id, b.board, b.stages, b.metadata, \
        s.id::text AS source_id, s.integration_id, s.source_type, s.workspace_id, \
-       s.external_id, s.url, s.metadata AS source_metadata, s.role \
+       s.external_id, s.url, s.metadata AS source_metadata, s.role, s.revision AS source_revision \
 FROM factory_board_items b \
 LEFT JOIN factory_work_item_sources s \
        ON s.org_id = b.org_id \
@@ -135,6 +136,173 @@ impl KeptStorage for PgWorkItemStore {
     }
 }
 
+/// One card sync: the metadata patch, an optional native title, and the revisions the caller read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SyncCardRequest {
+    /// The metadata patch: `None` removes that key.
+    pub metadata: BTreeMap<String, Option<Value>>,
+    /// A new title for the card's work item.
+    pub title: Option<String>,
+    /// Writes only the keys the target does not have yet.
+    pub fill_only: bool,
+    /// The board revision the caller read; the sync is refused when it has moved.
+    pub expected_revision: Option<i64>,
+    /// The primary source revision the caller read; the sync is refused when it has moved.
+    pub expected_source_revision: Option<i64>,
+}
+
+/// Why a card sync was refused.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SyncCardError {
+    /// A revision the caller expected no longer matches the stored one.
+    Conflict(&'static str),
+    /// A storage or data error.
+    Other(String),
+}
+
+fn db(error: sqlx::Error) -> SyncCardError {
+    SyncCardError::Other(storage_error(error))
+}
+
+/// Applies one card sync on the caller's connection, under the board row lock. Never commits: a
+/// refused or failed sync rolls back when the caller drops its transaction.
+pub async fn sync_card_in(
+    tx: &mut PgConnection,
+    org_id: &str,
+    id: &str,
+    request: SyncCardRequest,
+) -> Result<(), SyncCardError> {
+    let SyncCardRequest {
+        metadata,
+        title,
+        fill_only,
+        expected_revision,
+        expected_source_revision,
+    } = request;
+    let Some(board) = sqlx::query(
+        "SELECT factory_project_id, metadata, revision FROM factory_board_items \
+             WHERE org_id = $1 AND work_item_id = $2 FOR UPDATE",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?
+    else {
+        return Ok(());
+    };
+    let project_id: String = board.try_get("factory_project_id").map_err(db)?;
+    let current: Option<Value> = board.try_get("metadata").map_err(db)?;
+    let revision: i32 = board.try_get("revision").map_err(db)?;
+    if expected_revision.is_some_and(|expected| expected != i64::from(revision)) {
+        return Err(SyncCardError::Conflict("revision"));
+    }
+    let source_rows = sqlx::query(
+            "SELECT id::text AS source_id, integration_id, source_type, workspace_id, external_id, url, \
+                    metadata AS source_metadata, role, revision AS source_revision \
+             FROM factory_work_item_sources \
+             WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
+             ORDER BY created_at, id",
+        )
+        .bind(org_id)
+        .bind(&project_id)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+    let sources = source_rows
+        .iter()
+        .map(|row| source_row(row).map_err(SyncCardError::Other))
+        .collect::<Result<Vec<_>, _>>()?;
+    let plan = mapping::sync_plan(
+        current.as_ref(),
+        &sources,
+        &metadata,
+        fill_only,
+        expected_source_revision,
+    )?;
+    if let Some(write) = plan.source {
+        sqlx::query(
+            "UPDATE factory_work_item_sources \
+                 SET key = $3, url = $4, state = $5, labels = $6, author = $7, metadata = $8, \
+                     revision = revision + 1, synced_at = now(), updated_at = now() \
+                 WHERE org_id = $1 AND id::text = $2",
+        )
+        .bind(org_id)
+        .bind(&write.source_id)
+        .bind(write.key)
+        .bind(write.url)
+        .bind(write.state)
+        .bind(Value::Array(
+            write.labels.into_iter().map(Value::String).collect(),
+        ))
+        .bind(write.author)
+        .bind(Value::Object(write.metadata))
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        sqlx::query(
+            "UPDATE factory_board_items SET changed_at = now() \
+                 WHERE org_id = $1 AND work_item_id = $2",
+        )
+        .bind(org_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+    if let Some(title) = title.as_deref() {
+        sqlx::query(
+            "UPDATE factory_work_items SET title = $3, revision = revision + 1, updated_at = now() \
+                 WHERE org_id = $1 AND id::text = $2",
+        )
+        .bind(org_id)
+        .bind(id)
+        .bind(title)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+    if let Some(next) = plan.board {
+        sqlx::query(
+            "UPDATE factory_board_items \
+                 SET metadata = $3, revision = revision + 1, updated_at = now() \
+                 WHERE org_id = $1 AND work_item_id = $2",
+        )
+        .bind(org_id)
+        .bind(id)
+        .bind(Value::Object(next))
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    } else if title.is_some() {
+        sqlx::query(
+            "UPDATE factory_board_items SET revision = revision + 1, updated_at = now() \
+                 WHERE org_id = $1 AND work_item_id = $2",
+        )
+        .bind(org_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+    Ok(())
+}
+
+impl PgWorkItemStore {
+    /// Applies one card sync in its own transaction, under the board row lock.
+    pub async fn sync_card_request(
+        &self,
+        org_id: &str,
+        id: &str,
+        request: SyncCardRequest,
+    ) -> Result<(), SyncCardError> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        sync_card_in(&mut tx, org_id, id, request).await?;
+        tx.commit().await.map_err(db)
+    }
+}
+
 #[async_trait]
 impl WorkItemStore for PgWorkItemStore {
     async fn get(&self, org_id: &str, id: &str) -> Result<Option<Card>, String> {
@@ -154,83 +322,18 @@ impl WorkItemStore for PgWorkItemStore {
         _user_id: &str,
         metadata: BTreeMap<String, Option<Value>>,
     ) -> Result<(), String> {
-        let mut tx = self.pool.begin().await.map_err(storage_error)?;
-        let Some(board) = sqlx::query(
-            "SELECT factory_project_id, metadata FROM factory_board_items \
-             WHERE org_id = $1 AND work_item_id = $2 FOR UPDATE",
+        self.sync_card_request(
+            org_id,
+            id,
+            SyncCardRequest {
+                metadata,
+                ..SyncCardRequest::default()
+            },
         )
-        .bind(org_id)
-        .bind(id)
-        .fetch_optional(&mut *tx)
         .await
-        .map_err(storage_error)?
-        else {
-            tx.commit().await.map_err(storage_error)?;
-            return Ok(());
-        };
-        let project_id: String = board.try_get("factory_project_id").map_err(storage_error)?;
-        let current: Option<Value> = board.try_get("metadata").map_err(storage_error)?;
-        let source_rows = sqlx::query(
-            "SELECT id::text AS source_id, integration_id, source_type, workspace_id, external_id, url, \
-                    metadata AS source_metadata, role \
-             FROM factory_work_item_sources \
-             WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
-             ORDER BY created_at, id",
-        )
-        .bind(org_id)
-        .bind(&project_id)
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(storage_error)?;
-        let sources = source_rows
-            .iter()
-            .map(source_row)
-            .collect::<Result<Vec<_>, _>>()?;
-        let plan = mapping::sync_plan(current.as_ref(), &sources, &metadata)?;
-        if let Some(write) = plan.source {
-            sqlx::query(
-                "UPDATE factory_work_item_sources \
-                 SET key = $3, url = $4, state = $5, labels = $6, author = $7, metadata = $8, \
-                     revision = revision + 1, synced_at = now(), updated_at = now() \
-                 WHERE org_id = $1 AND id::text = $2",
-            )
-            .bind(org_id)
-            .bind(&write.source_id)
-            .bind(write.key)
-            .bind(write.url)
-            .bind(write.state)
-            .bind(Value::Array(
-                write.labels.into_iter().map(Value::String).collect(),
-            ))
-            .bind(write.author)
-            .bind(Value::Object(write.metadata))
-            .execute(&mut *tx)
-            .await
-            .map_err(storage_error)?;
-            sqlx::query(
-                "UPDATE factory_board_items SET changed_at = now() \
-                 WHERE org_id = $1 AND work_item_id = $2",
-            )
-            .bind(org_id)
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage_error)?;
-        }
-        if let Some(next) = plan.board {
-            sqlx::query(
-                "UPDATE factory_board_items \
-                 SET metadata = $3, revision = revision + 1, updated_at = now() \
-                 WHERE org_id = $1 AND work_item_id = $2",
-            )
-            .bind(org_id)
-            .bind(id)
-            .bind(Value::Object(next))
-            .execute(&mut *tx)
-            .await
-            .map_err(storage_error)?;
-        }
-        tx.commit().await.map_err(storage_error)
+        .map_err(|error| match error {
+            SyncCardError::Conflict(what) => format!("revision conflict: {what}"),
+            SyncCardError::Other(message) => message,
+        })
     }
 }
