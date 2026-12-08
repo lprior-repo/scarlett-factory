@@ -376,6 +376,8 @@ mod factory_work_item_starters;
 mod factory_work_item_terminal;
 #[path = "factory-work-item-transition.rs"]
 mod factory_work_item_transition;
+#[path = "factory-work-item-transition-policy.rs"]
+mod factory_work_item_transition_policy;
 #[path = "factory-work-item-transition-store.rs"]
 mod factory_work_item_transition_store;
 #[path = "factory-work-item-wire.rs"]

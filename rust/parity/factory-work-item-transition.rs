@@ -21,7 +21,8 @@ use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_split_migration::copy_legacy_card;
-use super::factory_work_item_transition_store::{Move, Outcome, commit, replay};
+use super::factory_work_item_transition_policy::Move;
+use super::factory_work_item_transition_store::{Outcome, commit, replay};
 use super::{Feed, ProjectReads, native_json};
 
 const LOCAL: &str = "local";
