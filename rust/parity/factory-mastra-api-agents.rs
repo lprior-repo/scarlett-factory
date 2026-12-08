@@ -21,6 +21,7 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
+use super::factory_mastra_task_tools;
 use super::factory_request_gate;
 use super::{Original, native_json, original};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
@@ -982,6 +983,17 @@ pub(super) async fn enhance_instructions(
     )
 }
 
+/// Whether this handler answers a tool call natively; every other tool proxies to the original.
+fn is_native_tool(tool_id: &str) -> bool {
+    matches!(
+        tool_id,
+        "list-available-agents"
+            | "list-available-tools"
+            | "list-available-workflows"
+            | "list-available-classifiers"
+    ) || factory_mastra_task_tools::TaskTool::parse(tool_id).is_some()
+}
+
 pub(super) async fn execute_tool(
     State(original): State<Original>,
     Path(tool_id): Path<String>,
@@ -994,73 +1006,101 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
-    if request.method() != Method::POST {
+    if request.method() != Method::POST || !is_native_tool(&tool_id) {
         return original::proxy(State(original), request).await;
     }
-    if !matches!(
-        tool_id.as_str(),
-        "list-available-agents"
-            | "list-available-tools"
-            | "list-available-workflows"
-            | "list-available-classifiers"
-    ) {
-        return original::proxy(State(original), request).await;
+    let (data, request) = match read_tool_call(request).await {
+        Ok(call) => call,
+        Err(response) => return response,
+    };
+    if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(&tool_id) {
+        return native_json(StatusCode::OK, task_tool.answer(&data), request.headers());
     }
+    if tool_id == "list-available-agents" {
+        return native_json(
+            StatusCode::OK,
+            json!({"agents": available_agents()}),
+            request.headers(),
+        );
+    }
+    listing_response(&tool_id, request.headers())
+}
+
+/// Reads a tool call's JSON body and returns its `data` argument, with the request rebuilt for a
+/// later proxy. `Err` carries the native response for a body the original rejects.
+async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> {
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
         Err(_) => {
-            return native_json(
+            return Err(native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
                 &parts.headers,
-            );
+            ));
         }
     };
-    let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
+    let data = tool_data(&bytes, &parts.headers)?;
+    Ok((
+        data,
+        Request::from_parts(parts, axum::body::Body::from(bytes)),
+    ))
+}
+
+/// The `data` argument of a tool call, with the original's parse and validation errors.
+fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
     let payload = if bytes.is_empty() {
         json!({})
     } else {
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(payload) => payload,
-            Err(error) => return malformed_json(&bytes, &error, request.headers()),
-        }
+        serde_json::from_slice::<Value>(bytes)
+            .map_err(|error| malformed_json(bytes, &error, headers))?
     };
-    let Some(object) = payload.as_object() else {
-        return root_not_object(&payload, request.headers());
+    let mut object = match payload {
+        Value::Object(object) => object,
+        other => return Err(root_not_object(&other, headers)),
     };
-    let Some(data) = object.get("data") else {
-        return native_json(
+    let data = object.remove("data").ok_or_else(|| {
+        native_json(
             StatusCode::BAD_REQUEST,
             json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
-            request.headers(),
-        );
-    };
+            headers,
+        )
+    })?;
     if data.is_null()
         || data.as_bool() == Some(false)
         || data.as_str() == Some("")
         || data.as_f64() == Some(0.0)
     {
-        return native_json(
+        return Err(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error": "Argument \"data\" is required"}),
-            request.headers(),
-        );
+            headers,
+        ));
     }
-    if tool_id != "list-available-agents" {
-        let listing = LISTING_SNAPSHOT
-            .get(tool_id.as_str())
-            .cloned()
-            .unwrap_or(Value::Null);
-        return native_json(StatusCode::OK, listing, request.headers());
+    Ok(data)
+}
+
+/// The generated listing for a registry-listing tool. A tool the snapshot lacks means the
+/// snapshot is broken, so this fails loudly rather than answering with a made-up payload.
+fn listing_response(tool_id: &str, headers: &HeaderMap) -> Response {
+    match LISTING_SNAPSHOT.get(tool_id) {
+        Some(listing) => native_json(StatusCode::OK, listing.clone(), headers),
+        None => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "Listing snapshot is missing this tool"}),
+            headers,
+        ),
     }
-    let agents = registry()
+}
+
+/// The agents `list-available-agents` reports: every registry agent except the workflow builder.
+fn available_agents() -> Vec<Value> {
+    let snapshot = registry();
+    snapshot
         .get("agents")
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let agents = agents
-        .iter()
+        .into_iter()
+        .flatten()
         .filter(|(id, _)| id.as_str() != "workflow-builder")
         .map(|(id, _)| {
             json!({
@@ -1068,8 +1108,7 @@ pub(super) async fn execute_tool(
                 "outputShape": "Default: { text: string }. An entry-level outputSchema produces that schema instead."
             })
         })
-        .collect::<Vec<_>>();
-    native_json(StatusCode::OK, json!({"agents": agents}), request.headers())
+        .collect()
 }
 
 pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) -> Response {
