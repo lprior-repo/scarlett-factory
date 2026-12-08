@@ -9,6 +9,7 @@ pub mod factory_run_bindings;
 pub mod js_json;
 pub mod js_value;
 mod locale_order;
+mod locale_table;
 pub mod memory_message_include;
 pub mod memory_message_list;
 pub mod memory_message_query;
