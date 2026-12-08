@@ -131,6 +131,8 @@ for mode in original native; do
   [[ $(<"$root/$mode.invalid-schema.status") == 400 ]]; jq -e '.error=="invalid_automation_run_request"' "$root/$mode.invalid-schema.body" >/dev/null
   post "$mode.invalid-role" "$path" "$(jq -cn --arg id "$req" '{requestId:$id,expectedRevision:1,role:"unavailable",skillName:"factory-build",arguments:"--fast"}')"
   [[ $(<"$root/$mode.invalid-role.status") == 400 ]]
+  post "$mode.unseated-board" "/web/factory/projects/$project/work-items/8c000000-0000-4000-8000-000000000004/automation-runs" "$(jq -cn --arg id "$req" '{requestId:$id,expectedRevision:2,role:"work",skillName:"factory-build"}')"
+  [[ $(<"$root/$mode.unseated-board.status") == 400 ]]; jq -e '.error=="invalid_automation_run_request"' "$root/$mode.unseated-board.body" >/dev/null
   post "$mode.accepted" "$path" "$valid"; [[ $(<"$root/$mode.accepted.status") == 202 ]]
   jq -e --arg id "$req" '.status=="committed" and .requestId==$id' "$root/$mode.accepted.body" >/dev/null
   scoped_path="/web/factory/projects/$project2/work-items/$item3/automation-runs"
@@ -176,7 +178,7 @@ SQL
   stop
 done
 [[ ! -s $root/native.journal ]]
-for case in invalid-project invalid-json invalid-schema invalid-role accepted project-scoped repeat conflict-item conflict-role conflict-skill conflict-arguments stale; do
+for case in invalid-project invalid-json invalid-schema invalid-role unseated-board accepted project-scoped repeat conflict-item conflict-role conflict-skill conflict-arguments stale; do
   cmp "$root/original.$case.status" "$root/native.$case.status"
   cmp "$root/original.$case.body" "$root/native.$case.body"
 done

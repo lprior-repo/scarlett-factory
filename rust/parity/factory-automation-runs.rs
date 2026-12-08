@@ -114,15 +114,26 @@ async fn prepare(
     let Some(title) = card_row.title else {
         return Ok(Prepared::Delegate);
     };
-    if card_row.board != "work" {
-        return Ok(Prepared::Delegate);
-    }
     // automation-runs.js loads the boards, seeding the Work board, once the item is found.
     drop(connection);
-    registry_snapshot(pool, LOCAL, project).await?;
+    let snapshot = registry_snapshot(pool, LOCAL, project).await?;
     let mut connection = pool.acquire().await?;
     if !stored_projection_ready(&mut connection, LOCAL, project).await? {
         return Ok(Prepared::Delegate);
+    }
+    if card_row.board != "work" {
+        // boardSeatsRole: a non-Work board seats the role only through a working phase's runner.
+        // A seated run commits in the original, so it stays delegated; an unseated one is a 400.
+        let seated = snapshot
+            .compile()
+            .into_iter()
+            .find(|board| board.arrival.id == card_row.board)
+            .is_some_and(|board| board.arrival.working_roles.contains(role));
+        return Ok(if seated {
+            Prepared::Delegate
+        } else {
+            Prepared::InvalidRole
+        });
     }
     // The built-in Work code board recognizes its historical lanes even when the
     // optional triage phase is absent. Other roles have to be a working-phase runner.

@@ -29,12 +29,14 @@ INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision,
 VALUES
  ('8d000000-0000-4000-8000-000000000001','local','a1000000-0000-4000-8000-000000000091','Automation run primary',1,now(),now()),
  ('8d000000-0000-4000-8000-000000000002','local','a1000000-0000-4000-8000-000000000091','Automation run collision',1,now(),now()),
- ('8d000000-0000-4000-8000-000000000003','local','a1000000-0000-4000-8000-000000000092','Automation run scoped request',1,now(),now());
+ ('8d000000-0000-4000-8000-000000000003','local','a1000000-0000-4000-8000-000000000092','Automation run scoped request',1,now(),now()),
+ ('8d000000-0000-4000-8000-000000000004','local','a1000000-0000-4000-8000-000000000091','Automation run unseated board',1,now(),now());
 INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, revision, created_by, created_at, updated_at, changed_at)
 VALUES
  ('8c000000-0000-4000-8000-000000000001','local','a1000000-0000-4000-8000-000000000091','8d000000-0000-4000-8000-000000000001','work','["planning"]','[]','{}',2,'local',now(),now(),now()),
  ('8c000000-0000-4000-8000-000000000002','local','a1000000-0000-4000-8000-000000000091','8d000000-0000-4000-8000-000000000002','work','["planning"]','[]','{}',2,'local',now(),now(),now()),
- ('8c000000-0000-4000-8000-000000000003','local','a1000000-0000-4000-8000-000000000092','8d000000-0000-4000-8000-000000000003','work','["planning"]','[]','{}',2,'local',now(),now(),now());
+ ('8c000000-0000-4000-8000-000000000003','local','a1000000-0000-4000-8000-000000000092','8d000000-0000-4000-8000-000000000003','work','["planning"]','[]','{}',2,'local',now(),now(),now()),
+ ('8c000000-0000-4000-8000-000000000004','local','a1000000-0000-4000-8000-000000000091','8d000000-0000-4000-8000-000000000004','oracle','["planning"]','[]','{}',2,'local',now(),now(),now());
 CREATE FUNCTION parity_hold_automation_run_claim() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.idempotency_key LIKE 'external-orchestrator:8b000000-0000-4000-8000-%' AND NEW.status='leased' THEN
