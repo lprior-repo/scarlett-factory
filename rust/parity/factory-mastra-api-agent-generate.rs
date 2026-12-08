@@ -127,6 +127,9 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     }
     let instructions = match input.get("instructions") {
         None => agent.get("instructions").and_then(Value::as_str),
+        Some(Value::String(text)) if text.is_empty() => {
+            agent.get("instructions").and_then(Value::as_str)
+        }
         Some(Value::String(text)) => Some(text.as_str()),
         Some(Value::Number(number)) if number.is_i64() => {
             return native_json(
