@@ -1,6 +1,6 @@
 //! Request input parsing: turns, activeTools, and provider request bodies.
 use super::STABLE_UUID;
-use super::provider::WireEndpoint;
+use factory_turn::provider_endpoint::WireEndpoint;
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_boundary::{
