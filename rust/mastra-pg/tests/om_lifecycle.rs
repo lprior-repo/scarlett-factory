@@ -11,19 +11,19 @@ use std::{
     future::Future,
     io,
     str::FromStr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicI64, AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use mastra_memory::om::record::ObservationalMemoryRecord;
 use mastra_pg::{
     om_lifecycle::{
-        CommitInput, CommitOutcome, FixedClock, OmLifecycleError, ReflectionInput,
+        CommitInput, CommitOutcome, FixedClock, OmClock, OmLifecycleError, ReflectionInput,
         clear_observational_memory, commit_active_observations, create_reflection_generation,
         set_buffering_observation_flag, set_buffering_reflection_flag, set_observing_flag,
         set_pending_message_tokens, set_reflecting_flag, update_active_observations,
     },
-    om_record::{get_observational_memory, insert_observational_memory_record},
+    om_record::{get_observational_memory, insert_observational_memory_record, lookup_key},
 };
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
@@ -165,6 +165,28 @@ async fn current(pool: &PgPool) -> Result<ObservationalMemoryRecord, Box<dyn Err
     get_observational_memory(pool, Some(THREAD), RESOURCE)
         .await?
         .ok_or_else(|| "no live observational memory record".into())
+}
+
+async fn set_last_observed_at(pool: &PgPool, id: &str, at: &str) -> Result<(), Box<dyn Error>> {
+    sqlx::query(
+        r#"UPDATE public.mastra_observational_memory
+        SET "lastObservedAt" = $1::timestamp, "lastObservedAtZ" = $1::timestamptz
+        WHERE id = $2"#,
+    )
+    .bind(at)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// A clock the test advances while a reflection waits on the lookup lock.
+struct AdvancingClock(AtomicI64);
+
+impl OmClock for AdvancingClock {
+    fn now_ms(&self) -> i64 {
+        self.0.load(Ordering::SeqCst)
+    }
 }
 
 fn outcome_json(outcome: CommitOutcome) -> Value {
@@ -333,6 +355,16 @@ async fn run_step(pool: &PgPool, name: &str, at_ms: i64) -> Result<Value, Box<dy
             set_buffering_reflection_flag(pool, &clock, R2, false).await?;
             Value::Null
         }
+        "subms-observed-r3" => {
+            set_last_observed_at(pool, R3, "1970-01-01 00:00:00.001500").await?;
+            Value::Null
+        }
+        "read-subms-observed-r3" => json!(current(pool).await?.last_observed_at_ms),
+        "subms-negative-observed-r3" => {
+            set_last_observed_at(pool, R3, "1969-12-31 23:59:59.998500").await?;
+            Value::Null
+        }
+        "read-subms-negative-observed-r3" => json!(current(pool).await?.last_observed_at_ms),
         "clear-thread" => {
             clear_observational_memory(pool, Some(THREAD), RESOURCE).await?;
             Value::Null
@@ -708,6 +740,43 @@ async fn two_reflections_on_the_same_snapshot_resolve_to_one_generation()
         assert_eq!(a?.id, R2);
         assert_eq!(b?.id, R2);
         assert_eq!(table_rows(&pool).await?.len(), 2);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn reflection_takes_its_clock_reading_after_the_lookup_lock() -> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        seed(&pool).await?;
+        let snapshot = current(&pool).await?;
+        let clock = AdvancingClock(AtomicI64::new(4000));
+        let clock_ref = &clock;
+        let mut holder = PgConnection::connect_with(&pool.connect_options()).await?;
+        let mut held = holder.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(lookup_key(Some(THREAD), RESOURCE))
+            .execute(&mut *held)
+            .await?;
+        let reflection = create_reflection_generation(
+            &pool,
+            ReflectionInput {
+                current_record: &snapshot,
+                reflection: "refl-A",
+                token_count: 5,
+                new_record_id: R2,
+            },
+            clock_ref,
+        );
+        let release = async move {
+            clock_ref.0.store(9000, Ordering::SeqCst);
+            held.commit().await
+        };
+        let (record, released) = tokio::join!(reflection, release);
+        released?;
+        let record = record?;
+        assert_eq!(record.created_at_ms, 9000);
+        assert_eq!(record.updated_at_ms, 9000);
         Ok(())
     })
     .await
