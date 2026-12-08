@@ -120,7 +120,22 @@ pub(crate) struct LoopbackGitLab {
     user_url: Url,
     projects_url: Url,
     endpoint_host: String,
-    token: HeaderValue,
+    /// The SDK-trimmed token, used to redact it from messages.
+    access_token: String,
+    /// `None` when fetch would reject the header; every request then fails, as the SDK's does.
+    token: Option<HeaderValue>,
+}
+
+/// `HeaderValue` for `private-token`. The SDK passes the JS string to fetch, which converts it to a
+/// ByteString (each code unit <= 0xFF) and rejects bytes outside tab, 0x20-0x7E and 0x80-0xFF.
+fn private_token_header(access_token: &str) -> Option<HeaderValue> {
+    let bytes = access_token
+        .chars()
+        .map(|character| u8::try_from(u32::from(character)).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    let mut token = HeaderValue::from_bytes(&bytes).ok()?;
+    token.set_sensitive(true);
+    Some(token)
 }
 
 impl LoopbackGitLab {
@@ -128,15 +143,10 @@ impl LoopbackGitLab {
         let config = parse_gitlab_direct_config(base_url)
             .ok_or("GitLab base URL must be HTTPS, or HTTP on a loopback host, without credentials, query, or fragment")?;
         let access_token = access_token.trim_matches(factory_js_text::is_whitespace);
-        if access_token.is_empty()
-            || !access_token
-                .bytes()
-                .all(|byte| (b' '..=b'~').contains(&byte))
-        {
-            return Err("GitLab parity requires a nonempty printable ASCII token".into());
+        if access_token.is_empty() {
+            return Err("GitLab access token is empty".into());
         }
-        let mut token = HeaderValue::from_str(access_token)?;
-        token.set_sensitive(true);
+        let token = private_token_header(access_token);
         let client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -148,6 +158,7 @@ impl LoopbackGitLab {
             user_url: config.user_url,
             projects_url: config.projects_url,
             endpoint_host: config.endpoint_host,
+            access_token: access_token.to_owned(),
             token,
         })
     }
@@ -196,7 +207,7 @@ impl LoopbackGitLab {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query.iter().copied());
         }
-        let token = String::from_utf8_lossy(self.token.as_bytes());
+        let token = self.access_token.as_str();
         let (status, body) = self.request(url).await.map_err(fetch_failure)?;
         if status == StatusCode::NOT_FOUND && permit_missing {
             return Ok(None);
@@ -230,7 +241,7 @@ impl LoopbackGitLab {
             .client
             .get(url)
             .header(ACCEPT, "application/json")
-            .header("private-token", self.token.clone())
+            .header("private-token", self.token.clone().ok_or("fetch failed")?)
             .send()
             .await
             .map_err(|error| fetch_message(&error, "fetch failed"))?;
@@ -439,9 +450,7 @@ pub(super) async fn handle(
         },
         Err(message) => TransportOutcome::Failure { message },
     };
-    // The header was validated as printable ASCII before it could enter the client.
-    let token = String::from_utf8_lossy(status.token.as_bytes());
-    let mapped = map_status(&status.endpoint_host, outcome, &token);
+    let mapped = map_status(&status.endpoint_host, outcome, &status.access_token);
     native_json(mapped.status, mapped.body, request.headers())
 }
 

@@ -434,23 +434,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
         catalog_environment::CatalogState::Unavailable
     };
     let gitlab = match source_control_config.gitlab.as_ref() {
-        Some(gitlab_auth)
-            if native_only
-                && native_features
-                && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none() =>
-        {
+        Some(gitlab_auth) => {
+            // The SDK defaults an unset GITLAB_BASE_URL to gitlab.com; a blank value fails its URL parse.
             let base_url = gitlab_auth
                 .base_url
                 .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| environment::required_message("GITLAB_BASE_URL"))?;
+                .unwrap_or("https://gitlab.com")
+                .trim();
+            if base_url.is_empty() {
+                return Err(environment::required_message("GITLAB_BASE_URL").into());
+            }
             Some(Arc::new(units::gitlab::LoopbackGitLab::new(
                 base_url,
                 &gitlab_auth.access_token,
             )?))
         }
-        _ => None,
+        None => None,
     };
     #[cfg(feature = "native-only")]
     let original = original::Original::Disabled;

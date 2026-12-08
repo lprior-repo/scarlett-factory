@@ -94,7 +94,7 @@ pub(in crate::units) async fn handle(
 
 pub(super) async fn list_projects(gitlab: &LoopbackGitLab) -> Result<Projects, StatusResponse> {
     let mut projects = Projects::default();
-    let token = String::from_utf8_lossy(gitlab.token.as_bytes());
+    let token = gitlab.access_token.as_str();
     for page in 1..=u64::MAX {
         let mut url = gitlab.projects_url.clone();
         url.query_pairs_mut()
