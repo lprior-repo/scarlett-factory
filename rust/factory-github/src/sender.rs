@@ -64,14 +64,8 @@ pub fn is_authorized_sender(
         return true;
     }
 
-    let normalized_sender = sender.to_lowercase();
-    if notification
-        .metadata
-        .sender_type
-        .as_deref()
-        .is_some_and(|sender_type| sender_type.to_lowercase() == "bot")
-        || normalized_sender.ends_with("[bot]")
-    {
+    if is_bot_sender(notification) {
+        let normalized_sender = sender.to_lowercase();
         let bots =
             resolve_authorized_bots(github.map_or(&[][..], |github| github.extra_authorized_bots));
         return bots.iter().any(|bot| bot == &normalized_sender);
@@ -84,4 +78,19 @@ pub fn is_authorized_sender(
         .permissions
         .collaborator_permission(notification.target.installation_id, repository, sender)
         .is_some_and(|permission| AUTHORIZED_PERMISSIONS.contains(&js_trim(&permission)))
+}
+
+/// Whether the sender is a bot: GitHub's `bot` sender type, or a `[bot]` login (`webhook.js`
+/// `isAuthorizedGithubSender`).
+pub fn is_bot_sender(notification: &Notification<'_>) -> bool {
+    notification
+        .metadata
+        .sender_type
+        .as_deref()
+        .is_some_and(|sender_type| sender_type.to_lowercase() == "bot")
+        || notification
+            .metadata
+            .sender
+            .as_deref()
+            .is_some_and(|sender| sender.to_lowercase().ends_with("[bot]"))
 }
