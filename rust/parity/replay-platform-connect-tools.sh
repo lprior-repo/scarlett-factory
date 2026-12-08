@@ -114,13 +114,11 @@ with_platform_env "test-platform-secret" "" "" "$recorder" app replay "$recordin
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' \
     "$recording/no-project-id.json"
 
-# Each configured mode: record the original against the stub, then replay the candidate against the
-# same recording. Every mode must reproduce all cases; the fallback list is printed for the record.
+# Each configured mode: record the original against the stub, then replay the candidate native-only with
+# Node off PATH against the same recording. Every mode must reproduce all cases with no fallback to the
+# original; the fallback list is printed for the record.
 # The Platform path the Factory calls is the same for every mode; only the stub's answer differs.
-# `platform-fixture-listed` is left out: a listed connection makes the candidate delegate to the original
-# (`native_connect_tools` and `native_tools` return None), and a native-only replay has no original to
-# answer it, so its delegated answer cannot be replayed here. Reported as a residual.
-for mode in platform-fixture-project platform-fixture-catalog-fail \
+for mode in platform-fixture-project platform-fixture-listed platform-fixture-catalog-fail \
     platform-fixture-unauthorized platform-fixture-forbidden platform-fixture-conflict \
     platform-fixture-server-error platform-fixture-unsupported platform-fixture-bad-json \
     platform-fixture-close platform-fixture-hang; do

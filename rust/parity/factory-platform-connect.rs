@@ -419,13 +419,27 @@ fn platform_error_response(error: &PlatformError, headers: &HeaderMap) -> Respon
     }
 }
 
-/// The connections of a listing, when the original reads them without a TypeError.
-fn listed_connection_count(listed: &Value) -> Option<usize> {
-    listed
-        .as_object()?
-        .get("connections")?
-        .as_array()
-        .map(Vec::len)
+/// Whether every listed connection is a GitHub or GitLab one whose tools the default source drops
+/// (`connectToolExclusion` `"source_control"`, `routes.js:100-104`), and whose catalog entry, when there is
+/// one, carries no MCP capability (an MCP entry would replace the checked-in provider). A listing with no
+/// connections qualifies. `None` where the listing has no plain `connections` array.
+fn listed_connections_drop_all_tools(listed: &Value, catalog: &HashMap<&str, &Map<String, Value>>) -> Option<bool> {
+    for connection in listed.get("connections")?.as_array()? {
+        let integration_id = connection.get("integrationId")?.as_str()?;
+        if !matches!(integration_id, "github" | "gitlab") {
+            return Some(false);
+        }
+        let mcp = catalog
+            .get(integration_id)
+            .and_then(|entry| entry.get("capabilities"))
+            .and_then(|capabilities| capabilities.get("mcp"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if mcp {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// Whether the catalog is a 2xx object whose `integrations` array has no `null` entries. Only
@@ -588,7 +602,10 @@ async fn native_tools(request_headers: &HeaderMap) -> Option<Response> {
         Fetched::Delegate => return None,
         Fetched::Json(value) => value,
     };
-    if !catalog_is_usable(&catalog) || listed_connection_count(&listed) != Some(0) {
+    if !catalog_is_usable(&catalog) {
+        return None;
+    }
+    if !listed_connections_drop_all_tools(&listed, &catalog_entries(&catalog)?)? {
         return None;
     }
     if let Fetched::Failed(error) = &catalog {
