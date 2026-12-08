@@ -17,6 +17,12 @@ pub struct SuspendedToolCall {
     /// `true` for an approval-gated call; `false` for a tool that suspended itself (`ask_user`,
     /// `submit_plan`, ...).
     pub requires_approval: bool,
+    /// The raw `args` the listing carries for an approval-gated call (`requireToolApproval.args`,
+    /// or `args` of a `type: "approval"` payload); `None` when the payload has no such key.
+    pub args: Option<Value>,
+    /// The raw `toolCallSuspended` a self-suspended tool recorded; `None` for approval-gated calls
+    /// and when the payload has no such key.
+    pub suspend_payload: Option<Value>,
 }
 
 /// An approval-gated tool call parked in a suspended run.
@@ -139,6 +145,8 @@ fn push_suspended_call(
             tool_call_id: str_field(call, "toolCallId"),
             tool_name: str_field(call, "toolName"),
             requires_approval: true,
+            args: call.get("args").cloned(),
+            suspend_payload: None,
         });
     } else if payload.get("type").and_then(Value::as_str) == Some("approval")
         && payload.get("toolCallId").is_some_and(is_truthy)
@@ -147,6 +155,8 @@ fn push_suspended_call(
             tool_call_id: str_field(payload, "toolCallId"),
             tool_name: str_field(payload, "toolName"),
             requires_approval: true,
+            args: payload.get("args").cloned(),
+            suspend_payload: None,
         });
     } else if ["toolCallSuspended", "toolName", "toolCallId"]
         .iter()
@@ -157,6 +167,8 @@ fn push_suspended_call(
                 .or_else(|| resume_label_for_step(snapshot, step_key)),
             tool_name: str_field(payload, "toolName"),
             requires_approval: false,
+            args: None,
+            suspend_payload: payload.get("toolCallSuspended").cloned(),
         });
     }
 }
@@ -294,8 +306,27 @@ mod tests {
                 tool_call_id: Some("call_2".to_owned()),
                 tool_name: Some("ask_user".to_owned()),
                 requires_approval: false,
+                args: None,
+                suspend_payload: None,
             }]
         );
+    }
+
+    #[test]
+    fn listed_calls_carry_the_raw_args_and_suspend_payload_the_payload_holds() {
+        let snapshot = json!({
+            "context": {
+                "gated": {"status": "suspended", "suspendPayload": {"requireToolApproval": {"toolCallId": "call_g", "toolName": "write_file", "args": {"path": "a", "n": null}}}},
+                "typed": {"status": "suspended", "suspendPayload": {"type": "approval", "toolCallId": "call_t", "toolName": "rm", "args": null}},
+                "asked": {"status": "suspended", "suspendPayload": {"toolName": "ask_user", "toolCallId": "call_a", "toolCallSuspended": {"question": "q"}}}
+            }
+        });
+        let calls = suspended_tool_calls(&snapshot);
+        assert_eq!(calls[0].args, Some(json!({"path": "a", "n": null})));
+        assert_eq!(calls[0].suspend_payload, None);
+        assert_eq!(calls[1].args, Some(Value::Null));
+        assert_eq!(calls[2].args, None);
+        assert_eq!(calls[2].suspend_payload, Some(json!({"question": "q"})));
     }
 
     #[test]
@@ -312,6 +343,8 @@ mod tests {
                 tool_call_id: Some("label_a".to_owned()),
                 tool_name: Some("submit_plan".to_owned()),
                 requires_approval: false,
+                args: None,
+                suspend_payload: Some(json!({"path": "p"})),
             }]
         );
     }
@@ -342,6 +375,8 @@ mod tests {
                 tool_call_id: Some("call_9".to_owned()),
                 tool_name: Some("write_file".to_owned()),
                 requires_approval: true,
+                args: None,
+                suspend_payload: None,
             }]
         );
     }
