@@ -327,10 +327,7 @@ pub(super) async fn activity(
             .await?;
         if !stored {
             tx.commit().await?;
-            let Some(activity) = cold_activity(&[], &[], &HashSet::new()) else {
-                return Ok(Read::Delegate);
-            };
-            return Ok(Read::Native(serde_json::to_string(&activity)?));
+            return Ok(Read::Native(serde_json::to_string(&idle_activity())?));
         }
     }
     match require_seeded_work(&mut *tx, LOCAL, project_id).await {
@@ -380,6 +377,20 @@ struct ColdActivity<'a> {
 struct ActivityCounts {
     working: usize,
     waiting: usize,
+}
+
+// The empty activity has no session, card, or decision to index, so nothing here can fail.
+fn idle_activity<'a>() -> ColdActivity<'a> {
+    ColdActivity {
+        running_session_ids: [],
+        parked_session_ids: [],
+        card_statuses: BTreeMap::new(),
+        session_held_card_ids: [],
+        cards: ActivityCounts {
+            working: 0,
+            waiting: 0,
+        },
+    }
 }
 
 fn cold_activity<'a>(
