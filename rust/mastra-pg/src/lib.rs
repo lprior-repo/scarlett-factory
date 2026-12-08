@@ -18,6 +18,8 @@ pub mod memory_message_write;
 pub mod memory_messages;
 pub mod memory_thread_list;
 pub mod memory_threads;
+pub mod om_lifecycle;
+pub mod om_record;
 pub mod workflow_append;
 pub mod workflow_delete;
 pub mod workflow_execution_lease;

@@ -1,0 +1,157 @@
+use std::sync::LazyLock;
+
+use chrono::{DateTime, Utc};
+use mastra_memory::om::{
+    error::OmError,
+    message::{OmMessage, count_messages, get_unobserved_messages},
+    record::ObservationalMemoryRecord,
+    status::{StatusInput, om_status_part},
+    thresholds::{Threshold, calculate_dynamic_threshold, get_max_threshold},
+};
+use mastra_pg::{
+    om_lifecycle::{OmLifecycleError, SystemClock, set_pending_message_tokens},
+    om_record::{
+        InitializeInput, OmRecordError, get_observational_memory, initialize_observational_memory,
+    },
+};
+use serde_json::Value;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::{Run, user_content};
+
+// The resolved Factory options serialized into a newly initialized Mastra record.
+static CONFIG: LazyLock<Result<Value, serde_json::Error>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("memory-observer-config.json")));
+
+#[derive(Debug, thiserror::Error)]
+pub(in super::super) enum Error {
+    #[error("invalid Factory observational-memory configuration")]
+    Config,
+    #[error("observational memory record does not belong to the thread resource")]
+    Scope,
+    #[error("invalid stored message in observational-memory history")]
+    History,
+    #[error(transparent)]
+    Record(#[from] OmRecordError),
+    #[error(transparent)]
+    Status(#[from] OmError),
+    #[error(transparent)]
+    Write(#[from] OmLifecycleError),
+}
+
+pub(super) async fn start(pool: &PgPool, run: &Run, now: DateTime<Utc>) -> Result<Value, Error> {
+    let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
+    let record = get_or_create(pool, run, now, config).await?;
+    if record.resource_id != run.resource {
+        return Err(Error::Scope);
+    }
+    let mut messages = run
+        .history
+        .iter()
+        .map(history_message)
+        .collect::<Result<Vec<_>, _>>()?;
+    messages.push(OmMessage {
+        // The input has not been persisted, so it cannot match an observed ID.
+        id: String::new(),
+        role: "user".to_owned(),
+        message_type: None,
+        created_at_ms: Some(now.timestamp_millis()),
+        content: user_content(&run.user_text, now.timestamp_millis()),
+    });
+    let unobserved = get_unobserved_messages(&messages, &record, false);
+    let pending_tokens = count_messages(&unobserved)?;
+    let status = status_input(config, &record, pending_tokens)?;
+    let part = om_status_part(&record, Some(&run.thread), 0, &status)?;
+    set_pending_message_tokens(pool, &SystemClock, &record.id, pending_tokens as f64).await?;
+    Ok(part)
+}
+
+async fn get_or_create(
+    pool: &PgPool,
+    run: &Run,
+    now: DateTime<Utc>,
+    config: &Value,
+) -> Result<ObservationalMemoryRecord, Error> {
+    if let Some(record) = get_observational_memory(pool, Some(&run.thread), &run.resource).await? {
+        return Ok(record);
+    }
+    let timezone = iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned());
+    Ok(initialize_observational_memory(
+        pool,
+        InitializeInput {
+            id: &Uuid::new_v4().to_string(),
+            now_ms: now.timestamp_millis(),
+            scope: "thread",
+            thread_id: Some(&run.thread),
+            resource_id: &run.resource,
+            config,
+            observed_timezone: Some(&timezone),
+        },
+    )
+    .await?)
+}
+
+fn history_message(message: &Value) -> Result<OmMessage, Error> {
+    let id = message["id"].as_str().ok_or(Error::History)?;
+    let role = message["role"].as_str().ok_or(Error::History)?;
+    let created_at_ms = message["createdAt"]
+        .as_str()
+        .and_then(|instant| DateTime::parse_from_rfc3339(instant).ok())
+        .map(|instant| instant.timestamp_millis());
+    Ok(OmMessage {
+        id: id.to_owned(),
+        role: role.to_owned(),
+        message_type: message["type"].as_str().map(str::to_owned),
+        created_at_ms,
+        content: message["content"].clone(),
+    })
+}
+
+fn budget(value: &Value) -> Option<Threshold> {
+    match value.as_f64() {
+        Some(fixed) if fixed > 0.0 => Some(Threshold::Fixed(fixed)),
+        Some(_) => None,
+        None => Some(Threshold::Range {
+            min: value["min"].as_f64()?,
+            max: value["max"].as_f64()?,
+        }),
+    }
+}
+
+fn status_input(
+    config: &Value,
+    record: &ObservationalMemoryRecord,
+    pending_tokens: i64,
+) -> Result<StatusInput, Error> {
+    let observation = &config["observation"];
+    let reflection = &config["reflection"];
+    let overrides = &record.config["_overrides"];
+    let configured_messages = budget(&observation["messageTokens"]).ok_or(Error::Config)?;
+    let configured_observations = budget(&reflection["observationTokens"]).ok_or(Error::Config)?;
+    let buffer_floor = observation["bufferTokens"].as_f64().unwrap_or_default();
+    let buffer_activation = observation["bufferActivation"].as_f64().unwrap_or(1.0);
+    let message_tokens = budget(&overrides["observation"]["messageTokens"])
+        .filter(|override_tokens| {
+            let max = get_max_threshold(*override_tokens);
+            max > buffer_floor && (buffer_activation < 1000.0 || max > buffer_activation)
+        })
+        .unwrap_or(configured_messages);
+    let reflection_tokens =
+        budget(&overrides["reflection"]["observationTokens"]).unwrap_or(configured_observations);
+    let threshold =
+        calculate_dynamic_threshold(message_tokens, record.observation_token_count as f64);
+    let message_tokens_max = get_max_threshold(message_tokens);
+    let effective_observation_threshold = match message_tokens {
+        Threshold::Fixed(_) => get_max_threshold(reflection_tokens),
+        Threshold::Range { .. } => (message_tokens_max - threshold).max(1000.0),
+    };
+    Ok(StatusInput {
+        pending_tokens,
+        threshold,
+        effective_observation_threshold,
+        current_observation_tokens: record.observation_token_count,
+        buffer_activation,
+        message_tokens_max,
+    })
+}
