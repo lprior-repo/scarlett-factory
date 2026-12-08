@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use dev::provider_registry_sync::{
     MastraConfig, Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled,
-    read_refresh_time, run_auto_refresh, sync_once,
+    package_root, read_refresh_time, run_auto_refresh, sync_once,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -429,6 +429,33 @@ async fn stored_stamp_parses_like_parse_int() -> TestResult {
         std::fs::write(&path, text)?;
         assert_eq!(read_refresh_time(&path).await, expected, "stamp {text:?}");
     }
+    Ok(())
+}
+
+/// `getPackageRoot()` finds the nearest `node_modules/@mastra/core` above the start directory.
+#[test]
+fn package_root_finds_the_nearest_installed_core_above_the_start() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let core = dir.path().join("node_modules/@mastra/core");
+    std::fs::create_dir_all(&core)?;
+    std::fs::write(core.join("package.json"), r#"{"name":"@mastra/core"}"#)?;
+    let start = dir.path().join("app/deep");
+    std::fs::create_dir_all(&start)?;
+    assert_eq!(package_root(&start), core);
+    Ok(())
+}
+
+/// Node fails to resolve `@mastra/core/package.json` when `exports` does not expose that subpath, so the original uses the cwd.
+#[test]
+fn package_root_falls_back_to_cwd_when_exports_hide_package_json() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let core = dir.path().join("node_modules/@mastra/core");
+    std::fs::create_dir_all(&core)?;
+    std::fs::write(
+        core.join("package.json"),
+        r#"{"name":"@mastra/core","exports":{".":"./dist/index.js"}}"#,
+    )?;
+    assert_eq!(package_root(dir.path()), std::env::current_dir()?);
     Ok(())
 }
 
