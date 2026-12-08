@@ -8,6 +8,17 @@
 
 use serde_json::Value;
 
+/// A tool call parked in a suspended run, as `#getSuspendedToolCalls` lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuspendedToolCall {
+    /// `None` when the payload carries no id and no resume label names its step.
+    pub tool_call_id: Option<String>,
+    pub tool_name: Option<String>,
+    /// `true` for an approval-gated call; `false` for a tool that suspended itself (`ask_user`,
+    /// `submit_plan`, ...).
+    pub requires_approval: bool,
+}
+
 /// An approval-gated tool call parked in a suspended run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApprovalCall {
@@ -15,17 +26,17 @@ pub struct ApprovalCall {
     pub tool_name: Option<String>,
 }
 
-/// Approval-gated tool calls in one stored snapshot, in step order.
+/// Every tool call parked in a stored snapshot, in step order (`#getSuspendedToolCalls`).
 ///
-/// Each suspended step's payload contributes its `requireToolApproval` call, or a
-/// `type: "approval"` payload's own call. Foreach iterations replace the step payload when any
-/// are suspended. A call without a string id is dropped: an approval can only target a known id.
-pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
+/// A `requireToolApproval` payload, or a `type: "approval"` payload, is approval-gated. Any other
+/// payload that names a tool, an id or a suspended tool call is a self-suspension. Foreach
+/// iterations replace the step payload when any are suspended.
+pub fn suspended_tool_calls(snapshot: &Value) -> Vec<SuspendedToolCall> {
     let mut calls = Vec::new();
     let Some(context) = snapshot.get("context").and_then(Value::as_object) else {
         return calls;
     };
-    for step in context.values() {
+    for (step_key, step) in context {
         if step.get("status").and_then(Value::as_str) != Some("suspended") {
             continue;
         }
@@ -34,14 +45,29 @@ pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
         };
         let iterations = suspended_foreach_payloads(payload);
         if iterations.is_empty() {
-            push_approval_call(payload, &mut calls);
+            push_suspended_call(snapshot, step_key, payload, &mut calls);
         } else {
             for iteration in iterations {
-                push_approval_call(iteration, &mut calls);
+                push_suspended_call(snapshot, step_key, iteration, &mut calls);
             }
         }
     }
     calls
+}
+
+/// The approval-gated calls of a stored snapshot that carry an id: the calls an approve or decline
+/// can target.
+pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
+    suspended_tool_calls(snapshot)
+        .into_iter()
+        .filter_map(|call| match (call.requires_approval, call.tool_call_id) {
+            (true, Some(tool_call_id)) => Some(ApprovalCall {
+                tool_call_id,
+                tool_name: call.tool_name,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 fn suspended_foreach_payloads(payload: &Value) -> Vec<&Value> {
@@ -67,26 +93,53 @@ fn suspended_foreach_payloads(payload: &Value) -> Vec<&Value> {
         .collect()
 }
 
-fn push_approval_call(payload: &Value, calls: &mut Vec<ApprovalCall>) {
-    let (call, tool_name) = match payload.get("requireToolApproval") {
-        Some(call) if is_truthy(call) => (
-            call,
-            call.get("toolName").and_then(Value::as_str).map(str::to_owned),
-        ),
-        _ if payload.get("type").and_then(Value::as_str) == Some("approval") => (
-            payload,
-            payload
-                .get("toolName")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        ),
-        _ => return,
-    };
-    if let Some(id) = call.get("toolCallId").and_then(Value::as_str) {
-        calls.push(ApprovalCall {
-            tool_call_id: id.to_owned(),
-            tool_name,
+fn push_suspended_call(
+    snapshot: &Value,
+    step_key: &str,
+    payload: &Value,
+    calls: &mut Vec<SuspendedToolCall>,
+) {
+    let str_field =
+        |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    if let Some(call) = payload
+        .get("requireToolApproval")
+        .filter(|call| is_truthy(call))
+    {
+        calls.push(SuspendedToolCall {
+            tool_call_id: str_field(call, "toolCallId"),
+            tool_name: str_field(call, "toolName"),
+            requires_approval: true,
         });
+    } else if payload.get("type").and_then(Value::as_str) == Some("approval")
+        && payload.get("toolCallId").is_some_and(is_truthy)
+    {
+        calls.push(SuspendedToolCall {
+            tool_call_id: str_field(payload, "toolCallId"),
+            tool_name: str_field(payload, "toolName"),
+            requires_approval: true,
+        });
+    } else if ["toolCallSuspended", "toolName", "toolCallId"]
+        .iter()
+        .any(|key| payload.get(*key).is_some_and(is_truthy))
+    {
+        calls.push(SuspendedToolCall {
+            tool_call_id: str_field(payload, "toolCallId")
+                .or_else(|| resume_label_for_step(snapshot, step_key)),
+            tool_name: str_field(payload, "toolName"),
+            requires_approval: false,
+        });
+    }
+}
+
+/// The one resume label that targets `step_key`; zero or several labels name none.
+fn resume_label_for_step(snapshot: &Value, step_key: &str) -> Option<String> {
+    let labels = snapshot.get("resumeLabels")?.as_object()?;
+    let mut matching = labels
+        .iter()
+        .filter(|(_, target)| target.get("stepId").and_then(Value::as_str) == Some(step_key));
+    match (matching.next(), matching.next()) {
+        (Some((label, _)), None) => Some(label.clone()),
+        _ => None,
     }
 }
 
@@ -156,7 +209,9 @@ pub fn belongs_to_thread(
         return false;
     }
     let info = memory_info(snapshot);
-    let run_thread = info.and_then(|info| info.get("threadId")).and_then(Value::as_str);
+    let run_thread = info
+        .and_then(|info| info.get("threadId"))
+        .and_then(Value::as_str);
     let run_resource = row_resource_id.or_else(|| {
         info.and_then(|info| info.get("resourceId"))
             .and_then(Value::as_str)
@@ -194,6 +249,71 @@ mod tests {
                 "executionWorkflow": {"status": "suspended", "suspendPayload": payload}
             }
         })
+    }
+
+    #[test]
+    fn self_suspended_tools_are_listed_but_not_approvable() {
+        let snapshot = json!({
+            "context": {
+                "ask": {"status": "suspended", "suspendPayload": {"toolCallId": "call_2", "toolName": "ask_user"}}
+            }
+        });
+        assert_eq!(
+            suspended_tool_calls(&snapshot),
+            vec![SuspendedToolCall {
+                tool_call_id: Some("call_2".to_owned()),
+                tool_name: Some("ask_user".to_owned()),
+                requires_approval: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn self_suspended_call_without_an_id_takes_the_single_resume_label_of_its_step() {
+        let snapshot = json!({
+            "resumeLabels": {"label_a": {"stepId": "ask"}, "label_b": {"stepId": "other"}},
+            "context": {
+                "ask": {"status": "suspended", "suspendPayload": {"toolName": "submit_plan", "toolCallSuspended": {"path": "p"}}}
+            }
+        });
+        assert_eq!(
+            suspended_tool_calls(&snapshot),
+            vec![SuspendedToolCall {
+                tool_call_id: Some("label_a".to_owned()),
+                tool_name: Some("submit_plan".to_owned()),
+                requires_approval: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn ambiguous_resume_labels_name_no_call() {
+        let snapshot = json!({
+            "resumeLabels": {"a": {"stepId": "ask"}, "b": {"stepId": "ask"}},
+            "context": {
+                "ask": {"status": "suspended", "suspendPayload": {"toolName": "ask_user"}}
+            }
+        });
+        assert_eq!(suspended_tool_calls(&snapshot)[0].tool_call_id, None);
+    }
+
+    #[test]
+    fn require_tool_approval_wins_over_the_self_suspend_shape() {
+        let snapshot = parked(
+            "oracle",
+            json!({
+                "toolName": "ask_user",
+                "requireToolApproval": {"toolCallId": "call_9", "toolName": "write_file"}
+            }),
+        );
+        assert_eq!(
+            suspended_tool_calls(&snapshot),
+            vec![SuspendedToolCall {
+                tool_call_id: Some("call_9".to_owned()),
+                tool_name: Some("write_file".to_owned()),
+                requires_approval: true,
+            }]
+        );
     }
 
     #[test]
@@ -279,13 +399,55 @@ mod tests {
     #[test]
     fn runs_match_by_agent_thread_and_resource_like_the_listing() {
         let snapshot = parked("oracle", json!({}));
-        assert!(belongs_to_thread(&snapshot, None, "oracle", Some("t1"), Some("r1")));
-        assert!(belongs_to_thread(&snapshot, Some("r1"), "oracle", None, None));
-        assert!(belongs_to_thread(&snapshot, None, "oracle", Some(""), Some("")));
-        assert!(!belongs_to_thread(&snapshot, None, "other", Some("t1"), None));
-        assert!(!belongs_to_thread(&snapshot, None, "oracle", Some("t2"), None));
-        assert!(!belongs_to_thread(&snapshot, None, "oracle", None, Some("r2")));
-        assert!(!belongs_to_thread(&snapshot, Some("r9"), "oracle", None, Some("r1")));
+        assert!(belongs_to_thread(
+            &snapshot,
+            None,
+            "oracle",
+            Some("t1"),
+            Some("r1")
+        ));
+        assert!(belongs_to_thread(
+            &snapshot,
+            Some("r1"),
+            "oracle",
+            None,
+            None
+        ));
+        assert!(belongs_to_thread(
+            &snapshot,
+            None,
+            "oracle",
+            Some(""),
+            Some("")
+        ));
+        assert!(!belongs_to_thread(
+            &snapshot,
+            None,
+            "other",
+            Some("t1"),
+            None
+        ));
+        assert!(!belongs_to_thread(
+            &snapshot,
+            None,
+            "oracle",
+            Some("t2"),
+            None
+        ));
+        assert!(!belongs_to_thread(
+            &snapshot,
+            None,
+            "oracle",
+            None,
+            Some("r2")
+        ));
+        assert!(!belongs_to_thread(
+            &snapshot,
+            Some("r9"),
+            "oracle",
+            None,
+            Some("r1")
+        ));
     }
 
     #[test]
