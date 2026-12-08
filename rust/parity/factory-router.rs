@@ -194,18 +194,72 @@ async fn source_control_connections_create_or_original(
         return original::proxy(State(original), request).await;
     };
     match factory_source_control_reads::project_exists(&storage.pool, "local", &project_id).await {
-        Ok(false) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Project not found" }),
-            request.headers(),
-        ),
-        Ok(true) => original::proxy(State(original), request).await,
+        Ok(true) => {}
+        Ok(false) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Project not found" }),
+                request.headers(),
+            );
+        }
         Err(error) => {
             eprintln!("Native source-control connection create gate failed: {error}");
-            original::proxy(State(original), request).await
+            return original::proxy(State(original), request).await;
         }
     }
+    let (parts, body) = request.into_parts();
+    // The original reads the JSON body leniently, so an unreadable body answers invalid like bad JSON.
+    let Ok(bytes) = to_bytes(body, SOURCE_CONTROL_BODY_LIMIT).await else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_source_control_connection" }),
+            &parts.headers,
+        );
+    };
+    match factory_source_control_connection_create::create(
+        &storage.pool,
+        &project_id,
+        storage.integrations,
+        &bytes,
+    )
+    .await
+    {
+        Ok(factory_source_control_connection_create::Create::Created(body)) => {
+            native_json(StatusCode::CREATED, body, &parts.headers)
+        }
+        Ok(factory_source_control_connection_create::Create::Invalid) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_source_control_connection" }),
+            &parts.headers,
+        ),
+        Ok(factory_source_control_connection_create::Create::IntegrationNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Source-control integration not found" }),
+            &parts.headers,
+        ),
+        Ok(factory_source_control_connection_create::Create::InstallationNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Source-control installation not found" }),
+            &parts.headers,
+        ),
+        Err(error) => source_control_create_internal(&error, &parts.headers),
+    }
 }
+
+fn source_control_create_internal(error: &sqlx::Error, headers: &HeaderMap) -> Response {
+    eprintln!("Native source-control connection create failed: {error}");
+    // Like the settings write, the original answers with the database error's message.
+    let message = error
+        .as_database_error()
+        .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"internal_error", "message": message}),
+        headers,
+    )
+}
+
+const SOURCE_CONTROL_BODY_LIMIT: usize = 4_718_592;
 
 async fn source_control_settings_or_original(
     State(original): State<Original>,

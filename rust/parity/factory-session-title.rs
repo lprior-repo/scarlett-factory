@@ -2,7 +2,7 @@
 
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, rejection::PathRejection};
+use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use sqlx::{Acquire, PgPool};
 
 use super::factory_js_text::is_whitespace;
 use super::factory_session_title_threads::{Session, newest_namable_thread};
-use super::{ProjectReads, native_json};
+use super::{Original, ProjectReads, native_json, original};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -44,6 +44,49 @@ const PIN_THREAD: &str = r#"UPDATE mastra_threads SET title = $2,
 const RENAME_SESSION: &str = "UPDATE source_control_sessions SET title = $2, \
     updated_at = date_trunc('milliseconds', clock_timestamp()) WHERE session_id = $1";
 
+fn session_of<'a>(session_id: &'a str, row: &'a Ownership) -> Session<'a> {
+    Session {
+        id: session_id,
+        org: LOCAL,
+        user: LOCAL,
+        project: row.factory_project_id.as_deref(),
+        branch: row.branch.as_deref(),
+        origin_session: row.origin_session_id.as_deref(),
+        visibility: &row.visibility,
+    }
+}
+
+enum Generation {
+    NotOwned,
+    NoConversation,
+    HasThread,
+}
+
+// Read-only gate for the model-backed title: ownership, then the newest namable thread. The
+// transaction only exists for the row lock; dropping it rolls back.
+async fn generation_gate(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+) -> Result<Generation, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let Some(row) = sqlx::query_as::<_, Ownership>(OWNED_SESSION)
+        .bind(session_id)
+        .bind(integrations)
+        .bind(LOCAL)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(Generation::NotOwned);
+    };
+    let thread = newest_namable_thread(&mut tx, &session_of(session_id, &row)).await?;
+    Ok(if thread.is_some() {
+        Generation::HasThread
+    } else {
+        Generation::NoConversation
+    })
+}
+
 enum Rename {
     Done,
     NotOwned,
@@ -67,15 +110,7 @@ async fn rename(
     else {
         return Ok(Rename::NotOwned);
     };
-    let session = Session {
-        id: session_id,
-        org: LOCAL,
-        user: LOCAL,
-        project: row.factory_project_id.as_deref(),
-        branch: row.branch.as_deref(),
-        origin_session: row.origin_session_id.as_deref(),
-        visibility: &row.visibility,
-    };
+    let session = session_of(session_id, &row);
     let Some(thread_id) = newest_namable_thread(&mut tx, &session).await? else {
         return Ok(Rename::NoConversation);
     };
@@ -170,6 +205,7 @@ async fn unavailable(pool: &PgPool, session_id: &str, headers: &HeaderMap, messa
 }
 
 pub(super) async fn handle(
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -184,9 +220,27 @@ pub(super) async fn handle(
     };
     let (parts, body) = request.into_parts();
     if parts.method == Method::POST {
-        // The original POST generates a title from the conversation with the model. That generator
-        // is not native, so it reports the same unavailable gate after the ownership check.
-        return unavailable(&storage.pool, &id, &parts.headers, SESSIONS_UNAVAILABLE).await;
+        // source-control-sessions.js:730-761: an owned session without a controller is 503, a
+        // missing conversation is 409, and an existing thread goes to the original generator.
+        let Some(integrations) = storage.cold_session_integrations else {
+            return unavailable(&storage.pool, &id, &parts.headers, SESSIONS_UNAVAILABLE).await;
+        };
+        return match generation_gate(&storage.pool, &id, integrations).await {
+            Ok(Generation::NotOwned) => native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Session not found"}),
+                &parts.headers,
+            ),
+            Ok(Generation::NoConversation) => native_json(
+                StatusCode::CONFLICT,
+                json!({"error":"This session has no conversation to name yet."}),
+                &parts.headers,
+            ),
+            Ok(Generation::HasThread) => {
+                original::proxy(State(original), Request::from_parts(parts, body)).await
+            }
+            Err(error) => internal_error(&error, &parts.headers),
+        };
     }
     let reply = |status, error| native_json(status, json!({"error": error}), &parts.headers);
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {

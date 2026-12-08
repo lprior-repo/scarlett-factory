@@ -320,6 +320,8 @@ mod factory_skill_write_validation;
 mod factory_skill_yaml;
 #[path = "factory-source-control-reads.rs"]
 mod factory_source_control_reads;
+#[path = "factory-source-control-connection-create.rs"]
+mod factory_source_control_connection_create;
 #[path = "factory-source-control-settings-write.rs"]
 mod factory_source_control_settings_write;
 #[path = "factory-source-control-settings-write-route.rs"]

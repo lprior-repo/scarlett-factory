@@ -90,8 +90,8 @@ stop_server
 
 count=$(wc -l <"$LAB/inputs.jsonl")
 # Known differences: reported and counted, never passing, and they do not fail the other cases.
-# GET /api: Studio HTML vs the Dioxus shell; route parity is unproven (rust/MAP.md).
-known_names=(mf-0001-GET)
+# GET / and GET /api: Studio HTML vs the Dioxus shell; route parity is unproven (rust/MAP.md).
+known_names=(mf-0001-GET mf-root-GET)
 paste -d '\t' "$LAB/original" "$LAB/native" | while IFS=$'\t' read -r o n; do
   if [[ $o != "$n" ]]; then
     name=$(printf '%s' "$o" | jq -r .name)

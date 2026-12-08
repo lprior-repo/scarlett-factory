@@ -1228,3 +1228,4 @@
 {"name":"mf-1228-PUT","method":"PUT","path":"/web/workspace/tree"}
 {"name":"mf-1229-PATCH","method":"PATCH","path":"/web/workspace/tree"}
 {"name":"mf-1230-DELETE","method":"DELETE","path":"/web/workspace/tree"}
+{"name":"mf-root-GET","method":"GET","path":"/"}
