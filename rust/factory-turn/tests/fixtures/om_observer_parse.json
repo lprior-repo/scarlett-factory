@@ -1,0 +1,97 @@
+[
+ {
+  "input": "<observations>\n- 🔴 (14:30) User prefers dark mode\n- Tool call ok\n</observations>\n<current-task>Fix the parser</current-task>\n<suggested-response>Run tests next</suggested-response>",
+  "expected": {
+   "observations": "- 🔴 (14:30) User prefers dark mode\n- Tool call ok",
+   "currentTask": "Fix the parser",
+   "suggestedContinuation": "Run tests next",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "<observations>\n- 🔴 (14:30) User prefers dark mode\n- Tool call ok\n</observations>\n<current-task>Fix the parser</current-task>\n<suggested-response>Run tests next</suggested-response>"
+  }
+ },
+ {
+  "input": "  <observations>\n   indented obs\n  </observations>",
+  "expected": {
+   "observations": "indented obs",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "  <observations>\n   indented obs\n  </observations>"
+  }
+ },
+ {
+  "input": "<observations>- one</observations>",
+  "expected": {
+   "observations": "- one",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "<observations>- one</observations>"
+  }
+ },
+ {
+  "input": "<observations>\n- a\n</observations>\n<thread-title>  Title here  </thread-title>",
+  "expected": {
+   "observations": "- a",
+   "threadTitle": "Title here",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "<observations>\n- a\n</observations>\n<thread-title>  Title here  </thread-title>"
+  }
+ },
+ {
+  "input": "- bullet one\n1. numbered two\n  - nested\nplain prose line",
+  "expected": {
+   "observations": "- bullet one\n1. numbered two\n  - nested",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "- bullet one\n1. numbered two\n  - nested\nplain prose line"
+  }
+ },
+ {
+  "input": "<current-task>\nmultiline task\nmore\n</current-task>",
+  "expected": {
+   "observations": "",
+   "currentTask": "multiline task\nmore",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "<current-task>\nmultiline task\nmore\n</current-task>"
+  }
+ },
+ {
+  "input": "no tags at all",
+  "expected": {
+   "observations": "",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "no tags at all"
+  }
+ },
+ {
+  "input": "<OBSERVATIONS>\n- caps\n</OBSERVATIONS>\n<Current-Task>x</Current-Task>",
+  "expected": {
+   "observations": "- caps",
+   "currentTask": "x",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "<OBSERVATIONS>\n- caps\n</OBSERVATIONS>\n<Current-Task>x</Current-Task>"
+  }
+ },
+ {
+  "input": "<observations>\n- x\n</observations>\n<observations>\n- y\n</observations>",
+  "expected": {
+   "observations": "- x\n- y",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": "<observations>\n- x\n</observations>\n<observations>\n- y\n</observations>"
+  }
+ },
+ {
+  "input": "",
+  "expected": {
+   "observations": "",
+   "extractedValues": {},
+   "extractionFailures": [],
+   "rawOutput": ""
+  }
+ }
+]

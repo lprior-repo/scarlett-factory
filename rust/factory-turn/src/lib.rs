@@ -16,6 +16,7 @@ pub mod message_store;
 pub mod model_packs;
 pub mod models_dev;
 pub mod om_model;
+pub mod om_observer;
 pub mod ports;
 pub mod provider;
 pub mod provider_ids;
