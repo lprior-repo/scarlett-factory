@@ -274,7 +274,10 @@ fn selection(entry: &SttModel, keys: &[ApiKey]) -> Option<Selection> {
 }
 
 /// `resolveSTTApiKey`: the provider's environment variable (trimmed), else its stored `api_key`.
+/// The stored key is looked up under the credential id (`getCredentialProviderId`), so OpenAI's
+/// lives under `openai-codex`.
 fn stored_key(keys: &[ApiKey], provider: &str) -> Option<String> {
+    let credential_id = factory_turn::provider_ids::get_credential_provider_id(provider);
     let env_var = PROVIDERS
         .iter()
         .find(|(id, _)| *id == provider)
@@ -285,7 +288,7 @@ fn stored_key(keys: &[ApiKey], provider: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
         .or_else(|| {
             keys.iter()
-                .filter(|key| key.provider == provider)
+                .filter(|key| key.provider == credential_id)
                 .find_map(|key| key.key.as_deref().filter(|value| !value.is_empty()))
                 .map(str::to_owned)
         })
@@ -341,17 +344,6 @@ fn audio_filetype(mime: &str) -> &'static str {
         "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
         "audio/ogg" => "ogg",
         _ => "webm",
-    }
-}
-
-fn part_mime(filetype: &str) -> &'static str {
-    match filetype {
-        "m4a" => "audio/mp4",
-        "mp4" => "video/mp4",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "ogg" => "audio/ogg",
-        _ => "audio/webm",
     }
 }
 
@@ -433,7 +425,12 @@ async fn transcribe_audio(
         let base = compatible_base(selection.provider).ok_or(Failure::Other)?;
         (format!("{base}/audio/transcriptions"), 2)
     };
-    let (content_type, body) = multipart_body(model, audio_filetype(mime), audio);
+    let (content_type, body) = multipart_body(
+        model,
+        selection.provider == "mistral",
+        audio_filetype(mime),
+        audio,
+    );
     let bytes = send_with_retry(attempts, || {
         client
             .post(&base)
@@ -586,17 +583,34 @@ fn js_parse_float(raw: &str) -> Option<f64> {
     rest[..end].parse::<f64>().ok().map(|value| sign * value)
 }
 
-fn multipart_body(model: &str, filetype: &str, audio: &[u8]) -> (String, Bytes) {
-    let mut body = Vec::with_capacity(audio.len() + 512);
-    body.extend_from_slice(
-        format!(
-            "--{MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n--{MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{filetype}\"\r\nContent-Type: {}\r\n\r\n",
-            part_mime(filetype)
-        )
-        .as_bytes(),
+/// The multipart form the original SDKs send. OpenAI-compatible providers get `model` then the file
+/// part; `new File([...], name)` carries no type, so the file part is `application/octet-stream`.
+/// Mistral's SDK also sends `diarize=false` before the file and `stream=false` after it.
+fn multipart_body(model: &str, mistral: bool, filetype: &str, audio: &[u8]) -> (String, Bytes) {
+    let mut head = format!(
+        "--{MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n"
     );
+    if mistral {
+        head.push_str(&format!(
+            "--{MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name=\"diarize\"\r\n\r\nfalse\r\n"
+        ));
+    }
+    head.push_str(&format!(
+        "--{MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{filetype}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+    ));
+    let mut body = Vec::with_capacity(head.len() + audio.len() + 128);
+    body.extend_from_slice(head.as_bytes());
     body.extend_from_slice(audio);
-    body.extend_from_slice(format!("\r\n--{MULTIPART_BOUNDARY}--\r\n").as_bytes());
+    body.extend_from_slice(b"\r\n");
+    if mistral {
+        body.extend_from_slice(
+            format!(
+                "--{MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name=\"stream\"\r\n\r\nfalse\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(format!("--{MULTIPART_BOUNDARY}--\r\n").as_bytes());
     (
         format!("multipart/form-data; boundary={MULTIPART_BOUNDARY}"),
         Bytes::from(body),
