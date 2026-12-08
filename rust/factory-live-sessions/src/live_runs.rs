@@ -1,0 +1,193 @@
+//! Port of the in-process run check of `AgentController.listActiveThreadRuns` (the guard
+//! of `source-control-sessions.js` before a visibility change) and the live-session ops the
+//! visibility route performs on the controller: `getSession`, `deleteSession` and
+//! `setResourceId`.
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Run {
+    thread_id: String,
+    blocking: bool,
+}
+
+/// The runs executing in this process, keyed by run id.
+#[derive(Debug, Default)]
+pub struct LiveRunRegistry {
+    runs: Mutex<HashMap<String, Run>>,
+}
+
+impl LiveRunRegistry {
+    /// `agent_start`: the run `run_id` is executing on `thread_id`.
+    pub fn register_run(&self, thread_id: &str, run_id: &str, blocking: bool) {
+        self.runs().insert(
+            run_id.to_owned(),
+            Run {
+                thread_id: thread_id.to_owned(),
+                blocking,
+            },
+        );
+    }
+
+    /// Abort of one run: it is no longer executing, parked or not.
+    pub fn finish_run(&self, run_id: &str) {
+        self.runs().remove(run_id);
+    }
+
+    /// Deletion or abort of a thread: every run on it ends, parked or not.
+    pub fn finish_thread(&self, thread_id: &str) {
+        self.runs().retain(|_, run| run.thread_id != thread_id);
+    }
+
+    /// `agent_start`, held for the run's lifetime. Beginning an id that is already registered
+    /// replaces it, which is how a resumed run registers again. The guard ends the run on drop
+    /// unless `agent_end` reported it suspended.
+    pub fn begin_run(self: &Arc<Self>, thread_id: &str, run_id: &str, blocking: bool) -> RunGuard {
+        self.register_run(thread_id, run_id, blocking);
+        RunGuard {
+            registry: Arc::clone(self),
+            run_id: run_id.to_owned(),
+            parked: false,
+        }
+    }
+
+    /// Whether any run on one of `thread_ids` is blocking. The visibility guard uses this.
+    pub fn any_blocking_run(&self, thread_ids: &[String]) -> bool {
+        self.runs()
+            .values()
+            .any(|run| run.blocking && thread_ids.contains(&run.thread_id))
+    }
+
+    /// The threads with a blocking run, in no particular order.
+    pub fn active_thread_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .runs()
+            .values()
+            .filter(|run| run.blocking)
+            .map(|run| run.thread_id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    fn runs(&self) -> MutexGuard<'_, HashMap<String, Run>> {
+        self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One run's registration, from `begin_run`. A run that `agent_end` reports as suspended stays
+/// registered and keeps blocking its thread until it is finished through the registry.
+#[derive(Debug)]
+pub struct RunGuard {
+    registry: Arc<LiveRunRegistry>,
+    run_id: String,
+    parked: bool,
+}
+
+impl RunGuard {
+    /// `agent_end`: `suspended` is `reason === "suspended"`. Any other reason ends the run.
+    pub fn agent_end(&mut self, suspended: bool) {
+        self.parked = suspended;
+        if !suspended {
+            self.registry.finish_run(&self.run_id);
+        }
+    }
+}
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        if !self.parked {
+            self.registry.finish_run(&self.run_id);
+        }
+    }
+}
+
+/// The controller operations the visibility route needs on a materialized session. The
+/// native runtime implements this; the lock is never held across an await.
+pub trait LiveSessionController: Sync {
+    /// `controller.getSession(sessionId)` is defined.
+    fn live_session_exists(&self, session_id: &str) -> bool;
+    /// `controller.deleteSession({ sessionId })`.
+    fn delete_session(&self, session_id: &str) -> impl Future<Output = Result<(), String>> + Send;
+    /// `live.setResourceId({ resourceId })`.
+    fn set_resource_id(
+        &self,
+        session_id: &str,
+        resource_id: &str,
+    ) -> impl Future<Output = Result<(), String>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn blocking_run_on_listed_thread_is_active() {
+        let registry = LiveRunRegistry::default();
+        registry.register_run("thread-a", "run-1", true);
+        assert!(registry.any_blocking_run(&ids(&["thread-b", "thread-a"])));
+    }
+
+    #[test]
+    fn run_without_binding_row_still_blocks() {
+        let registry = LiveRunRegistry::default();
+        registry.register_run("session-own", "run-9", true);
+        assert!(registry.any_blocking_run(&ids(&["session-own"])));
+    }
+
+    #[test]
+    fn non_blocking_run_does_not_block() {
+        let registry = LiveRunRegistry::default();
+        registry.register_run("thread-a", "run-1", false);
+        assert!(!registry.any_blocking_run(&ids(&["thread-a"])));
+        assert!(registry.active_thread_ids().is_empty());
+    }
+
+    #[test]
+    fn finished_run_no_longer_blocks() {
+        let registry = LiveRunRegistry::default();
+        registry.register_run("thread-a", "run-1", true);
+        registry.finish_run("run-1");
+        assert!(!registry.any_blocking_run(&ids(&["thread-a"])));
+    }
+
+    #[test]
+    fn other_thread_does_not_block() {
+        let registry = LiveRunRegistry::default();
+        registry.register_run("thread-a", "run-1", true);
+        assert!(!registry.any_blocking_run(&ids(&["thread-b"])));
+    }
+
+    #[test]
+    fn suspended_run_keeps_blocking_until_finished() {
+        let registry = Arc::new(LiveRunRegistry::default());
+        let mut run = registry.begin_run("thread-a", "run-1", true);
+        run.agent_end(true);
+        drop(run);
+        assert!(registry.any_blocking_run(&ids(&["thread-a"])));
+        registry.finish_run("run-1");
+        assert!(!registry.any_blocking_run(&ids(&["thread-a"])));
+    }
+
+    #[test]
+    fn dropped_unparked_run_stops_blocking() {
+        let registry = Arc::new(LiveRunRegistry::default());
+        drop(registry.begin_run("thread-a", "run-1", true));
+        assert!(!registry.any_blocking_run(&ids(&["thread-a"])));
+    }
+
+    #[test]
+    fn finish_thread_ends_parked_runs() {
+        let registry = Arc::new(LiveRunRegistry::default());
+        let mut run = registry.begin_run("thread-a", "run-1", true);
+        run.agent_end(true);
+        drop(run);
+        registry.finish_thread("thread-a");
+        assert!(!registry.any_blocking_run(&ids(&["thread-a"])));
+    }
+}
