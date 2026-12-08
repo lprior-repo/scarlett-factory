@@ -177,6 +177,29 @@ impl PgSessionLookup {
     pub(crate) fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// Session lookup that only returns a row owned by `org_id`. A session from another org is
+    /// indistinguishable from an absent one, so callers cannot probe cross-tenant session ids.
+    pub(crate) async fn get_by_session_id_in_org(
+        &self,
+        org_id: &str,
+        session_id: &str,
+    ) -> Result<Option<SessionRow>, Failure> {
+        let row = sqlx::query_as::<_, SessionRecord>(
+            "SELECT user_id, org_id, project_repository_id \
+             FROM source_control_sessions WHERE session_id = $1 AND org_id = $2 LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(org_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| Failure(error.to_string()))?;
+        Ok(row.map(|row| SessionRow {
+            user_id: Some(row.user_id),
+            org_id: Some(row.org_id),
+            project_repository_id: Some(row.project_repository_id),
+        }))
+    }
 }
 
 #[derive(FromRow)]
@@ -374,6 +397,35 @@ mod database_tests {
 
         let absent = lookup.get_by_session_id(&unique("absent")).await;
         assert!(matches!(absent, Ok(None)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs SCARLETT_PG_TEST_URL on a disposable database"]
+    async fn org_scoped_session_lookup_hides_other_tenants() -> Result<(), sqlx::Error> {
+        let pool = pool().await?;
+        let session_id = unique("sc-org-session");
+        sqlx::query(
+            "INSERT INTO source_control_sessions \
+             (id, session_id, project_repository_id, org_id, user_id, branch, base_branch, \
+              created_at, updated_at) \
+             VALUES (gen_random_uuid(), $1, 'repo-org', 'org-owner', 'user-owner', 'main', \
+              'main', now(), now())",
+        )
+        .bind(session_id.as_str())
+        .execute(&pool)
+        .await?;
+
+        let lookup = PgSessionLookup::new(pool.clone());
+        let owned = lookup.get_by_session_id_in_org("org-owner", &session_id).await;
+        let Ok(Some(row)) = owned else {
+            panic!("owning org must see its session");
+        };
+        assert_eq!(row.user_id.as_deref(), Some("user-owner"));
+
+        // Another org must see exactly what an absent session looks like.
+        let other = lookup.get_by_session_id_in_org("org-intruder", &session_id).await;
+        assert!(matches!(other, Ok(None)));
         Ok(())
     }
 }
