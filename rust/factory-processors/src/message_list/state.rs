@@ -96,7 +96,11 @@ pub struct MessageStateManager {
 
 impl MessageStateManager {
     /// `addToSource`. `System` is not a tracked source in the dist and throws there.
-    pub fn add_to_source(&mut self, id: &str, source: MessageSource) -> Result<(), String> {
+    pub fn add_to_source(
+        &mut self,
+        message: &TrackedMessage,
+        source: MessageSource,
+    ) -> Result<(), String> {
         match source {
             MessageSource::Memory => {
                 self.memory.insert(message);
@@ -214,7 +218,10 @@ impl MessageStateManager {
         ];
         sets.into_iter()
             .map(|(key, set)| {
-                let ids = set.iter().map(|id| Value::String(id.to_owned())).collect();
+                let ids = set
+                    .iter()
+                    .map(|message| Value::String(message.id.clone()))
+                    .collect();
                 (key.to_owned(), Value::Array(ids))
             })
             .collect()

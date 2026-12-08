@@ -44,14 +44,20 @@ fn apply(state: &mut MessageStateManager, op: Op) -> Result<(), String> {
 fn source_tracking_matches_dist_after_each_step() -> Result<(), String> {
     let vectors = vectors()?;
     let ops = [
-        ("memory m1", Op::Add("m1", "memory")),
-        ("input m2", Op::Add("m2", "input")),
-        ("response m3", Op::Add("m3", "response")),
-        ("context m4", Op::Add("m4", "context")),
-        ("user m5", Op::Add("m5", "user")),
-        ("response m1 (moves from memory)", Op::Add("m1", "response")),
-        ("response m2 (moves from input)", Op::Add("m2", "response")),
-        ("removeMessage m3", Op::Remove("m3")),
+        ("memory m1", Op::Add(1, "m1", "memory")),
+        ("input m2", Op::Add(2, "m2", "input")),
+        ("response m3", Op::Add(3, "m3", "response")),
+        ("context m4", Op::Add(4, "m4", "context")),
+        ("user m5", Op::Add(5, "m5", "user")),
+        (
+            "response m1 (moves from memory)",
+            Op::Add(1, "m1", "response"),
+        ),
+        (
+            "response m2 (moves from input)",
+            Op::Add(2, "m2", "response"),
+        ),
+        ("removeMessage m3", Op::Remove(3, "m3")),
         ("clearContextMessages", Op::ClearContext),
     ];
     let steps = vectors["caseA"]["steps"].as_array().ok_or("steps")?;
@@ -112,8 +118,15 @@ fn is_new_message_and_tracking_match_dist() -> Result<(), String> {
 fn system_source_throws_like_dist() -> Result<(), String> {
     let vectors = vectors()?;
     let mut state = MessageStateManager::default();
-    let threw = apply(&mut state, Op::Add("m1", "system")).is_err();
-    assert_eq!(Value::from(threw), vectors["caseD"]["systemSourceThrows"]);
+    let error = apply(&mut state, Op::Add(1, "m1", "system"));
+    assert_eq!(
+        Value::from(error.is_err()),
+        vectors["caseD"]["systemSourceThrows"]
+    );
+    assert_eq!(
+        error.err().as_deref(),
+        vectors["caseD"]["systemErrorText"].as_str()
+    );
     Ok(())
 }
 
