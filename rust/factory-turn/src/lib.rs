@@ -11,6 +11,7 @@ use std::fmt;
 pub mod agent_catalog;
 pub mod credential_policy;
 pub mod default_model;
+pub mod generate;
 pub mod memory_settings;
 pub mod message_store;
 pub mod model_packs;
