@@ -228,11 +228,14 @@ async fn custom_providers_response(
     headers: &HeaderMap,
 ) -> Response {
     if !local {
-        return native_json(
+        let mut response = native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
             headers,
         );
+        // Hono's CORS echoes the comma-joined repeated Origin; the browser rejects that value.
+        super::factory_request_gate::add_gate_cors(headers, response.headers_mut());
+        return response;
     }
     if !domain.ensure_ready().await {
         return native_json(
@@ -328,13 +331,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn repeated_origin_is_unauthorized_even_when_each_value_is_loopback() {
-        let status = status_of(request(
-            "127.0.0.1:4111",
-            &["http://localhost:4111", "http://127.0.0.1:4111"],
-        ))
+    async fn repeated_origin_is_unauthorized_and_echoes_the_combined_origin() {
+        // Node's Headers.get comma-joins the two Origin values; that string is what CORS echoes.
+        let response = custom_providers_response(
+            &domain(),
+            false,
+            request(
+                "127.0.0.1:4111",
+                &["http://localhost:4111", "http://127.0.0.1:4111"],
+            )
+            .headers(),
+        )
         .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response.headers().get("access-control-allow-origin").expect("ACAO"),
+            "http://localhost:4111, http://127.0.0.1:4111",
+        );
     }
 
     #[tokio::test]

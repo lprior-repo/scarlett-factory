@@ -527,7 +527,7 @@ fn route_matches(pattern: &str, path: &str) -> bool {
     }
 }
 
-fn add_gate_cors(headers: &HeaderMap, response: &mut HeaderMap) {
+pub(super) fn add_gate_cors(headers: &HeaderMap, response: &mut HeaderMap) {
     super::factory_health::add_cors(headers, response);
     let mut origins = headers.get_all(header::ORIGIN).iter();
     let Some(first) = origins.next() else {
