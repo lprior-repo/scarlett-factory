@@ -88,9 +88,9 @@ pub(super) fn native_response(
     }
 }
 
-/// `resume-async`: the remaining steps run through the processor hook over the stored
-/// input; the resumed task-state record carries its resume fields.
-fn resume_async(replay: &Replay<'_>) -> Value {
+/// The resumed run: the remaining steps execute through the processor hook over the stored
+/// input, then the resumed task-state record is recorded with its resume fields.
+fn resume_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
     let mut run = dev::workflow::engine::run_steps(
         &OTHER_STEPS,
         Some(replay.input.clone()),
@@ -102,7 +102,11 @@ fn resume_async(replay: &Replay<'_>) -> Value {
     }
     run.steps
         .insert(TASK_STATE.to_owned(), task_state_record(replay));
-    dev::workflow::engine::response(replay.run_id, run)
+    run
+}
+
+fn resume_async(replay: &Replay<'_>) -> Value {
+    dev::workflow::engine::response(replay.run_id, resume_run(replay))
 }
 
 /// The resumed task-state record: it completes with no output and echoes the stored start.
@@ -118,14 +122,17 @@ fn task_state_record(replay: &Replay<'_>) -> Value {
 }
 
 /// `time-travel-async` and `restart-async`: every step replays with the run input as output.
-fn replay_async(replay: &Replay<'_>) -> Value {
-    let run = dev::workflow::engine::run_steps(
+fn replay_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
+    dev::workflow::engine::run_steps(
         &all_steps(),
         Some(replay.input.clone()),
         || replay.now,
         |_, input| Ok(input.cloned().unwrap_or(Value::Null)),
-    );
-    dev::workflow::engine::response(replay.run_id, run)
+    )
+}
+
+fn replay_async(replay: &Replay<'_>) -> Value {
+    dev::workflow::engine::response(replay.run_id, replay_run(replay))
 }
 
 fn all_steps() -> Vec<&'static str> {
@@ -196,75 +203,35 @@ fn step_record(
     record
 }
 
-/// `resume-stream`: task-state is resumed first; the other steps run with empty payloads.
-fn resume_events(replay: &Replay<'_>) -> Vec<String> {
+/// Streams a run's steps: each start and result carries the executed record's `startedAt`,
+/// `endedAt` and `output`. Only task-state is stored, so it alone takes the stored status
+/// slot, and on resume it also carries the resume fields.
+fn step_events(
+    run: &dev::workflow::engine::StepRun<'_>,
+    replay: &Replay<'_>,
+    resume: bool,
+    payload: &Value,
+    finish: Value,
+) -> Vec<String> {
     let mut events = vec![start_event(replay)];
     for id in all_steps() {
         let call_id = uuid::Uuid::new_v4().to_string();
-        let resumed = id == TASK_STATE;
-        let started_at = if resumed {
-            replay.task_started_at.clone()
-        } else {
-            json!(replay.now)
-        };
-        let empty = json!({});
-        let start = step_record(
-            replay,
-            resumed,
-            resumed,
-            "running",
-            &started_at,
-            &empty,
-            vec![],
-        );
-        let result = step_record(
-            replay,
-            resumed,
-            resumed,
-            "success",
-            &started_at,
-            &empty,
-            vec![("output", json!({})), ("endedAt", json!(replay.now))],
-        );
-        events.push(stream_event(
-            "workflow-step-start",
-            replay.run_id,
-            step_fields(id, &call_id, start),
-        ));
-        events.push(stream_event(
-            "workflow-step-result",
-            replay.run_id,
-            step_fields(id, &call_id, result),
-        ));
-    }
-    events.push(finish_event(replay.run_id, json!({})));
-    events
-}
-
-/// `time-travel-stream`: every step replays with the run input as payload and output.
-fn replay_events(replay: &Replay<'_>) -> Vec<String> {
-    let mut events = vec![start_event(replay)];
-    for id in all_steps() {
-        let call_id = uuid::Uuid::new_v4().to_string();
+        let record = run.steps.get(id).unwrap_or(&Value::Null);
         let stored = id == TASK_STATE;
-        let now = json!(replay.now);
-        let start = step_record(
-            replay,
-            stored,
-            false,
-            "running",
-            &now,
-            &replay.input,
-            vec![],
-        );
+        let resumed = resume && stored;
+        let started_at = &record["startedAt"];
+        let start = step_record(replay, stored, resumed, "running", started_at, payload, vec![]);
         let result = step_record(
             replay,
             stored,
-            false,
+            resumed,
             "success",
-            &now,
-            &replay.input,
-            vec![("output", replay.input.clone()), ("endedAt", now.clone())],
+            started_at,
+            payload,
+            vec![
+                ("output", record["output"].clone()),
+                ("endedAt", record["endedAt"].clone()),
+            ],
         );
         events.push(stream_event(
             "workflow-step-start",
@@ -277,15 +244,23 @@ fn replay_events(replay: &Replay<'_>) -> Vec<String> {
             step_fields(id, &call_id, result),
         ));
     }
-    events.push(finish_event(replay.run_id, replay.input.clone()));
+    events.push(finish_event(replay.run_id, finish));
     events
 }
 
 /// Streams the events of a stream route as one RS-framed response.
 fn stream_response(route: &str, replay: &Replay<'_>, headers: &HeaderMap) -> Response {
     let events = match route {
-        "resume-stream" => resume_events(replay),
-        _ => replay_events(replay),
+        "resume-stream" => {
+            let run = resume_run(replay);
+            let finish = run.outcome.clone().unwrap_or_else(|error| error);
+            step_events(&run, replay, true, &json!({}), finish)
+        }
+        _ => {
+            let run = replay_run(replay);
+            let finish = run.outcome.clone().unwrap_or_else(|error| error);
+            step_events(&run, replay, false, &replay.input, finish)
+        }
     };
     respond(Body::from(frame(&events)), headers)
 }
