@@ -63,6 +63,7 @@ fn untouched_review_seed_cases_match_original() -> TestResult {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .unwrap_or_else(|| "factory".to_owned()),
+            description: None,
             phases: match row_value.get("phaseKeys") {
                 Some(keys) => match keys.as_array() {
                     Some(keys) => keys
@@ -236,6 +237,7 @@ fn own_review_board_cases_match_original() -> TestResult {
                 revision: 1,
                 created_by: "factory".to_owned(),
                 updated_by: "factory".to_owned(),
+                description: None,
                 phases: vec![
                     StoredPhase {
                         key: "intake".to_owned(),
@@ -276,6 +278,7 @@ fn own_review_board_cases_match_original() -> TestResult {
                 revision: 2,
                 created_by: "factory".to_owned(),
                 updated_by: "user@example.com".to_owned(),
+                description: None,
                 phases: vec![
                     StoredPhase {
                         key: "intake".to_owned(),
@@ -316,6 +319,7 @@ fn own_review_board_cases_match_original() -> TestResult {
                 revision: 1,
                 created_by: "factory".to_owned(),
                 updated_by: "factory".to_owned(),
+                description: None,
                 phases: vec![
                     StoredPhase {
                         key: "intake".to_owned(),

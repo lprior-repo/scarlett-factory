@@ -128,6 +128,9 @@ pub fn work_seed_with_triage() -> StoredBoard {
     StoredBoard {
         key: "work".to_owned(),
         name: "Work".to_owned(),
+        revision: 1,
+        created_by: "factory".to_owned(),
+        updated_by: "factory".to_owned(),
         description: None,
         phases: vec![
             intake(),

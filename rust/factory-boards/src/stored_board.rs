@@ -38,10 +38,10 @@ pub struct StoredPhase {
 pub struct StoredBoard {
     pub key: String,
     pub name: String,
-pub revision: i32,
-pub created_by: String,
-pub updated_by: String,
-pub description: Option<String>,
+    pub revision: i32,
+    pub created_by: String,
+    pub updated_by: String,
+    pub description: Option<String>,
     pub phases: Vec<StoredPhase>,
 }
 

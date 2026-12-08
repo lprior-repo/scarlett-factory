@@ -332,12 +332,16 @@ Project boards (`src/project_boards.rs`, `project-boards.js`):
 Project board cache (`src/project_board_cache.rs`, `ProjectBoardCache` class):
 - Per-project board cache with TTL rechecking and version-based invalidation.
 - Caching logic, invalidation, and compilation with stored boards.
+- `merge_code_behaviour` wired into compile: code boards with stored rows merge code behaviour with stored phases (carries tools, events, transitionPolicy, sourceClosed; reports problems for unfit pieces).
+- `release_review_cards` wired into seed: called before seeding the review board, per JS.
+- Scope key uses NUL separator (`orgId\0factoryProjectId`), matching JS `scopeKey`.
 - Consistent snapshot retry loop (up to SNAPSHOT_ATTEMPTS=3 retries when readVersion differs from snapshot version).
 - Board migration support (`BoardMigration` struct, `apply_board_migrations` in `BoardStorage`).
 - Preload method for loading all projects' boards (sequential in sync Rust).
 - Full constructor options: `code_registry`, `storage`, `code_skills`, `project_skills`, `projects`, `seeds`, `app_boards`, `recheck_ms`, `now`, `warn`, `review_board_in_use`, `release_review_cards`, `occupied_phases`.
 - Dependencies injected through traits: `BoardStorage`, `ProjectSkills`, `Projects`, `BoardRegistry`.
 - Not ported: in-flight load deduplication (requires Promise-based concurrency, not applicable in sync Rust).
+- `code_skills`, `project_skills`, and `occupied_phases` are accepted as options and `project_skills` drives the skills revision check in refresh, but skill-problem checking (`findBoardSkillProblems`) and occupied-phase migration context are not ported, so these fields do not affect compile output.
 
 Fixtures:
 - `tests/fixtures/board_original.json`: 5 boards and 8 refusals.

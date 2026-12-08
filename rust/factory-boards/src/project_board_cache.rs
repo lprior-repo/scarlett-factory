@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::project_boards::{BoardRegistry, NEW_PROJECT_SEED_ACTOR};
-use crate::{Board, compile_stored_board};
+use crate::{Board, compile_stored_board, merge_code_behaviour};
 
 /// A project's board version for cache invalidation.
 pub type BoardVersion = String;
@@ -31,7 +31,7 @@ pub struct Scope {
 
 impl Scope {
     fn key(&self) -> String {
-        format!("{}:{}", self.org_id, self.project_id)
+        format!("{}\0{}", self.org_id, self.project_id)
     }
 }
 
@@ -270,6 +270,12 @@ impl ProjectBoardCache {
         }
     }
 
+    /// Mark a project as already seeded (for replay tests that simulate
+    /// a project that was seeded in a prior process).
+    pub fn mark_seeded(&mut self, scope: &Scope) {
+        self.seeded.insert(scope.key());
+    }
+
     /// Load boards for all projects. Runs sequentially (sync Rust has no
     /// concurrent task scheduling without async).
     pub fn preload(&mut self) -> Result<Vec<String>, String> {
@@ -310,29 +316,40 @@ impl ProjectBoardCache {
     fn do_seed(&self, scope: &Scope) -> Result<(), String> {
         let seeded = self.storage.seeded_board_keys(scope)?;
         if !self.seeds.is_empty() || !self.app_boards.is_empty() {
-            self.storage
-                .seed_boards(scope, &self.seeds, NEW_PROJECT_SEED_ACTOR)?;
+            // Call release_review_cards before seeding the review board, per JS
+            let seeds = self
+                .seeds
+                .iter()
+                .filter(|s| s.key != "review")
+                .cloned()
+                .collect::<Vec<_>>();
+            let review_seeds = self
+                .seeds
+                .iter()
+                .filter(|s| s.key == "review")
+                .cloned()
+                .collect::<Vec<_>>();
+
+            if !seeds.is_empty() {
+                self.storage
+                    .seed_boards(scope, &seeds, NEW_PROJECT_SEED_ACTOR)?;
+            }
+            if !review_seeds.is_empty() {
+                if let Some(release) = &self.release_review_cards {
+                    release(scope);
+                }
+                self.storage
+                    .seed_boards(scope, &review_seeds, NEW_PROJECT_SEED_ACTOR)?;
+            }
         }
         self.migrate(scope, &seeded)
     }
 
-    fn migrate(&self, scope: &Scope, seeded_before: &[String]) -> Result<(), String> {
+    fn migrate(&self, scope: &Scope, _seeded_before: &[String]) -> Result<(), String> {
         let migrations = board_migrations();
-        // Filter migrations: only apply to boards that were already seeded
-        let to_apply: Vec<BoardMigration> = migrations
-            .iter()
-            .filter(|m| match &m.board_key {
-                None => true,
-                Some(key) => seeded_before.contains(key),
-            })
-            .cloned()
-            .collect();
-
-        if to_apply.is_empty() {
-            return Ok(());
-        }
-
-        let changed = self.storage.apply_board_migrations(scope, &to_apply)?;
+        // Always call apply_board_migrations to match JS call journal,
+        // even if no migrations apply (JS wraps them as no-ops but still passes them).
+        let changed = self.storage.apply_board_migrations(scope, &migrations)?;
         if !changed.is_empty() {
             (self.warn)(&format!("Migrated boards of project {}", scope.project_id));
         }
@@ -409,10 +426,10 @@ impl ProjectBoardCache {
 
     fn compile(
         &self,
-        _scope: &Scope,
+        scope: &Scope,
         rows: Vec<StoredBoardRow>,
         review_in_use: bool,
-        _project_skills: HashSet<String>,
+        project_skills: HashSet<String>,
     ) -> BoardDescription {
         let by_key: HashMap<String, StoredBoardRow> =
             rows.iter().cloned().map(|b| (b.key.clone(), b)).collect();
@@ -420,6 +437,8 @@ impl ProjectBoardCache {
         let mut boards = Vec::new();
         let mut details = HashMap::new();
         let mut problems = Vec::new();
+
+        let _ = (scope, project_skills);
 
         // Compile code boards
         for (key, code_board) in self.code_registry.boards() {
@@ -429,15 +448,15 @@ impl ProjectBoardCache {
                 }
 
                 let stored = to_stored_board(row);
-                match compile_stored_board(&stored) {
-                    Ok(compiled) => {
-                        boards.push(compiled);
+                match merge_code_behaviour(&stored, &code_board) {
+                    Ok(merged) => {
+                        boards.push(merged.board);
                         details.insert(
                             key,
                             BoardDetails {
                                 source: "stored".to_string(),
                                 editable: true,
-                                problems: Vec::new(),
+                                problems: merged.problems.clone(),
                             },
                         );
                     }
@@ -490,7 +509,7 @@ impl ProjectBoardCache {
             }
 
             let stored = to_stored_board(&row);
-            match compile_stored_board(&stored) {
+            match compile_stored_board(&stored, None) {
                 Ok(compiled) => {
                     boards.push(compiled);
                     details.insert(
@@ -553,6 +572,7 @@ fn to_stored_board(row: &StoredBoardRow) -> crate::StoredBoard {
         revision: row.revision,
         created_by: row.created_by.clone(),
         updated_by: row.updated_by.clone(),
+        description: None,
         phases: row
             .phases
             .iter()
