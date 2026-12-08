@@ -19,6 +19,7 @@ mod fresh_schema;
 #[path = "../../parity/factory-pg-mastra-schemas.rs"]
 mod mastra_schemas;
 mod http1_front;
+mod studio_assets;
 mod http1_serve;
 
 use std::error::Error;
@@ -327,7 +328,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let ui_routes = UiRoutes {
         studio: match launch_environment::var("MASTRACODE_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
-            _ => None,
+            Some(_) => None,
+            None => match studio_assets::default_dist(&launch_root::root()) {
+                Some(path) => Some(UiDist::open(path).await?),
+                None => None,
+            },
         },
         dioxus: match launch_environment::var("SCARLETT_DIOXUS_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
