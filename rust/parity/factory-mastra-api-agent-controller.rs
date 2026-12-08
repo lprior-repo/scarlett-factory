@@ -418,6 +418,8 @@ async fn owner_transfer(
             json!({"error":"Authentication required"}),
         );
     };
+    // Mastra's `withThreadOwnershipMutex` serializes the whole transfer per thread (`agent-controller-uT4kW9LT.js:2244-2264`).
+    let _ownership = storage.thread_owner_locks.lock(thread_id).await;
     let resource_id = match load_thread_resource_id(&storage.pool, session_id).await {
         Ok(Some(resource)) => resource
             .filter(|id| !id.is_empty())
@@ -453,14 +455,26 @@ async fn owner_transfer(
         .bind(author)
         .execute(&storage.pool)
         .await;
-        match updated {
-            Ok(result) if result.rows_affected() == 1 => {}
-            Ok(_) | Err(_) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":format!("Failed to persist owner for thread: {thread_id}")}),
-                );
-            }
+        let persist_failure = || {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!("Failed to persist owner for thread: {thread_id}")}),
+            )
+        };
+        if !matches!(updated, Ok(result) if result.rows_affected() == 1) {
+            return persist_failure();
+        }
+        // Mastra re-reads the owner before emitting and throws when it does not match (`agent-controller-uT4kW9LT.js:2254-2256`).
+        let persisted = sqlx::query_scalar::<_, Option<String>>(
+            r#"SELECT metadata->>'ownerId' FROM mastra_threads WHERE id = $1"#,
+        )
+        .bind(thread_id)
+        .fetch_optional(&storage.pool)
+        .await;
+        match persisted {
+            Ok(Some(Some(owner))) if owner == author => {}
+            Ok(_) => return persist_failure(),
+            Err(error) => return owner_read_failure(&error),
         }
     }
     (StatusCode::OK, json!({"ok":true,"ownerId":author}))

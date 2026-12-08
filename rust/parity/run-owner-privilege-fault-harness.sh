@@ -165,6 +165,24 @@ if [[ ${1:-} == --inner ]]; then
     expect_error owner-f "Failed to persist owner for thread: owner-t-fault"
     echo "-- rows (owner-t-fault must be unchanged):"; rows
 
+    echo "== PHASE G: four contending transfers on one thread (per-thread lock serializes them)"
+    reset_other
+    pids=()
+    for i in 1 2 3 4; do
+      ( call "contend-$i" POST "$owner_path" >"$LAB/contend-$i.status" ) &
+      pids+=("$!")
+    done
+    wait "${pids[@]}"
+    for i in 1 2 3 4; do
+      status=$(cat "$LAB/contend-$i.status")
+      show "contend-$i" "$status"
+      expect_status "$status" 200 "contend-$i"
+      expect_owner_ok "contend-$i"
+    done
+    echo "-- rows (owner-t-other must be local):"; rows
+    [[ $("${admin[@]}" -At -c "SELECT metadata->>'ownerId' FROM mastra_threads WHERE id = 'owner-t-other'") == local ]] \
+      || { printf 'FAIL contend-rows: owner-t-other is not local\n' >&2; exit 1; }
+
     echo "== PHASE E: every grant restored, health and healthy transfer"
     health health-e
     reset_other

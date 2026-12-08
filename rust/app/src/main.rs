@@ -495,6 +495,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = units::router(
         units::ProjectReads {
             pool,
+            thread_owner_locks: units::ThreadOwnershipLocks::default(),
             om_boot: units::OmBoot::from_settings(&boot_settings.doc),
             split_window,
             integrations,

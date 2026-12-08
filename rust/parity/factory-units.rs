@@ -402,7 +402,8 @@ pub(crate) mod github_collaborator;
 pub(crate) mod gitlab;
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError, Weak};
 
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -513,9 +514,61 @@ pub(crate) struct OmBoot {
     pub(crate) unmodelled: bool,
 }
 
+/// Per-thread serialization shared by every owner claim and transfer in this process. Mastra's
+/// `withThreadOwnershipMutex` (`agent-controller-uT4kW9LT.js:1917-1932`) holds one lock per threadId across
+/// `transferOwnership`'s check, write, verify and emit (`agent-controller-uT4kW9LT.js:2244-2264`).
+#[derive(Clone, Default)]
+pub struct ThreadOwnershipLocks(Arc<std::sync::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>>);
+
+impl ThreadOwnershipLocks {
+    /// Waits for the thread's lock. The guard owns the lock entry; an entry with no holders is dropped the next
+    /// time a new thread registers.
+    pub(crate) async fn lock(&self, thread_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let entry = {
+            let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            match map.get(thread_id).and_then(Weak::upgrade) {
+                Some(live) => live,
+                None => {
+                    map.retain(|_, held| held.strong_count() > 0);
+                    let fresh = Arc::new(tokio::sync::Mutex::new(()));
+                    map.insert(thread_id.to_owned(), Arc::downgrade(&fresh));
+                    fresh
+                }
+            }
+        };
+        entry.lock_owned().await
+    }
+}
+
+#[cfg(test)]
+mod thread_owner_lock_tests {
+    use super::ThreadOwnershipLocks;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn same_thread_waits_for_holder_while_other_threads_proceed() {
+        let locks = ThreadOwnershipLocks::default();
+        let held = locks.lock("t-a").await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), locks.lock("t-a"))
+                .await
+                .is_err(),
+            "second transfer on the same thread must wait for the holder",
+        );
+        tokio::time::timeout(Duration::from_secs(5), locks.lock("t-b"))
+            .await
+            .expect("a different thread must not wait on t-a");
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(5), locks.lock("t-a"))
+            .await
+            .expect("released thread lock must be acquirable");
+    }
+}
+
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub thread_owner_locks: ThreadOwnershipLocks,
     pub(crate) split_window: SplitWindow,
     pub(crate) om_boot: OmBoot,
     pub integrations: &'static [&'static str],
