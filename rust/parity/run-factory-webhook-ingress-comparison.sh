@@ -11,10 +11,12 @@ SCRIPT=$(realpath -e -- "$0")
 CASES=$(dirname "$SCRIPT")/webhook-ingress-cases.txt
 FIXTURE=$(dirname "$SCRIPT")/github-api-fixture.py
 DB=scarlett_rust_parity
+# Own port, never 54339 (the replay runner's cluster). Unix socket only: listen_addresses is empty.
+export PGPORT=55421
 
 run_inner() {
   local server='' fixture=''
-  local db_url="postgres://factory@localhost/$DB?host=$LAB/pgsock"
+  local db_url="postgres://factory@localhost:$PGPORT/$DB?host=$LAB/pgsock"
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     [[ -z ${fixture:-} ]] || kill -TERM "$fixture" 2>/dev/null || true
@@ -144,6 +146,6 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --uid 0 --gid 0 -
   --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
   --proc /proc --dev /dev \
   --ro-bind "$LAB/hosts" /etc/hosts --ro-bind "$LAB/nsswitch.conf" /etc/nsswitch.conf \
-  --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" \
+  --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv PGPORT "$PGPORT" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" \
   /bin/bash "$SCRIPT" --inner
 printf 'LAB=%s\n' "$LAB"
