@@ -20,6 +20,8 @@ native-only = []
 [dependencies]
 aes-gcm = "0.10.3"
 axum = "0.8"
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["server-graceful", "service", "tokio"] }
 base64 = "0.22"
 chrono = "0.4"
 chrono-tz = "=0.10.4"

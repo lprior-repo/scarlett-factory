@@ -67,7 +67,7 @@ async fn match_board_path(
 }
 
 // The Mastra dev server falls through to its HTML shell unless a /web GET explicitly accepts JSON.
-fn explicitly_accepts_json(headers: &HeaderMap) -> bool {
+pub(super) fn explicitly_accepts_json(headers: &HeaderMap) -> bool {
     let mut values = headers
         .get_all(header::ACCEPT)
         .iter()
