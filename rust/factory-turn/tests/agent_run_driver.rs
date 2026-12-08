@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use factory_turn::FactoryError;
 use factory_turn::provider::{AsyncProvider, ProviderReply, WireRequest};
 use factory_turn::turn_loop::{
-    Authorization, ParkedCall, RunLifecycle, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn,
+    Authorization, ParkedCall, RunLifecycle, ToolAuthorizer, TurnCall, TurnFailure, Unrestricted,
+    drive_turn,
 };
 use factory_turn::turn_messages::{Message, Part, ToolOutput};
 use factory_turn::turn_registry::{Registry, TurnTools};
@@ -175,8 +176,7 @@ fn denied_call_never_runs_its_handler_and_the_model_sees_the_reason() -> TestRes
         &authorizer,
         &Unrestricted,
         &config(),
-        "hi",
-        &tools,
+        TurnCall::new("hi", &tools),
     ))
     .map_err(|failure| format!("turn failed: {failure:?}"))?;
 
@@ -231,8 +231,7 @@ fn allowed_call_runs_the_handler_and_checkpoints_each_step() -> TestResult {
         &Unrestricted,
         &recorder,
         &config(),
-        "hi",
-        &tools,
+        TurnCall::new("hi", &tools),
     ))
     .map_err(|failure| format!("turn failed: {failure:?}"))?;
 
@@ -267,8 +266,7 @@ fn cancelled_turn_stops_before_its_next_model_call() -> TestResult {
         &Unrestricted,
         &recorder,
         &config(),
-        "hi",
-        &tools,
+        TurnCall::new("hi", &tools),
     ));
 
     assert_eq!(
@@ -315,8 +313,7 @@ fn parked_call_stops_the_turn_before_any_call_in_its_step_runs() -> TestResult {
         &ParkOnHold,
         &Recorder::default(),
         &config(),
-        "hi",
-        &tools,
+        TurnCall::new("hi", &tools),
     ))
     .map_err(|failure| format!("turn failed: {failure:?}"))?;
 

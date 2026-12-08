@@ -15,6 +15,7 @@ bytes = "1.12.2"
 http = "1.6.0"
 rig-reqwest = "=0.47.1"
 tokio = { version = "1.54.1", features = ["rt", "net", "time"] }
+mastra-contracts = { path = "../mastra-contracts" }
 
 [lints.rust]
 unsafe_code = "forbid"
