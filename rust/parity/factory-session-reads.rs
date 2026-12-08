@@ -67,6 +67,7 @@ enum PerPage {
 struct Query {
     page: u64,
     per_page: PerPage,
+    unmodeled: bool,
 }
 
 // `source_control_sessions` joined through its project repository to a connection on one of the
@@ -136,6 +137,9 @@ pub(super) async fn get<'a>(
     {
         return Ok(Read::ThreadNotFound);
     }
+    if query.unmodeled {
+        return Ok(Read::UseOriginal);
+    }
 
     let (limit, offset) = match query.per_page {
         PerPage::Count(0) => {
@@ -194,32 +198,53 @@ pub(super) async fn get<'a>(
     Ok(Read::Native(page_json(messages, total, &query, has_more)))
 }
 
-/// Query keys the route reads, parsed as zod parses them. `UseOriginal` for the keys this read
-/// does not model (`limit`, `orderBy`, `include`, `filter`), bracketed or duplicated keys.
-/// Unknown keys are ignored, as zod strips them.
+/// Query keys the route reads, parsed as zod parses them. `limit`, `orderBy`, `include` and
+/// `filter` are validated here and flag the query `unmodeled`: an existing thread is then read
+/// by the original, since this read does not model their effect on the page. Bracketed or
+/// duplicated keys this read does not model, and `orderBy` directions other than ASC or DESC,
+/// are `UseOriginal`. Unknown keys are ignored, as zod strips them.
 fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Parsed {
     let mut session_scope = false;
     let mut page = None;
     let mut per_page = None;
+    let mut limit = None;
+    let mut order_field = None;
+    let mut order_direction = None;
+    let mut unmodeled = false;
     for (key, value) in query {
-        if let Some((base, _)) = key.split_once('[')
-            && matches!(
-                base,
-                "sessionScope" | "limit" | "orderBy" | "include" | "filter" | "page" | "perPage"
-            )
-        {
-            return Parsed::UseOriginal;
-        }
+        let base = key.split_once('[').map_or(key, |(base, _)| base);
         match key {
             "sessionScope" if !session_scope => session_scope = true,
             "page" if page.is_none() => page = Some(value),
             "perPage" if per_page.is_none() => per_page = Some(value),
-            "sessionScope" | "limit" | "orderBy" | "include" | "filter" | "page" | "perPage" => {
+            "limit" if limit.is_none() => {
+                limit = Some(value);
+                unmodeled = true;
+            }
+            "orderBy[field]" if order_field.is_none() => {
+                order_field = Some(value);
+                unmodeled = true;
+            }
+            "orderBy[direction]" if order_direction.is_none() => {
+                order_direction = Some(value);
+                unmodeled = true;
+            }
+            "orderBy" | "include" | "filter" => unmodeled = true,
+            _ if matches!(base, "include" | "filter") => unmodeled = true,
+            _ if matches!(
+                base,
+                "sessionScope" | "limit" | "orderBy" | "page" | "perPage"
+            ) =>
+            {
                 return Parsed::UseOriginal;
             }
             _ => {}
         }
     }
+    if order_direction.is_some_and(|direction| !matches!(direction, "ASC" | "DESC")) {
+        return Parsed::UseOriginal;
+    }
+    let combined = limit.is_some() && per_page.is_some();
     let mut issues = Vec::new();
     if session_scope {
         issues.push(issue(
@@ -246,8 +271,29 @@ fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Parsed {
             }
         },
     };
+    if let Some(raw) = limit
+        && let Err(found) = int_query("limit", raw, false)
+    {
+        issues.extend(found);
+    }
+    if order_field.is_some_and(|field| field != "createdAt") {
+        issues.push(issue(
+            "orderBy.field",
+            "Invalid input: expected \"createdAt\"",
+        ));
+    }
+    if combined && issues.is_empty() {
+        issues.push(issue(
+            "limit",
+            "limit cannot be combined with perPage; use perPage instead",
+        ));
+    }
     if issues.is_empty() {
-        Parsed::Query(Query { page, per_page })
+        Parsed::Query(Query {
+            page,
+            per_page,
+            unmodeled,
+        })
     } else {
         Parsed::Invalid(issues)
     }
