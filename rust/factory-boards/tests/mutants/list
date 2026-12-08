@@ -117,18 +117,21 @@ skill-names-first-layer-instant @@@ src/project_board_cache/cache.rs @@@ let rea
 skill-names-second-layer-instant @@@ src/project_board_cache/cache.rs @@@ \};\s*YieldNow::default\(\)\.await;\s*names\s*\} @@@ };\n names\n }
 load-without-its-own-turn @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await; @@@ let described = self.describe(scope).await;
 describe-of-a-fresh-project-fails @@@ src/project_board_cache/cache.rs @@@ Lookup::Fresh\(boards\) => Ok\(boards\), @@@ Lookup::Fresh(_) => Err(String::new()),
-preload-worker-catch-turn-dropped @@@ src/project_board_cache/cache.rs @@@ let loaded = inner\.load\(&scope\)\.await;\s*// `\.catch @@@ let loaded = inner.load(&scope).await;\n // `.catch
+preload-worker-catch-turn-dropped @@@ src/project_board_cache/cache.rs @@@ YieldNow::default\(\)\.await;\s*if let Err\(error\) = loaded @@@ if let Err(error) = loaded
 preload-worker-resume-turn-dropped @@@ src/project_board_cache/cache.rs @@@ \}\s*YieldNow::default\(\)\.await;\s*\}\s*\}\s*$ @@@ }\n }\n}\n
-preload-without-projects-source-is-instant @@@ src/project_board_cache/cache.rs @@@ None => \{\s*YieldNow::default\(\)\.await;\s*Vec::new\(\) @@@ None => {\n Vec::new()
 preload-does-not-wait-for-workers @@@ src/project_board_cache/cache.rs @@@ worker\.wait\(\)\.await; @@@ let _ = &worker;
 for-project-warm-up-never-loads @@@ src/project_board_cache/cache.rs @@@ let _ = inner\.load\(&scope\)\.await; @@@ let _ = (&inner, &scope);
 migrate-resumes-at-once @@@ src/project_board_cache/seeding.rs @@@ YieldNow::default\(\)\.await;\s*migrated @@@ migrated
 queue-runs-newest-wake-first @@@ src/project_board_cache/flight.rs @@@ queue\.pop_front\(\) @@@ queue.pop_back()
-waiters-resume-in-reverse-order @@@ src/project_board_cache/flight.rs @@@ finished\.waiters\.borrow_mut\(\)\.drain\(\.\.\) @@@ finished.waiters.borrow_mut().drain(..).rev()
 spawn-waits-for-first-wake @@@ src/project_board_cache/flight.rs @@@ self\.poll_entry\(entry\);\s*Handle \{ @@@ Handle {
 yield-is-never-pending @@@ src/project_board_cache/flight.rs @@@ if self\.yielded \{ @@@ if true {
 wake-queues-the-task-twice @@@ src/project_board_cache/flight.rs @@@ && !queue\.contains\(&self\.entry\) @@@ && true
 stale-wake-reaches-reused-slot @@@ src/project_board_cache/flight.rs @@@ \.filter\(\|slot\| slot\.live && slot\.generation == generation\) @@@ .filter(|slot| slot.live)
+caller-line-ignores-finish-order @@@ src/project_board_cache/flight.rs @@@ != Some\(ticket\) \{\s*return false; @@@ != Some(ticket) && false {\n return false;
+caller-line-leaves-the-next-caller-asleep @@@ src/project_board_cache/flight.rs @@@ \}\s*true\s*\}\s*/// A caller gave up @@@ }\n true\n }\n /// A caller gave up
+caller-line-forfeit-never-wakes-next @@@ src/project_board_cache/flight.rs @@@ if was_first && let Some @@@ if false && let Some
+caller-line-keeps-places-of-dropped-callers @@@ src/project_board_cache/flight.rs @@@ self\.handle\.sched\.forfeit\(ticket\); @@@ let _ = ticket;
+caller-line-queues-dropped-callers @@@ src/project_board_cache/flight.rs @@@ if Rc::strong_count\(&slot\) > 1 \{ @@@ if true {
 # Equivalent mutants (no input the port is given can tell them apart from the original):
 # - invalidate: `+ 1` vs `+ 2` (cache.rs): a generation is only ever compared for equality with the value a load
 #   read when it started, so any value different from the old one behaves the same.
@@ -143,6 +146,14 @@ stale-wake-reaches-reused-slot @@@ src/project_board_cache/flight.rs @@@ \.filte
 #   so an id is never present twice.
 # - skill_problems.rs: dropping `phase.kind == PhaseKind::Working` from the runner filter: a resting or terminal phase
 #   has no runner (`resolve_phase`), so the filter never removes anything.
+# - flight.rs `waiters.drain(..)` in reverse: the waiters of one finished load are tasks that asked for the same
+#   project (preload workers, `forProject` warm-ups, public `describe`/`load` calls). What a resumed waiter does next is
+#   not told apart by its place: a worker takes the next project from the shared counter and journals that project's
+#   first call, so whichever worker resumes first journals the same call; warm-ups journal nothing; public callers
+#   waiting on one load get the same description object, so no capture records which of them finished first.
+# - preload with no `projects` source: the original awaits `undefined` once before it finds nothing to load; no call,
+#   warning or object follows, and the capture records a call's result when its step settles it, so the turn is not
+#   seen, and the port does not spend it.
 # - skill_problems.rs `!skill.is_empty()`: both definition compilers (`runner.skill must be a skill name`) refuse an
 #   empty skill name, so no board reaches the check with one.
 

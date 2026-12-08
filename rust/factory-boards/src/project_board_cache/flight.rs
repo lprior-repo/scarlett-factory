@@ -8,11 +8,11 @@
 //! resume, and a step of the original that costs a promise reaction costs one [`YieldNow`] here.
 //! The cache holds no runtime: a task makes progress only while a caller keeps polling a handle.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
@@ -75,14 +75,22 @@ struct Slot {
 /// The queue of woken tasks.
 pub struct Sched {
     core: Arc<Core>,
+    /// Callers outside the queue whose awaited task finished, in the order it finished: they
+    /// resume in that order, as the original's reactions do.
+    callers: RefCell<VecDeque<(u64, Waker)>>,
+    tickets: Cell<u64>,
+    me: Weak<Sched>,
     slots: RefCell<Vec<Slot>>,
     free: RefCell<Vec<usize>>,
 }
 
 impl Sched {
     pub fn new() -> Rc<Self> {
-        Rc::new(Self {
+        Rc::new_cyclic(|me| Self {
             core: Arc::default(),
+            callers: RefCell::new(VecDeque::new()),
+            tickets: Cell::new(0),
+            me: me.clone(),
             slots: RefCell::new(Vec::new()),
             free: RefCell::new(Vec::new()),
         })
@@ -98,11 +106,20 @@ impl Sched {
             waiters: RefCell::new(Vec::new()),
         });
         let finished = Rc::clone(&done);
+        let sched = self.me.clone();
         let wrapped: Fut<()> = Box::pin(async move {
             let value = task.await;
             *finished.value.borrow_mut() = Some(value);
-            for waiter in finished.waiters.borrow_mut().drain(..) {
-                waiter.wake();
+            let waiters: Vec<Waiter> = finished.waiters.borrow_mut().drain(..).collect();
+            for waiter in waiters {
+                match (waiter.ticket, sched.upgrade()) {
+                    (Some(slot), Some(sched)) => {
+                        if Rc::strong_count(&slot) > 1 {
+                            sched.line_up(&slot, waiter.waker);
+                        }
+                    }
+                    (_, _) => waiter.waker.wake(),
+                }
             }
         });
         let entry = self.install(wrapped);
@@ -110,6 +127,38 @@ impl Sched {
         Handle {
             done,
             sched: Rc::clone(self),
+        }
+    }
+
+    /// A caller outside the queue whose task just finished takes the next place in line.
+    fn line_up(&self, slot: &Cell<Option<u64>>, waker: Waker) {
+        let ticket = self.tickets.get();
+        self.tickets.set(ticket + 1);
+        slot.set(Some(ticket));
+        self.callers.borrow_mut().push_back((ticket, waker.clone()));
+        waker.wake();
+    }
+
+    /// Whether `ticket` is the caller due next; if so it leaves the line and the next one is woken.
+    fn take_turn(&self, ticket: u64) -> bool {
+        let mut callers = self.callers.borrow_mut();
+        if callers.front().map(|(first, _)| *first) != Some(ticket) {
+            return false;
+        }
+        callers.pop_front();
+        if let Some((_, next)) = callers.front() {
+            next.wake_by_ref();
+        }
+        true
+    }
+
+    /// A caller gave up waiting: its place in line goes to the one behind it.
+    fn forfeit(&self, ticket: u64) {
+        let mut callers = self.callers.borrow_mut();
+        let was_first = callers.front().map(|(first, _)| *first) == Some(ticket);
+        callers.retain(|(other, _)| *other != ticket);
+        if was_first && let Some((_, next)) = callers.front() {
+            next.wake_by_ref();
         }
     }
 
@@ -194,7 +243,14 @@ impl Sched {
 
 struct Done<T> {
     value: RefCell<Option<T>>,
-    waiters: RefCell<Vec<Waker>>,
+    waiters: RefCell<Vec<Waiter>>,
+}
+
+/// Someone awaiting a task: another task (resumed through the queue) or a caller outside it, which
+/// is handed a place in line when the task finishes.
+struct Waiter {
+    waker: Waker,
+    ticket: Option<Rc<Cell<Option<u64>>>>,
 }
 
 /// A running task's result: the original's promise.
@@ -214,10 +270,12 @@ impl<T> Clone for Handle<T> {
 
 impl<T: Clone> Handle<T> {
     /// A future of the result; every waiter resumes a turn after the task finishes, in the order
-    /// they began to wait.
+    /// the tasks they wait on finished.
     pub fn wait(&self) -> HandleWait<T> {
         HandleWait {
             handle: self.clone(),
+            line: None,
+            registered: false,
         }
     }
 }
@@ -225,22 +283,46 @@ impl<T: Clone> Handle<T> {
 /// Awaits a [`Handle`].
 pub struct HandleWait<T> {
     handle: Handle<T>,
+    /// Set once a caller outside the queue has started waiting: its place in line.
+    line: Option<Rc<Cell<Option<u64>>>>,
+    registered: bool,
+}
+
+impl<T> Drop for HandleWait<T> {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.line.as_ref().and_then(|line| line.get()) {
+            self.handle.sched.forfeit(ticket);
+        }
+    }
 }
 
 impl<T: Clone> Future for HandleWait<T> {
     type Output = T;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
-        let handle = &self.handle;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        let handle = self.handle.clone();
+        let inside = handle.sched.core.busy.load(Ordering::Acquire) != 0;
         handle.sched.drain(cx.waker());
-        if let Some(value) = handle.done.value.borrow().clone() {
-            return Poll::Ready(value);
+        let value = handle.done.value.borrow().clone();
+        match (&self.line, value) {
+            (None, Some(value)) => Poll::Ready(value),
+            (Some(line), Some(value)) => match line.get() {
+                Some(ticket) if handle.sched.take_turn(ticket) => Poll::Ready(value),
+                _ => Poll::Pending,
+            },
+            (_, None) => {
+                if !self.registered {
+                    self.registered = true;
+                    let ticket = (!inside).then(|| Rc::new(Cell::new(None)));
+                    self.line = ticket.clone();
+                    handle.done.waiters.borrow_mut().push(Waiter {
+                        waker: cx.waker().clone(),
+                        ticket,
+                    });
+                }
+                Poll::Pending
+            }
         }
-        let mut waiters = handle.done.waiters.borrow_mut();
-        if !waiters.iter().any(|known| known.will_wake(cx.waker())) {
-            waiters.push(cx.waker().clone());
-        }
-        Poll::Pending
     }
 }
 

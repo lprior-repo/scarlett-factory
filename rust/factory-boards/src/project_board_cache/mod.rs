@@ -6,6 +6,8 @@
 mod cache;
 mod compile;
 mod flight;
+#[cfg(test)]
+mod flight_tests;
 mod ports;
 mod seeding;
 mod types;

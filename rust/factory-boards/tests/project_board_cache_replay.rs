@@ -71,7 +71,7 @@ fn the_fixture_holds_every_captured_scenario() -> TestResult {
         .get("scenarioCount")
         .and_then(Value::as_u64)
         .ok_or("fixture needs scenarioCount")?;
-    assert_eq!(declared, 121);
+    assert_eq!(declared, 124);
     assert_eq!(scenarios(&fixture)?.len() as u64, declared);
     let mut names: Vec<&str> = scenarios(&fixture)?
         .iter()

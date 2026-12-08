@@ -217,6 +217,44 @@ impl Inner {
         described.map(|description| Rc::clone(&description.registry))
     }
 
+    pub(super) async fn seed_new_project(self: &Rc<Self>, scope: &Scope) -> LoadResult {
+        let into_empty = self.state.borrow().app_boards.clone();
+        if !self.seeds.is_empty() || !into_empty.is_empty() {
+            let seeds = self.seeds.iter().map(|(_, seed)| seed.clone()).collect();
+            let options = SeedOptions {
+                actor: Some(NEW_PROJECT_SEED_ACTOR.to_owned()),
+                only_into_empty: self.only_into_empty(),
+                into_empty,
+                before: None,
+            };
+            self.cfg
+                .storage
+                .seed_boards(scope.clone(), seeds, options)
+                .await?;
+        }
+        self.describe(scope).await
+    }
+
+    pub(super) async fn preload(self: &Rc<Self>) -> PortResult<()> {
+        let projects = match &self.cfg.projects {
+            Some(source) => source.list_all().await?,
+            None => Vec::new(),
+        };
+        let projects = Rc::new(projects);
+        let next = Rc::new(Cell::new(0));
+        let workers: Vec<_> = (0..PRELOAD_CONCURRENCY.min(projects.len()))
+            .map(|_| {
+                let worker =
+                    preload_worker(Rc::clone(self), Rc::clone(&projects), Rc::clone(&next));
+                self.sched.spawn(worker)
+            })
+            .collect();
+        for worker in workers {
+            worker.wait().await;
+        }
+        Ok(())
+    }
+
     fn start_flight(self: &Rc<Self>, scope: &Scope, key: String) -> Flight {
         let (id, generation) = {
             let mut state = self.state.borrow_mut();
@@ -357,6 +395,7 @@ impl Inner {
         // this function's own `await` of it): the failure is caught, and the caller resumes, a turn
         // after each.
         let read = self.project_skill_names(scope).await;
+        YieldNow::default().await;
         YieldNow::default().await;
         let names = match read {
             Ok(names) => Some(names.into_iter().collect()),
@@ -530,37 +569,35 @@ impl ProjectBoardCache {
     /// Triage). Only the project-creation route calls this; every other load stores
     /// [`ProjectBoardCache::seeds`].
     pub async fn seed_new_project(&self, scope: &Scope) -> LoadResult {
-        let into_empty = self.inner.state.borrow().app_boards.clone();
-        if !self.inner.seeds.is_empty() || !into_empty.is_empty() {
-            let seeds = self
-                .inner
-                .seeds
-                .iter()
-                .map(|(_, seed)| seed.clone())
-                .collect();
-            let options = SeedOptions {
-                actor: Some(NEW_PROJECT_SEED_ACTOR.to_owned()),
-                only_into_empty: self.inner.only_into_empty(),
-                into_empty,
-                before: None,
-            };
-            self.inner
-                .cfg
-                .storage
-                .seed_boards(scope.clone(), seeds, options)
-                .await?;
-        }
-        self.describe(scope).await
+        let inner = Rc::clone(&self.inner);
+        let scope = scope.clone();
+        let call = self
+            .inner
+            .sched
+            .spawn(async move { inner.seed_new_project(&scope).await });
+        call.wait().await
     }
 
     pub async fn load(&self, scope: &Scope) -> PortResult<Rc<BoardRegistry>> {
-        self.inner.load(scope).await
+        let inner = Rc::clone(&self.inner);
+        let scope = scope.clone();
+        let call = self
+            .inner
+            .sched
+            .spawn(async move { inner.load(&scope).await });
+        call.wait().await
     }
 
     /// The project's boards with their source, whether they can be edited, and problems,
     /// brought up to date.
     pub async fn describe(&self, scope: &Scope) -> LoadResult {
-        self.inner.describe(scope).await
+        let inner = Rc::clone(&self.inner);
+        let scope = scope.clone();
+        let call = self
+            .inner
+            .sched
+            .spawn(async move { inner.describe(&scope).await });
+        call.wait().await
     }
 
     /// The project's loaded boards. Before the project's first load (boot preload not finished,
@@ -630,29 +667,9 @@ impl ProjectBoardCache {
     /// Loads every project, a few at a time, so sync reads find them warm and each has its boards
     /// stored.
     pub async fn preload(&self) -> PortResult<()> {
-        let projects = match &self.inner.cfg.projects {
-            Some(source) => source.list_all().await?,
-            None => {
-                YieldNow::default().await;
-                Vec::new()
-            }
-        };
-        let projects = Rc::new(projects);
-        let next = Rc::new(Cell::new(0));
-        let workers: Vec<_> = (0..PRELOAD_CONCURRENCY.min(projects.len()))
-            .map(|_| {
-                let worker = preload_worker(
-                    Rc::clone(&self.inner),
-                    Rc::clone(&projects),
-                    Rc::clone(&next),
-                );
-                self.inner.sched.spawn(worker)
-            })
-            .collect();
-        for worker in workers {
-            worker.wait().await;
-        }
-        Ok(())
+        let inner = Rc::clone(&self.inner);
+        let call = self.inner.sched.spawn(async move { inner.preload().await });
+        call.wait().await
     }
 }
 
