@@ -29,8 +29,8 @@ pub(super) enum Provider {
 }
 
 impl Provider {
-    /// The provider a stored credential belongs to; only these four refresh natively.
-    #[allow(dead_code)] // Consumed by the native refresh route.
+    /// The provider a refresh key names, as the recorded fixtures key them. Only these four
+    /// refresh natively.
     pub(super) fn of(provider_id: &str) -> Option<Self> {
         match provider_id {
             "openai" => Some(Self::OpenAiCodex),
@@ -38,6 +38,15 @@ impl Provider {
             "github-copilot" => Some(Self::GithubCopilot),
             "xai" => Some(Self::Xai),
             _ => None,
+        }
+    }
+
+    /// The provider a stored sign-in belongs to, keyed by its auth provider id
+    /// (`get_auth_provider_id`): OpenAI's auth id is `openai-codex`.
+    pub(super) fn of_auth_id(auth_id: &str) -> Option<Self> {
+        match auth_id {
+            "openai-codex" => Some(Self::OpenAiCodex),
+            other => Self::of(other),
         }
     }
 
@@ -52,7 +61,6 @@ impl Provider {
 
 /// `refreshToken`: the credential fields the original returns for `credential`, or the error it
 /// throws. The caller stores the result as `{ type: "oauth", ...fields }`.
-#[allow(dead_code)] // Consumed by the native refresh route.
 pub(super) async fn refresh(
     provider: Provider,
     credential: &Value,

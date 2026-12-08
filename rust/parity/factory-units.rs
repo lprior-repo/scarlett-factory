@@ -245,6 +245,8 @@ mod factory_model_selection;
 mod factory_models_route;
 #[path = "factory-oauth-complete.rs"]
 mod factory_oauth_complete;
+#[path = "factory-oauth-credential.rs"]
+mod factory_oauth_credential;
 #[path = "factory-oauth-device.rs"]
 mod factory_oauth_device;
 #[path = "factory-oauth-device-copilot.rs"]
