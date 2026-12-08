@@ -146,8 +146,14 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
     if agent_id == "code-agent" {
-        if action == "stream" || input.get("threadId").is_some() || input.get("memory").is_some() {
+        if input.get("memory").is_some() {
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
+        if action == "stream" {
+            if input.get("threadId").is_some() || turns.len() != 1 || turns[0].role != "user" {
+                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            }
+            return code_agent_stream_error(turns[0].text, &headers);
         }
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -786,6 +792,30 @@ fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
             json!({"role":turn.role,"content":[{"type":"text","text":turn.text,"providerOptions":{"mastra":{"createdAt":created_at}}}]})
         })
         .collect()
+}
+
+const CODE_AGENT_STREAM_CAUSE: &str = "ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
+
+fn code_agent_stream_error(text: &str, headers: &HeaderMap) -> Response {
+    let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let user = json!({"role":"user","content":[{"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":timestamp}}}]});
+    let events = [
+        json!({"type":"start","runId":STABLE_UUID,"from":"AGENT","payload":{"id":"code-agent","messageId":STABLE_UUID}}),
+        json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":{"error":{"message":format!("Processor workflow code-agent-input-processor failed with status: failed — {CODE_AGENT_STREAM_CAUSE}; step processor:observational-memory: {CODE_AGENT_STREAM_CAUSE}"),"domain":"AGENT","category":"USER","code":"PROCESSOR_WORKFLOW_FAILED","details":{},"cause":{"message":CODE_AGENT_STREAM_CAUSE,"domain":"MASTRA_MEMORY","category":"USER","code":"OBSERVATIONAL_MEMORY_THREAD_ID_REQUIRED","details":{"status":400}}}}}),
+        json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":{"messageId":STABLE_UUID,"stepResult":{"reason":"error","isContinued":false,"warnings":[]},"metadata":{},"output":{"text":"","toolCalls":[],"usage":{"inputTokens":0,"outputTokens":0,"totalTokens":0},"steps":[]},"messages":{"all":[user.clone()],"user":[user],"nonUser":[]}}}),
+    ];
+    let mut body = String::new();
+    for event in events {
+        body.push_str("data: ");
+        body.push_str(&serde_json::to_string(&event).unwrap_or_default());
+        body.push_str("\n\n");
+    }
+    let mut response = native_raw_json(StatusCode::OK, body, headers);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    response
 }
 
 fn stream_result(
