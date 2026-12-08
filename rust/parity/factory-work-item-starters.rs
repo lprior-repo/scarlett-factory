@@ -10,6 +10,7 @@ use super::factory_intake_registry::{RegistryError, registry_snapshot};
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards, scoped_project_exists};
+use super::factory_work_item_split_migration::legacy_project_cards;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ReadError {
@@ -64,9 +65,6 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
     if !exists {
         return Ok(Read::ProjectNotFound);
     }
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        return Ok(Read::Delegate);
-    }
     // The original seeds and migrates the project's boards before it reads them. Board rows and
     // child tables both use the literal text scope, so an uppercase id gets its own empty board.
     let snapshot = registry_snapshot(pool, org, project).await?;
@@ -79,7 +77,13 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
         Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
         Err(_) => return Ok(Read::Delegate),
     }
-    let cards = match project_cards(&mut tx, org, project).await {
+    let legacy = std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run");
+    let listed = if legacy {
+        legacy_project_cards(&mut tx, org, project).await
+    } else {
+        project_cards(&mut tx, org, project).await
+    };
+    let cards = match listed {
         Ok(Some(cards)) => cards,
         Ok(None) => return Ok(Read::Delegate),
         Err(WorkItemReadError::MissingWorkItem {

@@ -1,15 +1,20 @@
 //! Lazy, atomic copy of one legacy work-item card into the split tables.
 
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::factory_metrics_storage::SplitWindow;
+use super::factory_work_item_reads::WorkItemReadError;
+use super::factory_work_item_wire::{CardWireError, card_wire};
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.id::text = $2";
+const LEGACY_PROJECT_CARDS_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
+    WHERE w.org_id = $1 AND w.factory_project_id = $2 \
+    ORDER BY w.created_at DESC, w.id DESC";
 const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = $1) \
     OR EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id::text = $1)";
 const SOURCE_CONFLICT_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources \
@@ -267,6 +272,120 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
             source
         }),
     })
+}
+
+/// The wire card the original's `toWorkItem` builds from a legacy `work_items` row in dry-run
+/// mode: the split projection, with the work item keyed by the row's own id and no parent.
+/// `Ok(None)` is a row `splitLegacyWorkItem` refuses.
+pub(super) fn legacy_wire_card(row: &Value) -> Result<Option<Value>, CardWireError> {
+    let Some(id) = text(row, "id") else {
+        return Ok(None);
+    };
+    let Some(card) = split_legacy_work_item(row, id) else {
+        return Ok(None);
+    };
+    let at = |value: Option<DateTime<Utc>>| {
+        value.map_or(Value::Null, |at| {
+            Value::String(at.to_rfc3339_opts(SecondsFormat::Millis, true))
+        })
+    };
+    let board = json!({
+        "id": card.id,
+        "org_id": card.org_id,
+        "factory_project_id": card.project,
+        "work_item_id": card.work_id,
+        "board": card.board,
+        "parent_board_item_id": card.parent,
+        "stages": card.stages,
+        "stage_history": card.stage_history,
+        "sessions": card.sessions,
+        "metadata": card.metadata,
+        "triage_type": card.triage_type,
+        "accepted_at": at(card.accepted_at),
+        "autonomy_armed_at": at(card.autonomy_armed_at),
+        "plans_preapproved_at": at(card.plans_preapproved_at),
+        "revision": card.revision,
+        "created_by": card.created_by,
+        "created_at": at(card.created_at),
+        "updated_at": at(card.updated_at),
+        "changed_at": null,
+    });
+    let work = json!({
+        "id": card.work_id,
+        "org_id": card.org_id,
+        "factory_project_id": card.project,
+        "title": card.title,
+        "description": card.description,
+        "parent_work_item_id": null,
+        "revision": 1,
+        "created_at": at(card.created_at),
+        "updated_at": at(card.updated_at),
+    });
+    let sources: Vec<Value> = card
+        .source
+        .into_iter()
+        .map(|source| {
+            json!({
+                "id": card.work_id,
+                "org_id": card.org_id,
+                "factory_project_id": card.project,
+                "work_item_id": card.work_id,
+                "provider": source.provider,
+                "integration_id": source.integration_id,
+                "source_type": source.source_type,
+                "workspace_id": source.workspace_id,
+                "external_id": source.external_id,
+                "source_key": source.source_key,
+                "url": source.url,
+                "key": source.key,
+                "state": source.state,
+                "labels": source.labels,
+                "author": source.author,
+                "metadata": source.metadata,
+                "role": "origin",
+                "revision": 1,
+                "synced_at": null,
+                "created_at": at(card.created_at),
+                "updated_at": at(card.updated_at),
+            })
+        })
+        .collect();
+    card_wire(&board, &work, &sources).map(Some)
+}
+
+/// The project's cards while the original runs `MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run`: every
+/// legacy `work_items` row, newest first. A work-board row is projected as `toWorkItem` does. A
+/// row on a retired board (the Review board) is never listed on a work board, so starter counts
+/// read only its `id`, `stages` and `board`; its wire body is not built. `None` when a row
+/// `splitLegacyWorkItem` refuses, which the port delegates to the original.
+pub(super) async fn legacy_project_cards(
+    connection: &mut PgConnection,
+    org_id: &str,
+    project_id: &str,
+) -> Result<Option<Vec<Value>>, WorkItemReadError> {
+    let rows: Vec<Value> = sqlx::query_scalar(LEGACY_PROJECT_CARDS_SQL)
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_all(&mut *connection)
+        .await?;
+    let mut cards = Vec::with_capacity(rows.len());
+    for row in &rows {
+        if let Some(board) = text(row, "board").filter(|board| *board != "work") {
+            let (Some(id), Some(stages)) = (text(row, "id"), row.get("stages")) else {
+                return Ok(None);
+            };
+            if !stages.is_array() {
+                return Ok(None);
+            }
+            cards.push(json!({"id": id, "stages": stages, "board": board}));
+            continue;
+        }
+        let Some(card) = legacy_wire_card(row)? else {
+            return Ok(None);
+        };
+        cards.push(card);
+    }
+    Ok(Some(cards))
 }
 
 /// Adapter selection and provider facts mirror providers/index.js:11-31, base.js:13-45,
