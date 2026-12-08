@@ -368,6 +368,45 @@ const bindings = {
     sleep: () => {},
     guessHandleType: () => "UNKNOWN",
   }),
+  mksnapshot: () => ({
+    setSerializeCallback() {},
+    setDeserializeCallback() {},
+    setDeserializeMainFunction() {},
+    isBuildingSnapshotBuffer: new Uint8Array(1),
+  }),
+  trace_events: () => ({
+    trace() {},
+    isTraceCategoryEnabled: () => false,
+    getCategoryEnabledBuffer: () => new Uint8Array(1),
+    setTraceCategoryStateUpdateHandler() {},
+  }),
+  performance: () => {
+    // Milestones are nanoseconds on a wall-clock origin fixed when the loader starts; `now()` is ms from it.
+    const originMs = Date.now();
+    const milestones = new Float64Array(8).fill(-1);
+    milestones[0] = originMs * 1e3;
+    milestones[1] = originMs * 1e6;
+    milestones[5] = originMs * 1e6;
+    return {
+      constants: {
+        NODE_PERFORMANCE_ENTRY_TYPE_GC: 0,
+        NODE_PERFORMANCE_ENTRY_TYPE_HTTP: 1,
+        NODE_PERFORMANCE_ENTRY_TYPE_NET: 3,
+        NODE_PERFORMANCE_ENTRY_TYPE_DNS: 4,
+        NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN_TIMESTAMP: 0,
+        NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN: 1,
+        NODE_PERFORMANCE_MILESTONE_LOOP_START: 5,
+      },
+      milestones,
+      now: () => Date.now() - originMs,
+      observerCounts: new Uint32Array(5),
+      loopIdleTime: () => 0,
+      installGarbageCollectionTracking() {},
+      removeGarbageCollectionTracking() {},
+      setupObservers() {},
+      markBootstrapComplete() {},
+    };
+  },
   async_wrap: () => asyncWrap,
   errors: () => errorsBinding,
   task_queue: () => ({
