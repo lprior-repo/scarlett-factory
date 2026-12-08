@@ -390,6 +390,36 @@ fn gemini_object(text: &str) -> Value {
     })
 }
 
+// Perplexity agent (/v1/agent) answer: one completed message whose output_text part carries the text.
+fn perplexity_agent_object(request: &Value, request_id: &str, text: &str) -> Value {
+    json!({
+        "id": format!("resp_{request_id}"),
+        "created_at": 0,
+        "model": model_of(request),
+        "object": "response",
+        "status": "completed",
+        "output": [{
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": text, "annotations": []}],
+        }],
+        "usage": {"input_tokens": 4, "output_tokens": 2, "total_tokens": 6},
+    })
+}
+
+// Vercel gateway language-model (/language-model) answer in the V3 generate-result shape.
+fn gateway_language_model_object(text: &str) -> Value {
+    json!({
+        "content": [{"type": "text", "text": text}],
+        "finishReason": {"unified": "stop", "raw": "stop"},
+        "usage": {
+            "inputTokens": {"total": 4, "noCache": 4, "cacheRead": 0, "cacheWrite": 0},
+            "outputTokens": {"total": 2, "text": 2, "reasoning": 0},
+        },
+        "warnings": [],
+    })
+}
+
 fn json_response(status: StatusCode, body: Value) -> Response {
     (
         status,
@@ -694,6 +724,17 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
         .iter()
         .map(|value| value.as_bytes().to_vec())
         .collect();
+    // Every request header in wire order, as `[name, value]` pairs, so recorders can compare them whole.
+    let headers: Vec<(String, String)> = request
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
     let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -716,7 +757,7 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
 
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
     let response = respond(&state, &method, &path, &body, &request_id).await;
-    log_exchange(&state, &method, &path, &user_agent, &body, response).await
+    log_exchange(&state, &method, &path, &user_agent, &headers, &body, response).await
 }
 
 // Logs one exchange as request plus the exact response bytes, so recorders can replay it.
@@ -725,6 +766,7 @@ async fn log_exchange(
     method: &axum::http::Method,
     path: &str,
     user_agent: &[Vec<u8>],
+    headers: &[(String, String)],
     body: &Value,
     response: Response,
 ) -> Response {
@@ -747,6 +789,7 @@ async fn log_exchange(
         "path": path,
         "body": body,
         "userAgent": user_agent,
+        "headers": headers,
         "response": {
             "status": parts.status.as_u16(),
             "headers": {"content-type": header("content-type"), "content-length": header("content-length")},
@@ -857,6 +900,10 @@ async fn respond(
                 response_object(body, request_id, &text, call.as_ref()),
             )
         }
+    } else if path.ends_with("/agent") {
+        json_response(StatusCode::OK, perplexity_agent_object(body, request_id, &text))
+    } else if path.ends_with("/language-model") {
+        json_response(StatusCode::OK, gateway_language_model_object(&text))
     } else if path.ends_with("/chat/completions") {
         if body["stream"] == true {
             sse_response(chat_stream(body, request_id, &text, call.as_ref()))
