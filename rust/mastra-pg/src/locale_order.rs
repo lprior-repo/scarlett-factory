@@ -1,8 +1,11 @@
 //! Orders message ids the way `String.prototype.localeCompare` does under ICU root collation,
 //! which Mastra's `_sortMessages` uses for ties. Strings are NFD-decomposed so accents become
-//! secondary weights on their base letter. Exact for printable ASCII and Latin letters with
-//! combining marks. Documented gaps: letters outside ASCII/Latin use code point order after the
-//! ASCII weights, and multi-character expansions (for example `æ` as `ae`) are not reproduced.
+//! secondary weights on their base letter. Exact for printable ASCII, Latin letters with
+//! combining marks, and the non-decomposing Latin letters Node 20 orders as follows:
+//! `đ ð ø ł` are a base letter plus a stroke secondary (`ø` after `o`, `ð` after `đ`), `ı` is a
+//! primary between `i` and `j`, and `þ` is a primary after `z`. Documented gaps: `æ`, `œ` and `ß`
+//! are multi-character expansions in ICU (`ae`, `oe`, `ss`) and are ordered by code point after
+//! the ASCII weights instead, and other non-Latin letters use code point order after them.
 
 use std::cmp::Ordering;
 
@@ -11,12 +14,29 @@ use unicode_normalization::UnicodeNormalization;
 /// Primary order of printable ASCII under ICU root (space first, letters last).
 const PRIMARY: &str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
 
+/// Stroke letters: a base letter plus a secondary weight above every combining mark.
+const STROKE_LETTERS: [(char, char, u32); 4] = [
+    ('đ', 'd', 0x400),
+    ('ð', 'd', 0x401),
+    ('ø', 'o', 0x400),
+    ('ł', 'l', 0x400),
+];
+
+/// Letters with their own primary, placed directly after an ASCII letter (`ı` after `i`).
+const SEPARATE_PRIMARY: [(char, char); 2] = [('ı', 'i'), ('þ', 'z')];
+
 /// Collation weights of one character: a combining mark has no primary weight.
 #[derive(Clone, Copy)]
 struct Weights {
     primary: Option<u32>,
     secondary: u32,
     tertiary: u8,
+}
+
+/// Primary of ASCII letter `base`, doubled so that a separate primary can sit just after it.
+fn base_primary(base: char) -> Option<u32> {
+    let position = PRIMARY.chars().position(|p| p == base)?;
+    u32::try_from(position * 2).ok()
 }
 
 /// Weights of one NFD character; `None` for ignorable controls.
@@ -33,19 +53,32 @@ fn weights(c: char) -> Option<Weights> {
         if c.is_ascii_control() {
             return None;
         }
-        let position = PRIMARY.chars().position(|p| p == c.to_ascii_lowercase())?;
-        let primary = u32::try_from(position).ok();
-        let tertiary = u8::from(c.is_ascii_uppercase());
         return Some(Weights {
-            primary,
+            primary: base_primary(c.to_ascii_lowercase()),
+            secondary: 0,
+            tertiary: u8::from(c.is_ascii_uppercase()),
+        });
+    }
+    let tertiary = u8::from(c.is_uppercase());
+    let lower = c.to_lowercase().next().unwrap_or(c);
+    if let Some(&(_, base, secondary)) = STROKE_LETTERS.iter().find(|(s, _, _)| *s == lower) {
+        return Some(Weights {
+            primary: base_primary(base),
+            secondary,
+            tertiary,
+        });
+    }
+    if let Some(&(_, after)) = SEPARATE_PRIMARY.iter().find(|(s, _)| *s == lower) {
+        return Some(Weights {
+            primary: base_primary(after).map(|p| p + 1),
             secondary: 0,
             tertiary,
         });
     }
     Some(Weights {
-        primary: Some(PRIMARY.len() as u32 + code),
+        primary: Some(PRIMARY.len() as u32 * 2 + code),
         secondary: 0,
-        tertiary: u8::from(c.is_uppercase()),
+        tertiary,
     })
 }
 
@@ -83,6 +116,11 @@ mod tests {
         "e", "E", "é", "É", "ea", "eä", "éa", "ée", "Ée", "émile", "Émile", "résumé", "zed", "Zed",
     ];
 
+    /// Expected order printed by Node 20 `localeCompare` over stroke and separate-primary letters.
+    const NODE_STROKE: [&str; 14] = [
+        "d", "đ", "ð", "dz", "e", "i", "ia", "ı", "j", "l", "ł", "lz", "o", "ø",
+    ];
+
     #[test]
     fn matches_node_localecompare_order() {
         let mut shuffled: Vec<&str> = NODE_ORDER.iter().rev().copied().collect();
@@ -95,6 +133,13 @@ mod tests {
         let mut shuffled: Vec<&str> = NODE_LATIN.iter().rev().copied().collect();
         shuffled.sort_by(|a, b| compare_ids(a, b));
         assert_eq!(shuffled, NODE_LATIN);
+    }
+
+    #[test]
+    fn matches_node_localecompare_order_for_stroke_letters() {
+        let mut shuffled: Vec<&str> = NODE_STROKE.iter().rev().copied().collect();
+        shuffled.sort_by(|a, b| compare_ids(a, b));
+        assert_eq!(shuffled, NODE_STROKE);
     }
 
     #[test]
