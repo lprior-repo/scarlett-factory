@@ -14,4 +14,5 @@ pub mod permission_cache;
 pub mod request;
 pub mod rest;
 pub mod sender;
+pub mod session_footer;
 pub mod verdict;
