@@ -5,9 +5,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 
-use mastra_harness::{Env, Provider, ProviderResponse, RunGuard, RunLifecycle, Runtime, Turn};
+use mastra_harness::{
+    Env, Provider, ProviderResponse, RigResponses, RunGuard, RunLifecycle, Runtime, Turn,
+};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -241,6 +246,115 @@ fn recorded_sessions_replay_through_kickoff() -> TestResult {
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(FIXTURE)?)?;
     for case in fixture["cases"].as_array().ok_or("cases")? {
         run_case_through_kickoff(case)?;
+    }
+    Ok(())
+}
+
+/// Serves the recorded exchanges in order over loopback, one connection each. Returns the base
+/// URL and a handle that yields the request bodies the client sent.
+fn serve_exchanges(exchanges: &[Value]) -> io::Result<(String, thread::JoinHandle<Vec<Value>>)> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let replies: Vec<Value> = exchanges.iter().map(|e| e["response"].clone()).collect();
+    let handle = thread::spawn(move || {
+        let mut bodies = Vec::new();
+        for reply in replies {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let Ok((_, body)) = read_request(&stream) else {
+                break;
+            };
+            bodies.push(serde_json::from_str(&body).unwrap_or(Value::Null));
+            let _ = stream.write_all(http_reply(&reply).as_bytes());
+        }
+        bodies
+    });
+    Ok((base, handle))
+}
+
+fn read_request(stream: &TcpStream) -> io::Result<(String, String)> {
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap_or(0);
+        }
+        let end = line == "\r\n";
+        head.push_str(&line);
+        if end {
+            break;
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    Ok((head, String::from_utf8_lossy(&body).into_owned()))
+}
+
+/// Writes a recorded response, keeping its headers but pinning the framing and date.
+fn http_reply(response: &Value) -> String {
+    let status = response["status"].as_u64().unwrap_or(0);
+    let text = response["body"].as_str().unwrap_or_default();
+    let mut out = format!("HTTP/1.0 {status} Recorded\r\n");
+    for (key, value) in response["headers"].as_object().into_iter().flatten() {
+        let Some(value) = value.as_str() else {
+            continue;
+        };
+        if ["content-length", "date", "connection"]
+            .iter()
+            .any(|skip| key.eq_ignore_ascii_case(skip))
+        {
+            continue;
+        }
+        out.push_str(&format!("{key}: {value}\r\n"));
+    }
+    out.push_str(&format!(
+        "date: {HTTP_DATE}\r\ncontent-length: {}\r\n\r\n{text}",
+        text.len()
+    ));
+    out
+}
+
+/// Runs the case with the real `RigResponses` client against loopback, through kickoff. The
+/// requests on the wire must equal the recorded bodies, and the turn must match the case.
+fn run_case_over_rig(case: &Value) -> TestResult {
+    let name = case["name"].as_str().ok_or("case name")?;
+    let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
+    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+
+    let (base, server) = serve_exchanges(exchanges)?;
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let runtime = Runtime {
+        provider: RigResponses::new(base, "test-key")?,
+        env: FakeEnv { ids: Cell::new(0) },
+        lifecycle: Lifecycle {
+            ends: Arc::clone(&ends),
+        },
+    };
+    let turn = runtime
+        .start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned())
+        .finish()?;
+    check_turn(name, case, &turn)?;
+
+    let sent = server.join().map_err(|_| "server thread panicked")?;
+    assert_eq!(sent.len(), exchanges.len(), "{name}: rig request count");
+    for (request, exchange) in sent.iter().zip(exchanges) {
+        assert_eq!(request, &exchange["body"], "{name}: rig request");
+    }
+    let parked = !turn.events.iter().any(|e| e["type"] == "agent_end");
+    let recorded = ends.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(*recorded, vec![parked], "{name}: run end over rig");
+    Ok(())
+}
+
+#[test]
+fn recorded_sessions_replay_over_rig_kickoff() -> TestResult {
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(FIXTURE)?)?;
+    for case in fixture["cases"].as_array().ok_or("cases")? {
+        run_case_over_rig(case)?;
     }
     Ok(())
 }
