@@ -154,7 +154,7 @@ schemaUrl.pathname = `/${genName}`;
 // pg_dump's psql meta lines (\restrict, \unrestrict) are not SQL; sqlx cannot run them.
 const schemaDump = execFileSync("pg_dump", ["-s", "--no-owner", "--no-privileges", "--dbname", schemaUrl.toString()], { encoding: "utf8" });
 writeFileSync(
-  join(process.env.PARITY_DIR, "factory-legacy-reroute-schema.sql"),
+  join(process.env.OUT_DIR, "factory-legacy-reroute-schema.sql"),
   schemaDump.split("\n").filter((line) => !line.startsWith("\\")).join("\n"),
 );
 const cleanup = new pg.Client({ connectionString: adminUrl.toString() });
@@ -163,7 +163,7 @@ await cleanup.query(`DROP DATABASE IF EXISTS ${genName} WITH (FORCE)`);
 await cleanup.end();
 
 writeFileSync(
-  join(process.env.PARITY_DIR, "factory-legacy-reroute-cases.json"),
+  join(process.env.OUT_DIR, "factory-legacy-reroute-cases.json"),
   `${JSON.stringify({ seed: "factory-legacy-work-items-seed.json", cases }, null, 2)}\n`,
 );
 console.log(`recorded ${cases.length} cases`);

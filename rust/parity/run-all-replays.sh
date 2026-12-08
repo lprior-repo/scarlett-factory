@@ -274,7 +274,8 @@ run_case() {
         bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
     replay-factory-legacy-reroute.sh)
-      bash "$script" "$LAB"
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key"
       ;;
     *)
       bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
