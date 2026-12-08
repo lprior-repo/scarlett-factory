@@ -1,9 +1,9 @@
 //! PostgreSQL adapter for the installed Factory GitLab project identity reconciliation.
 //!
-//! `schema_ready` is a ready-schema gate, not `ensureReady`: it proves subscriptions, settings,
-//! legacy binding copy are complete. Cold-profile requests defer to the original handler so its
-//! ensureReady side effects remain authoritative. An empty canonical listing is readiness-checked
-//! but needs no reconciliation transaction.
+//! Every request runs the native `ensureReady` port first (`factory_intake_init`), so the cold
+//! schema and legacy rows are initialized as the original's `intake.ensureReady()` does before the
+//! read (routes.js `reconcileGitLabSourceIdentity`, 217–247). Then reconciliation runs, and an
+//! empty canonical listing needs no reconciliation transaction.
 //!
 //! Pinned behavior: storage/domains/intake/base.js `migrateSourceIds` (553–625),
 //! `listBindings` (445–450), and routes.js GitLab project-list flow (217–247). The caller emits
@@ -19,7 +19,7 @@ use mastra_contracts::gitlab_reference::decode_source_id;
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
-use super::factory_intake_bindings;
+use super::factory_intake_init;
 
 const INTEGRATION_ID: &str = "gitlab";
 
@@ -50,16 +50,14 @@ struct StoredConfig {
 
 /// Reconcile selected and bound identities against the listed canonical GitLab source ids.
 ///
-/// `Ready` means the ready schema was used and the transaction committed; `UseOriginal` means
-/// the request belongs to Node's cold profile or its data/order cannot be reproduced safely.
+/// `Ready` means initialization ran and the reconciliation committed, or needed no write.
+/// `UseOriginal` means the stored config or binding order cannot be reproduced natively.
 pub(super) async fn reconcile(
     pool: &PgPool,
     org: &str,
     canonical_source_ids: &[&str],
 ) -> Result<Outcome, sqlx::Error> {
-    if !factory_intake_bindings::schema_ready(pool).await? {
-        return Ok(Outcome::UseOriginal);
-    }
+    factory_intake_init::ensure_intake_ready(pool).await?;
     if canonical_source_ids.is_empty() {
         return Ok(Outcome::Ready(empty_receipt()));
     }
