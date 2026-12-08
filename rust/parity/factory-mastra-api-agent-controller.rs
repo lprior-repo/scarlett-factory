@@ -22,6 +22,10 @@ use axum::{
 };
 use serde_json::{Value, json};
 
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
+use ring::error::Unspecified;
+use ring::rand::{SecureRandom, SystemRandom};
+
 use super::factory_request_auth::resolve_request_auth;
 use super::{Original, local_mutation_request, native_json, original, plain_loopback_request};
 
@@ -111,6 +115,31 @@ fn validation_failure(contract: BodyContract, body: Option<&Value>) -> Option<Va
         }),
         BodyContract::SessionCreate | BodyContract::Object => None,
     }
+}
+
+/// Reports a non-empty body that `JSON.parse` rejects, as Factory's body parser does.
+fn malformed_body(bytes: &[u8]) -> Option<Value> {
+    json_parse_error(&String::from_utf8_lossy(bytes)).map(|message| {
+        json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]})
+    })
+}
+
+/// Builds the response Mastra gives for a session created without addressing ids.
+fn create_session_response(random: &dyn SecureRandom) -> Result<Value, Unspecified> {
+    let mut bytes = [0_u8; 16];
+    random.fill(&mut bytes)?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Ok(json!({
+        "controllerId":"code",
+        "sessionId":"",
+        "resourceId":"",
+        "threadId":format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]),
+    }))
 }
 
 fn json_kind(value: &Value) -> &'static str {
@@ -317,10 +346,16 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     let parsed_body = raw_body
         .as_ref()
         .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
-    if let Some(contract) = contract
-        && let Some(error) = validation_failure(contract, parsed_body.as_ref())
-    {
-        return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
+    if let Some(contract) = contract {
+        let malformed = match (raw_body.as_deref(), parsed_body.as_ref()) {
+            (Some(bytes), None) if !bytes.is_empty() => malformed_body(bytes),
+            _ => None,
+        };
+        if let Some(error) =
+            malformed.or_else(|| validation_failure(contract, parsed_body.as_ref()))
+        {
+            return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
+        }
     }
     if segments.get(3).is_some_and(|id| *id != "code") {
         let id = segments.get(3).copied().map_or("", |value| value);
@@ -365,6 +400,17 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                 json!({"error":"Factory session ownership is unavailable."}),
                 &parts.headers,
             );
+        }
+        if addressed("resourceId").is_none() && addressed("sessionId").is_none() {
+            // Empty ids address an anonymous session; Mastra still creates a thread with a fresh id.
+            let Ok(response) = create_session_response(&SystemRandom::new()) else {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error creating controller session"}),
+                    &parts.headers,
+                );
+            };
+            return native_json(StatusCode::OK, response, &parts.headers);
         }
         let body = raw_body.map_or_else(Body::empty, Body::from);
         return original::proxy(State(original_state), Request::from_parts(parts, body)).await;

@@ -29,6 +29,7 @@ printf 'Agent controller discovery replay: %s\n' "$recording"
 export TZ=UTC
 inputs=$source_dir/factory-mastra-api-agent-controller-inputs.jsonl
 "$recorder" app record "$recording" --name agent-controller-discovery --http --no-traps \
+    --normalize uuids \
     --inputs "$inputs" --ready 'GET /health' --ready-timeout 60 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false MASTRA_TELEMETRY_DISABLED=1 npm --prefix "$lab" run dev
 
 "$recorder" app replay "$recording"
