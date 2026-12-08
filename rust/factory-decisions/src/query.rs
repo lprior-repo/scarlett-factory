@@ -2,7 +2,7 @@
 //! `decisionQuerySchema`, `routes/decision-wire.js` `encodeDecisionCursor`).
 
 use crate::js_compat::{base64url_lenient, js_trim, js_trim_start};
-use crate::js_date::parse_js_date;
+use crate::js_date::{parse_js_date, to_iso_string};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -24,7 +24,7 @@ const MAX_LIMIT: u32 = 50;
 /// Keyset position: the last decision of the previous page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor {
-    pub created_at: DateTime<Utc>,
+    pub millis: i64,
     pub id: String,
 }
 
@@ -105,12 +105,12 @@ fn parse_cursor(value: Option<&str>) -> Result<Option<Cursor>, InvalidCursor> {
     let (Some(iso), Some(id)) = (pair[0].as_str(), pair[1].as_str()) else {
         return Err(InvalidCursor);
     };
-    let created_at = parse_js_date(iso).ok_or(InvalidCursor)?;
+    let millis = parse_js_date(iso).ok_or(InvalidCursor)?;
     if !is_uuid(id) {
         return Err(InvalidCursor);
     }
     Ok(Some(Cursor {
-        created_at,
+        millis,
         id: id.to_owned(),
     }))
 }
@@ -144,7 +144,7 @@ impl DecisionQuery {
             object.insert(
                 "before".to_owned(),
                 json!({
-                    "createdAt": cursor.created_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+                    "createdAt": to_iso_string(cursor.millis),
                     "id": cursor.id,
                 }),
             );
