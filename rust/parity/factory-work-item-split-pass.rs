@@ -12,9 +12,12 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::watch;
 
+use super::factory_board_reads::split_requires_original;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::registry;
-use super::factory_metrics_storage::{SplitWindow, legacy_split_pending};
+use super::factory_metrics_storage::{
+    SplitBootState, SplitWindow, latest_legacy_watermark, read_split_boot_state,
+};
 use super::factory_work_item_split_migration::copy_legacy_row;
 use super::factory_work_item_terminal::{Boards, open_pass_terminal};
 
@@ -25,8 +28,6 @@ const STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS factory_work_item_split_stat
     legacy_updated_at timestamptz, \
     legacy_id text, \
     completed_at timestamptz NOT NULL)";
-const LATEST_LEGACY_SQL: &str = "SELECT updated_at::text, id::text FROM work_items \
-    ORDER BY updated_at DESC, id DESC LIMIT 1";
 const PAGE_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     ORDER BY w.org_id, w.factory_project_id, w.created_at, w.id::text LIMIT $1 OFFSET $2";
 const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state \
@@ -41,7 +42,7 @@ pub(crate) async fn begin_split_window(
     window: &SplitWindow,
 ) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
-    window.set(legacy_split_pending(&mut connection).await?);
+    window.set(read_split_boot_state(&mut connection, split_requires_original()).await?);
     Ok(())
 }
 
@@ -56,15 +57,12 @@ pub(crate) async fn backfill_legacy_cards(
         return Ok(0);
     }
     let mut connection = pool.acquire().await?;
-    let Some((watermark_at, watermark_id)): Option<(String, String)> =
-        sqlx::query_as(LATEST_LEGACY_SQL)
-            .fetch_optional(&mut *connection)
-            .await?
-    else {
-        window.set(false);
+    let newest = latest_legacy_watermark(&mut connection).await?;
+    drop(connection);
+    let Some(watermark) = newest else {
+        window.set(SplitBootState::default());
         return Ok(0);
     };
-    drop(connection);
     let mut copied = 0;
     let mut written = BTreeSet::new();
     let mut offset = 0;
@@ -95,11 +93,14 @@ pub(crate) async fn backfill_legacy_cards(
         bump_board_version(pool, org, project).await?;
     }
     sqlx::query(RECORD_SQL)
-        .bind(watermark_at)
-        .bind(watermark_id)
+        .bind(&watermark.updated_at)
+        .bind(&watermark.id)
         .execute(pool)
         .await?;
-    window.set(false);
+    window.set(SplitBootState {
+        pending: false,
+        since: Some(watermark),
+    });
     Ok(copied)
 }
 
@@ -227,7 +228,7 @@ async fn load_project_boards(
 
 #[cfg(test)]
 mod tests {
-    use super::super::factory_metrics_storage::SplitWindow;
+    use super::super::factory_metrics_storage::{SplitBootState, SplitWindow};
     use super::super::factory_work_item_split_migration::plan_card;
     use super::{run_split_backfill, watch};
 
@@ -256,7 +257,10 @@ mod tests {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://scarlett@127.0.0.1:1/none")?;
         let window = SplitWindow::default();
-        window.set(true);
+        window.set(SplitBootState {
+            pending: true,
+            since: None,
+        });
         let (stop, stop_rx) = watch::channel(false);
         let backfill =
             tokio::spawn(async move { run_split_backfill(&pool, &window, stop_rx).await });

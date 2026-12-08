@@ -16,8 +16,7 @@
 //! - Timestamps are epoch milliseconds, floored (JS `Date` precision).
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
@@ -234,58 +233,129 @@ impl OverviewInputs {
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 
-const LATEST_LEGACY_SQL: &str = "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint \
-     FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1";
+const LATEST_LEGACY_SQL: &str = "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint, \
+     updated_at::text FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1";
 const MARKER_TABLE_SQL: &str = "SELECT to_regclass('factory_work_item_split_state') IS NOT NULL";
-const FINISHED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_split_state \
-     WHERE id = 'work_item_split' AND legacy_id = $1 \
-     AND floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint = $2)";
+const MARKER_SQL: &str = "SELECT legacy_id, floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint, \
+     legacy_updated_at::text FROM factory_work_item_split_state WHERE id = 'work_item_split'";
 
-/// The original's `init` decides pending once for the whole legacy table (base.js:905-955): no
-/// legacy rows, or a marker that names the newest legacy row, means done. Project scope does not
-/// apply, so the arguments are kept only for the callers' signature.
-pub(super) async fn legacy_split_pending(
-    connection: &mut PgConnection,
-) -> Result<bool, sqlx::Error> {
-    let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !legacy_exists {
-        return Ok(false);
-    }
-    let Some((latest_id, latest_ms)): Option<(String, i64)> = sqlx::query_as(LATEST_LEGACY_SQL)
-        .fetch_optional(&mut *connection)
-        .await?
-    else {
-        return Ok(false);
-    };
-    let marker_exists: bool = sqlx::query_scalar(MARKER_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !marker_exists {
-        return Ok(true);
-    }
-    let finished: bool = sqlx::query_scalar(FINISHED_SQL)
-        .bind(latest_id)
-        .bind(latest_ms)
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(!finished)
+/// A legacy row's place in `(updated_at, id)` order: its id, its `updated_at` as Postgres text (the
+/// keyset cursor), and its epoch milliseconds (the precision of the original's `sameWatermark`,
+/// which compares `Date` values).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Watermark {
+    pub(super) id: String,
+    pub(super) updated_at: String,
+    pub(super) epoch_ms: i64,
 }
 
-/// The split window memo, owned by the storage instance. Set once at boot from
-/// `legacy_split_pending`, the original's init rule, and cleared when the boot backfill finishes.
-/// Copy-on-lookup helpers read it; nothing re-queries per request.
+/// The original's `#split` memo (base.js:798-805): `pending` gates every legacy copy path, and
+/// `since` is the watermark the last finished pass recorded.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SplitBootState {
+    pub(super) pending: bool,
+    pub(super) since: Option<Watermark>,
+}
+
+/// base.js:260 `sameWatermark`: the same row id at the same millisecond.
+fn same_watermark(marker: &Watermark, newest: &Watermark) -> bool {
+    marker.id == newest.id && marker.epoch_ms == newest.epoch_ms
+}
+
+/// base.js:904-948 `init`'s split decision over facts already read. `marker` is `None` when the
+/// marker row is absent and `Some(None)` when its watermark columns are null. A dry run never
+/// splits; a missing legacy table or an empty one leaves nothing pending.
+pub(super) fn split_boot_state(
+    legacy_table: bool,
+    newest: Option<&Watermark>,
+    marker: Option<Option<Watermark>>,
+    dry_run: bool,
+) -> SplitBootState {
+    if dry_run || !legacy_table {
+        return SplitBootState::default();
+    }
+    let finished = match (newest, &marker) {
+        (None, _) => true,
+        (Some(newest), Some(Some(watermark))) => same_watermark(watermark, newest),
+        (Some(_), _) => false,
+    };
+    SplitBootState {
+        pending: !finished,
+        since: marker.flatten(),
+    }
+}
+
+/// The newest legacy row, in `(updated_at, id)` order.
+pub(super) async fn latest_legacy_watermark(
+    connection: &mut PgConnection,
+) -> Result<Option<Watermark>, sqlx::Error> {
+    let row: Option<(String, i64, String)> = sqlx::query_as(LATEST_LEGACY_SQL)
+        .fetch_optional(&mut *connection)
+        .await?;
+    Ok(row.map(|(id, epoch_ms, updated_at)| Watermark {
+        id,
+        updated_at,
+        epoch_ms,
+    }))
+}
+
+async fn read_marker(
+    connection: &mut PgConnection,
+) -> Result<Option<Option<Watermark>>, sqlx::Error> {
+    let marker_table: bool = sqlx::query_scalar(MARKER_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !marker_table {
+        return Ok(None);
+    }
+    let row: Option<(Option<String>, Option<i64>, Option<String>)> = sqlx::query_as(MARKER_SQL)
+        .fetch_optional(&mut *connection)
+        .await?;
+    Ok(row.map(
+        |(id, epoch_ms, updated_at)| match (id, epoch_ms, updated_at) {
+            (Some(id), Some(epoch_ms), Some(updated_at)) => Some(Watermark {
+                id,
+                updated_at,
+                epoch_ms,
+            }),
+            _ => None,
+        },
+    ))
+}
+
+/// Reads the legacy table and the marker, then decides the boot state once (base.js:904-948).
+pub(super) async fn read_split_boot_state(
+    connection: &mut PgConnection,
+    dry_run: bool,
+) -> Result<SplitBootState, sqlx::Error> {
+    let legacy_table: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !legacy_table {
+        return Ok(split_boot_state(false, None, None, dry_run));
+    }
+    let newest = latest_legacy_watermark(&mut *connection).await?;
+    let marker = read_marker(&mut *connection).await?;
+    Ok(split_boot_state(true, newest.as_ref(), marker, dry_run))
+}
+
+/// The split state memo, owned by the storage instance. Set once at boot by
+/// `read_split_boot_state` and replaced when the boot backfill finishes. Copy-on-lookup helpers
+/// read it; nothing re-queries per request.
 #[derive(Clone, Default)]
-pub(crate) struct SplitWindow(Arc<AtomicBool>);
+pub(crate) struct SplitWindow(Arc<RwLock<SplitBootState>>);
 
 impl SplitWindow {
-    pub(super) fn pending(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+    fn read(&self) -> RwLockReadGuard<'_, SplitBootState> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn set(&self, pending: bool) {
-        self.0.store(pending, Ordering::Release);
+    pub(super) fn pending(&self) -> bool {
+        self.read().pending
+    }
+
+    pub(super) fn set(&self, state: SplitBootState) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = state;
     }
 }
 
@@ -457,4 +527,106 @@ fn string_field(
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| malformed(id, field))
+}
+
+#[cfg(test)]
+mod split_boot_tests {
+    use super::{SplitBootState, Watermark, split_boot_state};
+
+    fn watermark(id: &str, epoch_ms: i64) -> Watermark {
+        Watermark {
+            id: id.to_owned(),
+            updated_at: String::from("2026-01-01 00:00:00+00"),
+            epoch_ms,
+        }
+    }
+
+    #[test]
+    fn absent_marker_with_legacy_rows_is_pending() {
+        let newest = watermark("a", 1000);
+        let state = split_boot_state(true, Some(&newest), None, false);
+        assert_eq!(
+            state,
+            SplitBootState {
+                pending: true,
+                since: None
+            }
+        );
+    }
+
+    #[test]
+    fn marker_naming_the_newest_row_at_the_same_millisecond_is_finished() {
+        let newest = watermark("a", 1000);
+        let marker = Some(Some(watermark("a", 1000)));
+        let state = split_boot_state(true, Some(&newest), marker, false);
+        assert_eq!(
+            state,
+            SplitBootState {
+                pending: false,
+                since: Some(watermark("a", 1000))
+            }
+        );
+    }
+
+    #[test]
+    fn marker_naming_a_different_row_is_pending_and_keeps_since() {
+        let newest = watermark("b", 1000);
+        let marker = Some(Some(watermark("a", 1000)));
+        let state = split_boot_state(true, Some(&newest), marker, false);
+        assert_eq!(
+            state,
+            SplitBootState {
+                pending: true,
+                since: Some(watermark("a", 1000))
+            }
+        );
+    }
+
+    #[test]
+    fn same_row_at_a_different_millisecond_is_pending() {
+        let newest = watermark("a", 2000);
+        let marker = Some(Some(watermark("a", 1000)));
+        let state = split_boot_state(true, Some(&newest), marker, false);
+        assert!(state.pending);
+    }
+
+    #[test]
+    fn marker_with_null_watermark_is_pending_without_since() {
+        let newest = watermark("a", 1000);
+        let state = split_boot_state(true, Some(&newest), Some(None), false);
+        assert_eq!(
+            state,
+            SplitBootState {
+                pending: true,
+                since: None
+            }
+        );
+    }
+
+    #[test]
+    fn no_legacy_rows_is_finished_and_keeps_the_marker_since() {
+        let marker = Some(Some(watermark("a", 1000)));
+        let state = split_boot_state(true, None, marker, false);
+        assert_eq!(
+            state,
+            SplitBootState {
+                pending: false,
+                since: Some(watermark("a", 1000))
+            }
+        );
+    }
+
+    #[test]
+    fn missing_legacy_table_is_not_pending() {
+        let newest = watermark("a", 1000);
+        let state = split_boot_state(false, Some(&newest), None, false);
+        assert_eq!(state, SplitBootState::default());
+    }
+
+    #[test]
+    fn dry_run_is_never_pending() {
+        let newest = watermark("a", 1000);
+        let state = split_boot_state(true, Some(&newest), None, true);
+        assert_eq!(state, SplitBootState::default());
+    }
 }
