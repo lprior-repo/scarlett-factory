@@ -1337,10 +1337,7 @@ pub fn router(
             "/web/factory/projects/{id}/session-activity",
             any(session_rows_or_original),
         )
-        .route(
-            "/web/factory/projects/{id}/decisions",
-            any(decisions_route),
-        )
+        .route("/web/factory/projects/{id}/decisions", any(decisions_route))
         .route(
             "/web/factory/projects/{id}/decisions/{decision_id}/approve",
             any(factory_decision_actions::handle)
@@ -1504,10 +1501,7 @@ pub fn router(
             "/web/factory/projects/{id}/health/thresholds",
             any(thresholds_or_original),
         )
-        .route(
-            "/web/factory/projects/{id}/metrics",
-            any(metrics_route),
-        )
+        .route("/web/factory/projects/{id}/metrics", any(metrics_route))
         .route("/api/vectors", any(factory_mastra_api_vector::vectors))
         .route(
             "/api/vector/{vector_name}/create-index",

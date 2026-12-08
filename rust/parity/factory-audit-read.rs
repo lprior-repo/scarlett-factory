@@ -72,10 +72,7 @@ const AUTOMATION_ACTORS: &[&str] = &[
 
 pub(super) enum Read {
     /// The route's answer for the request: its status and JSON body.
-    Reply {
-        status: StatusCode,
-        body: Value,
-    },
+    Reply { status: StatusCode, body: Value },
 }
 
 #[derive(sqlx::FromRow)]
