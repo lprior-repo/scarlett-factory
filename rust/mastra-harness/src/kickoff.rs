@@ -8,6 +8,7 @@ use factory_turn::FactoryError;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::messages::UserTurn;
 use crate::{Env, Provider, RunLifecycle, Runtime, Turn};
 
 /// Turns that may be live at once in this process. A kickoff past the cap is refused, not queued.
@@ -69,7 +70,7 @@ where
         thread: String,
         resource: String,
         system: String,
-        prompt: String,
+        prompt: UserTurn,
     ) -> Result<StartedTurn, FactoryError> {
         let slot = Slot::admit().ok_or_else(|| FactoryError::new("too many live turns"))?;
         let run_id = self.env.new_id();

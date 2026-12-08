@@ -12,6 +12,7 @@ use factory_live_sessions::live_runs::{BlockingRun, LiveRunRegistry, Reservation
 use factory_live_sessions::session_conversation::ThreadMetadataStore;
 use factory_live_sessions::session_sandbox_start::HostError;
 use factory_turn::FactoryError;
+use mastra_harness::messages::UserTurn;
 use mastra_harness::run::Turn;
 
 use super::live::LiveSession;
@@ -29,7 +30,7 @@ pub trait TurnRunner: Sync {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
     ) -> impl Future<Output = Result<Turn, FactoryError>> + Send;
 }
 
@@ -42,7 +43,7 @@ pub async fn send_message<R: TurnRunner, T: ThreadMetadataStore>(
     runner: &R,
     threads: &T,
     startup: &StartupPrompt,
-    prompt: &str,
+    prompt: &UserTurn,
 ) -> Result<Turn, FactoryError> {
     let thread = session
         .current_thread()
@@ -118,6 +119,7 @@ mod tests {
     use std::sync::Mutex;
 
     use factory_turn::FactoryError;
+    use mastra_harness::messages::UserTurn;
     use mastra_harness::run::Turn;
     use serde_json::{Map, Value, json};
 
@@ -157,7 +159,7 @@ mod tests {
             thread: &str,
             _resource: &str,
             _system: &str,
-            _prompt: &str,
+            _prompt: &UserTurn,
         ) -> impl Future<Output = Result<Turn, FactoryError>> + Send {
             self.threads
                 .lock()
@@ -227,7 +229,7 @@ mod tests {
             &runner,
             &Metadata::default(),
             &StartupPrompt::default(),
-            "Read the file.",
+            &UserTurn::text("Read the file."),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -256,7 +258,7 @@ mod tests {
             &runner,
             &Metadata::default(),
             &StartupPrompt::default(),
-            "Read the file.",
+            &UserTurn::text("Read the file."),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -298,7 +300,7 @@ mod tests {
             &runner,
             &Metadata::default(),
             &StartupPrompt::default(),
-            "hi",
+            &UserTurn::text("hi"),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -342,7 +344,7 @@ mod tests {
             &runner,
             &Metadata::default(),
             &StartupPrompt::default(),
-            "hi",
+            &UserTurn::text("hi"),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -370,7 +372,7 @@ mod tests {
             &runner,
             &Metadata::default(),
             &StartupPrompt::default(),
-            "hi",
+            &UserTurn::text("hi"),
         )
         .await
         .err();
@@ -404,7 +406,7 @@ mod tests {
                 &runner,
                 &metadata,
                 &StartupPrompt::default(),
-                "hi",
+                &UserTurn::text("hi"),
             )
             .await
             .unwrap_or_else(|e| panic!("{e}"));
