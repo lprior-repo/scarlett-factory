@@ -51,6 +51,8 @@ INSERT INTO source_control_sessions (id,session_id,project_repository_id,factory
 INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
 VALUES ('e4200000-0000-4000-8000-000000000007','a1000000-0000-4000-8000-000000000001','Manual start','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01'),
     ('e4200000-0000-4000-8000-000000000008','a1000000-0000-4000-8000-000000000001','Unloaded start','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
+INSERT INTO model_provider_credentials (id,org_id,user_id,provider,type,data,created_at,updated_at)
+VALUES ('00000000-0000-4000-8000-000000000071','local',NULL,'openai','api_key','{"type":"api_key","key":"synthetic-not-valid"}'::json,'2026-01-01','2026-01-01');
 COMMIT;
 SQL
 

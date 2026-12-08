@@ -332,7 +332,6 @@ mod factory_starter_counts;
 mod factory_status_voice;
 #[path = "factory-tenant-credentials.rs"]
 mod factory_tenant_credentials;
-#[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
 #[path = "factory-web-not-found.rs"]

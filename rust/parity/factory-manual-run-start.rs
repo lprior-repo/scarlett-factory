@@ -14,7 +14,8 @@ use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_metrics_storage::SplitWindow;
 use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
-use super::factory_tenant_credentials::prime_tenant_credentials_for_tenant;
+use super::factory_tenant_credentials::{prime_tenant_credentials_for_tenant, snapshot_providers};
+use super::factory_tenant_model_fallback::{CredentialState, FreshCredentials, default_candidate};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
 use super::factory_work_item_split_migration::{
@@ -24,6 +25,8 @@ use super::factory_work_item_split_migration::{
 const LOCAL: &str = "local";
 /// Scarlett's `contextModels` (src/mastra/index.ts:149).
 const REVIEW_MODEL: &str = "openai/gpt-6-luna";
+/// The build mode's `defaultModelId` (`@mastra/code-sdk/dist/agents/modes/build.js:30`).
+const BUILD_MODE_MODEL: &str = "openai/gpt-5.6-sol";
 /// Scarlett's `workItemModelIds` (src/mastra/work-models.ts:4).
 const WORK_MODELS: &[&str] = &[
     "local-5090/qwen3.8-27b-uncensored",
@@ -125,7 +128,23 @@ impl RunStartController for LiveController {
     }
 
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError> {
-        Ok(request["defaultModelId"].as_str().map(str::to_owned))
+        if let Some(model) = request["defaultModelId"].as_str() {
+            return Ok(Some(model.to_owned()));
+        }
+        let org = request["orgId"].as_str().unwrap_or(LOCAL);
+        let user = request["ownerUserId"].as_str().unwrap_or(LOCAL);
+        let scope = request["modelScope"].as_str().unwrap_or_default();
+        let providers = snapshot_providers(org, user, scope);
+        let ids: Vec<&str> = providers.iter().flatten().map(String::as_str).collect();
+        let state = if providers.is_some() {
+            CredentialState::Fresh(FreshCredentials {
+                available_provider_ids: &ids,
+                deployment_provider_allowlist: &[],
+            })
+        } else {
+            CredentialState::Unregistered
+        };
+        Ok(default_candidate(state, Some(BUILD_MODE_MODEL)).map(str::to_owned))
     }
 
     async fn set_state(

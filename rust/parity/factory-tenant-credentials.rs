@@ -38,24 +38,21 @@ fn lock_stores() -> MutexGuard<'static, Stores> {
 }
 
 impl Stores {
-    /// Inserts an empty store for `key` if absent, evicting the oldest-inserted
-    /// store when the cache overflows.
-    fn ensure(&mut self, key: &str) {
-        if self.0.contains_key(key) {
-            return;
-        }
-        self.0.insert(key.to_owned(), Entry::default());
-        if self.0.len() > MAX_CACHED_TENANTS {
+    /// Returns the store for `key`, inserting an empty one if absent and evicting the
+    /// oldest-inserted store when the cache overflows. The returned entry is always the
+    /// one now stored under `key`, so a write through it cannot be lost to eviction.
+    fn ensure(&mut self, key: &str) -> &mut Entry {
+        if self.0.len() >= MAX_CACHED_TENANTS && !self.0.contains_key(key) {
             self.0.shift_remove_index(0);
         }
+        self.0.entry(key.to_owned()).or_default()
     }
+}
 
-    fn is_fresh(&self, key: &str) -> bool {
-        self.0
-            .get(key)
-            .and_then(|entry| entry.fetched_at)
-            .is_some_and(|at| at.elapsed() < SNAPSHOT_TTL)
-    }
+fn is_fresh(entry: &Entry) -> bool {
+    entry
+        .fetched_at
+        .is_some_and(|at| at.elapsed() < SNAPSHOT_TTL)
 }
 
 /// `factory` runs read the org rows; every other run scope reads the user rows.
@@ -79,21 +76,30 @@ pub(super) async fn prime_tenant_credentials_for_tenant(
     let store_key = format!("{org}\0{user}\0{run_scope}");
     {
         let mut stores = lock_stores();
-        stores.ensure(&store_key);
-        if stores.is_fresh(&store_key) {
+        if is_fresh(stores.ensure(&store_key)) {
             return;
         }
     }
     match read_credential_snapshot(pool, org, user, key, credential_scope(run_scope)).await {
         Ok(secrets) => {
             let mut stores = lock_stores();
-            if let Some(entry) = stores.0.get_mut(&store_key) {
-                entry.secrets = secrets;
-                entry.fetched_at = Some(Instant::now());
-            }
+            let entry = stores.ensure(&store_key);
+            entry.secrets = secrets;
+            entry.fetched_at = Some(Instant::now());
         }
         Err(error) => {
             eprintln!("[factory] Failed to prime scoped tenant model credentials: {error}");
         }
     }
+}
+
+/// The provider IDs in the tenant's primed snapshot, the keys `TenantCredentialStore.get`
+/// answers for in the shipped module. `None` when the tenant has never been primed.
+pub(super) fn snapshot_providers(org: &str, user: &str, run_scope: &str) -> Option<Vec<String>> {
+    let store_key = format!("{org}\0{user}\0{run_scope}");
+    let stores = lock_stores();
+    let entry = stores.0.get(&store_key)?;
+    entry
+        .fetched_at
+        .map(|_| entry.secrets.keys().cloned().collect())
 }
