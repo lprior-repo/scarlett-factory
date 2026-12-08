@@ -12,6 +12,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use mastra_memory::om::observation_groups::ObservationGroup;
 use mastra_memory::om::record::ObservationalMemoryRecord;
 use mastra_om::observe::commit::{Composed, HeadCommit, commit_to_head};
 use mastra_om::observe::compose::ProcessedObservations;
@@ -22,7 +23,7 @@ use mastra_pg::{
     },
     om_record::{InitializeInput, get_observational_memory, initialize_observational_memory},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
 /// Lab marker the shared `support::pool` also requires; scratch databases are created under the
@@ -327,6 +328,170 @@ async fn reports_no_live_head_when_the_lineage_was_cleared() -> Result<(), Box<d
         )
         .await?;
         assert!(matches!(outcome, HeadCommit::NoLiveHead));
+        Ok(())
+    })
+    .await
+}
+
+fn vector(scenario: &str) -> Result<Value, Box<dyn Error>> {
+    let all: Value = serde_json::from_str(include_str!(
+        "fixtures/persist-head-retry-dist-vectors.json"
+    ))?;
+    all["vectors"]
+        .as_array()
+        .and_then(|vectors| vectors.iter().find(|vector| vector["scenario"] == scenario))
+        .cloned()
+        .ok_or_else(|| {
+            io::Error::other(format!("scenario {scenario} missing from dist vectors")).into()
+        })
+}
+
+fn group(id: &str, range: &str, content: &str) -> ObservationGroup {
+    ObservationGroup {
+        id: id.to_owned(),
+        range: range.to_owned(),
+        kind: None,
+        content: content.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn head_moved_retry_carries_the_recomposed_group_title_and_extracted()
+-> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        let expected = vector("head-moved-recomposes")?;
+        let expected_text = expected["processedObservations"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("processedObservations"))?
+            .to_owned();
+        let group_id = expected["newObservationGroupId"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("newObservationGroupId"))?
+            .to_owned();
+        let r1 = init_r1(&pool).await?;
+        commit_active_observations(
+            &pool,
+            CommitInput {
+                id: &r1.id,
+                observations: "obs-x",
+                token_count: 3.0,
+                last_observed_at_ms: 1_500,
+                expected_active_observations: None,
+                observed_message_ids: None,
+            },
+            &FixedClock(1_500),
+        )
+        .await?;
+        let stale = ProcessedObservations {
+            new_observation_group: Some(group("stale-group", "m0", "stale")),
+            thread_title: Some("stale title".to_owned()),
+            extracted_values: vec![("stale".to_owned(), "stale".to_owned())],
+            ..processed("stale", &["m1", "m2"])
+        };
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Ok::<ProcessedObservations<'static>, String>(ProcessedObservations {
+                new_observation_group: Some(group(&group_id, "m1:m2", "* 🙂 observed\n* b")),
+                thread_title: Some("Queue triage".to_owned()),
+                extracted_values: Vec::new(),
+                ..processed(&expected_text, &["m1", "m2"])
+            })
+        };
+        let outcome = commit_to_head(
+            &pool,
+            &FixedClock(4_000),
+            r1.clone(),
+            String::new(),
+            stale,
+            &ids(&["m1", "m2"]),
+            recompose,
+        )
+        .await?;
+        let HeadCommit::Applied { processed, .. } = outcome else {
+            return Err(io::Error::other("expected Applied").into());
+        };
+        let stored = head(&pool).await?;
+        assert_eq!(
+            processed.composed.observations,
+            expected["processedObservations"]
+                .as_str()
+                .unwrap_or_default()
+        );
+        assert_eq!(
+            processed
+                .new_observation_group
+                .as_ref()
+                .map(|group| group.id.as_str()),
+            expected["newObservationGroupId"].as_str()
+        );
+        assert_eq!(
+            processed.thread_title.as_deref(),
+            expected["threadTitle"].as_str()
+        );
+        assert!(processed.extracted_values.is_empty());
+        assert_eq!(
+            stored.active_observations,
+            expected["processedObservations"]
+                .as_str()
+                .unwrap_or_default()
+        );
+        assert_eq!(
+            stored.observed_message_ids,
+            Some(expected["observedMessageIds"].clone())
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn already_covered_retry_drops_the_group_and_keeps_head_observations()
+-> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        let expected = vector("already-covered-skips-thread-patch")?;
+        let r1 = init_r1(&pool).await?;
+        commit_active_observations(
+            &pool,
+            CommitInput {
+                id: &r1.id,
+                observations: "* other",
+                token_count: 3.0,
+                last_observed_at_ms: 1_500,
+                expected_active_observations: None,
+                observed_message_ids: Some(&json!(["m1", "m2"])),
+            },
+            &FixedClock(1_500),
+        )
+        .await?;
+        let stale = ProcessedObservations {
+            new_observation_group: Some(group("stale-group", "m1:m2", "stale")),
+            thread_title: Some("stale title".to_owned()),
+            ..processed("stale", &["m1", "m2"])
+        };
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Err::<ProcessedObservations<'static>, String>(
+                "recompose must not run when the head covers the cycle".to_owned(),
+            )
+        };
+        let outcome = commit_to_head(
+            &pool,
+            &FixedClock(4_000),
+            r1,
+            String::new(),
+            stale,
+            &ids(&["m1", "m2"]),
+            recompose,
+        )
+        .await?;
+        let HeadCommit::AlreadyCovered { processed, record } = outcome else {
+            return Err(io::Error::other("expected AlreadyCovered").into());
+        };
+        assert!(processed.new_observation_group.is_none());
+        assert_eq!(
+            Some(processed.composed.observations.as_str()),
+            expected["processedObservations"].as_str()
+        );
+        assert!(expected["newObservationGroupId"].is_null());
+        assert_eq!(record.active_observations, "* other");
         Ok(())
     })
     .await
