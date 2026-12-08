@@ -176,23 +176,35 @@ impl CustomProviders {
 // the shipped LocalFactoryAuth hostname rule for Origin, not the narrower
 // cross-route guard for mutation requests.
 pub(super) fn local_origin(headers: &HeaderMap) -> bool {
-    headers.get(header::ORIGIN).is_none_or(|origin| {
-        origin
-            .to_str()
-            .ok()
-            .and_then(|origin| Url::parse(origin).ok())
-            .is_some_and(|origin| {
-                origin.host_str().is_some_and(|host| {
-                    host.eq_ignore_ascii_case("localhost")
-                        || host
-                            .get(host.len().saturating_sub(".localhost".len())..)
-                            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".localhost"))
-                        || host == "[::1]"
-                        || host
-                            .parse::<Ipv4Addr>()
-                            .is_ok_and(|address| address.is_loopback())
-                })
-            })
+    let mut values = headers.get_all(header::ORIGIN).iter();
+    let Some(first) = values.next() else {
+        return true;
+    };
+    if values.next().is_none() {
+        return first.to_str().is_ok_and(is_loopback_origin);
+    }
+    // Node joins repeated Origin values with ", " before parsing, so a
+    // mixed list is judged on the joined string, not on its first value.
+    headers
+        .get_all(header::ORIGIN)
+        .iter()
+        .map(|value| value.to_str())
+        .collect::<Result<Vec<_>, _>>()
+        .is_ok_and(|parts| is_loopback_origin(&parts.join(", ")))
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    Url::parse(origin).ok().is_some_and(|origin| {
+        origin.host_str().is_some_and(|host| {
+            host.eq_ignore_ascii_case("localhost")
+                || host
+                    .get(host.len().saturating_sub(".localhost".len())..)
+                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".localhost"))
+                || host == "[::1]"
+                || host
+                    .parse::<Ipv4Addr>()
+                    .is_ok_and(|address| address.is_loopback())
+        })
     })
 }
 
@@ -300,6 +312,10 @@ mod tests {
             "https://evil.example"
         ])));
         assert!(!local_origin(&headers_with_origins(&["not a url"])));
+        assert!(!local_origin(&headers_with_origins(&[
+            "http://localhost:4111",
+            "https://evil.example",
+        ])));
     }
 
     async fn status_of(request: Request) -> StatusCode {
