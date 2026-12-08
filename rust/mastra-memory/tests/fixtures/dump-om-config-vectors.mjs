@@ -93,7 +93,16 @@ const CASES = [
   { name: "get_mastra_gateway_oauth_via_mastra_catalog_no_key", method: "GET", query: { sessionId: "s1" }, catalog: [{ id: "mastra/openai/gpt-x", provider: "mastra", modelName: "openai/gpt-x", hasApiKey: false }], session: "mastra/openai/gpt-x", auth: { "mastra-gateway": oauth } },
   { name: "get_mastra_catalog_no_key_no_oauth_unavailable", method: "GET", query: { sessionId: "s1" }, catalog: [{ id: "mastra/openai/gpt-x", provider: "mastra", modelName: "openai/gpt-x", hasApiKey: false }], session: "mastra/openai/gpt-x", auth: {} },
   { name: "put_model_explicit_with_stored_key", method: "PUT", path: "model", params: { role: "observer" }, body: { modelId: "anthropic/claude-x" }, catalog: [], auth: { "apikey:anthropic": { type: "api_key", key: "sk-a" } } },
-  { name: "put_model_explicit_without_any_key", method: "PUT", path: "model", params: { role: "observer" }, body: { modelId: "anthropic/claude-x" }, catalog: [] },
+  { name: "tenant_get_settings_available_from_user_oauth", method: "GET", query: {}, catalog: [], record: { observerModelId: "anthropic/claude-x", reflectorModelId: null, observationThreshold: null, reflectionThreshold: null, observeAttachments: null }, tenant: { orgId: "org1", userId: "u1" }, credentials: [{ scope: "user", provider: "anthropic", credential: { type: "oauth", access: "a", refresh: "r", expires: 9999999999999 } }] },
+  { name: "tenant_get_no_tenant_rows_no_providers", method: "GET", query: {}, catalog: [], tenant: { orgId: "org1", userId: "u1" }, credentials: [] },
+  { name: "tenant_get_personal_account_no_org", method: "GET", query: {}, catalog: [], record: { observerModelId: "openai/gpt-x", reflectorModelId: null, observationThreshold: null, reflectionThreshold: null, observeAttachments: null }, tenant: { userId: "u1" }, credentials: [{ scope: "user", provider: "openai-codex", credential: { type: "api_key", key: "sk-o" } }] },
+  { name: "tenant_get_blank_user_key_does_not_grant", method: "GET", query: {}, catalog: [], record: { observerModelId: "openai/gpt-x", reflectorModelId: null, observationThreshold: null, reflectionThreshold: null, observeAttachments: null }, tenant: { orgId: "org1", userId: "u1" }, credentials: [{ scope: "org", provider: "openai-codex", credential: { type: "api_key", key: "sk-org" } }, { scope: "user", provider: "openai-codex", credential: { type: "api_key", key: "   " } }] },
+  { name: "tenant_get_org_row_ignored_in_personal_settings", method: "GET", query: {}, catalog: [], record: { observerModelId: "anthropic/claude-x", reflectorModelId: null, observationThreshold: null, reflectionThreshold: null, observeAttachments: null }, tenant: { orgId: "org1", userId: "u1" }, credentials: [{ scope: "org", provider: "anthropic", credential: { type: "api_key", key: "sk-a" } }] },
+  { name: "tenant_get_deployment_provider_needs_key_and_operator", method: "GET", query: {}, catalog: [{ id: "amazon-bedrock/m", provider: "amazon-bedrock", modelName: "m", hasApiKey: true }], record: { observerModelId: "amazon-bedrock/m", reflectorModelId: null, observationThreshold: null, reflectionThreshold: null, observeAttachments: null }, tenant: { orgId: "org1", userId: "u1" }, credentials: [], deploymentProviders: ["amazon-bedrock"] },
+  { name: "tenant_get_deployment_provider_without_operator", method: "GET", query: {}, catalog: [{ id: "amazon-bedrock/m", provider: "amazon-bedrock", modelName: "m", hasApiKey: true }], record: { observerModelId: "amazon-bedrock/m", reflectorModelId: null, observationThreshold: null, reflectionThreshold: null, observeAttachments: null }, tenant: { orgId: "org1", userId: "u1" }, credentials: [], deploymentProviders: [] },
+  { name: "tenant_put_model_explicit_with_user_key", method: "PUT", path: "model", params: { role: "observer" }, body: { modelId: "openai/gpt-x" }, catalog: [], tenant: { orgId: "org1", userId: "u1" }, credentials: [{ scope: "user", provider: "openai-codex", credential: { type: "api_key", key: "sk-o" } }] },
+  { name: "tenant_put_model_explicit_without_tenant_key", method: "PUT", path: "model", params: { role: "observer" }, body: { modelId: "openai/gpt-x" }, catalog: [], tenant: { orgId: "org1", userId: "u1" }, credentials: [] },
+  { name: "tenant_auth_enabled_no_tenant_is_unauthorized", method: "GET", query: {}, catalog: [], authEnabled: true, auth: {} },
 ];
 
 const routePath = { model: "/web/config/om/:role/model", thresholds: "/web/config/om/thresholds", "observe-attachments": "/web/config/om/observe-attachments" };
@@ -125,8 +134,13 @@ async function runCase(c) {
       getSession: async () => (c.session === undefined ? undefined : { model: { get: () => c.session } }),
       listModes: () => c.modes ?? [],
     },
-    auth: { ensureUser: async () => {}, tenant: () => undefined, enabled: () => false },
+    modelCredentials: {
+      ensureReady: async () => {},
+      listCredentials: async (orgId, userId) => c.credentials ?? [],
+    },
+    auth: { ensureUser: async () => {}, tenant: () => c.tenant, enabled: () => c.authEnabled === true || c.tenant !== undefined },
     memorySettings,
+    deploymentProviders: new Set(c.deploymentProviders ?? []),
     factoryProjects: {
       ensureReady: async () => {},
       get: async () => undefined,
@@ -153,7 +167,7 @@ async function runCase(c) {
   } catch (error) {
     output = { threw: error instanceof Error ? error.constructor.name : "Error" };
   }
-  const input = { catalog: c.catalog, session: c.session, record: c.record, store: c.store, factoryDefault: c.factoryDefault, modes: c.modes, body: c.body, threw: c.threw, ...(c.auth === undefined ? {} : { auth: c.auth }) };
+  const input = { catalog: c.catalog, session: c.session, record: c.record, store: c.store, factoryDefault: c.factoryDefault, modes: c.modes, body: c.body, threw: c.threw, authEnabled: c.authEnabled === true, tenant: c.tenant, tenantCredentials: c.credentials, deploymentProviders: c.deploymentProviders, gatewayModels: c.gatewayModels, ...(c.auth === undefined ? {} : { auth: c.auth }) };
   return { name: c.name, method: c.method, path, query: c.query ?? {}, params: c.params ?? {}, input, output, patches, record: state.rec ?? null };
 }
 

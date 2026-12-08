@@ -8,8 +8,8 @@ use serde_json::{Map, Value, json};
 
 use super::config::{MIN_OBSERVATION_THRESHOLD, js_number, js_round};
 use super::config_routes::{
-    LOCAL_ORG, OmAddress, OmConfigPorts, Outcome, available_providers, config_for, internal_error,
-    js_trim, json_error, settings_row,
+    OmAddress, OmConfigPorts, Outcome, available_providers, config_for, internal_error, js_trim,
+    json_error, settings_row,
 };
 
 /// The request body as the route receives it: unparsable, or parsed JSON (possibly `null`).
@@ -47,7 +47,7 @@ fn persist_and_answer(
     addr: &OmAddress,
     patch: Map<String, Value>,
 ) -> Outcome {
-    let (store, user) = match settings_row(ports, addr) {
+    let (store, org, user) = match settings_row(ports, addr) {
         Ok(row) => row,
         Err(outcome) => return outcome,
     };
@@ -55,10 +55,10 @@ fn persist_and_answer(
         Ok(available) => available,
         Err(outcome) => return outcome,
     };
-    if let Err(message) = store.patch(LOCAL_ORG, &user, patch) {
+    if let Err(message) = store.patch(&org, &user, patch) {
         return internal_error(message);
     }
-    let record = match store.get(LOCAL_ORG, &user) {
+    let record = match store.get(&org, &user) {
         Ok(record) => record,
         Err(message) => return internal_error(message),
     };

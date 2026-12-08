@@ -15,6 +15,7 @@ pub mod reflector;
 pub mod reflector_ladder;
 pub mod reflector_output;
 pub mod status;
+pub mod tenant_access;
 pub mod thresholds;
 pub mod tokens;
 
