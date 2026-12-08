@@ -4,17 +4,19 @@
 
 use axum::body::{HttpBody, to_bytes};
 
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 
 use serde_json::{Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
-use super::{Original, local_mutation_request, native_json, native_raw_json, original};
+use super::{
+    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
+};
 
 #[path = "factory-mastra-api-agent-generate/anthropic.rs"]
 mod anthropic;
@@ -22,6 +24,8 @@ mod anthropic;
 mod code_agent;
 #[path = "factory-mastra-api-agent-generate/completion.rs"]
 mod completion;
+#[path = "factory-mastra-api-agent-generate/memory.rs"]
+mod memory;
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
 mod openai;
 #[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
@@ -32,12 +36,15 @@ mod provider;
 mod request;
 #[path = "factory-mastra-api-agent-generate/stream.rs"]
 mod stream;
+#[path = "factory-mastra-api-agent-generate/tokenx.rs"]
+mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
 mod usage;
 
-use anthropic::anthropic_generate_result;
+use anthropic::anthropic_generate_body;
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
+use memory::Memory;
 use openai::generate_result;
 pub(super) use openai::output_text;
 pub(super) use provider::post_responses;
@@ -67,7 +74,11 @@ fn received_type(value: &Value) -> &'static str {
     }
 }
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
     if !local_mutation_request(&request) {
@@ -78,6 +89,12 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         );
     }
     let Some((agent_id, action)) = parse_path(&path) else {
+        if path
+            .strip_prefix("/api/agents/")
+            .is_some_and(|rest| rest.matches('/').count() > 1)
+        {
+            return plain_not_found(&headers);
+        }
         return original::proxy(State(original), request).await;
     };
     let Some(agent) = super::factory_mastra_api_agents::registry()
@@ -92,7 +109,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         );
     };
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
-        return original::proxy(State(original), request).await;
+        return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
     let invalid_body = || {
@@ -135,6 +152,16 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
     };
+    if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
+        return invalid_request(
+            &headers,
+            "activeTools",
+            &format!(
+                "Invalid input: expected array, received {}",
+                received_type(active)
+            ),
+        );
+    }
     if !active_tools_are_inert(&input, &agent) {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
@@ -183,18 +210,17 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
     };
+    let agent_instructions = agent.get("instructions").and_then(Value::as_str);
     let instructions = match input.get("instructions") {
-        None => agent.get("instructions").and_then(Value::as_str),
-        Some(Value::String(text)) if text.is_empty() => {
-            agent.get("instructions").and_then(Value::as_str)
-        }
+        None | Some(Value::Null | Value::Bool(false)) => agent_instructions,
+        Some(Value::String(text)) if text.is_empty() => agent_instructions,
+        Some(Value::Number(number)) if number.as_f64() == Some(0.0) => agent_instructions,
         Some(Value::String(text)) => Some(text.as_str()),
-        Some(Value::Number(number)) if number.is_i64() => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":format!(
-                    "Cannot use 'in' operator to search for 'content' in {number}"
-                )}),
+        Some(Value::Bool(true)) => return invalid_instruction("true", &headers),
+        Some(Value::Number(number)) => {
+            let mut buffer = ryu_js::Buffer::new();
+            return invalid_instruction(
+                buffer.format(number.as_f64().unwrap_or_default()),
                 &headers,
             );
         }
@@ -203,15 +229,37 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let Some(instructions) = instructions else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
-    if input.get("memory").is_some() {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-    }
-    if agent_id == "code-agent" {
-        if action == "stream" {
-            if turns.len() != 1 || turns[0].role != "user" {
+    let is_stream = action == "stream";
+    let memory = if input.get("memory").is_some() {
+        if is_stream {
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
+        let call = memory::Call {
+            provider,
+            agent_id,
+            model_id,
+            instructions,
+        };
+        match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
+            Ok(Some(memory)) => Some(memory),
+            Ok(None) => {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
-            return code_agent_stream_error(turns[0].text, &headers);
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
+    if agent_id == "code-agent" && memory.is_none() {
+        if action == "stream" {
+            if turns.is_empty()
+                || turns
+                    .iter()
+                    .any(|turn| !matches!(turn.role, "user" | "assistant"))
+            {
+                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            }
+            return code_agent_stream_error(&turns, &headers);
         }
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -219,11 +267,18 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &headers,
         );
     }
-    let is_stream = action == "stream";
-    if matches!(provider, Provider::Anthropic) && instructions.is_empty() {
+    if memory.is_none() && matches!(provider, Provider::Anthropic) && instructions.is_empty() {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
-    let mut wire = match provider_request(provider, model_id, instructions, &turns, is_stream) {
+    let request_wire = || provider_request(provider, model_id, instructions, &turns, is_stream);
+    let (wire, stored, ephemeral) = match memory {
+        Some(Memory::Stored { run, wire }) => (Ok(wire), Some(run), None),
+        Some(Memory::Ephemeral { thread, resource }) => {
+            (request_wire(), None, Some((thread, resource)))
+        }
+        None => (request_wire(), None, None),
+    };
+    let mut wire = match wire {
         Ok(wire) => wire,
         Err(error) => {
             tracing::warn!(%error, "native model provider body failed");
@@ -271,6 +326,17 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         );
     };
     js_numbers(&mut provider_response);
+    if let Some(run) = stored {
+        return memory::complete(
+            &storage.pool,
+            run,
+            &wire.body,
+            &provider_response,
+            &provider_headers,
+            &headers,
+        )
+        .await;
+    }
     match provider {
         Provider::OpenAi => generate_result(
             model_id,
@@ -280,14 +346,19 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &provider_headers,
             &headers,
         ),
-        Provider::Anthropic => anthropic_generate_result(
-            model_id,
-            &wire.body,
-            &turns,
-            &provider_response,
-            &provider_headers,
-            &headers,
-        ),
+        Provider::Anthropic => {
+            let mut body = anthropic_generate_body(
+                model_id,
+                &wire.body,
+                &turns,
+                &provider_response,
+                &provider_headers,
+            );
+            if let Some((thread, resource)) = ephemeral {
+                body = memory::attach_ids(body, &thread, &resource);
+            }
+            native_json(StatusCode::OK, body, &headers)
+        }
     }
 }
 
@@ -315,6 +386,24 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/api/agents/")?;
     let (agent_id, action) = rest.split_once('/')?;
     (agent_id.find('/').is_none() && action.find('/').is_none()).then_some((agent_id, action))
+}
+
+fn plain_not_found(headers: &HeaderMap) -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    super::factory_health::add_cors(headers, response.headers_mut());
+    response
+}
+
+fn invalid_instruction(value: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":format!("Cannot use 'in' operator to search for 'content' in {value}")}),
+        headers,
+    )
 }
 
 async fn proxy_with_body(
