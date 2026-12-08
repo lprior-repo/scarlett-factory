@@ -27,8 +27,8 @@ use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata
 use mastra_contracts::gitlab_webhook_request::{
     GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
 };
-use sqlx::{PgConnection, PgPool};
 use sqlx::types::Json;
+use sqlx::{PgConnection, PgPool};
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
 /// The whole collaborator lookup (App token, then permission) gets this long; a slow lookup
@@ -309,7 +309,7 @@ fn linked_ingest(
 
 /// The original's `issueOpened` ingest for a project-linked repository, which returns before the
 /// sender gate. A new issue in a repository Work Intake does not select is ignored with no write.
-/// A selected repository, a pending split, or any board or work item that could route it proxies.
+/// A selected repository, a pending split, or a work item already referencing the issue proxies.
 async fn issue_opened(
     pool: &PgPool,
     window: &SplitWindow,
@@ -330,7 +330,11 @@ async fn issue_opened(
         return Ok(GithubIngress::Proxy);
     }
     for (org, _) in linked {
-        let Some(config) = get_config(pool, org, &["github"], true).await.ok().flatten() else {
+        let Some(config) = get_config(pool, org, &["github"], true)
+            .await
+            .ok()
+            .flatten()
+        else {
             return Ok(GithubIngress::Proxy);
         };
         if intake_selects(&config, repository) != Some(false) {
@@ -342,7 +346,7 @@ async fn issue_opened(
         format!("github:{repository_id}:issue:{number}"),
     ];
     let mut conn = pool.acquire().await?;
-    if routes_elsewhere(&mut conn, window, linked, &needles).await? {
+    if related_work_item_exists(&mut conn, linked, &needles).await? {
         return Ok(GithubIngress::Proxy);
     }
     Ok(GithubIngress::Acknowledged(true))
@@ -383,6 +387,18 @@ async fn routes_elsewhere(
         if boards {
             return Ok(true);
         }
+    }
+    related_work_item_exists(conn, linked, needles).await
+}
+
+/// Whether a work item in a linked project already references one of `needles`. The original
+/// resolves such an item before its intake-selection gate, so it can route the delivery.
+async fn related_work_item_exists(
+    conn: &mut PgConnection,
+    linked: &[(String, String)],
+    needles: &[String],
+) -> Result<bool, sqlx::Error> {
+    for (org, project) in linked {
         let mentioned: bool = sqlx::query_scalar(WORK_ITEM_MENTIONED_SQL)
             .bind(org)
             .bind(project)
@@ -413,7 +429,7 @@ async fn record_linked(
     if provenance {
         return Ok(false);
     }
-    if routes_elsewhere(&mut *tx, window, linked, &ingest.needles).await? {
+    if routes_elsewhere(&mut tx, window, linked, &ingest.needles).await? {
         return Ok(false);
     }
     let now = Utc::now().trunc_subsecs(3);
