@@ -17,6 +17,7 @@ mod units;
 #[path = "../../parity/factory-fresh-schema.rs"]
 mod fresh_schema;
 mod http1_front;
+mod studio_assets;
 mod http1_serve;
 #[path = "../../parity/factory-pg-mastra-schemas.rs"]
 mod mastra_schemas;
@@ -314,8 +315,19 @@ fn is_js_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
+/// Build mode, printed by `dev --build-mode`. `scripts/package-native.sh` runs that on the staged
+/// binary and refuses anything but the native-only build, so the marker is proven in the linked output.
+#[cfg(feature = "native-only")]
+const BUILD_MODE: &str = "scarlett-build-mode:native-only";
+#[cfg(not(feature = "native-only"))]
+const BUILD_MODE: &str = "scarlett-build-mode:node-comparison";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
+        println!("{BUILD_MODE}");
+        return Ok(());
+    }
     launch_environment::load(launch_root::root())?;
     let database_url = disposable_database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
@@ -371,7 +383,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let ui_routes = UiRoutes {
         studio: match launch_environment::var("MASTRACODE_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
-            _ => None,
+            Some(_) => None,
+            None => match studio_assets::default_dist(&launch_root::root()) {
+                Some(path) => Some(UiDist::open(path).await?),
+                None => None,
+            },
         },
         dioxus: match launch_environment::var("SCARLETT_DIOXUS_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
