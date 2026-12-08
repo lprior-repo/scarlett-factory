@@ -1048,6 +1048,12 @@ pub(super) async fn execute_tool(
 }
 
 /// The `list-available-agents` tool's result: every agent but `workflow-builder`.
+///
+/// The original maps `description: a?.description`, reading the public
+/// `description` property. Mastra's `Agent` keeps its description in a private
+/// `#description` field, so that property is `undefined` for every registered
+/// agent and `JSON.stringify` drops the key. The registry's `description` is
+/// the `getDescription()` value, so it must not be emitted here.
 pub(super) fn available_agents_payload() -> Value {
     let agents = registry()
         .get("agents")
