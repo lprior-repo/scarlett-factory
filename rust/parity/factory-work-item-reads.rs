@@ -562,7 +562,7 @@ fn board_query<'a>(scope: (&'a str, &'a str), counted: bool) -> QueryBuilder<'a,
     sql
 }
 
-fn split_dry_run() -> bool {
+pub(super) fn split_dry_run() -> bool {
     std::env::var(SPLIT_MODE).as_deref() == Ok("dry-run")
 }
 
