@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use factory_turn::FactoryError;
+use factory_turn::approval_park::{ParkingApprovalGate, RecordingParkStore};
 use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
     ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps,
@@ -784,12 +785,20 @@ fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
     };
     let mut tools = EchoTools::default();
     let (expected_call_id, expected_name, expected_args) = approval_expectations(case);
-    let mut approval = CaseDecision {
-        decline: decline_reason(case),
-        expected_call_id,
-        expected_name,
-        expected_args,
-    };
+
+    // Use the parking approval gate with recording store.
+    let park_store = Box::new(RecordingParkStore::default());
+    let mut approval = ParkingApprovalGate::new(park_store);
+
+    // Set the decision for the expected call before the turn runs.
+    if let Some(call_id) = &expected_call_id {
+        let decision = match decline_reason(case) {
+            Some(reason) => ApprovalDecision::Denied { reason },
+            None => ApprovalDecision::Approved,
+        };
+        approval.decide(call_id, decision);
+    }
+
     let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
     let history = StoredRows(stored.clone());
     let mut sink = SavedRows::default();
@@ -811,6 +820,27 @@ fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
     rows.extend(record.rows);
     stored.extend(sink.0);
     check_tool_runs(case, tools.runs)?;
+
+    // Validate that the approval gate received the expected inputs.
+    for (call_id, (name, args)) in approval.validated_calls.iter() {
+        if expected_call_id.as_deref() == Some(call_id.as_str()) {
+            if let Some(expected) = &expected_name && name != expected {
+                return Err(format!(
+                    "approval gate called with wrong tool name: got {}, expected {}",
+                    name, expected
+                )
+                .into());
+            }
+            if let Some(expected) = &expected_args && args != expected {
+                return Err(format!(
+                    "approval gate called with wrong args: got {}, expected {}",
+                    args, expected
+                )
+                .into());
+            }
+        }
+    }
+
     check_outputs(case, &provider.bodies.borrow(), events, rows, &stored, &ids)
 }
 
