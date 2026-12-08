@@ -3,7 +3,7 @@ set -euo pipefail
 
 run_inner() {
   local server=''
-  local database_url=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+  local database_url=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
   pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
@@ -12,7 +12,7 @@ run_inner() {
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
@@ -84,8 +84,8 @@ run_inner() {
   capture original
   stop_app
   "$ROOT/regen-factory-status-voice-versions.sh" "$LAB/mastra/mastra-packages.json" --check
-  dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  dropdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   start_app native
   seed_fixtures
   capture native
