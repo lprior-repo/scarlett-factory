@@ -7,7 +7,7 @@ use std::error::Error;
 
 use factory_turn::FactoryError;
 use factory_turn::turn_messages::{Message, Part, Role, ToolOutput, upsert};
-use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet};
+use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet, tool_set as build_tool_set};
 use factory_turn::turn_wire::{ModelConfig, build_request};
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
@@ -38,7 +38,7 @@ fn tool_set(case: &Value) -> Result<ToolSet, Box<dyn Error>> {
             handler: Box::new(Unused),
         });
     }
-    Ok(ToolSet::new(tools))
+    Ok(build_tool_set(tools)?)
 }
 
 fn replay_case(case: &Value) -> TestResult {
@@ -138,7 +138,7 @@ fn reused_tool_use_id_keeps_each_result_in_order() -> TestResult {
         upsert(&mut history, message);
     }
     assert_eq!(history.len(), 4, "upsert must keep both batches");
-    let tools = ToolSet::new(Vec::new());
+    let tools = build_tool_set(Vec::new())?;
     let request = build_request(&config, CAPTURED_KEY, "go", &history, &tools, Mode::Unary)?;
     assert_eq!(
         tool_result_blocks(&request),
@@ -165,7 +165,7 @@ fn whitespace_only_prompt_is_sent_byte_exact() -> TestResult {
         instructions: None,
         api_key: Some(CAPTURED_KEY.to_owned()),
     };
-    let tools = ToolSet::new(Vec::new());
+    let tools = build_tool_set(Vec::new())?;
     let request = build_request(&config, CAPTURED_KEY, "  \n", &[], &tools, Mode::Unary)?;
     assert_eq!(
         request.body["messages"][0],

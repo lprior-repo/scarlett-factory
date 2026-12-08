@@ -70,12 +70,13 @@ pub fn build_request(
         // Rig would rewrite root `allOf`/`anyOf`/`oneOf` in a typed definition;
         // the original sends each schema as given, so the tools go in raw.
         let definitions = tools
+            .tool_definitions()
             .iter()
             .map(|tool| {
                 json!({
-                    "name": tool.name,
+                    "name": tool.name.to_string(),
                     "description": tool.description,
-                    "input_schema": tool.input_schema,
+                    "input_schema": tool.parameters,
                 })
             })
             .collect::<Vec<_>>();

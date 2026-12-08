@@ -44,9 +44,17 @@ Reachability: `Wire::encode` is public and returns the encoded request. `complet
 
 ## Tools
 
-- Rig: `tool/` plus `ToolDefinition`. `ToolSet::wire_definitions` (the hand-rolled wire form) was removed in `7b4ca4d`. `ToolSet::iter` remains for the host loop.
-- Permissions, Mastra storage, and output shaping stay host-side.
-- Status: definitions migrated as raw JSON (see the Completion table). Rig's agent loop (`AgentRun`) is a candidate for the generic loop but is not adopted: `run_turn` keeps Mastra's step and outcome shape.
+- Rig: `tool/` plus `ToolDefinition`. `ToolSet::wire_definitions` (the hand-rolled wire form) was removed in `7b4ca4d`.
+- Loop: `factory_turn::turn_loop::run_turn` drives rig's sans-I/O `rig_agent::run::AgentRun`. Step and outcome shape stay Mastra's. Tools live in `factory_turn::turn_tools::ToolSet`, which wraps rig's insertion-ordered `rig_agent::tool::ToolSet`; `tool_set()` builds it from the captured schemas.
+- Permissions, Mastra storage, and output shaping stay host-side: `run_tool` maps each `ToolResult` into `ToolOutput`, and `to_output` keeps the original error text (`model_feedback()` when present).
+- Gate: `tests/replay_turn_loop.rs` replays all 8 captured turns in `turn_loop.json`. Each case asserts every wire request, including the tool results sent on the last model call, plus the exact outcome JSON. `unknown_tool_multi` covers mixed known/unknown call order and the unknown-tool message.
+- Status: **Adopted.** `run_turn` has no production caller yet (see Call site).
+
+## Call site for `run_turn` (not yet wired)
+
+- Native agent-generate handler: `rust/parity/factory-mastra-api-agent-generate.rs`. Any request with active tools (`active_tools_are_inert` false) is proxied to the Mastra original, so the native path never runs a tool loop today.
+- Proposed insertion point: after `active_tools_are_inert` in `handle` (around line 100), for the native tool path. Build the `ToolSet` from the agent's tool definitions, call `run_turn` with the model config and prompt, and project the `outcome_json` result through the existing `generate_result` shaping.
+- Blocked until: the native handler serves tool-bearing requests (today they proxy), and permission checks are ported to the `Provider`/tool seam. Until then the loop is covered only by replay.
 
 ## OpenAI Responses body (`rust/factory-turn/src/rig_boundary.rs`)
 
@@ -78,7 +86,7 @@ Replay: `tests/replay_rig_boundary.rs` rebuilds all 19 captured requests in `tes
 2. ~~Build the request body with rig's Anthropic Messages wire.~~ Done in `7b4ca4d`.
 3. ~~Blank request text part.~~ Done in `9aea6ac` (`restore_blank_prompt`).
 4. ~~Root-combinator schema nesting.~~ Done in `9aea6ac` (raw tool schemas).
-5. Keep `parse_step`, the custom-provider check client, `run_turn`, `outcome_json`, and the `Provider` seam hand-rolled, as recorded above.
+5. ~~Drive the tool loop with rig's `AgentRun`, keeping Mastra's step and outcome shape in `run_turn`.~~ Done on this branch; `run_turn` still needs a native caller (see Call site). Keep `parse_step`, the custom-provider check client, `outcome_json`, and the `Provider` seam hand-rolled, as recorded above.
 
 ## Status
 

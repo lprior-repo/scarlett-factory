@@ -1,12 +1,22 @@
-//! The tools a turn may call: their wire definitions for the provider, and the
-//! name lookup the tool loop dispatches through.
+//! The tools a turn may call. The registry is rig's insertion-ordered
+//! `ToolSet`, whose definitions feed the provider request; the handlers stay
+//! this crate's and run behind rig's dynamic tools.
 
+use std::future::ready;
+
+use rig_agent::tool::ToolSet as RigToolSet;
+use rig_core::message::ToolName;
+use rig_core::tool::{DynamicTool, ToolErrorKind, ToolExecutionError, ToolOutput};
+use rig_core::wasm_compat::WasmBoxedFuture;
 use serde_json::Value;
 
 use crate::FactoryError;
 
+/// The tools of one turn, in registration order.
+pub type ToolSet = RigToolSet;
+
 /// Runs one tool. The input is the model's `tool_use` input, unchanged.
-pub trait ToolHandler {
+pub trait ToolHandler: Send + Sync {
     fn call(&self, input: &Value) -> Result<Value, FactoryError>;
 }
 
@@ -20,31 +30,34 @@ pub struct Tool {
     pub handler: Box<dyn ToolHandler>,
 }
 
-/// The tools of one turn, in registration order.
-pub struct ToolSet {
-    tools: Vec<Tool>,
-}
-
-impl ToolSet {
-    pub fn new(tools: Vec<Tool>) -> Self {
-        Self { tools }
+/// Registers `tools` in the given order. A name may appear once: a second
+/// registration would replace the first in rig's registry.
+pub fn tool_set(tools: Vec<Tool>) -> Result<ToolSet, FactoryError> {
+    let mut set = ToolSet::default();
+    for tool in tools {
+        if set.contains(&tool.name) {
+            return Err(FactoryError::new(format!(
+                "tool {} is registered twice",
+                tool.name
+            )));
+        }
+        let name = ToolName::new(tool.name)
+            .map_err(|_| FactoryError::new("tool name must not be empty"))?;
+        let handler = tool.handler;
+        set.add_dynamic_tool(DynamicTool::new(
+            name,
+            tool.description,
+            tool.input_schema,
+            move |input| {
+                let outcome = match handler.call(&input) {
+                    Ok(value) => Ok(ToolOutput::json(value)),
+                    Err(error) => Err(ToolExecutionError::new(ToolErrorKind::Other, error.0)),
+                };
+                Box::pin(ready(outcome)) as WasmBoxedFuture<'static, _>
+            },
+        ));
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.tools.is_empty()
-    }
-
-    pub fn find(&self, name: &str) -> Option<&Tool> {
-        self.tools.iter().find(|tool| tool.name == name)
-    }
-
-    pub fn names(&self) -> Vec<&str> {
-        self.tools.iter().map(|tool| tool.name.as_str()).collect()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &Tool> {
-        self.tools.iter()
-    }
+    Ok(set)
 }
 
 /// The text a model sees when it names a tool that is not registered.
