@@ -125,7 +125,7 @@ pub(super) async fn get(
     let Some(view) = parse_view(query) else {
         return Ok(BoardPhasesRead::InvalidQuery);
     };
-    match factory_board_reads::get(pool, org_id, project_id, Some(board_key)).await? {
+    match factory_board_reads::get_for_phases(pool, org_id, project_id, board_key).await? {
         BoardRead::ProjectNotFound => Ok(BoardPhasesRead::ProjectNotFound),
         BoardRead::BoardNotFound(_) => Ok(BoardPhasesRead::BoardNotFound),
         BoardRead::Delegate(_) => Ok(BoardPhasesRead::Delegate),
@@ -155,7 +155,6 @@ pub(super) async fn get(
                     BoardPhaseCards::ProjectNotFound => {
                         return Ok(BoardPhasesRead::ProjectNotFound);
                     }
-                    BoardPhaseCards::Delegate => return Ok(BoardPhasesRead::Delegate),
                 };
             Ok(BoardPhasesRead::Native(
                 snapshot(&cards, board_key, &phases, &view, user_id).respond(headers)?,

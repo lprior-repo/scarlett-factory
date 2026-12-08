@@ -6,6 +6,20 @@ pub mod factory_dispatch_lease_renewal;
 pub mod factory_dispatch_leases;
 pub mod factory_dispatch_settle;
 pub mod factory_run_bindings;
+pub mod js_json;
+pub mod js_value;
+mod locale_order;
+pub mod mastra_memory;
+pub mod memory_message_include;
+pub mod memory_message_list;
+pub mod memory_message_query;
+pub mod memory_message_save;
+pub mod memory_message_write;
+pub mod memory_messages;
+pub mod memory_thread_list;
+pub mod memory_threads;
+pub mod om_lifecycle;
+pub mod om_record;
 pub mod workflow_append;
 pub mod workflow_delete;
 pub mod workflow_execution_lease;
@@ -29,6 +43,7 @@ pub mod workflow_state_writes;
 pub mod workflow_step_merge;
 pub mod workflow_step_reads;
 pub mod workflow_summary_list;
+pub mod thread_session_store;
 pub mod workflow_write_fence;
 
 /// PostgreSQL representation of a stored workflow run.

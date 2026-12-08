@@ -365,8 +365,7 @@ fn unmatched(request: &Request) -> Option<Response> {
         .and_then(|accept| accept.to_str().ok())
         .is_some_and(|accept| accept.contains("text/html"));
     if navigation {
-        let target = request
-            .uri()
+        let target = super::raw_uri(request)
             .path_and_query()
             .map_or("/", |target| target.as_str());
         let return_to = sanitize_return_to(target);

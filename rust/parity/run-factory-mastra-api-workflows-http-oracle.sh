@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+HTTP_PORT=${SCARLETT_PARITY_HTTP_PORT:-4127}
 
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity
+  local server='' database_url=postgres://factory@127.0.0.1:${PG_PORT}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p ${PG_PORT} -k $SOCK" -l "$LAB/pg.log" start >/dev/null
   pg_ctl -D "$LAB/pgdata" status >/dev/null || { printf "oracle: own cluster at %s is not running; aborting\n" "$LAB/pgdata" >&2; exit 1; }
   cleanup() {
@@ -11,24 +12,24 @@ run_inner() {
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p ${PG_PORT} -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
       setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=${PG_PORT} PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+        FACTORY_STATE_SECRET=oracle-local-only PORT=${HTTP_PORT} HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:${PG_PORT}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
-        FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
+        FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=${HTTP_PORT} \
         "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     while (( SECONDS < deadline )); do
-      if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
+      if curl -fsS --max-time 1 http://127.0.0.1:${HTTP_PORT}/health >/dev/null 2>&1; then return; fi
       kill -0 "$server" || { cat "$log" >&2; return 1; }
       sleep .2
     done
@@ -42,7 +43,7 @@ run_inner() {
     server=''
   }
   seed_snapshot() {
-    psql -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 <<'SQL'
+    psql -h 127.0.0.1 -p ${PG_PORT} -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 <<'SQL'
 TRUNCATE mastra_workflow_snapshot;
 INSERT INTO mastra_workflow_snapshot
   (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -59,7 +60,7 @@ VALUES
 SQL
   }
   capture_snapshots() {
-    psql -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity -XAt -v ON_ERROR_STOP=1 \
+    psql -h 127.0.0.1 -p ${PG_PORT} -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XAt -v ON_ERROR_STOP=1 \
       -c "SELECT COALESCE(jsonb_agg(jsonb_build_object('workflowName', workflow_name, 'runId', run_id, 'resourceId', \"resourceId\", 'snapshot', snapshot) ORDER BY workflow_name, run_id), '[]'::jsonb) FROM mastra_workflow_snapshot"
   }
   normalize_json() {
@@ -106,7 +107,7 @@ SQL
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
       local rc=0 partial=false
-      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path") || rc=$?
+      status=$(curl "${args[@]}" "http://127.0.0.1:${HTTP_PORT}$path") || rc=$?
       case $rc in
         0) ;;
         28) partial=true ;; # --max-time expired: the stream never closed, so keep the bytes received
@@ -170,6 +171,6 @@ else
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv ORACLE_RECORD_ONLY "${ORACLE_RECORD_ONLY:-}" --setenv INPUTS "${INPUTS:-factory-mastra-api-workflows-inputs.jsonl}" \
-    --setenv PG_PORT "$PG_PORT" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv SOCK "$SOCK" --setenv ROOT "$ROOT" \
+    --setenv PG_PORT "$PG_PORT" --setenv HTTP_PORT "$HTTP_PORT" --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv SOCK "$SOCK" --setenv ROOT "$ROOT" \
     /bin/bash "$ROOT/run-factory-mastra-api-workflows-http-oracle.sh" --inner
 fi

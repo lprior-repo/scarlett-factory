@@ -7,7 +7,7 @@ if (($# != 1)); then
     exit 2
 fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'Run against the disposable Scarlett database.\n' >&2
     exit 2
 fi

@@ -2,12 +2,13 @@
 # Cold local GET /session-activity oracle and native-only replay; loopback + disposable DB only.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
   printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
   exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Use the disposable Scarlett database in a loopback-only namespace.\n' >&2
   exit 2
@@ -59,13 +60,7 @@ start_server() {
   PORT=$port HOST=127.0.0.1 RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
     setsid "$@" >"$recording/$label.log" 2>&1 &
   server=$!
-  for ((attempt=0; attempt<100; attempt++)); do
-    if curl -fsS --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then return; fi
-    kill -0 "$server" || break
-    sleep .2
-  done
-  cat -- "$recording/$label.log" >&2
-  return 1
+  wait_ready "http://127.0.0.1:$port/health" "$server" || { cat -- "$recording/$label.log" >&2; return 1; }
 }
 header() {
   awk -v key="$1" 'tolower($1) == key ":" { sub(/^[^:]+:[[:space:]]*/, ""); sub(/\r$/, ""); print }' "$2"

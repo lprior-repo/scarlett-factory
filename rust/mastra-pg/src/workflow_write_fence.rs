@@ -26,6 +26,9 @@ pub enum WorkflowWriteFenceError {
     },
 }
 
+/// Claims table of workflow runs: `public.mastra_workflow_run_owners`.
+const WORKFLOW_RUN_CLAIMS: &str = "public.mastra_workflow_run_owners";
+
 /// Take the ownership row lock before any run row lock and hold it through the write.
 /// Lease expiry or release does not revoke the same generation and owner.
 pub(crate) async fn assert_write_fence(
@@ -33,15 +36,27 @@ pub(crate) async fn assert_write_fence(
     fence: RunWriteFence<'_>,
     operation: &'static str,
 ) -> Result<(), WorkflowWriteFenceError> {
-    let accepted: Option<bool> = sqlx::query_scalar(
+    assert_claim_fence(tx, WORKFLOW_RUN_CLAIMS, fence, operation).await
+}
+
+/// Same check against any run-claims table with `runId`, `generation` and `ownerId` columns.
+/// `claims_table` is a crate constant, never caller input.
+pub(crate) async fn assert_claim_fence(
+    tx: &mut Transaction<'_, Postgres>,
+    claims_table: &str,
+    fence: RunWriteFence<'_>,
+    operation: &'static str,
+) -> Result<(), WorkflowWriteFenceError> {
+    let sql = format!(
         r#"SELECT generation = $2 AND "ownerId" = $3
-           FROM public.mastra_workflow_run_owners WHERE "runId" = $1 FOR SHARE"#,
-    )
-    .bind(fence.run_id)
-    .bind(fence.generation)
-    .bind(fence.owner_id)
-    .fetch_optional(&mut **tx)
-    .await?;
+           FROM {claims_table} WHERE "runId" = $1 FOR SHARE"#
+    );
+    let accepted: Option<bool> = sqlx::query_scalar(&sql)
+        .bind(fence.run_id)
+        .bind(fence.generation)
+        .bind(fence.owner_id)
+        .fetch_optional(&mut **tx)
+        .await?;
     if accepted == Some(true) {
         return Ok(());
     }

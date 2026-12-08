@@ -8,7 +8,7 @@ if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The board delete replay requires the isolated Scarlett parity database.\n' >&2
     exit 2
@@ -44,7 +44,7 @@ start_server() {
     PORT=$port RUST_ANYTHING_FALLBACK_JOURNAL="$root/$label.journal" \
         setsid "$@" >"$root/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
+    for ((attempt=0; attempt<600; attempt++)); do
         if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$server" || break
         sleep 0.2
