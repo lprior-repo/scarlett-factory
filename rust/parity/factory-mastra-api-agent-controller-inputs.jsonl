@@ -44,3 +44,7 @@
 {"name":"transcript-post-not-get","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages","body":"{}"}
 {"name":"transcript-put-not-get","method":"PUT","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages","body":"{}"}
 {"name":"transcript-delete-not-get","method":"DELETE","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages"}
+{"name":"session-goal-set-empty-body","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/goal","body":"{}"}
+{"name":"session-goal-set-non-string-objective","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/goal","body":"{\"objective\":5}"}
+{"name":"session-goal-update-no-body","method":"PUT","path":"/api/agent-controller/code/sessions/missing-session/goal"}
+{"name":"session-goal-clear-then-get","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/goal"}

@@ -57,7 +57,9 @@ fn body_contract(method: &Method, path: &str) -> Option<BodyContract> {
             Some(BodyContract::Required(&["newResourceId"]))
         }
         (&Method::POST, p) if p.ends_with("/goal") => Some(BodyContract::Required(&["objective"])),
-        (&Method::PUT, p) if p.ends_with("/goal") => Some(BodyContract::Object),
+        // The original looks the session up before it validates a PUT body, so a missing
+        // session (every native session today) answers 404. Re-add `BodyContract::Object`
+        // here once the native registry can hold a session.
         (&Method::PUT, p) if p.ends_with("/permissions/category") => {
             Some(BodyContract::Required(&["category", "policy"]))
         }
