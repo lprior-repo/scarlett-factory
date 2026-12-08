@@ -327,3 +327,49 @@ fn blank_user_turn_before_history_is_sent_exact() -> TestResult {
     );
     Ok(())
 }
+
+/// Adjacent user turns are separate turns: the Responses input keeps one user
+/// item per turn, while the Messages converter joins them into one message.
+#[test]
+fn adjacent_user_turns_stay_apart_on_responses() -> TestResult {
+    let turns = [
+        Turn {
+            speaker: Speaker::User,
+            text: "first",
+        },
+        Turn {
+            speaker: Speaker::User,
+            text: "second",
+        },
+    ];
+    let exchange = Exchange {
+        model: "gpt-4o-mini",
+        max_tokens: Some(64),
+        turns: &turns,
+    };
+
+    let responses = responses_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        responses.body,
+        serde_json::json!({
+            "model": "gpt-4o-mini",
+            "max_output_tokens": 64,
+            "input": [
+                {"content": [{"type": "input_text", "text": "first"}], "role": "user"},
+                {"content": [{"type": "input_text", "text": "second"}], "role": "user"},
+            ],
+        })
+    );
+
+    let anthropic = anthropic_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        anthropic.body["messages"],
+        serde_json::json!([
+            {"role": "user", "content": [
+                {"type": "text", "text": "first"},
+                {"type": "text", "text": "second"},
+            ]},
+        ])
+    );
+    Ok(())
+}
