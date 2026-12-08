@@ -1,0 +1,81 @@
+{
+	"applyCases": [
+		{
+			"name": "returned-is-new-record",
+			"returned": {
+				"id": "rec-new"
+			},
+			"newRecordId": "rec-new",
+			"reflectedRecordId": "rec-old",
+			"applied": true
+		},
+		{
+			"name": "legacy-adapter-new-generation",
+			"returned": {
+				"id": "rec-gen2"
+			},
+			"newRecordId": "rec-new",
+			"reflectedRecordId": "rec-old",
+			"applied": true
+		},
+		{
+			"name": "legacy-adapter-same-record",
+			"returned": {
+				"id": "rec-old"
+			},
+			"newRecordId": "rec-new",
+			"reflectedRecordId": "rec-old",
+			"applied": false
+		},
+		{
+			"name": "superseded-null-not-applied",
+			"returned": {
+				"id": "rec-gen2",
+				"supersededBy": null
+			},
+			"newRecordId": "rec-new",
+			"reflectedRecordId": "rec-old",
+			"applied": false
+		},
+		{
+			"name": "superseded-string-not-applied",
+			"returned": {
+				"id": "rec-gen2",
+				"supersededBy": "rec-gen3"
+			},
+			"newRecordId": "rec-new",
+			"reflectedRecordId": "rec-old",
+			"applied": false
+		}
+	],
+	"activationInputs": [
+		{
+			"name": "remainder-follows-blank-line",
+			"bufferedReflection": "* 🔴 (14:00) Reflected",
+			"observations": "* 🟡 (10:00) A\n* 🟡 (10:01) B\n* 🟢 (10:02) C",
+			"reflectedLineCount": 1,
+			"text": "* 🔴 (14:00) Reflected\n\n* 🟡 (10:01) B\n* 🟢 (10:02) C"
+		},
+		{
+			"name": "whole-observations-reflected",
+			"bufferedReflection": "* 🔴 (14:00) Reflected",
+			"observations": "* 🟡 (10:00) A\n* 🟡 (10:01) B",
+			"reflectedLineCount": 2,
+			"text": "* 🔴 (14:00) Reflected"
+		},
+		{
+			"name": "whitespace-remainder-dropped",
+			"bufferedReflection": "* 🔴 (14:00) Reflected",
+			"observations": "* 🟡 (10:00) A\n   \n\t",
+			"reflectedLineCount": 1,
+			"text": "* 🔴 (14:00) Reflected"
+		},
+		{
+			"name": "zero-lines-reflected",
+			"bufferedReflection": "* 🔴 (14:00) Reflected",
+			"observations": "* 🟡 (10:00) A\n* 🟡 (10:01) B",
+			"reflectedLineCount": 0,
+			"text": "* 🔴 (14:00) Reflected\n\n* 🟡 (10:00) A\n* 🟡 (10:01) B"
+		}
+	]
+}
