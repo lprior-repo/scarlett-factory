@@ -1,0 +1,100 @@
+{
+  "throws": false,
+  "result": {
+    "preferences": {
+      "yolo": null,
+      "theme": "auto",
+      "thinkingLevel": "off",
+      "subagentsEnabled": false,
+      "previewLines": 2,
+      "webSearchProvider": "auto",
+      "mouseDialogs": false,
+      "mouseInput": false
+    },
+    "onboarding": {
+      "completedAt": null,
+      "skippedAt": null,
+      "version": 0,
+      "modePackId": null,
+      "omPackId": null
+    },
+    "models": {
+      "activeModelPackId": null,
+      "modePackOverrides": {},
+      "packFallbacks": {},
+      "packAccountPreferences": {},
+      "modeDefaults": {},
+      "modeThinkingDefaults": {},
+      "activeOmPackId": null,
+      "omModelOverride": null,
+      "observerModelOverride": null,
+      "observerModelSelection": null,
+      "reflectorModelOverride": null,
+      "reflectorModelSelection": null,
+      "omObservationThreshold": null,
+      "omReflectionThreshold": null,
+      "omCavemanObservations": null,
+      "omObserveAttachments": null,
+      "subagentModels": {},
+      "goalJudgeModel": null,
+      "goalMaxTurns": null
+    },
+    "storage": {
+      "backend": "libsql",
+      "libsql": {},
+      "pg": {}
+    },
+    "customModelPacks": [],
+    "customProviders": [],
+    "modelUseCounts": {},
+    "updateDismissedVersion": null,
+    "memoryGateway": {},
+    "browser": {
+      "enabled": false,
+      "provider": "stagehand",
+      "headless": false,
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "stagehand": {
+        "env": "LOCAL"
+      }
+    },
+    "shellPassthrough": {
+      "mode": "default"
+    },
+    "voice": {
+      "enabled": false,
+      "engine": "cloud",
+      "provider": "openai",
+      "model": "whisper-1"
+    },
+    "experimentalAgent": null,
+    "backgroundTools": {
+      "enabled": false
+    },
+    "signals": {
+      "unixSocketPubSub": false,
+      "experimentalGithubSignals": false,
+      "experimentalCrossAgentSignals": false,
+      "experimentalScheduleTools": false,
+      "experimentalKnowledge": false,
+      "githubPollIntervalMs": 300000
+    },
+    "mcp": {
+      "claudeCodeGlobal": false,
+      "codexGlobal": false
+    },
+    "observability": {
+      "resources": {},
+      "localTracing": false
+    },
+    "factory": null
+  },
+  "experimentalAgentSettingsPath": null,
+  "files": {
+    "settings.json": "{\n  \"lsp\": \"bogus\",\n  \"preferences\": {\n    \"previewLines\": 2\n  }\n}",
+    "auth.json": null
+  }
+}

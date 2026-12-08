@@ -13,10 +13,6 @@ path = "src/lib.rs"
 name = "dev"
 path = "src/main.rs"
 
-[features]
-# Compiles the comparison original out: each remaining delegation site fails to build.
-native-only = []
-
 [dependencies]
 aes-gcm = "0.10.3"
 axum = "0.8"
@@ -25,8 +21,6 @@ chrono = "0.4"
 chrono-tz = "=0.10.4"
 cron = "=0.15.0"
 factory-github = { path = "../factory-github" }
-factory-turn = { path = "../factory-turn" }
-factory-live-sessions = { path = "../factory-live-sessions" }
 flate2 = "1"
 form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -35,6 +29,8 @@ icu_locale = "=2.4.0"
 indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
 mastra-harness = { path = "../mastra-harness" }
+mastra-pg = { path = "../mastra-pg" }
+mastra-settings = { path = "../mastra-settings" }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }
 ring = "0.17"
 rustix = { version = "1", features = ["fs"] }
@@ -48,8 +44,6 @@ subtle = "2.6"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tower = { version = "0.5", default-features = false }
-url = "2.5.9"
 tokio-util = { version = "0.7", features = ["io"] }
 scarlett-health-rs = { path = "../scarlett-health-rs" }
 tracing = { version = "0.1", features = ["attributes"] }
