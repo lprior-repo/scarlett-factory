@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::RigProvider;
+use factory_turn::turn_model::build_turn_model;
 use factory_turn::turn_wire::{ANTHROPIC_VERSION, ModelConfig, TOOLS_BETA};
 use serde_json::Value;
 
@@ -67,4 +69,15 @@ impl Provider for (RigProvider, ModelConfig) {
             },
         }
     }
+}
+
+/// The synchronous model for the sync [`Provider`] harness: `build_turn_model` with its transport
+/// wrapped in an owned runtime. Build and drop it outside async code.
+pub fn sync_turn_model(
+    model_id: impl Into<String>,
+    base_url: impl Into<String>,
+    api_key: impl Into<String>,
+) -> Result<(RigProvider, ModelConfig), FactoryError> {
+    let (http, config) = build_turn_model(model_id, base_url, api_key)?;
+    Ok((RigProvider::from_http(http)?, config))
 }
