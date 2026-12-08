@@ -18,6 +18,7 @@ mod host_gate;
 mod fresh_schema;
 #[path = "../../parity/factory-pg-mastra-schemas.rs"]
 mod mastra_schemas;
+mod http1_front;
 mod http1_serve;
 
 use std::error::Error;

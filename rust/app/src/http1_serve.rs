@@ -7,6 +7,9 @@
 //! the shipped lab; see `rust/parity/h2-preface-original-response.bin`). Hyper would answer that
 //! line with its own 400 and then reset the socket over the unread preface body, so it never
 //! reaches the client.
+//!
+//! The first request head of each connection is judged by `http1_front` before hyper parses it,
+//! so malformed heads get the bytes Node's default `clientError` writes.
 
 use std::convert::Infallible;
 use std::io;
@@ -24,6 +27,8 @@ use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tower::Service;
+
+use crate::http1_front::{self, HEADERS_TIMEOUT, Verdict};
 
 const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\n";
 const H2_PREFACE_RESPONSE: &[u8] = b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
@@ -53,16 +58,24 @@ where
                     let service = service.clone();
                     tokio::spawn(async move {
                         let mut stream = stream;
-                        let buffered = match probe_h2_preface(&mut stream).await {
-                            Ok(Probe::H2Preface) => {
-                                refuse_h2_preface(&mut stream).await;
+                        let deadline = tokio::time::Instant::now() + HEADERS_TIMEOUT;
+                        let buffered = match tokio::time::timeout_at(deadline, probe_h2_preface(&mut stream)).await {
+                            Ok(Ok(Probe::H2Preface)) => {
+                                answer_and_drain(&mut stream, H2_PREFACE_RESPONSE).await;
                                 return;
                             }
-                            Ok(Probe::Http1(buffered)) => buffered,
-                            Err(_) => return,
+                            Ok(Ok(Probe::Http1(buffered))) => buffered,
+                            Ok(Err(_)) => return,
+                            Err(_elapsed) => {
+                                answer_and_drain(&mut stream, http1_front::REQUEST_TIMEOUT).await;
+                                return;
+                            }
+                        };
+                        let Some(head) = gate_request_head(&mut stream, buffered, deadline).await else {
+                            return;
                         };
                         let connection = http1::Builder::new().serve_connection(
-                            TokioIo::new(PrefixedIo::new(buffered, stream)),
+                            TokioIo::new(PrefixedIo::new(head, stream)),
                             TowerToHyperService::new(service),
                         );
                         drop(watcher.watch(connection).await);
@@ -100,6 +113,50 @@ async fn probe_h2_preface(stream: &mut TcpStream) -> io::Result<Probe> {
         }
         if stream.read_buf(&mut buffered).await? == 0 {
             return Ok(Probe::Http1(buffered));
+        }
+    }
+}
+
+/// Reads the first request head until `deadline` and returns the bytes hyper should parse.
+/// `None` means the connection was answered (or closed silently) and must not be served.
+async fn gate_request_head(
+    stream: &mut TcpStream,
+    mut buffered: Vec<u8>,
+    deadline: tokio::time::Instant,
+) -> Option<Vec<u8>> {
+    match tokio::time::timeout_at(deadline, read_gated(stream, &mut buffered)).await {
+        Ok(Ok(head)) => Some(head),
+        Ok(Err(response)) => {
+            if response.is_empty() {
+                let _ = stream.shutdown().await;
+            } else {
+                answer_and_drain(stream, response).await;
+            }
+            None
+        }
+        // Idle and half-sent heads both time out with 408 in the original.
+        Err(_elapsed) => {
+            answer_and_drain(stream, http1_front::REQUEST_TIMEOUT).await;
+            None
+        }
+    }
+}
+
+/// Reads until `http1_front` decides the head. `Err` carries the response to write; an empty one
+/// means the peer closed before the head was complete.
+async fn read_gated(
+    stream: &mut TcpStream,
+    buffered: &mut Vec<u8>,
+) -> Result<Vec<u8>, &'static [u8]> {
+    loop {
+        match http1_front::inspect(buffered) {
+            Verdict::Accept(head) => return Ok(head),
+            Verdict::Reject(response) => return Err(response),
+            Verdict::Incomplete => {}
+        }
+        match stream.read_buf(buffered).await {
+            Ok(0) | Err(_) => return Err(&[]),
+            Ok(_) => {}
         }
     }
 }
@@ -157,10 +214,10 @@ impl AsyncWrite for PrefixedIo {
     }
 }
 
-/// Answers an already-consumed HTTP/2 preface exactly as the original did, then drains the read
-/// side until the client closes so the close does not reset the response.
-async fn refuse_h2_preface(stream: &mut TcpStream) {
-    if stream.write_all(H2_PREFACE_RESPONSE).await.is_err() || stream.shutdown().await.is_err() {
+/// Writes `response`, closes the write side, and drains the read side until the client closes
+/// so the close does not reset the response.
+async fn answer_and_drain(stream: &mut TcpStream, response: &[u8]) {
+    if stream.write_all(response).await.is_err() || stream.shutdown().await.is_err() {
         return;
     }
     let mut sink = [0_u8; 1024];
