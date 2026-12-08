@@ -1240,7 +1240,85 @@ pub(super) async fn get_agent_plan(
     if !has_plan_capability {
         return not_found("Plan capability not found".to_owned(), &request);
     }
+    if let Some(root) = plan_workspace_root(agent) {
+        let path = query.get("path").and_then(Value::as_str).unwrap_or_default();
+        return read_plan_file(&root, path, request.headers()).await;
+    }
     original::proxy(State(original), request).await
+}
+
+/// Workspace root a plan read is confined to, from the agent's registry entry. Agents without
+/// one keep the original route.
+fn plan_workspace_root(agent: &Value) -> Option<std::path::PathBuf> {
+    agent
+        .get("workspace")
+        .and_then(|workspace| workspace.get("basePath"))
+        .and_then(Value::as_str)
+        .map(std::path::PathBuf::from)
+}
+
+/// Original `isPlanPath`: a relative `.md` path with no root, `..`, or `.` components.
+fn is_plan_path(path: &str) -> bool {
+    path.ends_with(".md")
+        && std::path::Path::new(path)
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
+async fn read_plan_file(root: &std::path::Path, path: &str, headers: &HeaderMap) -> Response {
+    if !is_plan_path(path) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid plan path"}),
+            headers,
+        );
+    }
+    let canonical_root = match tokio::fs::canonicalize(root).await {
+        Ok(canonical_root) => canonical_root,
+        Err(error) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": error.to_string()}),
+                headers,
+            );
+        }
+    };
+    let resolved = match tokio::fs::canonicalize(canonical_root.join(path)).await {
+        Ok(resolved) => resolved,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": format!("Plan file \"{path}\" not found")}),
+                headers,
+            );
+        }
+        Err(error) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": error.to_string()}),
+                headers,
+            );
+        }
+    };
+    if !resolved.starts_with(&canonical_root) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": format!("Permission denied: access on {path}")}),
+            headers,
+        );
+    }
+    match tokio::fs::read_to_string(&resolved).await {
+        Ok(content) => native_json(
+            StatusCode::OK,
+            json!({"path": path, "content": content}),
+            headers,
+        ),
+        Err(error) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": error.to_string()}),
+            headers,
+        ),
+    }
 }
 
 pub(super) async fn get_agent_speakers(
@@ -1396,5 +1474,73 @@ mod tests {
         assert!(line.contains("node: not found"));
         assert_eq!(line.split(", ").count(), super::COMMON_BINARIES.len());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn plan_read_matches_recorded_oracle_cases() {
+        use serde_json::json;
+        use std::os::unix::fs::symlink;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let base = std::env::temp_dir().join(format!(
+            "scarlett-plan-read-{}-{suffix}",
+            std::process::id()
+        ));
+        let workspace = base.join("ws");
+        let plans = workspace.join(".mastracode/plans");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(plans.join("sub")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(plans.join("feature.md"), "# Feature plan\n\n- step one\n").unwrap();
+        std::fs::write(plans.join("sub/deep.md"), "# Deep plan\n").unwrap();
+        std::fs::write(outside.join("secret.md"), "secret\n").unwrap();
+        symlink(outside.join("secret.md"), plans.join("escape.md")).unwrap();
+        symlink(&outside, plans.join("escdir")).unwrap();
+
+        let cases = [
+            (
+                ".mastracode/plans/feature.md",
+                200,
+                json!({"path": ".mastracode/plans/feature.md", "content": "# Feature plan\n\n- step one\n"}),
+            ),
+            (
+                ".mastracode/plans/sub/deep.md",
+                200,
+                json!({"path": ".mastracode/plans/sub/deep.md", "content": "# Deep plan\n"}),
+            ),
+            ("../outside/secret.md", 400, json!({"error": "Invalid plan path"})),
+            ("../nope.md", 400, json!({"error": "Invalid plan path"})),
+            ("/etc/passwd.md", 400, json!({"error": "Invalid plan path"})),
+            (".mastracode/plans/feature.txt", 400, json!({"error": "Invalid plan path"})),
+            (
+                ".mastracode/plans/nope.md",
+                404,
+                json!({"error": "Plan file \".mastracode/plans/nope.md\" not found"}),
+            ),
+            (
+                ".mastracode/plans/escape.md",
+                500,
+                json!({"error": "Permission denied: access on .mastracode/plans/escape.md"}),
+            ),
+            (
+                ".mastracode/plans/escdir/secret.md",
+                500,
+                json!({"error": "Permission denied: access on .mastracode/plans/escdir/secret.md"}),
+            ),
+        ];
+        let headers = axum::http::HeaderMap::new();
+        for (path, status, expected) in cases {
+            let response = super::read_plan_file(&workspace, path, &headers).await;
+            assert_eq!(response.status().as_u16(), status, "status for {path}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body, expected, "body for {path}");
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 }
