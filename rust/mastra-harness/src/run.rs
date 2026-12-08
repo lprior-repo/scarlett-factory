@@ -40,6 +40,24 @@ pub struct Turn {
     pub parked: Option<ParkedCall>,
 }
 
+/// Receives each event of a turn as it is produced, before the turn ends.
+pub trait EventSink: Sync {
+    fn emit(&self, event: &Value);
+}
+
+/// Discards events: for turns whose events are returned in the `Turn` alone.
+pub struct NoSink;
+
+impl EventSink for NoSink {
+    fn emit(&self, _event: &Value) {}
+}
+
+/// Emits `event` to `sink`, then keeps it in the turn's events.
+fn record(sink: &dyn EventSink, events: &mut Vec<Value>, event: Value) {
+    sink.emit(&event);
+    events.push(event);
+}
+
 /// Live-run bookkeeping the host owns (`LiveRunRegistry` in `factory-live-sessions`).
 /// The turn registers at `agent_start` and reports its end through the guard.
 pub trait RunLifecycle: Sync {
@@ -272,7 +290,7 @@ impl<P: Provider, E: Env> ReplySource for Adapter<'_, P, E> {
 }
 
 impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
-    /// Runs one user turn on a thread with no prior history.
+    /// Runs one user turn on a thread with no prior history. The turn's events are returned in it.
     pub async fn run_turn(
         &self,
         thread: &str,
@@ -280,8 +298,22 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         system: &str,
         prompt: &UserTurn,
     ) -> Result<Turn, FactoryError> {
+        self.run_turn_with_sink(&NoSink, thread, resource, system, prompt)
+            .await
+    }
+
+    /// Runs one user turn on a thread with no prior history, offering each event to `sink` as
+    /// it is produced.
+    pub async fn run_turn_with_sink(
+        &self,
+        sink: &dyn EventSink,
+        thread: &str,
+        resource: &str,
+        system: &str,
+        prompt: &UserTurn,
+    ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
-        self.run_turn_as(&run_id, thread, resource, system, prompt, || {})
+        self.run_turn_as(sink, &run_id, thread, resource, system, prompt, || {})
             .await
     }
 
@@ -289,6 +321,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// lifecycle has the run.
     pub(crate) async fn run_turn_as(
         &self,
+        sink: &dyn EventSink,
         run_id: &str,
         thread: &str,
         resource: &str,
@@ -301,17 +334,19 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             open: true,
         };
         registered();
-        let mut events = vec![json!({"type": "agent_start"})];
+        let mut events = Vec::new();
         let mut messages = Vec::new();
+        record(sink, &mut events, json!({"type": "agent_start"}));
 
         let user_id = self.env.new_id();
         let ts = self.env.now_iso();
-        events.push(json!({"type": "message_start",
+        record(sink, &mut events, json!({"type": "message_start",
             "message": user_signal_event(&user_id, prompt, &ts)}));
-        events.push(json!({"type": "message_end", "id": user_id}));
+        record(sink, &mut events, json!({"type": "message_end", "id": user_id}));
         messages.push(user_row(&user_id, thread, resource, prompt, &ts));
 
         self.drive(
+            sink,
             &mut guard,
             (run_id, thread, resource),
             system,
@@ -330,6 +365,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// the parked step and its refusal, and its reply is the turn's answer.
     pub async fn decline_parked(
         &self,
+        sink: &dyn EventSink,
         run_id: &str,
         thread: &str,
         resource: &str,
@@ -338,7 +374,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         parked: &ParkedCall,
     ) -> Result<Turn, FactoryError> {
         let output = ToolOutput::Denied(DECLINED_OUTPUT.to_owned());
-        self.continue_parked(run_id, thread, resource, system, prompt, parked, output)
+        self.continue_parked(sink, run_id, thread, resource, system, prompt, parked, output)
             .await
     }
 
@@ -347,6 +383,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// model. `persisted_follow_up` decides which.
     pub async fn follow_up_persisted(
         &self,
+        sink: &dyn EventSink,
         run_id: &str,
         thread: &str,
         resource: &str,
@@ -356,10 +393,10 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         approved: bool,
     ) -> Result<Turn, FactoryError> {
         match persisted_follow_up(approved) {
-            PersistedFollowUp::RePark => Ok(self.repark(run_id, thread, parked)),
+            PersistedFollowUp::RePark => Ok(self.repark(sink, run_id, thread, parked)),
             PersistedFollowUp::Refuse(refusal) => {
                 let output = ToolOutput::Denied(refusal.to_owned());
-                self.continue_parked(run_id, thread, resource, system, prompt, parked, output)
+                self.continue_parked(sink, run_id, thread, resource, system, prompt, parked, output)
                     .await
             }
         }
@@ -367,23 +404,33 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
 
     /// The re-park: `agent_start` then `tool_approval_required` for the same call, and the run
     /// stays suspended. Recorded in `park-approval-cold.json`.
-    fn repark(&self, run_id: &str, thread: &str, parked: &ParkedCall) -> Turn {
+    fn repark(
+        &self,
+        sink: &dyn EventSink,
+        run_id: &str,
+        thread: &str,
+        parked: &ParkedCall,
+    ) -> Turn {
         let mut guard = OpenRun {
             guard: self.lifecycle.begin_run(thread, run_id),
             open: true,
         };
         guard.agent_end(true);
+        let mut events = Vec::new();
+        record(sink, &mut events, json!({"type": "agent_start"}));
+        record(
+            sink,
+            &mut events,
+            json!({
+                "type": "tool_approval_required",
+                "threadId": thread,
+                "toolCallId": parked.id,
+                "toolName": parked.name,
+                "args": parked.input,
+            }),
+        );
         Turn {
-            events: vec![
-                json!({"type": "agent_start"}),
-                json!({
-                    "type": "tool_approval_required",
-                    "threadId": thread,
-                    "toolCallId": parked.id,
-                    "toolName": parked.name,
-                    "args": parked.input,
-                }),
-            ],
+            events,
             messages: Vec::new(),
             parked: Some(parked.clone()),
         }
@@ -393,6 +440,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// original returns for the tool: `submit_plan` answers at approval, `ask_user` with `answer`.
     pub async fn approve_parked(
         &self,
+        sink: &dyn EventSink,
         run_id: &str,
         thread: &str,
         resource: &str,
@@ -408,6 +456,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             ))
         })?;
         self.continue_parked(
+            sink,
             run_id,
             thread,
             resource,
@@ -422,6 +471,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// Runs the continuation of a parked call with `output` as the call's result.
     pub async fn continue_parked(
         &self,
+        sink: &dyn EventSink,
         run_id: &str,
         thread: &str,
         resource: &str,
@@ -436,6 +486,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         };
         let seed = continued_transcript(parked, output);
         self.drive(
+            sink,
             &mut guard,
             (run_id, thread, resource),
             system,
@@ -453,6 +504,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// Runs the turn loop from `seed` and turns its outcome into events and rows.
     async fn drive(
         &self,
+        sink: &dyn EventSink,
         guard: &mut OpenRun<L::Guard>,
         (run_id, thread, resource): (&str, &str, &str),
         system: &str,
@@ -466,7 +518,14 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             ..
         } = turn;
         let tools = Registry::new(suspend_tools()?)?.for_turn(None)?;
-        let recorder = Recorder::new(self.model.clone(), thread, resource, run_id, &self.env);
+        let recorder = Recorder::new(
+            self.model.clone(),
+            thread,
+            resource,
+            run_id,
+            &self.env,
+            sink,
+        );
         let adapter = Adapter {
             provider: &self.provider,
             env: &self.env,
@@ -500,13 +559,13 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 if output.parked.is_some() {
                     guard.agent_end(true);
                 } else {
-                    events.push(json!({"type": "agent_end", "reason": "complete"}));
+                    record(sink, &mut events, json!({"type": "agent_end", "reason": "complete"}));
                     guard.agent_end(false);
                 }
                 parked = output.parked;
             }
             Err(TurnFailure::Other(_)) if stream_failed => {
-                events.push(json!({"type": "agent_end", "reason": "error"}));
+                record(sink, &mut events, json!({"type": "agent_end", "reason": "error"}));
                 guard.agent_end(false);
             }
             Err(TurnFailure::ApiCall { .. }) => {
@@ -516,19 +575,23 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     ));
                 };
                 let ts = self.env.now_iso();
-                events.push(json!({"type": "error", "error": {
-                    "name": "AI_APICallError",
-                    "url": failure.url,
-                    "requestBodyValues": failure.request,
-                    "statusCode": failure.status,
-                    "responseHeaders": failure.headers,
-                    "responseBody": failure.body,
-                    "isRetryable": is_retryable(failure.status),
-                    "stack": format!("AI_APICallError: {}", failure.status),
-                }}));
+                record(
+                    sink,
+                    &mut events,
+                    json!({"type": "error", "error": {
+                        "name": "AI_APICallError",
+                        "url": failure.url,
+                        "requestBodyValues": failure.request,
+                        "statusCode": failure.status,
+                        "responseHeaders": failure.headers,
+                        "responseBody": failure.body,
+                        "isRetryable": is_retryable(failure.status),
+                        "stack": format!("AI_APICallError: {}", failure.status),
+                    }}),
+                );
                 let error_id = match open_text {
                     Some(text_id) => {
-                        events.push(json!({"type": "message_end", "id": text_id}));
+                        record(sink, &mut events, json!({"type": "message_end", "id": text_id}));
                         text_id
                     }
                     None => self.env.new_id(),
@@ -542,7 +605,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     &failure.body,
                     &ts,
                 ));
-                events.push(json!({"type": "agent_end", "reason": "error"}));
+                record(sink, &mut events, json!({"type": "agent_end", "reason": "error"}));
                 guard.agent_end(false);
             }
             Err(TurnFailure::Other(error)) => {

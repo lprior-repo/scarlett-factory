@@ -11,7 +11,7 @@ use mastra_harness::env::SystemEnv;
 use mastra_harness::messages::UserTurn;
 use mastra_harness::request::Model;
 use mastra_harness::rig::turn_model;
-use mastra_harness::run::{Runtime, Turn};
+use mastra_harness::run::{EventSink, Runtime, Turn};
 
 use super::send_message::TurnRunner;
 use crate::live_run_lifecycle::LiveRuns;
@@ -38,11 +38,12 @@ pub fn harness_runtime(
 impl TurnRunner for HarnessRuntime {
     fn run_turn(
         &self,
+        sink: &dyn EventSink,
         thread: &str,
         resource: &str,
         system: &str,
         prompt: &UserTurn,
     ) -> impl Future<Output = Result<Turn, FactoryError>> + Send {
-        Runtime::run_turn(self, thread, resource, system, prompt)
+        Runtime::run_turn_with_sink(self, sink, thread, resource, system, prompt)
     }
 }

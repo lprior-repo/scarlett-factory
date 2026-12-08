@@ -78,7 +78,7 @@ where
         let (registered_tx, registered_rx) = oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
             let _slot = slot;
-            self.run_turn_as(&id, &thread, &resource, &system, &prompt, move || {
+            self.run_turn_as(&crate::run::NoSink, &id, &thread, &resource, &system, &prompt, move || {
                 let _ = registered_tx.send(());
             })
             .await

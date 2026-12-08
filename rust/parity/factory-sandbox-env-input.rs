@@ -326,3 +326,12 @@ mod tests {
         assert!(!json_content_type(b" application/json"));
     }
 }
+
+impl dev::session_runtime::model_resolution::CredentialDecryptor for SecretKey {
+    fn decrypt(&self, stored: serde_json::Value) -> Option<serde_json::Value> {
+        match stored {
+            serde_json::Value::String(envelope) => SecretKey::decrypt(self, &envelope).ok(),
+            _ => None,
+        }
+    }
+}

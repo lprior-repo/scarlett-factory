@@ -2,6 +2,7 @@
 //! org seed that runs when a session is created.
 
 mod harness_runner;
+pub mod model_resolution;
 mod live;
 mod prompt_context;
 mod registry;

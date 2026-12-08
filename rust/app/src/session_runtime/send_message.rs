@@ -11,7 +11,7 @@ use std::time::Duration;
 use factory_live_sessions::live_runs::{BlockingRun, LiveRunRegistry, Reservation};
 use factory_turn::FactoryError;
 use mastra_harness::messages::UserTurn;
-use mastra_harness::run::Turn;
+use mastra_harness::run::{EventSink, Turn};
 
 use super::live::LiveSession;
 use super::prompt_context::{StartupPrompt, system_prompt};
@@ -25,6 +25,7 @@ const PARKED: &str = "Your message wasn't sent: another agent's run on this thre
 pub trait TurnRunner: Sync {
     fn run_turn(
         &self,
+        sink: &dyn EventSink,
         thread: &str,
         resource: &str,
         system: &str,
@@ -50,9 +51,8 @@ pub async fn send_message<R: TurnRunner>(
     let _turn = TurnGuard(session);
     let system = system_prompt(session, startup).await;
     let turn = runner
-        .run_turn(&thread, session.resource_id(), &system, prompt)
+        .run_turn(session, &thread, session.resource_id(), &system, prompt)
         .await?;
-    session.record_events(&turn.events);
     Ok(turn)
 }
 
@@ -137,6 +137,7 @@ mod tests {
     impl TurnRunner for Scripted {
         fn run_turn(
             &self,
+            sink: &dyn mastra_harness::run::EventSink,
             thread: &str,
             _resource: &str,
             _system: &str,
@@ -146,12 +147,17 @@ mod tests {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(thread.to_owned());
-            let turn = Turn {
-                events: self.events.clone(),
-                messages: Vec::new(),
-                parked: None,
-            };
-            async move { Ok(turn) }
+            let events = self.events.clone();
+            async move {
+                for event in &events {
+                    sink.emit(event);
+                }
+                Ok(Turn {
+                    events,
+                    messages: Vec::new(),
+                    parked: None,
+                })
+            }
         }
     }
 

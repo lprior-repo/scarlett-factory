@@ -29,12 +29,14 @@ use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::PgPool;
 
 use super::factory_mastra_api_agent_controller_send::{
-    dispatch_message, register_created_response, session_model_id,
+    TurnPrincipal, dispatch_message, register_created_response, session_model_id,
 };
 use super::factory_request_auth::resolve_request_auth;
 use factory_live_sessions::live_runs::LiveRunRegistry;
 use mastra_harness::messages::UserTurn;
 use std::sync::Arc;
+use dev::session_runtime::model_resolution::ModelCredentials;
+use factory_turn::ports::CredentialScope;
 
 use super::{
     Original, ProjectReads, factory_session_reads, local_mutation_request, native_json, original,
@@ -497,6 +499,7 @@ pub(super) async fn handle(
     State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(runs): Extension<Arc<LiveRunRegistry>>,
+    Extension(credentials): Extension<Arc<ModelCredentials>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
@@ -711,7 +714,18 @@ pub(super) async fn handle(
                     author: Some(auth.user_id.clone()),
                     ..UserTurn::text(message)
                 };
-                dispatch_message(session, runs, model_id, turn);
+                dispatch_message(
+                    session,
+                    runs,
+                    credentials,
+                    TurnPrincipal {
+                        org_id: auth.org_id.clone(),
+                        user_id: auth.user_id.clone(),
+                        scope: CredentialScope::User,
+                    },
+                    model_id,
+                    turn,
+                );
                 return native_json(StatusCode::OK, json!({"ok":true}), &parts.headers);
             }
         }

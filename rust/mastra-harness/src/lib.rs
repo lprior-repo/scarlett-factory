@@ -21,4 +21,4 @@ pub mod usage;
 pub use env::{Env, SystemEnv};
 pub use kickoff::StartedTurn;
 pub use provider::{Provider, ProviderResponse};
-pub use run::{RunGuard, RunLifecycle, Runtime, Turn};
+pub use run::{EventSink, NoSink, RunGuard, RunLifecycle, Runtime, Turn};

@@ -9,6 +9,7 @@ use factory_live_sessions::session_conversation::ConversationLive;
 use factory_live_sessions::session_sandbox_start::{HostError, StartLive};
 use mastra_sandbox::local_sandbox::LocalSandboxSpec;
 use serde_json::{Map, Value};
+use mastra_harness::run::EventSink;
 
 use super::start_hook::{RepoPlan, RepoStartHooks};
 use super::state::LiveSessionState;
@@ -252,5 +253,11 @@ impl StartLive for LiveSession {
         started
             .map(|_| ())
             .map_err(|error| HostError(error.to_string()))
+    }
+}
+
+impl EventSink for LiveSession {
+    fn emit(&self, event: &Value) {
+        self.record_events(std::slice::from_ref(event));
     }
 }

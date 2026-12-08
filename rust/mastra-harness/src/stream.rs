@@ -56,6 +56,7 @@ pub struct Recorder<'a, E: Env> {
     resource: &'a str,
     run_id: &'a str,
     env: &'a E,
+    sink: &'a dyn crate::run::EventSink,
     model: Model,
     /// The request body of the attempt being streamed, reported in stream errors.
     request: SyncCell<Value>,
@@ -81,6 +82,7 @@ impl<'a, E: Env> Recorder<'a, E> {
         resource: &'a str,
         run_id: &'a str,
         env: &'a E,
+        sink: &'a dyn crate::run::EventSink,
     ) -> Self {
         Self {
             thread,
@@ -88,6 +90,7 @@ impl<'a, E: Env> Recorder<'a, E> {
             run_id,
             model,
             env,
+            sink,
             request: SyncCell::new(Value::Null),
             events: SyncCell::new(Vec::new()),
             rows: SyncCell::new(Vec::new()),
@@ -103,6 +106,7 @@ impl<'a, E: Env> Recorder<'a, E> {
     }
 
     pub fn emit(&self, event: Value) {
+        self.sink.emit(&event);
         self.events.borrow_mut().push(event);
     }
 
