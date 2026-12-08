@@ -22,7 +22,14 @@ for (const node of ast.body) {
     for (const d of node.declarations) if (d.id.type === "Identifier") decls.set(d.id.name, node);
 }
 
-const ROOTS = ["formatObserverLines", "createObserverToolFormattingState"];
+const ROOTS = [
+  "formatObserverLines",
+  "createObserverToolFormattingState",
+  "maybeTruncate",
+  "toolErrorTextToString",
+  "formatToolResultForObserver",
+  "truncateStringByTokens",
+];
 
 function refs(node) {
   const names = new Set();
@@ -51,8 +58,15 @@ const closure = [...included.keys()]
   .map((n) => src.slice(n.start, n.end))
   .join("\n");
 
-const { formatObserverLines, createObserverToolFormattingState } = new Function(
-  `${closure}\nreturn { formatObserverLines, createObserverToolFormattingState };`,
+const {
+  formatObserverLines,
+  createObserverToolFormattingState,
+  maybeTruncate,
+  toolErrorTextToString,
+  formatToolResultForObserver,
+  truncateStringByTokens,
+} = new Function(
+  `${closure}\nreturn { formatObserverLines, createObserverToolFormattingState, maybeTruncate, toolErrorTextToString, formatToolResultForObserver, truncateStringByTokens };`,
 )();
 
 // ---- formatObserverLines -------------------------------------------------------------------
@@ -223,6 +237,67 @@ function toolVector(c) {
   };
 }
 
+// ---- step 2a: truncation, tool error text, tool result formatting -------------------------
+const TRUNCATE_CASES = [
+  { name: "no-limit", text: "abcdef" },
+  { name: "zero-limit-is-unlimited", text: "abcdef", maxLen: 0 },
+  { name: "within-limit", text: "abcdef", maxLen: 6 },
+  { name: "over-limit", text: "abcdefghij", maxLen: 4 },
+  { name: "surrogate-pair-not-split", text: "a\u{1F600}bc", maxLen: 2 },
+  { name: "utf16-units-counted", text: "\u{1F600}\u{1F600}x", maxLen: 3 },
+];
+const LONG_ASCII = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
+const TRUNCATE_TOKEN_CASES = [
+  { name: "no-budget", text: "hello world", maxTokens: 0 },
+  { name: "within-budget", text: "hello world", maxTokens: 100 },
+  { name: "long-ascii", text: LONG_ASCII, maxTokens: 50 },
+  { name: "cjk", text: "日本語のテキスト".repeat(60), maxTokens: 30 },
+  { name: "emoji", text: "\u{1F600} ".repeat(200), maxTokens: 20 },
+];
+const TOOL_RESULT_CASES = [
+  { name: "string-as-is", value: "plain text", maxTokens: 5000 },
+  { name: "object-pretty-default-budget", value: { a: 1, b: [true, null] } },
+  { name: "encrypted-content-redacted", value: { encryptedContent: "x".repeat(300) } },
+  { name: "encrypted-content-short", value: { encryptedContent: "short" } },
+  {
+    name: "large-result-truncated",
+    value: { rows: Array.from({ length: 300 }, (_, i) => ({ id: i, name: `row ${i}` })) },
+    maxTokens: 120,
+  },
+  { name: "null-result", value: null },
+];
+const ERROR_TEXT_CASES = [
+  { name: "null", errorText: null },
+  { name: "string", errorText: "boom" },
+  { name: "object", errorText: { code: 7 } },
+];
+const withOptional = (c, key, value) => (c[key] === undefined ? {} : { [key]: c[key] });
+const stepTwoA = {
+  maybeTruncate: TRUNCATE_CASES.map((c) => ({
+    name: c.name,
+    text: c.text,
+    ...withOptional(c, "maxLen"),
+    expected: maybeTruncate(c.text, c.maxLen),
+  })),
+  truncateStringByTokens: TRUNCATE_TOKEN_CASES.map((c) => ({
+    name: c.name,
+    text: c.text,
+    maxTokens: c.maxTokens,
+    expected: truncateStringByTokens(c.text, c.maxTokens),
+  })),
+  toolResultForObserver: TOOL_RESULT_CASES.map((c) => ({
+    name: c.name,
+    value: c.value,
+    ...withOptional(c, "maxTokens"),
+    expected: formatToolResultForObserver(c.value, c.maxTokens === undefined ? undefined : { maxTokens: c.maxTokens }),
+  })),
+  toolErrorText: ERROR_TEXT_CASES.map((c) => ({ name: c.name, errorText: c.errorText, expected: toolErrorTextToString(c.errorText) })),
+};
+
 process.stdout.write(
-  JSON.stringify({ formatObserverLines: lineVectors, toolFormattingState: TOOL_MESSAGE_CASES.map(toolVector) }, null, 1) + "\n",
+  JSON.stringify(
+    { formatObserverLines: lineVectors, toolFormattingState: TOOL_MESSAGE_CASES.map(toolVector), ...stepTwoA },
+    null,
+    1,
+  ) + "\n",
 );

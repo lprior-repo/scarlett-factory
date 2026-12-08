@@ -7,6 +7,10 @@ use mastra_om::observe::observer_format::{
     ObserverLine, ObserverLineContext, ToolCallKey, ToolSignature, create_tool_formatting_state,
     format_observer_lines,
 };
+use mastra_om::observe::observer_truncate::{
+    format_tool_result_for_observer, maybe_truncate, tool_error_text_to_string,
+    truncate_string_by_tokens,
+};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -207,6 +211,68 @@ fn tool_formatting_state_matches_dist() -> TestResult {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn maybe_truncate_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for case in cases(&vectors, "maybeTruncate")? {
+        let max_len = case
+            .get("maxLen")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        assert_eq!(
+            maybe_truncate(text(case, "text")?, max_len),
+            text(case, "expected")?,
+            "maybeTruncate {}",
+            text(case, "name")?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn truncate_string_by_tokens_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for case in cases(&vectors, "truncateStringByTokens")? {
+        let max_tokens = case["maxTokens"].as_u64().ok_or("bad maxTokens")?;
+        assert_eq!(
+            truncate_string_by_tokens(text(case, "text")?, max_tokens),
+            text(case, "expected")?,
+            "truncateStringByTokens {}",
+            text(case, "name")?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn tool_result_for_observer_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for case in cases(&vectors, "toolResultForObserver")? {
+        let max_tokens = case.get("maxTokens").and_then(Value::as_u64);
+        assert_eq!(
+            format_tool_result_for_observer(&case["value"], max_tokens),
+            text(case, "expected")?,
+            "toolResultForObserver {}",
+            text(case, "name")?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn tool_error_text_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for case in cases(&vectors, "toolErrorText")? {
+        assert_eq!(
+            tool_error_text_to_string(case.get("errorText")),
+            text(case, "expected")?,
+            "toolErrorText {}",
+            text(case, "name")?
+        );
     }
     Ok(())
 }
