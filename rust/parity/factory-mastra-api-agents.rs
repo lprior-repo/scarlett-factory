@@ -1247,11 +1247,8 @@ pub(super) async fn get_agent_speakers(
         // Configured voice providers may call external services; preserve the original route for that branch.
         return original::proxy(State(original), request).await;
     }
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": "No model available: this run started without a controller session context, so no model selection could be resolved."}),
-        request.headers(),
-    )
+    // `DefaultVoice` (no voice configured) resolves `getSpeakers()` to `[]` without throwing.
+    native_json(StatusCode::OK, json!([]), request.headers())
 }
 
 pub(super) async fn get_agent_listener(
@@ -1278,11 +1275,8 @@ pub(super) async fn get_agent_listener(
     {
         return original::proxy(State(original), request).await;
     }
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": "No model available: this run started without a controller session context, so no model selection could be resolved."}),
-        request.headers(),
-    )
+    // `DefaultVoice` (no voice configured) resolves `getListener()` to `{enabled:false}` without throwing.
+    native_json(StatusCode::OK, json!({"enabled": false}), request.headers())
 }
 
 #[cfg(test)]
