@@ -4,6 +4,7 @@
 //! Each module is a literal port of one installed `@mastra/factory` or
 //! `@mastra/code-sdk` source file; see `rust/MAP.md` for open dependencies.
 
+pub mod om;
 pub mod embedder;
 pub mod js;
 pub mod knowledge_params;
