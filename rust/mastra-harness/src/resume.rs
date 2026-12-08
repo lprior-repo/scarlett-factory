@@ -233,7 +233,10 @@ mod tests {
     /// The route gate for a parked case: the call is suspended and its approval is persisted.
     /// The route answers 200 `{"ok": true}` (`routes-BZIBhu2P.mjs`, AGENT_CONTROLLER_TOOL_APPROVAL_ROUTE).
     /// The recording has no claim state, so the replay assumes the approval was unclaimed.
-    fn assert_route_accepts(case: &Value, tool_call_id: &str) -> Result<(), Box<dyn std::error::Error>> {
+    fn assert_route_accepts(
+        case: &Value,
+        tool_call_id: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let gated = gated_ids(case)?;
         let gated: Vec<&str> = gated.iter().map(String::as_str).collect();
         assert!(target_is_suspended(&gated, Some(tool_call_id)));
@@ -250,10 +253,15 @@ mod tests {
         let recorded: Value = serde_json::from_str(include_str!(
             "../../parity/harness-recorder/fixtures/park-approval-resume.json"
         ))?;
-        let cases = recorded["cases"].as_array().ok_or("cases is not an array")?;
+        let cases = recorded["cases"]
+            .as_array()
+            .ok_or("cases is not an array")?;
         assert!(!cases.is_empty());
         for case in cases {
-            assert!(find_step(case, "approve")?["error"].is_null(), "recorded approve must not fail");
+            assert!(
+                find_step(case, "approve")?["error"].is_null(),
+                "recorded approve must not fail"
+            );
             let tool_call_id = approval_call_id(case)?;
             assert_route_accepts(case, tool_call_id)?;
             let name = call_name(case, tool_call_id)?;
@@ -274,10 +282,15 @@ mod tests {
         let recorded: Value = serde_json::from_str(include_str!(
             "../../parity/harness-recorder/fixtures/park-decline-resume.json"
         ))?;
-        let cases = recorded["cases"].as_array().ok_or("cases is not an array")?;
+        let cases = recorded["cases"]
+            .as_array()
+            .ok_or("cases is not an array")?;
         assert!(!cases.is_empty());
         for case in cases {
-            assert!(find_step(case, "decline")?["error"].is_null(), "recorded decline must not fail");
+            assert!(
+                find_step(case, "decline")?["error"].is_null(),
+                "recorded decline must not fail"
+            );
             let tool_call_id = approval_call_id(case)?;
             assert_route_accepts(case, tool_call_id)?;
             assert_eq!(parsed_raw_output(case, tool_call_id)?, DECLINED_OUTPUT);
@@ -293,7 +306,9 @@ mod tests {
         let recorded: Value = serde_json::from_str(include_str!(
             "../../parity/harness-recorder/fixtures/park-approval-cold.json"
         ))?;
-        let cases = recorded["cases"].as_array().ok_or("cases is not an array")?;
+        let cases = recorded["cases"]
+            .as_array()
+            .ok_or("cases is not an array")?;
         assert!(!cases.is_empty());
         for case in cases {
             let tool_call_id = approval_call_id(case)?;
@@ -342,7 +357,10 @@ mod tests {
         );
     }
 
-    fn find_step<'a>(case: &'a Value, action: &str) -> Result<&'a Value, Box<dyn std::error::Error>> {
+    fn find_step<'a>(
+        case: &'a Value,
+        action: &str,
+    ) -> Result<&'a Value, Box<dyn std::error::Error>> {
         let steps = case["steps"].as_array().ok_or("steps is not an array")?;
         let step = steps
             .iter()
@@ -390,19 +408,31 @@ mod tests {
             .ok_or_else(|| format!("no {kind} for the call").into())
     }
 
-    fn call_name<'a>(case: &'a Value, tool_call_id: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
+    fn call_name<'a>(
+        case: &'a Value,
+        tool_call_id: &str,
+    ) -> Result<&'a str, Box<dyn std::error::Error>> {
         last_request_item(case, "function_call", tool_call_id)?["name"]
             .as_str()
             .ok_or("function_call has no name".into())
     }
 
-    fn parsed_raw_output<'a>(case: &'a Value, tool_call_id: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
+    fn parsed_raw_output<'a>(
+        case: &'a Value,
+        tool_call_id: &str,
+    ) -> Result<&'a str, Box<dyn std::error::Error>> {
         last_request_item(case, "function_call_output", tool_call_id)?["output"]
             .as_str()
             .ok_or("function_call_output has no string output".into())
     }
 
-    fn parsed_output(case: &Value, tool_call_id: &str) -> Result<Value, Box<dyn std::error::Error>> {
-        Ok(serde_json::from_str(parsed_raw_output(case, tool_call_id)?)?)
+    fn parsed_output(
+        case: &Value,
+        tool_call_id: &str,
+    ) -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(serde_json::from_str(parsed_raw_output(
+            case,
+            tool_call_id,
+        )?)?)
     }
 }

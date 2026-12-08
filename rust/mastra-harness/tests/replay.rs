@@ -507,3 +507,54 @@ async fn parked_call_declined_replays_through_continuation() -> TestResult {
     assert_eq!(*recorded, vec![true, false], "run ends: park then complete");
     Ok(())
 }
+
+/// Parks a `submit_plan` call, then approves it as a persisted run: the call re-parks with no
+/// model call, emitting `agent_start` and `tool_approval_required` for the same call.
+#[tokio::test]
+async fn parked_call_approved_after_restart_reparks_without_a_model_call() -> TestResult {
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(PARK_FIXTURE)?)?;
+    let case = fixture["cases"]
+        .as_array()
+        .and_then(|cases| {
+            cases
+                .iter()
+                .find(|c| c["name"] == "park-submit-plan-decline")
+        })
+        .ok_or("park-submit-plan-decline case")?;
+    let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
+    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let begun = Arc::new(Mutex::new(Vec::new()));
+    let parking = runtime(&exchanges[..1], model_of(case), &ends, &begun);
+    let parked = parking
+        .run_turn(THREAD, "r1", prompt)
+        .await?
+        .parked
+        .ok_or("turn did not park")?;
+
+    let reparking = runtime(&[], model_of(case), &ends, &begun);
+    let turn = reparking
+        .follow_up_persisted("r1", THREAD, "r1", prompt, &parked, true)
+        .await?;
+
+    let seen = reparking
+        .provider
+        .seen
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    assert!(seen.is_empty(), "a re-park makes no model call");
+    let types: Vec<&Value> = turn.events.iter().map(|e| &e["type"]).collect();
+    assert_eq!(
+        types,
+        vec![&json!("agent_start"), &json!("tool_approval_required")]
+    );
+    let approval = &turn.events[1];
+    assert_eq!(approval["toolCallId"], json!(parked.id));
+    assert_eq!(approval["toolName"], json!("submit_plan"));
+    assert_eq!(approval["args"], parked.input);
+    assert_eq!(turn.parked.as_ref(), Some(&parked));
+    let recorded = ends.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(*recorded, vec![true, true], "run ends: park then re-park");
+    Ok(())
+}
