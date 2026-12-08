@@ -11,6 +11,7 @@ use factory_turn::message_store::{Author, MessageStore, SignalThread, mark_owner
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::factory_session_thread_move as thread_move;
 use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -184,27 +185,6 @@ async fn record_owner_transfer_audit(
     .execute(pool)
     .await?;
     Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum LiveDependencyBlocker {
-    ThreadMovement,
-}
-
-impl LiveDependencyBlocker {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::ThreadMovement => "thread_movement",
-        }
-    }
-}
-
-fn unavailable(headers: &axum::http::HeaderMap, blocker: LiveDependencyBlocker) -> Response {
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({"error": "native_route_unavailable", "blocker": blocker.as_str()}),
-        headers,
-    )
 }
 
 fn not_found(headers: &axum::http::HeaderMap) -> Response {
@@ -719,32 +699,6 @@ async fn write_owner_signals(
     Ok(())
 }
 
-async fn has_movable_threads(
-    pool: &PgPool,
-    session: &Session,
-    session_id: &str,
-    target: &str,
-) -> Result<bool, sqlx::Error> {
-    let resource_id = match (target, session.factory_project_id.as_deref()) {
-        ("org", Some(project_id)) => project_id,
-        _ => LOCAL,
-    };
-    let movable_resources = session
-        .factory_project_id
-        .as_deref()
-        .map_or_else(|| vec![LOCAL], |project_id| vec![LOCAL, project_id]);
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM mastra_threads t \
-         WHERE (t.id = $1 OR t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1)) \
-           AND t.\"resourceId\" = ANY($2) AND t.\"resourceId\" <> $3)",
-    )
-    .bind(session_id)
-    .bind(&movable_resources)
-    .bind(resource_id)
-    .fetch_one(pool)
-    .await
-}
-
 async fn update_visibility(
     pool: &PgPool,
     integrations: &[&str],
@@ -783,7 +737,7 @@ async fn update_visibility(
 }
 
 enum VisibilityMutation {
-    NeedsController,
+    ActiveRun,
     Missing,
     Updated(Value),
 }
@@ -795,14 +749,32 @@ async fn mutate_visibility(
     session_id: &str,
     target: &str,
 ) -> Result<VisibilityMutation, sqlx::Error> {
-    if has_movable_threads(pool, session, session_id, target).await? {
-        return Ok(VisibilityMutation::NeedsController);
+    let user_id = session.user_id.as_str();
+    let project = session.factory_project_id.as_deref();
+    let resource_id = if target == "org" {
+        project.unwrap_or(user_id)
+    } else {
+        user_id
+    };
+    let thread_ids =
+        thread_move::threads_to_move(pool, user_id, project, session_id, resource_id).await?;
+    if thread_move::any_active_run(pool, &thread_ids).await? {
+        return Ok(VisibilityMutation::ActiveRun);
     }
-    update_visibility(pool, integrations, session, session_id, target)
-        .await
-        .map_or_else(Err, |value| {
-            Ok(value.map_or(VisibilityMutation::Missing, VisibilityMutation::Updated))
-        })
+    if target == "private" {
+        thread_move::move_threads(pool, &thread_ids, user_id).await?;
+    }
+    let Some(value) = update_visibility(pool, integrations, session, session_id, target).await?
+    else {
+        if target == "private" {
+            thread_move::move_threads(pool, &thread_ids, project.unwrap_or(user_id)).await?;
+        }
+        return Ok(VisibilityMutation::Missing);
+    };
+    if target == "org" {
+        thread_move::move_threads(pool, &thread_ids, resource_id).await?;
+    }
+    Ok(VisibilityMutation::Updated(value))
 }
 
 pub(super) async fn visibility(
@@ -859,11 +831,11 @@ pub(super) async fn visibility(
     )
     .await
     {
-        Ok(VisibilityMutation::NeedsController) => {
-            // The original moveThread integration migrates controller-managed memory state;
-            // rewriting only the thread resourceId in SQL would not preserve that behavior.
-            unavailable(&parts.headers, LiveDependencyBlocker::ThreadMovement)
-        }
+        Ok(VisibilityMutation::ActiveRun) => error_response(
+            &parts.headers,
+            "Wait for the session to finish its run before changing visibility",
+            StatusCode::CONFLICT,
+        ),
         Ok(VisibilityMutation::Missing) => not_found(&parts.headers),
         Ok(VisibilityMutation::Updated(value)) => {
             native_json(StatusCode::OK, json!({"session": value}), &parts.headers)
