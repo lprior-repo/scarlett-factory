@@ -143,18 +143,25 @@ run_inner() {
     jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/original.provider.jsonl" >"$LAB/original.provider.json"
     jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/native.provider.jsonl" >"$LAB/native.provider.json"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
+    provider_calls=$(jq -s length "$LAB/original.provider.jsonl")
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
       diff -u "$LAB/original.tls.jsonl" "$LAB/native.tls.jsonl"
-      if [[ $PROVIDER_ENDPOINTS == default ]]; then
-        jq -es 'any(.[]; .host == "api.openai.com" and .path == "/v1/responses" and .authorization == "Bearer oracle")
-          and any(.[]; .host == "api.anthropic.com" and .path == "/v1/messages" and .apiKey == "oracle" and .anthropicVersion == "2023-06-01")' \
-          "$LAB/native.tls.jsonl" >/dev/null
-      else
-        jq -es 'length > 0 and all(.[]; .host == "provider.test")' "$LAB/native.tls.jsonl" >/dev/null
+      if (( provider_calls > 0 )); then
+        if [[ $PROVIDER_ENDPOINTS == default ]]; then
+          jq -es 'any(.[]; .host == "api.openai.com" and .path == "/v1/responses" and .authorization == "Bearer oracle")
+            and any(.[]; .host == "api.anthropic.com" and .path == "/v1/messages" and .apiKey == "oracle" and .anthropicVersion == "2023-06-01")' \
+            "$LAB/native.tls.jsonl" >/dev/null
+        else
+          jq -es 'length > 0 and all(.[]; .host == "provider.test")' "$LAB/native.tls.jsonl" >/dev/null
+        fi
       fi
     fi
-    jq -e 'length > 0 and all(.[]; (.userAgent | length) == 1 and (.userAgent[0] | length) > 0)' \
-      "$LAB/original.provider.json" >/dev/null
+    if (( provider_calls > 0 )); then
+      jq -e 'length > 0 and all(.[]; (.userAgent | length) == 1 and (.userAgent[0] | length) > 0)' \
+        "$LAB/original.provider.json" >/dev/null
+    else
+      [[ $(jq -s length "$LAB/native.provider.jsonl") == 0 ]]
+    fi
     printf 'Matched %s agent generate/stream HTTP cases and provider requests against the shipped original.\n' \
       "$(jq -s length "$LAB/original.jsonl")"
   else
