@@ -119,6 +119,13 @@ fn config_for(stored: Option<&str>, integration_ids: &[&str]) -> Option<JsValue>
         if OBJECT_PROTOTYPE_NAMES.contains(&id) {
             return None;
         }
+        // An array or string stored config answers `saved[id]` with its indices, `length`
+        // and prototype members. Those reads are not modelled here, so the Node original answers.
+        if matches!(saved, Some(JsValue::Array(_) | JsValue::String(_)))
+            && (is_canonical_index(id) || ARRAY_STRING_MEMBER_NAMES.contains(&id))
+        {
+            return None;
+        }
         // `saved[id] ?? default`: a stored null reads as absent.
         let selection = match saved.as_ref().and_then(|saved| saved.get(id)) {
             None | Some(JsValue::Null) => default_selection(),
@@ -129,6 +136,29 @@ fn config_for(stored: Option<&str>, integration_ids: &[&str]) -> Option<JsValue>
     }
     Some(JsValue::Object(out))
 }
+
+/// Any all-digit id: a potential array index or string index, which the read does not model.
+fn is_canonical_index(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// `Array.prototype` and `String.prototype` members (and `length`) that `saved[id]` would read
+/// off an array or string stored config.
+const ARRAY_STRING_MEMBER_NAMES: &[&str] = &[
+    "length", "at", "concat", "copyWithin", "fill", "find", "findIndex", "findLast",
+    "findLastIndex", "lastIndexOf", "pop", "push", "reverse", "shift", "unshift", "slice",
+    "sort", "splice", "includes", "indexOf", "join", "keys", "entries", "values", "forEach",
+    "filter", "flat", "flatMap", "map", "every", "some", "reduce", "reduceRight",
+    "toLocaleString", "toString", "toReversed", "toSorted", "toSpliced", "with", "charAt",
+    "charCodeAt", "codePointAt", "endsWith", "isWellFormed", "localeCompare", "match",
+    "matchAll", "normalize", "padEnd", "padStart", "repeat", "replace", "replaceAll", "search",
+    "split", "startsWith", "substring", "substr", "toLocaleLowerCase", "toLocaleUpperCase",
+    "toLowerCase", "toUpperCase", "toWellFormed", "trim", "trimStart", "trimEnd", "trimLeft",
+    "trimRight", "valueOf", "anchor", "big", "blink", "bold", "fixed", "fontcolor", "fontsize",
+    "italics", "link", "small", "strike", "sub", "sup", "constructor", "hasOwnProperty",
+    "isPrototypeOf", "propertyIsEnumerable", "__proto__", "__defineGetter__",
+    "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
+];
 
 /// `{ enabled: false, sourceIds: null }`, the vendor's default selection.
 fn default_selection() -> JsValue {
@@ -218,5 +248,15 @@ mod tests {
         assert!(config_for(None, &["constructor"]).is_none());
         assert!(config_for(None, &["__proto__"]).is_none());
         assert!(config_for(Some("{"), &["github"]).is_none());
+    }
+
+    #[test]
+    fn defers_on_array_and_string_index_and_member_reads() {
+        for stored in [r#"["x"]"#, r#""abc""#] {
+            assert!(config_for(Some(stored), &["0"]).is_none());
+            assert!(config_for(Some(stored), &["10"]).is_none());
+            assert!(config_for(Some(stored), &["length"]).is_none());
+            assert!(config_for(Some(stored), &["map"]).is_none());
+        }
     }
 }
