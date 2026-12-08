@@ -70,7 +70,7 @@ pub fn anthropic_body(
     let messages = if conversation.is_empty() {
         exchange.turns.iter().map(to_rig).collect()
     } else {
-        merged_messages(&conversation, &blanks)
+        merged_messages(&conversation, &blanks, true)
     };
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
@@ -98,7 +98,7 @@ pub fn responses_body(
         exchange.model,
     );
     let blanks = BlankUsers::new(exchange.turns);
-    let messages = merged_messages(exchange.turns, &blanks);
+    let messages = merged_messages(exchange.turns, &blanks, false);
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
         restore_responses_items(body);
@@ -139,14 +139,17 @@ fn completion_request(
         .max_tokens(max_tokens))
 }
 
-/// The conversation as Messages takes it: consecutive turns of one speaker
-/// become one message with a text part per turn, as the shipped original sends.
-/// Rig sends each turn as its own message, so the merge is ours.
-fn merged_messages(turns: &[Turn<'_>], blanks: &BlankUsers) -> Vec<RigMessage> {
+/// The conversation with consecutive turns of one speaker combined, as the
+/// shipped original sends. Messages joins user turns, since its converter merges
+/// them into one user message; Responses keeps each user turn apart. Rig sends
+/// each turn as its own message, so the merge is ours.
+fn merged_messages(turns: &[Turn<'_>], blanks: &BlankUsers, join_users: bool) -> Vec<RigMessage> {
     let mut messages: Vec<RigMessage> = Vec::with_capacity(turns.len());
     for turn in turns {
         match (messages.last_mut(), blanks.message(turn)) {
-            (Some(RigMessage::User { content }), RigMessage::User { content: more }) => {
+            (Some(RigMessage::User { content }), RigMessage::User { content: more })
+                if join_users =>
+            {
                 content.extend(more);
             }
             (Some(RigMessage::Assistant(previous)), RigMessage::Assistant(more)) => {
@@ -232,10 +235,8 @@ fn to_rig(turn: &Turn<'_>) -> RigMessage {
     }
 }
 
-/// Rig sends each user part as its own `message` item, and adds `type`, `id`
-/// and `status` to items. The original sends one user item carrying every part
-/// of consecutive user content, a plain string for system and assistant
-/// content, and none of those three keys.
+/// Rig adds `type`, `id` and `status` to items. The original sends a plain
+/// string for system and assistant content, and none of those three keys.
 fn restore_responses_items(body: &mut Value) {
     let Some(input) = body.get_mut("input") else {
         return;
@@ -243,7 +244,6 @@ fn restore_responses_items(body: &mut Value) {
     let Some(items) = input.as_array_mut() else {
         return;
     };
-    *items = merge_user_items(std::mem::take(items));
     for item in items {
         let Some(object) = item.as_object_mut() else {
             continue;
@@ -269,33 +269,4 @@ fn restore_responses_items(body: &mut Value) {
             object.insert("content".to_owned(), Value::String(text));
         }
     }
-}
-
-/// Joins each run of adjacent user `message` items into one item whose content
-/// is every part of the run, in order.
-fn merge_user_items(items: Vec<Value>) -> Vec<Value> {
-    let mut merged: Vec<Value> = Vec::with_capacity(items.len());
-    for mut item in items {
-        if is_user_message(&item) {
-            if let Some(previous) = merged.last_mut() {
-                if is_user_message(previous) {
-                    if let (Some(into), Value::Array(more)) = (
-                        previous.get_mut("content").and_then(Value::as_array_mut),
-                        item["content"].take(),
-                    ) {
-                        into.extend(more);
-                    }
-                    continue;
-                }
-            }
-        }
-        merged.push(item);
-    }
-    merged
-}
-
-fn is_user_message(item: &Value) -> bool {
-    item.get("type").and_then(Value::as_str) == Some("message")
-        && item.get("role").and_then(Value::as_str) == Some("user")
-        && item.get("content").is_some_and(Value::is_array)
 }
