@@ -8,13 +8,12 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgPool};
 
-use super::factory_js_text::is_whitespace;
+use super::factory_session_title_generate::normalize_session_title;
 use super::factory_session_title_threads::{Session, newest_namable_thread};
 use super::{Original, ProjectReads, native_json, original};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
-const TITLE_LIMIT: usize = 80;
 
 #[derive(sqlx::FromRow)]
 struct Ownership {
@@ -145,31 +144,7 @@ async fn rename(
 fn read_title(bytes: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(bytes);
     let body: Value = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()?;
-    let title = body.get("title")?.as_str()?;
-    let mut normalized = String::with_capacity(title.len().min(TITLE_LIMIT * 4));
-    let mut size = 0;
-    let mut gap = false;
-    for c in title.chars() {
-        if is_whitespace(c) {
-            gap = true;
-            continue;
-        }
-        if gap && size != 0 {
-            // A separator as the 80th character is trimmed after truncation.
-            if size == TITLE_LIMIT - 1 {
-                break;
-            }
-            normalized.push(' ');
-            size += 1;
-        }
-        normalized.push(c);
-        size += 1;
-        if size == TITLE_LIMIT {
-            break;
-        }
-        gap = false;
-    }
-    (!normalized.is_empty()).then_some(normalized)
+    normalize_session_title(body.get("title")?.as_str()?)
 }
 
 const RENAME_UNAVAILABLE: &str = "Renaming sessions is not available on this server.";
