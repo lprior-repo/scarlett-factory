@@ -209,6 +209,7 @@ const asyncIdFields = new Float64Array([1, 0, 1, -1]);
 const asyncExecutionResources = [];
 const asyncTopLevelResource = {};
 const asyncPromiseHooks = [undefined, undefined, undefined, undefined];
+let asyncCallbackTrampoline;
 const asyncDestroyQueue = [];
 let asyncNativeHooks;
 let asyncDestroyScheduled = false;
@@ -251,8 +252,11 @@ const asyncWrap = {
   setupHooks(hooks) {
     asyncNativeHooks = hooks;
   },
-  // QuickJS never calls back through the async-hooks trampoline, so the callback is accepted and unused.
-  setCallbackTrampoline() {},
+  // Native-initiated callbacks run through this trampoline. The host has none yet (its only call into JS is the
+  // top-level plugin load), so the function is recorded and not invoked.
+  setCallbackTrampoline(trampoline) {
+    asyncCallbackTrampoline = trampoline;
+  },
   pushAsyncContext(asyncId, triggerAsyncId) {
     const offset = asyncHookFields[kStackLength];
     if (offset * 2 >= asyncWrap.async_ids_stack.length) {
@@ -291,9 +295,10 @@ const asyncWrap = {
     asyncExecutionResources.length = 0;
   },
   queueDestroyAsyncId: queueAsyncDestroy,
-  // QuickJS has no promise hook API; the values are stored so getPromiseHooks reports what was set.
+  // The engine's promise events reach the hooks through the host; `asyncPromiseHooks` backs getPromiseHooks.
   setPromiseHooks(init, before, after, settled) {
     asyncPromiseHooks.splice(0, 4, init, before, after, settled);
+    host.setPromiseHooks(init, before, after, settled);
   },
   getPromiseHooks() {
     return [...asyncPromiseHooks];

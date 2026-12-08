@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use super::plugin_entry::normalize;
 use super::plugin_transform::strip_types;
 use super::plugin_url::{FILE_PREFIX, file_href, module_path};
-use super::node_host::{HOST_MODULE, NodeHost, prepare_promise_hooks};
+use super::node_host::{HOST_MODULE, NodeHost, install_promise_dispatcher, prepare_promise_hooks};
 
 const PATH_SPECIFIER: &str = "node:path";
 const INTERNAL_PREFIX: &str = "scarlett-internal:";
@@ -453,9 +453,10 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 pub fn load_plugin(input_json: &str) -> Result<String, String> {
     let runtime = Runtime::new().map_err(|err| err.to_string())?;
     runtime.set_loader(NodeResolver, NodeLoader);
+    install_promise_dispatcher(&runtime);
     let context = Context::full(&runtime).map_err(|err| err.to_string())?;
     context.with(|ctx| {
-        prepare_promise_hooks(&runtime, &ctx)?;
+        prepare_promise_hooks(&ctx)?;
         ctx.eval::<(), _>(LOADER_SOURCE)
             .map_err(|err| describe(&ctx, err))?;
         let load: Function = ctx

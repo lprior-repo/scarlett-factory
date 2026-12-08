@@ -103,16 +103,19 @@ fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
 /// Plain rquickjs userdata: `Opaque::clear` drops it before the runtime is freed.
 type HookSlots<'js> = RefCell<Vec<Option<Function<'js>>>>;
 
-/// Stores the hook slots in the runtime and installs the dispatcher that forwards engine
-/// promise events to them. The dispatcher is installed once; with no hook functions set, each
-/// event costs one userdata lookup.
-pub(crate) fn prepare_promise_hooks(runtime: &Runtime, ctx: &Ctx<'_>) -> std::result::Result<(), String> {
+/// Installs the dispatcher that forwards engine promise events to the hook slots. Call before
+/// `Context::with`: `Runtime::set_promise_hook` takes the runtime lock, which `with` already holds.
+pub(crate) fn install_promise_dispatcher(runtime: &Runtime) {
+    runtime.set_promise_hook(Some(Box::new(dispatch_promise_event)));
+}
+
+/// Stores the empty hook slots in the context. With no hook functions set, each event costs one
+/// userdata lookup.
+pub(crate) fn prepare_promise_hooks(ctx: &Ctx<'_>) -> std::result::Result<(), String> {
     let slots: HookSlots<'_> = RefCell::new(vec![None, None, None, None]);
     ctx.store_userdata(slots)
         .map(|_| ())
-        .map_err(|_| "promise hook storage is busy".to_string())?;
-    runtime.set_promise_hook(Some(Box::new(dispatch_promise_event)));
-    Ok(())
+        .map_err(|_| "promise hook storage is busy".to_string())
 }
 
 fn dispatch_promise_event<'js>(ctx: Ctx<'js>, kind: PromiseHookType, promise: Value<'js>, parent: Value<'js>) {

@@ -66,3 +66,25 @@ fn node_async_hooks_matches_node_24_14() {
     assert!(checked > 0, "no vectors replayed");
     assert!(failures.is_empty(), "{} of {checked} vectors differ:\n{}", failures.len(), failures.join("\n"));
 }
+
+/// The recorded vectors do not reach promise hooks, so this checks them directly: an AsyncLocalStorage
+/// store must survive `await` and a `then` continuation, and be absent outside the run. This needs the
+/// engine's promise events forwarded to the JS promise hooks.
+#[test]
+fn async_local_storage_survives_await_and_then() {
+    let source = r#"
+import { AsyncLocalStorage } from "node:async_hooks";
+const als = new AsyncLocalStorage();
+const out = {};
+await als.run("A", async () => {
+  await null;
+  out.afterAwait = als.getStore();
+  await new Promise((resolve) => resolve());
+  out.afterThen = als.getStore();
+});
+out.outside = als.getStore() ?? null;
+globalThis.__result = out;
+"#;
+    let observed = observe("als_across_await", source).expect("plugin loads");
+    assert_eq!(observed, json!({ "afterAwait": "A", "afterThen": "A", "outside": null }));
+}
