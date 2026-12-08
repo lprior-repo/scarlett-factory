@@ -1842,5 +1842,1142 @@
    },
    "expected": "{\n  \"code\": 7\n}"
   }
- ]
+ ],
+ "attachments": {
+  "placeholder": [
+   {
+    "name": "image-and-file-counters-are-independent",
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "parts": [
+     {
+      "type": "image",
+      "image": "data:image/png;base64,AAAA",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/a%20b/report.pdf",
+      "mimeType": "application/pdf"
+     },
+     {
+      "type": "image",
+      "image": "https://example.com/pics/cat%21.JPG"
+     },
+     {
+      "type": "file",
+      "data": "data:application/pdf;base64,AAAA",
+      "filename": "  spec.pdf  "
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/x/bad%ZZ.png"
+     },
+     {
+      "type": "image",
+      "image": "not a url",
+      "mimeType": "image/webp"
+     },
+     {
+      "type": "image",
+      "image": "data:image/png;base64,AAAA",
+      "mimeType": ""
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/x/y.bin",
+      "mimeType": ""
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/x/%E9.bin"
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/x/%E2%9C%93.txt",
+      "mimeType": "text/plain"
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/x/a.png",
+      "filename": "   "
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/x/z.bin",
+      "filename": "named.bin",
+      "mimeType": "application/octet-stream"
+     },
+     {
+      "type": "file",
+      "data": "ZZ",
+      "filename": "shot.PNG"
+     },
+     {
+      "type": "file",
+      "data": "data:image/jpeg;base64,AAAA",
+      "mimeType": "IMAGE/JPEG"
+     }
+    ],
+    "placeholders": [
+     "[Image #1: image/png]",
+     "[File #1: report.pdf]",
+     "[Image #2: cat!.JPG]",
+     "[File #2: spec.pdf]",
+     "[Image #3]",
+     "[Image #4: image/webp]",
+     "[Image #5]",
+     "[File #3: y.bin]",
+     "[File #4]",
+     "[File #5: ✓.txt]",
+     "[Image #6: a.png]",
+     "[File #6: named.bin]",
+     "[Image #7: shot.PNG]",
+     "[Image #8: IMAGE/JPEG]"
+    ],
+    "counterAfter": {
+     "nextImageId": 9,
+     "nextFileId": 7
+    }
+   },
+   {
+    "name": "counters-start-mid-sequence",
+    "counter": {
+     "nextImageId": 7,
+     "nextFileId": 3
+    },
+    "parts": [
+     {
+      "type": "file",
+      "data": "https://example.com/x/doc.pdf",
+      "filename": "Q3 report.pdf"
+     },
+     {
+      "type": "image",
+      "image": "https://example.com/x/a%2Fb.gif"
+     }
+    ],
+    "placeholders": [
+     "[File #3: Q3 report.pdf]",
+     "[Image #7: a/b.gif]"
+    ],
+    "counterAfter": {
+     "nextImageId": 8,
+     "nextFileId": 4
+    }
+   }
+  ],
+  "extract": [
+   {
+    "name": "text-only-content-is-unchanged",
+    "result": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "hi"
+      }
+     ]
+    },
+    "filter": true,
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "resultWithoutAttachments": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "hi"
+      }
+     ]
+    },
+    "attachments": [],
+    "counterAfter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    }
+   },
+   {
+    "name": "non-content-result-is-unchanged",
+    "result": {
+     "type": "json",
+     "value": {
+      "a": 1
+     }
+    },
+    "filter": true,
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "resultWithoutAttachments": {
+     "type": "json",
+     "value": {
+      "a": 1
+     }
+    },
+    "attachments": [],
+    "counterAfter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    }
+   },
+   {
+    "name": "mixed-blocks-filter-all",
+    "result": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "data": "AAAA",
+       "mediaType": "image/png"
+      },
+      {
+       "type": "image-url",
+       "url": "https://example.com/a/b.jpg"
+      },
+      {
+       "type": "media",
+       "data": "BBBB",
+       "mediaType": "application/pdf"
+      },
+      {
+       "type": "media",
+       "data": "CCCC",
+       "mediaType": "IMAGE/GIF"
+      },
+      {
+       "type": "file-data",
+       "data": "DDDD",
+       "mediaType": "text/plain",
+       "filename": "notes.txt"
+      },
+      {
+       "type": "file-url",
+       "url": "https://example.com/doc.pdf"
+      },
+      {
+       "type": "file-data",
+       "data": "EEEE",
+       "mediaType": "image/webp"
+      },
+      {
+       "type": "file-data",
+       "data": "ZZ",
+       "filename": "shot.PNG"
+      },
+      {
+       "type": "image-data",
+       "data": "FFFF",
+       "mediaType": ""
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "filter": true,
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "resultWithoutAttachments": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #1: image/png]"
+      },
+      {
+       "type": "image-url",
+       "placeholder": "[Image #2: b.jpg]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[File #1: application/pdf]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[Image #3: IMAGE/GIF]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[File #2: notes.txt]"
+      },
+      {
+       "type": "file-url",
+       "placeholder": "[File #3: doc.pdf]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #4: image/webp]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #5: shot.PNG]"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #6]"
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "attachments": [
+     {
+      "type": "image",
+      "image": "data:image/png;base64,AAAA",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "image",
+      "image": "https://example.com/a/b.jpg"
+     },
+     {
+      "type": "file",
+      "data": "data:application/pdf;base64,BBBB",
+      "mimeType": "application/pdf"
+     },
+     {
+      "type": "image",
+      "image": "data:IMAGE/GIF;base64,CCCC",
+      "mimeType": "IMAGE/GIF"
+     },
+     {
+      "type": "file",
+      "data": "data:text/plain;base64,DDDD",
+      "mimeType": "text/plain",
+      "filename": "notes.txt"
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/doc.pdf"
+     },
+     {
+      "type": "image",
+      "image": "data:image/webp;base64,EEEE",
+      "mimeType": "image/webp"
+     },
+     {
+      "type": "image",
+      "image": "ZZ"
+     },
+     {
+      "type": "image",
+      "image": "FFFF",
+      "mimeType": ""
+     }
+    ],
+    "counterAfter": {
+     "nextImageId": 7,
+     "nextFileId": 4
+    }
+   },
+   {
+    "name": "mixed-blocks-filter-off",
+    "result": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "data": "AAAA",
+       "mediaType": "image/png"
+      },
+      {
+       "type": "image-url",
+       "url": "https://example.com/a/b.jpg"
+      },
+      {
+       "type": "media",
+       "data": "BBBB",
+       "mediaType": "application/pdf"
+      },
+      {
+       "type": "media",
+       "data": "CCCC",
+       "mediaType": "IMAGE/GIF"
+      },
+      {
+       "type": "file-data",
+       "data": "DDDD",
+       "mediaType": "text/plain",
+       "filename": "notes.txt"
+      },
+      {
+       "type": "file-url",
+       "url": "https://example.com/doc.pdf"
+      },
+      {
+       "type": "file-data",
+       "data": "EEEE",
+       "mediaType": "image/webp"
+      },
+      {
+       "type": "file-data",
+       "data": "ZZ",
+       "filename": "shot.PNG"
+      },
+      {
+       "type": "image-data",
+       "data": "FFFF",
+       "mediaType": ""
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "filter": false,
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "resultWithoutAttachments": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #1: image/png]"
+      },
+      {
+       "type": "image-url",
+       "placeholder": "[Image #2: b.jpg]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[File #1: application/pdf]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[Image #3: IMAGE/GIF]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[File #2: notes.txt]"
+      },
+      {
+       "type": "file-url",
+       "placeholder": "[File #3: doc.pdf]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #4: image/webp]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #5: shot.PNG]"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #6]"
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "attachments": [],
+    "counterAfter": {
+     "nextImageId": 7,
+     "nextFileId": 4
+    }
+   },
+   {
+    "name": "mixed-blocks-filter-mime-patterns",
+    "result": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "data": "AAAA",
+       "mediaType": "image/png"
+      },
+      {
+       "type": "image-url",
+       "url": "https://example.com/a/b.jpg"
+      },
+      {
+       "type": "media",
+       "data": "BBBB",
+       "mediaType": "application/pdf"
+      },
+      {
+       "type": "media",
+       "data": "CCCC",
+       "mediaType": "IMAGE/GIF"
+      },
+      {
+       "type": "file-data",
+       "data": "DDDD",
+       "mediaType": "text/plain",
+       "filename": "notes.txt"
+      },
+      {
+       "type": "file-url",
+       "url": "https://example.com/doc.pdf"
+      },
+      {
+       "type": "file-data",
+       "data": "EEEE",
+       "mediaType": "image/webp"
+      },
+      {
+       "type": "file-data",
+       "data": "ZZ",
+       "filename": "shot.PNG"
+      },
+      {
+       "type": "image-data",
+       "data": "FFFF",
+       "mediaType": ""
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "filter": [
+     "image/*",
+     "application/pdf"
+    ],
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "resultWithoutAttachments": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #1: image/png]"
+      },
+      {
+       "type": "image-url",
+       "placeholder": "[Image #2: b.jpg]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[File #1: application/pdf]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[Image #3: IMAGE/GIF]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[File #2: notes.txt]"
+      },
+      {
+       "type": "file-url",
+       "placeholder": "[File #3: doc.pdf]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #4: image/webp]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #5: shot.PNG]"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #6]"
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "attachments": [
+     {
+      "type": "image",
+      "image": "data:image/png;base64,AAAA",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "image",
+      "image": "https://example.com/a/b.jpg"
+     },
+     {
+      "type": "file",
+      "data": "data:application/pdf;base64,BBBB",
+      "mimeType": "application/pdf"
+     },
+     {
+      "type": "image",
+      "image": "data:IMAGE/GIF;base64,CCCC",
+      "mimeType": "IMAGE/GIF"
+     },
+     {
+      "type": "image",
+      "image": "data:image/webp;base64,EEEE",
+      "mimeType": "image/webp"
+     },
+     {
+      "type": "image",
+      "image": "ZZ"
+     },
+     {
+      "type": "image",
+      "image": "FFFF",
+      "mimeType": ""
+     }
+    ],
+    "counterAfter": {
+     "nextImageId": 7,
+     "nextFileId": 4
+    }
+   },
+   {
+    "name": "mixed-blocks-filter-empty-list",
+    "result": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "data": "AAAA",
+       "mediaType": "image/png"
+      },
+      {
+       "type": "image-url",
+       "url": "https://example.com/a/b.jpg"
+      },
+      {
+       "type": "media",
+       "data": "BBBB",
+       "mediaType": "application/pdf"
+      },
+      {
+       "type": "media",
+       "data": "CCCC",
+       "mediaType": "IMAGE/GIF"
+      },
+      {
+       "type": "file-data",
+       "data": "DDDD",
+       "mediaType": "text/plain",
+       "filename": "notes.txt"
+      },
+      {
+       "type": "file-url",
+       "url": "https://example.com/doc.pdf"
+      },
+      {
+       "type": "file-data",
+       "data": "EEEE",
+       "mediaType": "image/webp"
+      },
+      {
+       "type": "file-data",
+       "data": "ZZ",
+       "filename": "shot.PNG"
+      },
+      {
+       "type": "image-data",
+       "data": "FFFF",
+       "mediaType": ""
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "filter": [],
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "resultWithoutAttachments": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #1: image/png]"
+      },
+      {
+       "type": "image-url",
+       "placeholder": "[Image #2: b.jpg]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[File #1: application/pdf]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[Image #3: IMAGE/GIF]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[File #2: notes.txt]"
+      },
+      {
+       "type": "file-url",
+       "placeholder": "[File #3: doc.pdf]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #4: image/webp]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #5: shot.PNG]"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #6]"
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "attachments": [],
+    "counterAfter": {
+     "nextImageId": 7,
+     "nextFileId": 4
+    }
+   },
+   {
+    "name": "mixed-blocks-filter-exact-mime-case",
+    "result": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "data": "AAAA",
+       "mediaType": "image/png"
+      },
+      {
+       "type": "image-url",
+       "url": "https://example.com/a/b.jpg"
+      },
+      {
+       "type": "media",
+       "data": "BBBB",
+       "mediaType": "application/pdf"
+      },
+      {
+       "type": "media",
+       "data": "CCCC",
+       "mediaType": "IMAGE/GIF"
+      },
+      {
+       "type": "file-data",
+       "data": "DDDD",
+       "mediaType": "text/plain",
+       "filename": "notes.txt"
+      },
+      {
+       "type": "file-url",
+       "url": "https://example.com/doc.pdf"
+      },
+      {
+       "type": "file-data",
+       "data": "EEEE",
+       "mediaType": "image/webp"
+      },
+      {
+       "type": "file-data",
+       "data": "ZZ",
+       "filename": "shot.PNG"
+      },
+      {
+       "type": "image-data",
+       "data": "FFFF",
+       "mediaType": ""
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "filter": [
+     "IMAGE/GIF",
+     "text/plain"
+    ],
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "resultWithoutAttachments": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #1: image/png]"
+      },
+      {
+       "type": "image-url",
+       "placeholder": "[Image #2: b.jpg]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[File #1: application/pdf]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[Image #3: IMAGE/GIF]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[File #2: notes.txt]"
+      },
+      {
+       "type": "file-url",
+       "placeholder": "[File #3: doc.pdf]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #4: image/webp]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #5: shot.PNG]"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #6]"
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "attachments": [
+     {
+      "type": "image",
+      "image": "data:IMAGE/GIF;base64,CCCC",
+      "mimeType": "IMAGE/GIF"
+     },
+     {
+      "type": "file",
+      "data": "data:text/plain;base64,DDDD",
+      "mimeType": "text/plain",
+      "filename": "notes.txt"
+     }
+    ],
+    "counterAfter": {
+     "nextImageId": 7,
+     "nextFileId": 4
+    }
+   },
+   {
+    "name": "counters-continue-from-given-values",
+    "result": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "data": "AAAA",
+       "mediaType": "image/png"
+      },
+      {
+       "type": "image-url",
+       "url": "https://example.com/a/b.jpg"
+      },
+      {
+       "type": "media",
+       "data": "BBBB",
+       "mediaType": "application/pdf"
+      },
+      {
+       "type": "media",
+       "data": "CCCC",
+       "mediaType": "IMAGE/GIF"
+      },
+      {
+       "type": "file-data",
+       "data": "DDDD",
+       "mediaType": "text/plain",
+       "filename": "notes.txt"
+      },
+      {
+       "type": "file-url",
+       "url": "https://example.com/doc.pdf"
+      },
+      {
+       "type": "file-data",
+       "data": "EEEE",
+       "mediaType": "image/webp"
+      },
+      {
+       "type": "file-data",
+       "data": "ZZ",
+       "filename": "shot.PNG"
+      },
+      {
+       "type": "image-data",
+       "data": "FFFF",
+       "mediaType": ""
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "filter": true,
+    "counter": {
+     "nextImageId": 4,
+     "nextFileId": 2
+    },
+    "resultWithoutAttachments": {
+     "type": "content",
+     "value": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #4: image/png]"
+      },
+      {
+       "type": "image-url",
+       "placeholder": "[Image #5: b.jpg]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[File #2: application/pdf]"
+      },
+      {
+       "type": "media",
+       "placeholder": "[Image #6: IMAGE/GIF]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[File #3: notes.txt]"
+      },
+      {
+       "type": "file-url",
+       "placeholder": "[File #4: doc.pdf]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #7: image/webp]"
+      },
+      {
+       "type": "file-data",
+       "placeholder": "[Image #8: shot.PNG]"
+      },
+      {
+       "type": "image-data",
+       "placeholder": "[Image #9]"
+      },
+      {
+       "type": "unknown",
+       "data": 1
+      },
+      {
+       "type": "image-data",
+       "data": 5
+      },
+      null
+     ]
+    },
+    "attachments": [
+     {
+      "type": "image",
+      "image": "data:image/png;base64,AAAA",
+      "mimeType": "image/png"
+     },
+     {
+      "type": "image",
+      "image": "https://example.com/a/b.jpg"
+     },
+     {
+      "type": "file",
+      "data": "data:application/pdf;base64,BBBB",
+      "mimeType": "application/pdf"
+     },
+     {
+      "type": "image",
+      "image": "data:IMAGE/GIF;base64,CCCC",
+      "mimeType": "IMAGE/GIF"
+     },
+     {
+      "type": "file",
+      "data": "data:text/plain;base64,DDDD",
+      "mimeType": "text/plain",
+      "filename": "notes.txt"
+     },
+     {
+      "type": "file",
+      "data": "https://example.com/doc.pdf"
+     },
+     {
+      "type": "image",
+      "image": "data:image/webp;base64,EEEE",
+      "mimeType": "image/webp"
+     },
+     {
+      "type": "image",
+      "image": "ZZ"
+     },
+     {
+      "type": "image",
+      "image": "FFFF",
+      "mimeType": ""
+     }
+    ],
+    "counterAfter": {
+     "nextImageId": 10,
+     "nextFileId": 5
+    }
+   },
+   {
+    "name": "file-url-image-extension-without-mime-is-image",
+    "result": {
+     "type": "content",
+     "value": [
+      {
+       "type": "file-url",
+       "url": "https://example.com/p.webp?x=1"
+      }
+     ]
+    },
+    "filter": [
+     "image/*"
+    ],
+    "counter": {
+     "nextImageId": 1,
+     "nextFileId": 1
+    },
+    "resultWithoutAttachments": {
+     "type": "content",
+     "value": [
+      {
+       "type": "file-url",
+       "placeholder": "[Image #1: p.webp]"
+      }
+     ]
+    },
+    "attachments": [
+     {
+      "type": "image",
+      "image": "https://example.com/p.webp?x=1"
+     }
+    ],
+    "counterAfter": {
+     "nextImageId": 2,
+     "nextFileId": 1
+    }
+   }
+  ]
+ }
 }
