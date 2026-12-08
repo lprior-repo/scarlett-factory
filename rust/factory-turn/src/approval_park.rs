@@ -196,6 +196,30 @@ impl ApprovalRegistry {
         thread: Option<&str>,
         run: Option<&str>,
     ) -> Vec<String> {
+        self.release(call, thread, run, || ApprovalDecision::Denied {
+            reason: decline_reason(None),
+        })
+    }
+
+    /// Releases every parked gate matching the filter without a decision, so
+    /// each waiter sees `Detached`: its call is neither run nor declined.
+    pub fn detach(
+        &mut self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Vec<String> {
+        self.release(call, thread, run, || ApprovalDecision::Detached)
+    }
+
+    /// Removes the gates matching the filter and resolves each with `decision`.
+    fn release(
+        &mut self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+        decision: impl Fn() -> ApprovalDecision,
+    ) -> Vec<String> {
         let (released, kept): (Vec<Gate>, Vec<Gate>) = std::mem::take(&mut self.gates)
             .into_iter()
             .partition(|g| g.owner.matches(call, thread, run));
@@ -204,8 +228,7 @@ impl ApprovalRegistry {
             .into_iter()
             .map(|gate| {
                 let id = gate.owner.call.clone();
-                let reason = decline_reason(None);
-                self.resolved.push((gate.owner, ApprovalDecision::Denied { reason }));
+                self.resolved.push((gate.owner, decision()));
                 id
             })
             .collect()
@@ -385,6 +408,16 @@ impl ApprovalHub {
         run: Option<&str>,
     ) -> Result<Vec<String>, FactoryError> {
         self.with_state(|state| state.cancel(call, thread, run))
+    }
+
+    /// Detaches every parked gate matching the filter and wakes the waiters.
+    pub fn detach(
+        &self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Result<Vec<String>, FactoryError> {
+        self.with_state(|state| state.detach(call, thread, run))
     }
 
     /// Marks the hub closed and wakes every waiter, so a gate that will never

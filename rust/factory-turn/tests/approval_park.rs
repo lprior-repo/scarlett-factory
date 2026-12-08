@@ -114,6 +114,7 @@ fn decision_label(decision: Option<&ApprovalDecision>) -> &'static str {
     match decision {
         Some(ApprovalDecision::Approved) => "approve",
         Some(ApprovalDecision::Denied { .. }) => "decline",
+        Some(ApprovalDecision::Detached) => "detached",
         None => "pending",
     }
 }
@@ -846,5 +847,20 @@ fn cancel_without_filter_releases_every_gate() -> TestResult {
     assert_eq!(released, vec!["c1".to_owned(), "c2".to_owned()]);
     assert_eq!(registry.gate_count(), 0);
     assert_eq!(registry.decision_for("c2", "t2", "r2"), Some(&declined()));
+    Ok(())
+}
+
+#[test]
+fn detach_releases_gate_without_a_decision() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("c1", TOOL, "t1", "r1", &Value::Null);
+    let released = registry.detach(None, Some("t1"), None);
+    assert_eq!(released, vec!["c1".to_owned()]);
+    assert_eq!(registry.gate_count(), 0);
+    assert_eq!(
+        registry.decision_for("c1", "t1", "r1"),
+        Some(&ApprovalDecision::Detached),
+        "a detached gate resolves as detached, not declined"
+    );
     Ok(())
 }

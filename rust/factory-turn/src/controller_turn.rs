@@ -40,6 +40,9 @@ pub trait ToolRunner {
 pub enum ApprovalDecision {
     Approved,
     Denied { reason: String },
+    /// Released by a host detaching from the thread: the call is neither run
+    /// nor declined, and the run stops without a further event.
+    Detached,
 }
 
 /// Decides whether a requested tool call may run.
@@ -132,6 +135,7 @@ struct ReadyCall {
 enum Next {
     Tools,
     Finish(&'static str),
+    Detached,
 }
 
 struct Turn<'a> {
@@ -194,6 +198,7 @@ impl Turn<'_> {
                     }
                     Next::Tools => {}
                     Next::Finish(reason) => break reason,
+                    Next::Detached => return self.detached(),
                 },
             }
         };
@@ -243,8 +248,7 @@ impl Turn<'_> {
         }
         if !calls.is_empty() {
             let mid = self.message_for(&mut message);
-            self.finish_tools(&mid, &text, calls, chat)?;
-            return Ok(Next::Tools);
+            return self.finish_tools(&mid, &text, calls, chat);
         }
         if let Some(mid) = message {
             let now = self.now();
@@ -384,7 +388,7 @@ impl Turn<'_> {
         text: &str,
         calls: BTreeMap<u64, CallAcc>,
         chat: &mut Vec<Value>,
-    ) -> Result<(), FactoryError> {
+    ) -> Result<Next, FactoryError> {
         let now = self.now();
         let thread = self.config.thread_id.clone();
         let ready = self.ready_calls(&thread, mid, calls)?;
@@ -404,7 +408,9 @@ impl Turn<'_> {
         let mut wire_calls = Vec::with_capacity(ready.len());
         let mut tool_rows = Vec::with_capacity(ready.len());
         for (index, call) in ready.iter().enumerate() {
-            let done = self.run_call(&thread, mid, base + index, call, &now)?;
+            let Some(done) = self.run_call(&thread, mid, base + index, call, &now)? else {
+                return Ok(Next::Detached);
+            };
             stored_parts.push(done.stored);
             wire_calls.push(json!({
                 "id": call.id,
@@ -421,7 +427,18 @@ impl Turn<'_> {
         chat.push(json!({"role": "assistant", "content": content, "tool_calls": wire_calls}));
         chat.extend(tool_rows);
         self.store_step(mid, &now, stored_parts, content, base + ready.len());
-        Ok(())
+        Ok(Next::Tools)
+    }
+
+    /// Ends a turn whose run was detached: the rows already completed are
+    /// stored, and no message end or agent end follows.
+    fn detached(mut self) -> Result<TurnRecord, FactoryError> {
+        self.deps.sink.save(&self.rows)?;
+        self.open = None;
+        Ok(TurnRecord {
+            events: self.events,
+            rows: self.rows,
+        })
     }
 
     /// Keeps a yolo turn's message open for its next step; otherwise ends the
@@ -591,7 +608,7 @@ impl Turn<'_> {
         index: usize,
         call: &ReadyCall,
         now: &str,
-    ) -> Result<CallDone, FactoryError> {
+    ) -> Result<Option<CallDone>, FactoryError> {
         self.events.push(json!({
             "type": "tool_start",
             "threadId": thread,
@@ -600,7 +617,7 @@ impl Turn<'_> {
             "args": call.args,
         }));
         if self.config.yolo {
-            return self.run_approved(thread, mid, index, call, now, false);
+            return self.run_approved(thread, mid, index, call, now, false).map(Some);
         }
         self.events.push(json!({
             "type": "tool_approval_required",
@@ -614,10 +631,13 @@ impl Turn<'_> {
             .approval
             .decide(&call.id, &call.name, &call.args)?
         {
-            ApprovalDecision::Approved => self.run_approved(thread, mid, index, call, now, true),
-            ApprovalDecision::Denied { reason } => {
-                Ok(self.deny_call(thread, mid, index, call, &reason, now))
+            ApprovalDecision::Approved => {
+                self.run_approved(thread, mid, index, call, now, true).map(Some)
             }
+            ApprovalDecision::Denied { reason } => {
+                Ok(Some(self.deny_call(thread, mid, index, call, &reason, now)))
+            }
+            ApprovalDecision::Detached => Ok(None),
         }
     }
 
