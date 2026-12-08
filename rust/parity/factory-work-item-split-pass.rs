@@ -28,8 +28,67 @@ const STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS factory_work_item_split_stat
     legacy_updated_at timestamptz, \
     legacy_id text, \
     completed_at timestamptz NOT NULL)";
-const PAGE_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
-    ORDER BY w.org_id, w.factory_project_id, w.created_at, w.id::text LIMIT $1 OFFSET $2";
+/// Keyset position of the last legacy row read; the next page starts strictly after it.
+struct Cursor {
+    org: String,
+    project: String,
+    created_at: String,
+    id: String,
+}
+
+impl Cursor {
+    fn of(row: &Value) -> Result<Self, sqlx::Error> {
+        let field = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
+        match (
+            field("org_id"),
+            field("factory_project_id"),
+            field("created_at"),
+            field("id"),
+        ) {
+            (Some(org), Some(project), Some(created_at), Some(id)) => Ok(Self {
+                org,
+                project,
+                created_at,
+                id,
+            }),
+            _ => Err(sqlx::Error::Protocol(
+                "legacy work item row without its page keys".into(),
+            )),
+        }
+    }
+}
+/// Reads the keyset page of legacy work items after `after`, or the first page when `None`.
+async fn fetch_legacy_page(
+    pool: &PgPool,
+    after: Option<&Cursor>,
+    size: i64,
+) -> Result<Vec<Value>, sqlx::Error> {
+    match after {
+        None => {
+            sqlx::query_scalar(FIRST_PAGE_SQL)
+                .bind(size)
+                .fetch_all(pool)
+                .await
+        }
+        Some(after) => {
+            sqlx::query_scalar(NEXT_PAGE_SQL)
+                .bind(&after.org)
+                .bind(&after.project)
+                .bind(&after.created_at)
+                .bind(&after.id)
+                .bind(size)
+                .fetch_all(pool)
+                .await
+        }
+    }
+}
+
+const FIRST_PAGE_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
+    ORDER BY w.org_id, w.factory_project_id, w.created_at, w.id::text LIMIT $1";
+const NEXT_PAGE_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
+    WHERE (w.org_id, w.factory_project_id, w.created_at, w.id::text) \
+    > ($1::text, $2::text, $3::timestamptz, $4::text) \
+    ORDER BY w.org_id, w.factory_project_id, w.created_at, w.id::text LIMIT $5";
 const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state \
     (id, legacy_updated_at, legacy_id, completed_at) \
     VALUES ('work_item_split', $1::timestamptz, $2, now()) \
@@ -64,14 +123,15 @@ pub(crate) async fn backfill_legacy_cards(
         return Ok(0);
     };
     let mut copied = 0;
-    let mut written = BTreeSet::new();
-    let mut offset = 0;
+    let mut cursor: Option<Cursor> = None;
     loop {
-        let page: Vec<Value> = sqlx::query_scalar(PAGE_SQL)
-            .bind(PAGE_SIZE)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?;
+        let page = fetch_legacy_page(pool, cursor.as_ref(), PAGE_SIZE).await?;
+        let Some(last) = page.last() else {
+            break;
+        };
+        let last = Cursor::of(last)?;
+        let full_page = page.len() as i64 == PAGE_SIZE;
+        let mut written = BTreeSet::new();
         for row in &page {
             let (Some(org), Some(project)) = (
                 row.get("org_id").and_then(Value::as_str),
@@ -84,13 +144,13 @@ pub(crate) async fn backfill_legacy_cards(
                 written.insert((org.to_owned(), project.to_owned()));
             }
         }
-        if (page.len() as i64) < PAGE_SIZE {
+        for (org, project) in &written {
+            bump_board_version(pool, org, project).await?;
+        }
+        cursor = Some(last);
+        if !full_page {
             break;
         }
-        offset += PAGE_SIZE;
-    }
-    for (org, project) in &written {
-        bump_board_version(pool, org, project).await?;
     }
     sqlx::query(RECORD_SQL)
         .bind(&watermark.updated_at)
@@ -157,14 +217,15 @@ pub(crate) async fn migrate_open_legacy_cards(
     }
     let mut projects: BTreeMap<(String, String), Option<Boards>> = BTreeMap::new();
     let mut copied = 0;
-    let mut written = BTreeSet::new();
-    let mut offset = 0;
+    let mut cursor: Option<Cursor> = None;
     loop {
-        let page: Vec<Value> = sqlx::query_scalar(PAGE_SQL)
-            .bind(OPEN_PAGE_SIZE)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?;
+        let page = fetch_legacy_page(pool, cursor.as_ref(), OPEN_PAGE_SIZE).await?;
+        let Some(last) = page.last() else {
+            break;
+        };
+        let last = Cursor::of(last)?;
+        let full_page = page.len() as i64 == OPEN_PAGE_SIZE;
+        let mut written = BTreeSet::new();
         for row in &page {
             let (Some(org), Some(project)) = (
                 row.get("org_id").and_then(Value::as_str),
@@ -192,13 +253,13 @@ pub(crate) async fn migrate_open_legacy_cards(
                 written.insert(key);
             }
         }
-        if (page.len() as i64) < OPEN_PAGE_SIZE {
+        for (org, project) in &written {
+            bump_board_version(pool, org, project).await?;
+        }
+        cursor = Some(last);
+        if !full_page {
             break;
         }
-        offset += OPEN_PAGE_SIZE;
-    }
-    for (org, project) in &written {
-        bump_board_version(pool, org, project).await?;
     }
     Ok(copied)
 }
