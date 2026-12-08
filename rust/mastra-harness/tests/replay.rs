@@ -10,7 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use mastra_harness::request::{ANTHROPIC, Model, RESPONSES, Wire};
+use mastra_harness::request::{Model, Wire, anthropic, responses};
 use mastra_harness::{
     Env, Provider, ProviderResponse, RigTransport, RunGuard, RunLifecycle, Runtime, Turn,
 };
@@ -169,8 +169,8 @@ fn normalize(value: &Value, ids: &mut Vec<String>) -> Value {
 /// The model a recorded case calls, from the wire its first request used.
 fn model_of(case: &Value) -> Model {
     match case["exchanges"][0]["path"].as_str() {
-        Some("/v1/messages") => ANTHROPIC,
-        _ => RESPONSES,
+        Some("/v1/messages") => anthropic(),
+        _ => responses(),
     }
 }
 
@@ -409,7 +409,7 @@ fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
-        model: RESPONSES,
+        model: responses(),
         provider: Unreachable,
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {

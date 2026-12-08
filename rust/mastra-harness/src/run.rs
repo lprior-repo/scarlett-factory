@@ -364,12 +364,12 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             ..
         } = turn;
         let tools = Registry::new(suspend_tools()?)?.for_turn(None)?;
-        let recorder = Recorder::new(self.model, thread, resource, run_id, &self.env);
+        let recorder = Recorder::new(self.model.clone(), thread, resource, run_id, &self.env);
         let adapter = Adapter {
             provider: &self.provider,
             env: &self.env,
             recorder: &recorder,
-            model: self.model,
+            model: self.model.clone(),
             failure: RefCell::new(None),
         };
         let mut parked = None;
@@ -379,7 +379,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             &Unrestricted,
             &HarnessWire {
                 prompt,
-                model: self.model,
+                model: self.model.clone(),
             },
             prompt,
             &tools,

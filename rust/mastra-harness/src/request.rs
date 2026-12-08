@@ -21,23 +21,30 @@ impl Wire {
 }
 
 /// The model a turn calls: its id, the provider the stored rows name, and its wire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Model {
-    pub id: &'static str,
-    pub provider: &'static str,
+    pub id: String,
+    pub provider: String,
     pub wire: Wire,
 }
 
-pub const RESPONSES: Model = Model {
-    id: "gpt-4o-mini",
-    provider: "openai",
-    wire: Wire::Responses,
-};
-pub const ANTHROPIC: Model = Model {
-    id: "claude-haiku-5-5",
-    provider: "anthropic",
-    wire: Wire::Anthropic,
-};
+impl Model {
+    pub fn new(id: impl Into<String>, provider: impl Into<String>, wire: Wire) -> Self {
+        Self {
+            id: id.into(),
+            provider: provider.into(),
+            wire,
+        }
+    }
+}
+
+pub fn responses() -> Model {
+    Model::new("gpt-4o-mini", "openai", Wire::Responses)
+}
+
+pub fn anthropic() -> Model {
+    Model::new("claude-haiku-5-5", "anthropic", Wire::Anthropic)
+}
 
 pub const SYSTEM_PROMPT: &str = "Be helpful";
 /// Output cap of the Anthropic Messages request.
