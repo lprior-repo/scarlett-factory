@@ -11,28 +11,23 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 
 pub mod fixtures;
 
-const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
-const LAB_ADMIN_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/postgres";
+fn pg_test_url() -> Result<String, Box<dyn Error>> {
+    std::env::var("SCARLETT_PG_TEST_URL").map_err(|_| {
+        io::Error::other(
+            "SCARLETT_PG_TEST_URL must be set; run PG tests through rust/parity/pg-lab-test.sh",
+        )
+        .into()
+    })
+}
 
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
-fn require_lab() -> Result<(), Box<dyn Error>> {
-    if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
-        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(LAB_DATABASE)
-    {
-        return Err(
-            io::Error::other("workflow tests require the disposable PostgreSQL lab").into(),
-        );
-    }
-    Ok(())
-}
-
 #[allow(dead_code)]
 pub async fn pool() -> Result<PgPool, Box<dyn Error>> {
-    require_lab()?;
+    let options = PgConnectOptions::from_str(&pg_test_url()?)?;
     Ok(PgPoolOptions::new()
         .max_connections(4)
-        .connect(LAB_DATABASE)
+        .connect_with(options)
         .await?)
 }
 
@@ -44,7 +39,6 @@ where
     F: FnOnce(PgPool) -> Fut,
     Fut: Future<Output = Result<(), Box<dyn Error>>>,
 {
-    require_lab()?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
@@ -53,7 +47,8 @@ where
         std::process::id(),
         NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed)
     );
-    let mut admin = PgConnection::connect(LAB_ADMIN_DATABASE).await?;
+    let admin_url = pg_test_url()?;
+    let mut admin = PgConnection::connect(&admin_url).await?;
     sqlx::query(&format!("CREATE DATABASE \"{name}\""))
         .execute(&mut admin)
         .await?;
@@ -62,7 +57,7 @@ where
         .await?;
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect_with(PgConnectOptions::from_str(LAB_ADMIN_DATABASE)?.database(&name))
+        .connect_with(PgConnectOptions::from_str(&admin_url)?.database(&name))
         .await?;
     let outcome: Result<(), Box<dyn Error>> = async {
         sqlx::raw_sql(schema).execute(&pool).await?;
