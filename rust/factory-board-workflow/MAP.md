@@ -1,6 +1,6 @@
 # Transition Service Replay - Branch Coverage
 
-Scenarios: 69
+Scenarios: 121
 Status: All pass
 
 ## Covered branches

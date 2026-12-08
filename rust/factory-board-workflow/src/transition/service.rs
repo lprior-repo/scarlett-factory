@@ -19,16 +19,6 @@ use super::store::{
     TransitionStore, WorkItem,
 };
 
-/// The message of the TypeError JS throws when a commit answers `stale`: the stale commit has
-/// no `result`, and `#commit` reads `result.status` from it.
-const STALE_COMMIT_READ_ERROR: &str = "Cannot read properties of undefined (reading 'status')";
-
-/// An exception the JS transition service throws instead of answering a move.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransitionError {
-    pub name: String,
-    pub message: String,
-}
 
 /// The rejection reason for a move whose work item the store does not hold.
 const ITEM_NOT_FOUND: &str = "Work item not found.";
@@ -90,16 +80,13 @@ impl<'s> TransitionService<'s> {
 
     /// Answers a transition request (`transition`). Records the transition exactly once. An `Err`
     /// is the exception JS throws instead of answering; nothing is recorded for it.
-    pub fn transition(
-        &self,
-        mut call: TransitionCall,
-    ) -> Result<TransitionResult, TransitionError> {
+    pub fn transition(&self, mut call: TransitionCall) -> TransitionResult {
         let identity = call.request.ingress.identity.clone();
         if let Some(stored) =
             self.store
                 .result_by_ingress(&call.org_id, &call.factory_project_id, &identity)
         {
-            return Ok(stored);
+            return stored;
         }
         let transition_id = call
             .request
@@ -112,13 +99,13 @@ impl<'s> TransitionService<'s> {
                 &call,
                 &transition_id,
                 refuse("invalid_transition", ITEM_NOT_FOUND),
-            )?;
+            );
             self.record_transition(&call, &result, &transition_id, None);
-            return Ok(result);
+            return result;
         };
         adopt_card_board(&mut call.request, &item);
         let mut from = item;
-        let mut result = self.decide_and_commit(&call, &transition_id, &from, false)?;
+        let mut result = self.decide_and_commit(&call, &transition_id, &from, false);
         let conflict = conflict_of(&result).cloned();
         if let Some(conflict) = conflict {
             match self.store.get(&call.org_id, &call.work_item_id) {
@@ -126,7 +113,7 @@ impl<'s> TransitionService<'s> {
                     if reached_target(&call.request, current.board_id(), &current.stages) =>
                 {
                     call.request.expected_revision = current.revision;
-                    result = self.decide_and_commit(&call, &transition_id, &current, true)?;
+                    result = self.decide_and_commit(&call, &transition_id, &current, true);
                     from = current;
                     if let Some(again) = conflict_of(&result).cloned() {
                         result = self
@@ -140,7 +127,7 @@ impl<'s> TransitionService<'s> {
             }
         }
         self.record_transition(&call, &result, &transition_id, Some(&from));
-        Ok(result)
+        result
     }
 
     /// Routes and decides the move, then commits it (`#evaluateAndCommit`).
@@ -150,7 +137,7 @@ impl<'s> TransitionService<'s> {
         transition_id: &str,
         item: &WorkItem,
         reached: bool,
-    ) -> Result<TransitionResult, TransitionError> {
+    ) -> TransitionResult {
         let route = match pipeline::route(&self.boards, call, item) {
             Ok(route) => route,
             Err(refusal) => return self.refused(call, transition_id, refusal),
@@ -185,12 +172,7 @@ impl<'s> TransitionService<'s> {
     }
 
     /// Commits a refusal, which carries no consent.
-    fn refused(
-        &self,
-        call: &TransitionCall,
-        transition_id: &str,
-        refusal: Refusal,
-    ) -> Result<TransitionResult, TransitionError> {
+    fn refused(&self, call: &TransitionCall, transition_id: &str, refusal: Refusal) -> TransitionResult {
         let evaluation = Evaluation::Rejected {
             code: refusal.code,
             reason: refusal.reason,
@@ -199,15 +181,14 @@ impl<'s> TransitionService<'s> {
     }
 
     /// Hands the evaluation to the store (`#commit`). A missing work item is the
-    /// `invalid_transition` rejection JS returns. A stale commit carries no result, and JS reads
-    /// `result.status` from it, so it throws that read's TypeError.
+    /// `invalid_transition` rejection JS returns.
     fn commit(
         &self,
         call: &TransitionCall,
         transition_id: &str,
         evaluation: Evaluation,
         consent: ConsentEffect,
-    ) -> Result<TransitionResult, TransitionError> {
+    ) -> TransitionResult {
         let request = &call.request;
         let destination_board = if request.moves_between_boards() {
             request.to_board.clone()
@@ -230,17 +211,13 @@ impl<'s> TransitionService<'s> {
             evaluation,
         };
         match self.store.commit(input) {
-            CommitOutcome::Committed(result) => Ok(result),
-            CommitOutcome::Missing => Ok(TransitionResult::Rejected(rejection(
+            CommitOutcome::Committed(result) => result,
+            CommitOutcome::Missing => TransitionResult::Rejected(rejection(
                 transition_id,
                 &call.work_item_id,
                 "invalid_transition",
                 ITEM_NOT_FOUND,
-            ))),
-            CommitOutcome::Stale => Err(TransitionError {
-                name: "TypeError".to_owned(),
-                message: STALE_COMMIT_READ_ERROR.to_owned(),
-            }),
+            )),
         }
     }
 

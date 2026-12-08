@@ -157,7 +157,6 @@ pub struct BusyQuery<'a> {
 pub enum CommitOutcome {
     Committed(TransitionResult),
     Missing,
-    Stale,
 }
 
 /// The storage a transition commits through. Every lookup is scoped by org (and project,
@@ -172,8 +171,8 @@ pub trait TransitionStore {
     ) -> Option<TransitionResult>;
     /// The work item with this id in an org, if it exists.
     fn get(&self, org_id: &str, work_item_id: &str) -> Option<WorkItem>;
-    /// Commits a transition. `Missing` when the work item does not exist; `Stale` when its
-    /// revision moved past `expected_revision` before the commit landed.
+    /// Commits a transition. `Missing` when the work item does not exist. A revision that moved
+    /// past `expected_revision` commits as a `stale` rejection, which the service reconciles.
     fn commit(&self, input: CommitInput) -> CommitOutcome;
     /// Whether the card's run is busy: a run-bearing decision matching `query` is deferred, or a
     /// run is in flight.

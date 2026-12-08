@@ -11,10 +11,10 @@ use factory_board_workflow::transition::audit::{AuditEntry, AuditRecorder, Audit
 use factory_board_workflow::transition::board::TransitionBoard;
 use factory_board_workflow::transition::consent::Autonomy;
 use factory_board_workflow::transition::evaluation::Evaluation;
-use factory_board_workflow::transition::rejection::Rejection;
+use factory_board_workflow::transition::rejection::{REVISION_CONFLICT_REASON, Rejection};
 use factory_board_workflow::transition::request::{Ingress, TransitionRequest};
 use factory_board_workflow::transition::service::{
-    InstalledBoard, TransitionCall, TransitionError, TransitionService,
+    InstalledBoard, TransitionCall, TransitionService,
 };
 use factory_board_workflow::transition::store::{
     BusyQuery, CommitInput, CommitOutcome, TransitionResult, TransitionStore, WorkItem,
@@ -163,6 +163,8 @@ impl MemoryStore {
 fn commit_call_json(input: &CommitInput) -> Value {
     let mut call = json!({
         "type": "commit",
+        "orgId": input.org_id,
+        "factoryProjectId": input.factory_project_id,
         "workItemId": input.work_item_id,
         "expectedRevision": input.expected_revision,
         "destinationStage": input.destination_stage,
@@ -185,10 +187,10 @@ fn commit_call_json(input: &CommitInput) -> Value {
 }
 
 impl TransitionStore for MemoryStore {
-    fn get(&self, _org_id: &str, id: &str) -> Option<WorkItem> {
+    fn get(&self, org_id: &str, id: &str) -> Option<WorkItem> {
         self.calls
             .borrow_mut()
-            .push(json!({ "type": "get", "id": id }));
+            .push(json!({ "type": "get", "orgId": org_id, "id": id }));
         self.items.borrow().get(id).cloned()
     }
 
@@ -199,7 +201,12 @@ impl TransitionStore for MemoryStore {
             return CommitOutcome::Missing;
         };
         if input.expected_revision != item.revision {
-            return CommitOutcome::Stale;
+            return CommitOutcome::Committed(TransitionResult::Rejected(Rejection {
+                transition_id: input.transition_id.clone(),
+                item_id: input.work_item_id.clone(),
+                code: "stale".to_owned(),
+                reason: REVISION_CONFLICT_REASON.to_owned(),
+            }));
         }
         if let Evaluation::Rejected { code, reason } = &input.evaluation {
             return CommitOutcome::Committed(TransitionResult::Rejected(Rejection {
@@ -251,7 +258,7 @@ impl TransitionStore for MemoryStore {
 }
 
 /// Scenario count the captured JS fixture holds; a shorter or longer fixture is a failure.
-const EXPECTED_SCENARIOS: usize = 108;
+const EXPECTED_SCENARIOS: usize = 121;
 
 /// Placeholder both sides use for a UUID. The JS capture mints a random transition id per call and
 /// Rust mints its own, so a UUID is compared by shape, never by value.
@@ -301,22 +308,17 @@ fn first_diff(pointer: &str, actual: &Value, expected: &Value) -> Option<String>
     }
 }
 
-/// The result as the JS service returns it: a rejection or acceptance, or the thrown error.
-fn result_json(result: &Result<TransitionResult, TransitionError>) -> Value {
+/// The result as the JS service returns it: a rejection or acceptance.
+fn result_json(result: &TransitionResult) -> Value {
     match result {
-        Err(e) => json!({
-            "status": "error",
-            "name": e.name,
-            "message": e.message,
-        }),
-        Ok(TransitionResult::Accepted {
+        TransitionResult::Accepted {
             stage, revision, ..
-        }) => json!({
+        } => json!({
             "status": "accepted",
             "stage": stage,
             "revision": revision,
         }),
-        Ok(TransitionResult::Rejected(r)) => json!({
+        TransitionResult::Rejected(r) => json!({
             "status": "rejected",
             "code": r.code,
             "reason": r.reason,

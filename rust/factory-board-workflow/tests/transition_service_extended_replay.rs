@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use factory_board_workflow::transition::actor::TransitionActor;
 use factory_board_workflow::transition::board::{Phase, PhaseKind, TransitionBoard};
 use factory_board_workflow::transition::evaluation::Evaluation;
-use factory_board_workflow::transition::rejection::Rejection;
+use factory_board_workflow::transition::rejection::{REVISION_CONFLICT_REASON, Rejection};
 use factory_board_workflow::transition::request::{Ingress, TransitionRequest};
 use factory_board_workflow::transition::service::{
     InstalledBoard, TransitionCall, TransitionService,
@@ -189,7 +189,12 @@ impl TransitionStore for MemoryStore {
             return CommitOutcome::Missing;
         };
         if input.expected_revision != item.revision {
-            return CommitOutcome::Stale;
+            return CommitOutcome::Committed(TransitionResult::Rejected(Rejection {
+                transition_id: input.transition_id.clone(),
+                item_id: input.work_item_id.clone(),
+                code: "stale".to_owned(),
+                reason: REVISION_CONFLICT_REASON.to_owned(),
+            }));
         }
         if let Evaluation::Rejected { code, reason } = &input.evaluation {
             return CommitOutcome::Committed(TransitionResult::Rejected(Rejection {
@@ -357,7 +362,7 @@ fn extended_transition_scenarios_match_js() -> Result<(), String> {
         };
 
         let result = service.transition(call);
-        let actual_accepted = matches!(result, Ok(TransitionResult::Accepted { .. }));
+        let actual_accepted = matches!(result, TransitionResult::Accepted { .. });
 
         assert_eq!(
             expect_accepted,
