@@ -1,7 +1,8 @@
 //! Randomness for web OAuth flows: PKCE verifiers and login-session ids.
 //!
-//! Production draws from the OS. The isolated parity lab sets `SCARLETT_OAUTH_LAB_SEED` (only
-//! under the disposable-database guard) and gets a deterministic byte stream instead: block `i`
+//! Production draws from the OS. The isolated parity lab sets `SCARLETT_OAUTH_LAB_SEED`, which is
+//! honoured only when `SCARLETT_PARITY_DISPOSABLE_DB=yes` and `DATABASE_URL` is the exact lab database,
+//! so production can never mint deterministic PKCE or session ids. There the lab gets a deterministic byte stream: block `i`
 //! is `SHA-256(seed || u64_be(i))`, consumed in order. The lab's node preload produces the same
 //! stream, so both sides mint identical verifiers and session ids.
 
@@ -12,6 +13,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest as _, Sha256};
 
 const LAB_SEED_ENV: &str = "SCARLETT_OAUTH_LAB_SEED";
+const LAB_DATABASE_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
 
 struct LabStream {
     seed: Vec<u8>,
@@ -46,12 +48,18 @@ impl LabStream {
     }
 }
 
-static LAB: LazyLock<Option<Mutex<LabStream>>> = LazyLock::new(|| {
-    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+/// Returns the lab seed only inside the disposable parity database; every other environment gets `None`.
+fn lab_seed(get: impl Fn(&str) -> Option<String>) -> Option<Vec<u8>> {
+    if get("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Some("yes")
+        || get("DATABASE_URL").as_deref() != Some(LAB_DATABASE_URL)
+    {
         return None;
     }
-    let seed = std::env::var(LAB_SEED_ENV).ok()?;
-    Some(Mutex::new(LabStream::new(seed.into_bytes())))
+    get(LAB_SEED_ENV).map(String::into_bytes)
+}
+
+static LAB: LazyLock<Option<Mutex<LabStream>>> = LazyLock::new(|| {
+    lab_seed(|key| std::env::var(key).ok()).map(|seed| Mutex::new(LabStream::new(seed)))
 });
 
 fn lab_stream() -> Option<&'static Mutex<LabStream>> {
@@ -131,6 +139,33 @@ mod tests {
         assert_eq!(
             challenge,
             URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+        );
+    }
+
+    #[test]
+    fn lab_seed_requires_disposable_flag_and_exact_database() {
+        let env = |db: Option<&str>, flag: Option<&str>| {
+            let (db, flag) = (db.map(str::to_owned), flag.map(str::to_owned));
+            move |key: &str| match key {
+                "SCARLETT_PARITY_DISPOSABLE_DB" => flag.clone(),
+                "DATABASE_URL" => db.clone(),
+                LAB_SEED_ENV => Some("seed".to_owned()),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            lab_seed(env(Some(LAB_DATABASE_URL), Some("yes"))),
+            Some(b"seed".to_vec())
+        );
+        assert_eq!(lab_seed(env(Some(LAB_DATABASE_URL), None)), None);
+        assert_eq!(lab_seed(env(Some(LAB_DATABASE_URL), Some("no"))), None);
+        assert_eq!(lab_seed(env(None, Some("yes"))), None);
+        assert_eq!(
+            lab_seed(env(
+                Some("postgres://factory:factory@127.0.0.1:54347/scarlett_rust_parity"),
+                Some("yes")
+            )),
+            None
         );
     }
 }
