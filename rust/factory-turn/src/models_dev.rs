@@ -29,7 +29,12 @@ pub fn provider(provider_id: &str) -> Option<&'static Value> {
 /// `-` as `_`) wins, then the model's override `api`, then the registry `url`.
 pub fn model_base_url(provider_id: &str, model_id: &str) -> Option<String> {
     env_base_url(provider_id)
-        .or_else(|| model_override(provider_id, model_id)?.get("api")?.as_str().map(str::to_owned))
+        .or_else(|| {
+            model_override(provider_id, model_id)?
+                .get("api")?
+                .as_str()
+                .map(str::to_owned)
+        })
         .or_else(|| registry_url(provider_id))
 }
 
@@ -47,7 +52,9 @@ pub fn uses_responses(provider_id: &str, model_id: &str) -> bool {
 }
 
 fn model_override(provider_id: &str, model_id: &str) -> Option<&'static Value> {
-    registry_entry(provider_id)?.get("modelOverrides")?.get(model_id)
+    registry_entry(provider_id)?
+        .get("modelOverrides")?
+        .get(model_id)
 }
 
 fn env_base_url(provider_id: &str) -> Option<String> {
@@ -59,7 +66,10 @@ fn env_base_url(provider_id: &str) -> Option<String> {
 }
 
 fn registry_url(provider_id: &str) -> Option<String> {
-    registry_entry(provider_id)?.get("url")?.as_str().map(str::to_owned)
+    registry_entry(provider_id)?
+        .get("url")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// The first non-empty variable named by `apiKeyEnvVar`, which may be a string or an array.

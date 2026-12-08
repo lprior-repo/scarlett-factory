@@ -101,20 +101,29 @@ fn first_section(content: &str, pattern: &str) -> Result<String, regex::Error> {
 /// Fallback when no `<observations>` tag exists: keep only the list-item lines.
 fn extract_list_items_only(content: &str) -> Result<String, regex::Error> {
     let item = Regex::new(r"^\s*(?:[-*]\s|[0-9]+\.\s)")?;
-    let lines: Vec<&str> = content.split('\n').filter(|line| item.is_match(line)).collect();
+    let lines: Vec<&str> = content
+        .split('\n')
+        .filter(|line| item.is_match(line))
+        .collect();
     Ok(lines.join("\n").trim().to_owned())
 }
 
 /// Truncates each line longer than the budget to whole characters within it.
 fn sanitize_observation_lines(observations: &str) -> String {
-    if !observations.split('\n').any(|line| utf16_len(line) > MAX_OBSERVATION_LINE_UNITS) {
+    if !observations
+        .split('\n')
+        .any(|line| utf16_len(line) > MAX_OBSERVATION_LINE_UNITS)
+    {
         return observations.to_owned();
     }
     observations
         .split('\n')
         .map(|line| {
             if utf16_len(line) > MAX_OBSERVATION_LINE_UNITS {
-                format!("{}{TRUNCATION_MARK}", prefix_within_units(line, MAX_OBSERVATION_LINE_UNITS))
+                format!(
+                    "{}{TRUNCATION_MARK}",
+                    prefix_within_units(line, MAX_OBSERVATION_LINE_UNITS)
+                )
             } else {
                 line.to_owned()
             }
@@ -157,7 +166,8 @@ mod tests {
             let want_observations = expected["observations"].as_str().unwrap_or("");
             if got.observations != want_observations
                 || got.current_task.as_deref() != expected["currentTask"].as_str()
-                || got.suggested_continuation.as_deref() != expected["suggestedContinuation"].as_str()
+                || got.suggested_continuation.as_deref()
+                    != expected["suggestedContinuation"].as_str()
                 || got.thread_title.as_deref() != expected["threadTitle"].as_str()
             {
                 return Err(format!("input {input:?}: got {got:?}, node {expected}"));
@@ -170,6 +180,12 @@ mod tests {
     fn long_line_is_cut_to_whole_characters_within_budget() {
         let long = format!("{}\u{1F600}", "a".repeat(MAX_OBSERVATION_LINE_UNITS - 1));
         let out = sanitize_observation_lines(&long);
-        assert_eq!(out, format!("{}{TRUNCATION_MARK}", "a".repeat(MAX_OBSERVATION_LINE_UNITS - 1)));
+        assert_eq!(
+            out,
+            format!(
+                "{}{TRUNCATION_MARK}",
+                "a".repeat(MAX_OBSERVATION_LINE_UNITS - 1)
+            )
+        );
     }
 }
