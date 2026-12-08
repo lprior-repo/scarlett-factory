@@ -318,6 +318,37 @@ pub fn message_boundary(iso_at: &str) -> String {
     format!("\n\n--- message boundary ({iso_at}) ---\n\n")
 }
 
+/// `getMaxMessageTimestamp`: the latest `createdAt` among the messages, skipping absent and epoch (falsy) values,
+/// or `now_ms` when none is set. Inputs are epoch milliseconds, `None` when the message has no `createdAt`.
+pub fn max_message_timestamp_ms(created_ms: &[Option<i64>], now_ms: i64) -> i64 {
+    created_ms
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|ms| *ms > 0)
+        .max()
+        .unwrap_or(now_ms)
+}
+
+/// `AsyncBufferObservationStrategy.process`: empty observations are stamped `now_ms` (`new Date()`); otherwise the
+/// stamp is one millisecond after the newest message (`maxTs + 1`).
+pub fn async_buffer_last_observed_at_ms(
+    observations: &str,
+    created_ms: &[Option<i64>],
+    now_ms: i64,
+) -> i64 {
+    if observations.is_empty() {
+        return now_ms;
+    }
+    max_message_timestamp_ms(created_ms, now_ms) + 1
+}
+
+/// `wrapObservations` in resource scope: the boundary written before a new thread section is `lastObservedAt`,
+/// or `now_ms` (`new Date()`) when absent.
+pub fn resource_section_boundary_ms(last_observed_ms: Option<i64>, now_ms: i64) -> i64 {
+    last_observed_ms.unwrap_or(now_ms)
+}
+
 /// `activeObservations`: when the existing text is non-empty, the boundary and then the activated
 /// observations are appended. Otherwise the activated observations are the whole text.
 pub fn merge_active_observations(
