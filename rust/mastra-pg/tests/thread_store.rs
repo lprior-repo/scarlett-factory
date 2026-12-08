@@ -11,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use mastra_pg::thread_store::{get_thread_by_id, patch_thread};
+use mastra_pg::thread_store::{get_thread_by_id, patch_thread, patch_thread_at};
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
@@ -151,6 +151,21 @@ async fn patch_title_only_keeps_metadata_and_bumps_updated_at() -> Result<(), Bo
             .await?
             .ok_or("t1 should still exist")?;
         assert_eq!(reread, patched);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn patch_at_stamps_the_supplied_updated_at() -> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        seed(&pool, "t1", "r1", Some("old"), None).await?;
+        let stamp = 1_767_311_999_123;
+
+        let patched = patch_thread_at(&pool, stamp, "t1", Some("pinned"), None)
+            .await?
+            .ok_or("t1 should be patched")?;
+        assert_eq!(patched.updated_at_ms, stamp);
         Ok(())
     })
     .await
