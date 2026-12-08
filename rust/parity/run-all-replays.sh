@@ -239,6 +239,15 @@ run_case() {
       fi
       bash "$script" "$recording" "$CANDIDATE"
       ;;
+    replay-github-pat.sh)
+      bash "$PARITY_DIR/record-github-pat.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      local recording
+      recording=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      bash "$script" "$recording" "$CANDIDATE"
+      ;;
     replay-gitlab-issue-read.sh)
       bash "$PARITY_DIR/record-gitlab-issue-read.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
         tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
