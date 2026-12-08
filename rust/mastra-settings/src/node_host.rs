@@ -2,8 +2,10 @@
 //! and `util` need and QuickJS only exposes through the C API. Exposed as the synthetic module
 //! `scarlett-internal:node-host`, which plugin code cannot import (see `plugin_modules`).
 
+use std::cell::RefCell;
+
 use rquickjs::module::{Declarations, Exports, ModuleDef};
-use rquickjs::{Ctx, Function, Result, Value};
+use rquickjs::{promise::PromiseHookType, Ctx, Error, FromJs, Function, Result, Runtime, Value};
 
 use super::node_builtins;
 
@@ -23,6 +25,7 @@ impl ModuleDef for NodeHost {
         declare.declare("isNativeError")?;
         declare.declare("promiseDetails")?;
         declare.declare("builtinSource")?;
+        declare.declare("setPromiseHooks")?;
         Ok(())
     }
 
@@ -40,6 +43,12 @@ impl ModuleDef for NodeHost {
         exports.export(
             "builtinSource",
             Function::new(ctx.clone(), |c: Ctx<'js>, id: String| builtin_source(c, id))?,
+        )?;
+        exports.export(
+            "setPromiseHooks",
+            Function::new(ctx.clone(), |c: Ctx<'js>, init: Value<'js>, before: Value<'js>, after: Value<'js>, settled: Value<'js>| {
+                set_promise_hooks(c, init, before, after, settled)
+            })?,
         )?;
         Ok(())
     }
@@ -89,3 +98,74 @@ fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
     }
 }
 
+
+/// Hook functions installed through `setPromiseHooks`, indexed `init, before, after, resolve`.
+/// Plain rquickjs userdata: `Opaque::clear` drops it before the runtime is freed.
+type HookSlots<'js> = RefCell<Vec<Option<Function<'js>>>>;
+
+/// Stores the hook slots in the runtime and installs the dispatcher that forwards engine
+/// promise events to them. The dispatcher is installed once; with no hook functions set, each
+/// event costs one userdata lookup.
+pub(crate) fn prepare_promise_hooks(runtime: &Runtime, ctx: &Ctx<'_>) -> std::result::Result<(), String> {
+    let slots: HookSlots<'_> = RefCell::new(vec![None, None, None, None]);
+    ctx.store_userdata(slots)
+        .map(|_| ())
+        .map_err(|_| "promise hook storage is busy".to_string())?;
+    runtime.set_promise_hook(Some(Box::new(dispatch_promise_event)));
+    Ok(())
+}
+
+fn dispatch_promise_event<'js>(ctx: Ctx<'js>, kind: PromiseHookType, promise: Value<'js>, parent: Value<'js>) {
+    let (slot, with_parent) = match kind {
+        PromiseHookType::Init => (0, true),
+        PromiseHookType::Before => (1, false),
+        PromiseHookType::After => (2, false),
+        PromiseHookType::Resolve => (3, false),
+    };
+    // The borrow ends before the hook runs, because a hook may call `setPromiseHooks`.
+    let hook = match ctx.userdata::<HookSlots<'js>>() {
+        Some(slots) => {
+            let slots = slots.borrow();
+            slots.get(slot).cloned().flatten()
+        }
+        None => return,
+    };
+    let Some(function) = hook else {
+        return;
+    };
+    let outcome = if with_parent {
+        function.call::<_, ()>((promise, parent))
+    } else {
+        function.call::<_, ()>((promise,))
+    };
+    // A throwing hook leaves its exception pending with no caller to report it to, so it is cleared.
+    if outcome.is_err() {
+        let _ = ctx.catch();
+    }
+}
+
+/// Replaces the four hook functions. Non-function arguments clear their slot.
+fn set_promise_hooks<'js>(
+    ctx: Ctx<'js>,
+    init: Value<'js>,
+    before: Value<'js>,
+    after: Value<'js>,
+    settled: Value<'js>,
+) -> Result<()> {
+    let hooks = vec![
+        hook_function(&ctx, init)?,
+        hook_function(&ctx, before)?,
+        hook_function(&ctx, after)?,
+        hook_function(&ctx, settled)?,
+    ];
+    let slots = ctx.userdata::<HookSlots<'js>>().ok_or(Error::Unknown)?;
+    *slots.borrow_mut() = hooks;
+    Ok(())
+}
+
+fn hook_function<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<Function<'js>>> {
+    if !value.is_function() {
+        return Ok(None);
+    }
+    Ok(Some(Function::from_js(ctx, value)?))
+}
