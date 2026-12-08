@@ -8,6 +8,7 @@
 pub mod classify;
 pub mod dispatch;
 pub mod identity;
+pub mod intake_lookup;
 pub mod js;
 pub mod metadata;
 pub mod permission_cache;
