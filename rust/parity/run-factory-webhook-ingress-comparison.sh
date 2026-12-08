@@ -108,7 +108,8 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then APP=$APP BINARY=$BINARY LAB=$LAB run_inner; exit; fi
 
 APP_SRC=$(realpath -e -- "$1"); BINARY=$(realpath -e -- "$2")
-LAB=$(mktemp -d "${TMPDIR:-/tmp}/wh.XXXXXX"); chmod 700 "$LAB"
+# Short root on purpose: the postgres socket under a replay TMPDIR exceeds the 107-byte SUN_LEN limit.
+LAB=$(mktemp -d /tmp/wh.XXXXXX); chmod 700 "$LAB"
 mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
 # Original runs from a copy of the shipped app with runtime .env* files excluded (dotenv would load them).
 rsync -a --exclude node_modules --exclude '.env*' --exclude pgdata --exclude tmp --exclude '*-db.*' --exclude '*-replay.*' --exclude '*.log' "$APP_SRC/" "$LAB/app/"
