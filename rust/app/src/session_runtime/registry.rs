@@ -10,11 +10,13 @@ use super::live::LiveSession;
 
 /// Creation inputs. The caller resolves defaults first: `id` falls back to the resource id,
 /// `owner_id` to the controller id, and `resource_id` to the controller's resource or id.
+/// `resource_explicit` records whether the caller named `resourceId` itself.
 #[derive(Debug, Clone)]
 pub struct SessionSpec {
     pub id: String,
     pub owner_id: String,
     pub resource_id: String,
+    pub resource_explicit: bool,
     pub org_id: Option<String>,
     pub initial_state: Map<String, Value>,
 }
@@ -47,40 +49,42 @@ impl SessionRegistry {
     /// Return the live session for `spec.id`, creating it when absent. The org seed
     /// runs before the session is published, so nobody reads it unseeded.
     /// Errors when the live session belongs to another resource.
-    pub fn create_session(
-        &self,
-        spec: SessionSpec,
-    ) -> Result<Arc<LiveSession>, SessionError> {
-        if let Some(existing) = self.get_session(&spec.id) {
-            return check_resource(existing, &spec.resource_id);
+    pub fn create_session(&self, spec: SessionSpec) -> Result<Arc<LiveSession>, SessionError> {
+        let SessionSpec {
+            id,
+            owner_id,
+            resource_id,
+            resource_explicit,
+            org_id,
+            initial_state,
+        } = spec;
+        if let Some(existing) = self.get_session(&id) {
+            return check_resource(existing, &resource_id, resource_explicit);
         }
-        let resource_id = spec.resource_id.clone();
-        let mut session = LiveSession::new(
-            spec.id.clone(),
-            spec.owner_id,
-            spec.resource_id,
-            spec.initial_state,
-        );
-        seed_session_org(&mut session, spec.org_id.as_deref())
-            .unwrap_or_else(|never| match never {});
+        let mut session =
+            LiveSession::new(id.clone(), owner_id, resource_id.clone(), initial_state);
+        seed_session_org(&mut session, org_id.as_deref()).unwrap_or_else(|never| match never {});
         let mut sessions = self.lock();
-        if let Some(existing) = sessions.get(&spec.id) {
-            return check_resource(existing.clone(), &resource_id);
+        if let Some(existing) = sessions.get(&id) {
+            return check_resource(existing.clone(), &resource_id, resource_explicit);
         }
         let session = Arc::new(session);
-        sessions.insert(spec.id, session.clone());
+        sessions.insert(id, session.clone());
         Ok(session)
     }
 }
 
+/// The shipped `createSession` rejects only a resource the caller named. An omitted one
+/// returns the live session as-is; its FGA gate is not ported here.
 fn check_resource(
     session: Arc<LiveSession>,
     resource_id: &str,
+    resource_explicit: bool,
 ) -> Result<Arc<LiveSession>, SessionError> {
-    if session.resource_id() == resource_id {
-        Ok(session)
-    } else {
+    if resource_explicit && session.resource_id() != resource_id {
         Err(SessionError::OtherResource(session.id().to_owned()))
+    } else {
+        Ok(session)
     }
 }
 
@@ -88,7 +92,7 @@ fn check_resource(
 mod tests {
     use std::sync::Arc;
 
-    use serde_json::json;
+    use serde_json::{Map, Value, json};
 
     use super::{SessionError, SessionRegistry, SessionSpec};
 
@@ -97,21 +101,20 @@ mod tests {
             id: id.to_owned(),
             owner_id: "owner-1".to_owned(),
             resource_id: resource_id.to_owned(),
+            resource_explicit: true,
             org_id: org_id.map(str::to_owned),
-            initial_state: serde_json::Map::new(),
+            initial_state: Map::new(),
         }
     }
 
-    #[tokio::test]
-    async fn recreating_a_live_session_returns_the_same_session() {
+    #[test]
+    fn recreating_a_live_session_returns_the_same_session() {
         let registry = SessionRegistry::new();
         let first = registry
             .create_session(spec("s1", "r1", None))
-            .await
             .unwrap_or_else(|e| panic!("{e}"));
         let second = registry
             .create_session(spec("s1", "r1", None))
-            .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(Arc::ptr_eq(&first, &second));
         let found = registry
@@ -120,25 +123,72 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &found));
     }
 
-    #[tokio::test]
-    async fn recreating_under_another_resource_is_rejected() {
+    #[test]
+    fn recreating_under_another_explicit_resource_is_rejected() {
         let registry = SessionRegistry::new();
         registry
             .create_session(spec("s1", "r1", None))
-            .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let err = registry.create_session(spec("s1", "r2", None)).await.err();
+        let err = registry.create_session(spec("s1", "r2", None)).err();
         assert_eq!(err, Some(SessionError::OtherResource("s1".to_owned())));
     }
 
-    #[tokio::test]
-    async fn org_seed_is_written_before_the_session_is_published() {
+    #[test]
+    fn recreating_without_a_resource_returns_the_live_session() {
+        let registry = SessionRegistry::new();
+        let first = registry
+            .create_session(spec("s1", "r1", None))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let omitted = SessionSpec {
+            resource_explicit: false,
+            ..spec("s1", "r2", None)
+        };
+        let second = registry
+            .create_session(omitted)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(second.resource_id(), "r1");
+    }
+
+    #[test]
+    fn org_seed_is_written_before_the_session_is_published() {
         let registry = SessionRegistry::new();
         let session = registry
             .create_session(spec("s1", "r1", Some("org-1")))
-            .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(session.state().value("factoryOrgId"), Some(json!("org-1")));
         assert_eq!(session.state().value("factoryOrgUnresolved"), None);
+    }
+
+    #[test]
+    fn resolved_org_clears_a_truthy_unresolved_marker() {
+        let registry = SessionRegistry::new();
+        let initial_state = Map::from_iter([("factoryOrgUnresolved".to_owned(), json!("yes"))]);
+        let session = registry
+            .create_session(SessionSpec {
+                initial_state,
+                ..spec("s1", "r1", Some("org-1"))
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            session.state().value("factoryOrgUnresolved"),
+            Some(Value::Bool(false))
+        );
+    }
+
+    #[test]
+    fn falsy_unresolved_marker_is_left_alone() {
+        let registry = SessionRegistry::new();
+        let initial_state = Map::from_iter([("factoryOrgUnresolved".to_owned(), json!(0))]);
+        let session = registry
+            .create_session(SessionSpec {
+                initial_state,
+                ..spec("s1", "r1", Some("org-1"))
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            session.state().value("factoryOrgUnresolved"),
+            Some(json!(0))
+        );
     }
 }

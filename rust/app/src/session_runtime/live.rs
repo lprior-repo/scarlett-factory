@@ -49,6 +49,17 @@ impl LiveSession {
     }
 }
 
+/// JS truthiness of a stored state value: `null`, `false`, `0` and `""` are falsy.
+fn js_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|float| float != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 impl SessionOrgStore for LiveSession {
     type Error = Infallible;
 
@@ -57,10 +68,11 @@ impl SessionOrgStore for LiveSession {
             .state
             .value("factoryOrgId")
             .and_then(|value| value.as_str().map(str::to_owned));
+        // Read with JS truthiness, as `seedSessionOrg` tests the marker.
         let factory_org_unresolved = self
             .state
             .value("factoryOrgUnresolved")
-            .and_then(|value| value.as_bool());
+            .map(|value| js_truthy(&value));
         Ok(OrgState {
             factory_org_id,
             factory_org_unresolved,
