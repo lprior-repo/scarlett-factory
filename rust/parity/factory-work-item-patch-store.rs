@@ -575,7 +575,7 @@ async fn validate_project_relation(
     Ok(None)
 }
 
-async fn legacy_review_in_use(
+pub(super) async fn legacy_review_in_use(
     conn: &mut PgConnection,
     org: &str,
     project: &str,
@@ -635,7 +635,7 @@ fn normalize_legacy_review(row: &mut Value, review_in_use: bool) {
     }
 }
 // Split rows use the same legacy Review projection before the patch is written (legacy-review.js:102-129).
-fn normalize_split_legacy_review(
+pub(super) fn normalize_split_legacy_review(
     board: &mut Value,
     review_in_use: bool,
     primary_type: Option<&str>,
