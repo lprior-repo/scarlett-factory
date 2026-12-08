@@ -105,3 +105,12 @@
 {"name":"transcript-missing-filter-bad-role","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?filter[roles][0]=system"}
 {"name":"transcript-missing-filter-daterange","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?filter[dateRange][start]=2026-01-01T00:00:00Z"}
 {"name":"transcript-missing-filter-metadata","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages?filter[metadata][k]=v"}
+{"name":"session-create-resource-local","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"local\"}","headers":{"content-type":"application/json"}}
+{"name":"session-create-resource-visible-session","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"reach-visible-session\"}","headers":{"content-type":"application/json"}}
+{"name":"session-create-resource-private-session","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"reach-private-session\"}","headers":{"content-type":"application/json"}}
+{"name":"session-create-resource-local-project","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"a6100000-0000-4000-8000-000000000001\"}","headers":{"content-type":"application/json"}}
+{"name":"session-create-resource-other-org-project","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"a6100000-0000-4000-8000-000000000002\"}","headers":{"content-type":"application/json"}}
+{"name":"session-create-resource-unknown","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"nobody-resource\"}","headers":{"content-type":"application/json"}}
+{"name":"session-create-session-private-unreachable","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"reach-private-session\"}","headers":{"content-type":"application/json"}}
+{"name":"session-create-session-visible-addressed","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"reach-visible-session\"}","headers":{"content-type":"application/json"}}
+{"name":"session-create-resource-with-thread","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"local\",\"threadId\":\"missing-thread\"}","headers":{"content-type":"application/json"}}

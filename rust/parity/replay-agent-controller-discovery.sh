@@ -28,6 +28,7 @@ recording=$(mktemp -d "$lab/agent-controller-discovery-replay.XXXXXX")
 printf 'Agent controller discovery replay: %s\n' "$recording"
 export TZ=UTC
 inputs=$source_dir/factory-mastra-api-agent-controller-inputs.jsonl
+psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -f "$source_dir/factory-agent-controller-reach-fixtures.sql" >/dev/null
 "$recorder" app record "$recording" --name agent-controller-discovery --http --no-traps \
     --normalize uuids \
     --inputs "$inputs" --ready 'GET /health' --ready-timeout 60 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false MASTRA_TELEMETRY_DISABLED=1 npm --prefix "$lab" run dev

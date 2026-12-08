@@ -16,7 +16,7 @@
 
 use axum::{
     body::{Body, to_bytes},
-    extract::{Request, State},
+    extract::{Extension, Request, State},
     http::{Method, StatusCode},
     response::Response,
 };
@@ -27,7 +27,10 @@ use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
 
 use super::factory_request_auth::resolve_request_auth;
-use super::{Original, local_mutation_request, native_json, original, plain_loopback_request};
+use super::{
+    Original, ProjectReads, factory_session_reads, local_mutation_request, native_json, original,
+    plain_loopback_request,
+};
 
 const BODY_LIMIT: usize = 1_048_576;
 
@@ -124,8 +127,7 @@ fn malformed_body(bytes: &[u8]) -> Option<Value> {
     })
 }
 
-/// Builds the response Mastra gives for a session created without addressing ids.
-fn create_session_response(random: &dyn SecureRandom) -> Result<Value, Unspecified> {
+fn random_uuid(random: &dyn SecureRandom) -> Result<String, Unspecified> {
     let mut bytes = [0_u8; 16];
     random.fill(&mut bytes)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -134,12 +136,105 @@ fn create_session_response(random: &dyn SecureRandom) -> Result<Value, Unspecifi
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
+
+/// Builds the response Mastra gives for a session created without addressing ids.
+fn create_session_response(random: &dyn SecureRandom) -> Result<Value, Unspecified> {
     Ok(json!({
         "controllerId":"code",
         "sessionId":"",
         "resourceId":"",
-        "threadId":format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]),
+        "threadId":random_uuid(random)?,
     }))
+}
+
+/// Builds the response for a session created on a resource: its id is the resource id.
+fn resource_session_response(
+    resource_id: &str,
+    random: &dyn SecureRandom,
+) -> Result<Value, Unspecified> {
+    Ok(json!({
+        "controllerId":"code",
+        "sessionId":resource_id,
+        "resourceId":resource_id,
+        "threadId":random_uuid(random)?,
+    }))
+}
+
+/// The body-addressed create's native answer, or `None` when Mastra must answer. The session
+/// target is the session id, else the resource id; the resource target is the resource id.
+/// Mastra's create honors an addressed thread id, so that create stays with Mastra.
+async fn addressed_create(
+    storage: &ProjectReads,
+    original: &Original,
+    session_id: Option<&str>,
+    resource_id: Option<&str>,
+    has_thread_id: bool,
+    credentialed: bool,
+) -> Option<(StatusCode, Value)> {
+    let integrations = storage
+        .cold_session_integrations
+        .or_else(|| matches!(original, Original::Disabled).then_some(storage.integrations))?;
+    match factory_session_reads::create_reachable(
+        &storage.pool,
+        session_id.or(resource_id),
+        resource_id,
+        integrations,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return Some((StatusCode::NOT_FOUND, json!({"error":"Session not found"})));
+        }
+        Err(error) => {
+            eprintln!("Native controller create fallback: {error}");
+            return None;
+        }
+    }
+    if credentialed
+        && resource_id.is_none()
+        && let Some(session_id) = session_id
+    {
+        match factory_session_reads::create_ownership_unavailable(
+            &storage.pool,
+            session_id,
+            integrations,
+        )
+        .await
+        {
+            Ok(true) => {
+                return Some((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Factory session ownership is unavailable."}),
+                ));
+            }
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("Native controller create fallback: {error}");
+                return None;
+            }
+        }
+    }
+    if has_thread_id {
+        return None;
+    }
+    let target = session_id.or(resource_id)?;
+    match resource_session_response(target, &SystemRandom::new()) {
+        Ok(response) => Some((StatusCode::OK, response)),
+        Err(_) => Some((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"error creating controller session"}),
+        )),
+    }
 }
 
 fn json_kind(value: &Value) -> &'static str {
@@ -236,7 +331,11 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
         }
 }
 
-pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    State(original_state): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let segments = path.split('/').collect::<Vec<_>>();
     let static_route = request.method() == Method::GET
@@ -367,9 +466,16 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     }
     if path.ends_with("/sessions") {
         // Factory's auth gate answers 401 `unauthorized` for a non-local request
-        // (`auth.js:683`); session-access then answers 404 `Session not found` for a body-addressed
-        // create whose resource the viewer cannot reach (`session-access.js:173-181`,
-        // `canReachResource`). A named session reaches the route, whose ownership lookup fails.
+        // (`auth.js:683`). A body-addressed create then passes the reach guard of
+        // `session-access.js:173-181`, which answers 404 `Session not found` when the viewer
+        // cannot reach the session or resource.
+        if viewer.is_err() {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &parts.headers,
+            );
+        }
         let addressed = |key: &str| {
             parsed_body
                 .as_ref()
@@ -377,31 +483,9 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                 .and_then(Value::as_str)
                 .filter(|value| !value.is_empty())
         };
-        let viewer = match viewer {
-            Ok(viewer) => viewer,
-            Err(_) => {
-                return native_json(
-                    StatusCode::UNAUTHORIZED,
-                    json!({"error":"unauthorized"}),
-                    &parts.headers,
-                );
-            }
-        };
-        if addressed("resourceId").is_some_and(|resource| resource != viewer.user_id) {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":"Session not found"}),
-                &parts.headers,
-            );
-        }
-        if addressed("sessionId").is_some() {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Factory session ownership is unavailable."}),
-                &parts.headers,
-            );
-        }
-        if addressed("resourceId").is_none() && addressed("sessionId").is_none() {
+        let session_id = addressed("sessionId");
+        let resource_id = addressed("resourceId");
+        if session_id.is_none() && resource_id.is_none() {
             // Empty ids address an anonymous session; Mastra still creates a thread with a fresh id.
             let Ok(response) = create_session_response(&SystemRandom::new()) else {
                 return native_json(
@@ -411,6 +495,23 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                 );
             };
             return native_json(StatusCode::OK, response, &parts.headers);
+        }
+        let credentialed = parts
+            .headers
+            .contains_key(axum::http::header::AUTHORIZATION)
+            || parts.headers.contains_key(axum::http::header::COOKIE);
+        let has_thread_id = addressed("threadId").is_some();
+        if let Some((status, response)) = addressed_create(
+            &storage,
+            &original_state,
+            session_id,
+            resource_id,
+            has_thread_id,
+            credentialed,
+        )
+        .await
+        {
+            return native_json(status, response, &parts.headers);
         }
         let body = raw_body.map_or_else(Body::empty, Body::from);
         return original::proxy(State(original_state), Request::from_parts(parts, body)).await;

@@ -198,6 +198,54 @@ pub(super) async fn get<'a>(
     Ok(Read::Native(page_json(messages, total, &query, has_more)))
 }
 
+/// The body-addressed controller create's guard (`session-access.js` `addressed` with
+/// `canReachSession` for the session and `canReachResource` for the resource). Each id is `None`
+/// when absent or empty. `false` is the guard's `404 Session not found`.
+pub(super) async fn create_reachable(
+    pool: &PgPool,
+    session_id: Option<&str>,
+    resource_id: Option<&str>,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if let Some(session_id) = session_id {
+        if session_row(pool, session_id, integrations)
+            .await?
+            .is_some_and(|session| !can_view(&session))
+        {
+            return Ok(false);
+        }
+        let resource = match thread_row(pool, session_id).await? {
+            Some(Thread {
+                resource_id: Some(resource),
+            }) => resource,
+            _ => session_id.to_owned(),
+        };
+        if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
+            return Ok(false);
+        }
+    }
+    match resource_id {
+        Some(resource_id) => reaches_resource(pool, resource_id, integrations).await,
+        None => Ok(true),
+    }
+}
+
+/// The `@mastra/factory` credential policy's `Factory session ownership is unavailable.`: a
+/// bearer-authenticated body-addressed create whose session id names no Factory source session
+/// and no thread. A UUID id is a Factory project the policy can still resolve, so it is not
+/// reported here.
+pub(super) async fn create_ownership_unavailable(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if is_uuid(session_id) {
+        return Ok(false);
+    }
+    Ok(session_row(pool, session_id, integrations).await?.is_none()
+        && thread_row(pool, session_id).await?.is_none())
+}
+
 /// Query keys the route reads, parsed as zod parses them. `limit`, `orderBy`, `include` and
 /// `filter` are validated here and flag the query `unmodeled`: an existing thread is then read
 /// by the original, since this read does not model their effect on the page. Bracketed or
