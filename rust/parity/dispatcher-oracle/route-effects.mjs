@@ -143,6 +143,35 @@ const SEEDS = {
     );
     return { clock: [0] };
   },
+  // A linked-card decision for a card already in the project that is not placed by an intake route:
+  // the dispatcher keeps it on its board and, when the item is at its initial phase, reconciles it
+  // to the decision's stage through the real board engine (`linked_item_reconciled`).
+  "keep-reconciled": async () => {
+    const { externalSourceForWorkItem } = await import(
+      new URL(`file://${labDir}/node_modules/@mastra/factory/dist/packages/_internals/factory-contract/dist/index.js`).href
+    );
+    const source = "github-issue";
+    const sourceKey = "acme/widgets#7";
+    await storage.upsert({
+      orgId: ORG,
+      userId: USER,
+      factoryProjectId: project.id,
+      input: {
+        externalSource: externalSourceForWorkItem(source, sourceKey, undefined),
+        title: "Linked issue",
+        board: "work",
+        stages: ["intake"],
+        sessions: {},
+        metadata: {},
+      },
+      reuseMode: "preserve",
+    });
+    await commitDecision(
+      { type: "upsertLinkedWorkItem", idempotencyKey: "k-keep", board: "work", stage: "planning", source, sourceKey, title: "Linked issue", url: null },
+      ACTOR_SYSTEM,
+    );
+    return { clock: [0] };
+  },
 };
 
 const seed = SEEDS[scenario];

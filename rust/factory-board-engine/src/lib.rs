@@ -5,6 +5,7 @@ pub mod decision_route;
 pub mod event_routing;
 pub mod factory_contract;
 pub mod intake_routes;
+pub mod linked_keep;
 pub mod phase_automation;
 pub mod phase_outcome_move;
 pub mod pull_requests;
