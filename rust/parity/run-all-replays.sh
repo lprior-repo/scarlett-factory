@@ -21,6 +21,10 @@ recorder="$recorder_dir/${recorder_path##*/}"
 candidate=$(realpath -e -- "$3")
 public_dir=$(realpath -e -- "$4")
 [[ -d $lab_source && -f $lab_source/package.json ]] || { printf 'Invalid shipped lab: %s\n' "$lab_source" >&2; exit 2; }
+[[ -d $lab_source/node_modules && ! -L $lab_source/node_modules ]] || {
+  printf 'Shipped lab must contain a real node_modules directory: %s\n' "$lab_source" >&2
+  exit 2
+}
 for env_file in "$lab_source"/.env*; do
   if [[ ( -e $env_file || -L $env_file ) && ${env_file##*/} != .env.example ]]; then
     printf 'Refusing runtime env file: %s\n' "$env_file" >&2
