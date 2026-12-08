@@ -77,7 +77,6 @@ repository-connections-wording @@@ src/start_coordinator/repository.rs @@@ conne
 repository-connection-null-element-tolerated @@@ src/start_coordinator/repository.rs @@@ read\(Some\(&connection\), "integrationId"\)\? @@@ read(Some(&connection), "integrationId").unwrap_or(None)
 repository-absent-project-id-sent-null @@@ src/start_coordinator/repository.rs @@@ fn connection_args\(args: &RepositoryArgs\) -> Value \{\s*object\(vec!\[\s*\("orgId", args\.org_id\.cloned\(\)\),\s*\("factoryProjectId", args\.factory_project_id\.cloned\(\)\) @@@ fn connection_args(args: &RepositoryArgs) -> Value { object(vec![("orgId", args.org_id.cloned()), ("factoryProjectId", Some(args.factory_project_id.cloned().unwrap_or(Value::Null)))
 credential-init-success-failure-not-cleared @@@ src/start_coordinator/credentials.rs @@@ self\.stores\.failed_init_at\.set\(None\); @@@ 
-credential-tenant-key-org-user-swapped @@@ src/start_coordinator/credentials.rs @@@ to_js_string\(&org_id\),\s+template\(user\), @@@ template(user), to_js_string(&org_id),
 credential-store-cap-off-by-one @@@ src/start_coordinator/credentials.rs @@@ snapshots\.len\(\) >= MAX_CACHED_TENANTS @@@ snapshots.len() > MAX_CACHED_TENANTS
 credential-store-cap-one-short @@@ src/start_coordinator/credentials.rs @@@ MAX_CACHED_TENANTS: usize = 1_000; @@@ MAX_CACHED_TENANTS: usize = 999;
 credential-store-never-evicts @@@ src/start_coordinator/credentials.rs @@@ snapshots\.len\(\) >= MAX_CACHED_TENANTS @@@ snapshots.len() >= usize::MAX
@@ -96,3 +95,8 @@ semantics-has-pull-request-early-exit @@@ src/start_coordinator/semantics.rs @@@
 # undefined is ever answered, and the captured journal cannot tell `undefined` from `null` for a port answer.
 # Equivalent in the representable domain, so not mutated: a UTF-16 length of 2 (one astral code point) versus a code-point count of 1 only
 # changes `move_to_destination` if `stages[0]` (a lone surrogate) equals the destination, and JSON text for the port cannot hold one.
+credential-tenant-key-drops-scope @@@ src/start_coordinator/credentials.rs @@@ template\(scope\.as_ref\(\)\)(?=\s+\);) @@@ ""
+credential-tenant-key-drops-user @@@ src/start_coordinator/credentials.rs @@@ template\(user\),(?=\s+template\(scope) @@@ "",
+credential-tenant-key-drops-org @@@ src/start_coordinator/credentials.rs @@@ to_js_string\(&org_id\),(?=\s+template\(user\),) @@@ "",
+# Equivalent, so not mutated: the order of the org and user segments of the tenant store key. Any reordering is a bijection of (org, user, scope),
+# so no two tenants can collide that did not before; only the dropped-segment mutants (tenant-key-*) are observable.
