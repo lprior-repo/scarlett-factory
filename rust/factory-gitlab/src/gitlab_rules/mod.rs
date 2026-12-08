@@ -19,6 +19,7 @@ use url::Url;
 use crate::routed_sources::{Binding, GitLabSelection};
 pub use event::event_name;
 pub use target::Route;
+pub use issue_update::{apply_issue_update, IssueCards, IssueUpdate, IssueUpdateOutcome};
 
 /// A repository installation key from the source-control store.
 pub struct ConfiguredKey {
