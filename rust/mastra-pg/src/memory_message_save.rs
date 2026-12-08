@@ -4,6 +4,8 @@
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 
+use crate::js_value::JsValue;
+
 use crate::memory_messages::{
     assert_thread_exists, bump_threads, content_text, content_value, distinct_threads,
 };
@@ -30,7 +32,7 @@ pub struct SavedMessage {
     pub resource_id: String,
     pub role: String,
     pub created_at: String,
-    pub content: Value,
+    pub content: JsValue,
     pub msg_type: Option<String>,
 }
 
@@ -109,7 +111,7 @@ async fn upsert_message(
     sqlx::query(&sql)
         .bind(message.id)
         .bind(thread_id)
-        .bind(content_text(message.content))
+        .bind(content_text(&JsValue::from(message.content)))
         .bind(message.role)
         .bind(message.msg_type.unwrap_or("v2"))
         .bind(resource_id)
@@ -132,7 +134,7 @@ fn echo_saved(
             resource_id: (*resource_id).to_owned(),
             role: message.role.to_owned(),
             created_at: message.created_at.to_owned(),
-            content: content_value(message.content),
+            content: content_value(&JsValue::from(message.content)),
             msg_type: message.msg_type.map(str::to_owned),
         };
         match saved.iter_mut().find(|s| s.id == entry.id) {
