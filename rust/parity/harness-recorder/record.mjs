@@ -110,19 +110,34 @@ async function runScenario(scenario) {
 		// Rows as the first park left them, then after each resume step (approval, then answer).
 		const parkedRows = await workflowRows(storage);
 		const steps = [];
+		let live = session;
 		for (const step of scenario.resume ?? []) {
+			// `restart` rebuilds the controller over the same storage, as a server restart does; the gate is then cold.
+			if (step.restart) {
+				const fresh = new AgentController({ id: "oracle", storage, modes: [{ id: "build", name: "Build", agent }], defaultModeId: "build" });
+				await fresh.init();
+				live = await fresh.createSession({ id: session.identity.getId(), resourceId: "r1", ownerId: "u1", threadId: session.thread.getId(), resumeOnly: true });
+				live.subscribe((ev) => events.push(ev));
+			}
 			const from = events.length;
+			let path = null;
 			let stepError = null;
 			try {
 				if (step.action === "approve" || step.action === "decline") {
+					// Mirror the controller route: an armed in-memory gate is answered live, otherwise the persisted row is.
 					const toolCallId = events.filter((e) => e.type === "tool_approval_required").at(-1)?.toolCallId;
-					await session.respondToPersistedToolApproval({ toolCallId, approved: step.action === "approve" });
-				} else await session.respondToToolSuspension({ resumeData: step.resumeData });
+					const approved = step.action === "approve";
+					path = live.approval.isArmed({ toolCallId }) ? "live" : "persisted";
+					if (path === "live") {
+						const result = live.respondToToolApproval({ toolCallId, decision: approved ? "approve" : "decline" });
+						if (!result.accepted) stepError = `not accepted: ${result.reason}`;
+					} else await live.respondToPersistedToolApproval({ toolCallId, approved });
+				} else await live.respondToToolSuspension({ resumeData: step.resumeData });
 			} catch (error) {
 				stepError = String(error?.message ?? error);
 			}
 			await settle(events, from, 15000);
-			steps.push({ action: step.action, error: stepError, workflowRows: await workflowRows(storage) });
+			steps.push({ action: step.action, path, error: stepError, workflowRows: await workflowRows(storage) });
 		}
 		void send;
 		const threadId = session.thread.getId() ?? undefined;
