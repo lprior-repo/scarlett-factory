@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use mastra_pg::notifications::{
     DueQuery, NewNotification, NotificationRow, NotificationStatus, create_or_coalesce, get,
-    list_due, mark_delivered, record_delivery_attempt, update_status,
+    list_due, mark_delivered, record_delivery_failure, update_status,
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -252,16 +252,15 @@ async fn due_listing_uses_deliver_and_summary_times_oldest_first() -> TestResult
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_TEST_URL pointing at a disposable PostgreSQL database"]
-async fn delivery_failures_and_attempts_survive_a_reconnect() -> TestResult {
+async fn delivery_failures_persist_across_reconnect_and_stop_at_the_attempt_ceiling() -> TestResult {
     let pool = fresh_pool("notif_failure", 2).await?;
     create_or_coalesce(&pool, &base("n1")).await?;
 
-    let failed = record_delivery_attempt(&pool, "thread-1", "n1", 1_700_000_010_000, Some("boom"))
-        .await?;
-    assert_eq!(failed.delivery_attempts, 1);
-    assert_eq!(failed.last_delivery_error.as_deref(), Some("boom"));
-    assert_eq!(failed.last_delivery_attempt_at_ms, Some(1_700_000_010_000));
-    assert_eq!(failed.status, NotificationStatus::Pending, "a failed attempt stays pending");
+    let first = record_delivery_failure(&pool, "thread-1", "n1", 1_700_000_010_000, "boom", 5).await?;
+    assert_eq!(first.delivery_attempts, 1);
+    assert_eq!(first.last_delivery_error.as_deref(), Some("boom"));
+    assert_eq!(first.last_delivery_attempt_at_ms, Some(1_700_000_010_000));
+    assert_eq!(first.status, NotificationStatus::Pending, "a failure below the ceiling stays pending");
 
     // Simulated crash: drop every connection, then read back through a new pool.
     pool.close().await;
@@ -270,10 +269,24 @@ async fn delivery_failures_and_attempts_survive_a_reconnect() -> TestResult {
     assert_eq!(durable.delivery_attempts, 1);
     assert_eq!(durable.last_delivery_error.as_deref(), Some("boom"));
 
-    let retried = record_delivery_attempt(&restarted, "thread-1", "n1", 1_700_000_020_000, None)
-        .await?;
-    assert_eq!(retried.delivery_attempts, 2);
-    assert_eq!(retried.last_delivery_error, None, "a successful retry clears the error");
+    for attempt in 2..=4 {
+        let row = record_delivery_failure(&restarted, "thread-1", "n1", 1_700_000_010_000 + attempt, "boom", 5).await?;
+        assert_eq!(row.delivery_attempts, attempt as i32);
+        assert_eq!(row.status, NotificationStatus::Pending);
+    }
+
+    let ceiling = record_delivery_failure(&restarted, "thread-1", "n1", 1_700_000_020_000, "final", 5).await?;
+    assert_eq!(ceiling.delivery_attempts, 5);
+    assert_eq!(ceiling.status, NotificationStatus::Failed, "the fifth failure marks the row failed");
+    assert_eq!(ceiling.last_delivery_error.as_deref(), Some("final"));
+
+    let beyond = record_delivery_failure(&restarted, "thread-1", "n1", 1_700_000_030_000, "after", 5).await?;
+    assert_eq!(beyond.delivery_attempts, 5, "the count saturates at the ceiling");
+    assert_eq!(beyond.status, NotificationStatus::Failed);
+    assert_eq!(beyond.last_delivery_attempt_at_ms, Some(1_700_000_030_000));
+
+    let due = list_due(&restarted, DueQuery { now_ms: 40_000, agent_id: None, resource_id: None, limit: None }).await?;
+    assert!(due.is_empty(), "a failed row is no longer due");
     Ok(())
 }
 
@@ -292,7 +305,7 @@ async fn first_delivered_signal_wins_and_missing_rows_are_reported() -> TestResu
     assert_eq!(second.delivered_signal_id.as_deref(), Some("sig-1"), "first signal is kept");
     assert_eq!(second.delivered_at_ms, Some(1_700_000_001_000));
 
-    let missing = record_delivery_attempt(&pool, "thread-1", "nope", 1_700_000_003_000, None).await;
+    let missing = record_delivery_failure(&pool, "thread-1", "nope", 1_700_000_003_000, "boom", 5).await;
     assert!(missing.is_err(), "an attempt on a missing row must not succeed silently");
     Ok(())
 }
