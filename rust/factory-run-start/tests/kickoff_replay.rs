@@ -1,7 +1,7 @@
 //! Replays `tests/fixtures/kickoff.json`. Each case is a recording of the kickoff leg of
 //! `#dispatchPendingStart` running against the shipped `@mastra/factory` dist
-//! (`tests/capture/capture-kickoff.mjs`). The host below answers the sends the recording answered
-//! and records the same ops, so the trace and the outcome must match the recording exactly.
+//! (`tests/capture/capture-kickoff.mjs`). The host below answers the sends and responds the recording
+//! answered and records the same ops, so the trace and the outcome must match the recording exactly.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -10,6 +10,7 @@ use std::task::{Context, Poll, Waker};
 
 use factory_run_start::StartError;
 use factory_run_start::kickoff::{KickoffRecord, run_kickoff};
+use factory_run_start::request_context::{ContextInput, factory_request_context};
 use factory_run_start::run_watch::{RunWatch, WatchConfig};
 use factory_run_start::session::{
     AutoApproving, EndReason, KickoffSignal, RunError, RunHost, SendError, SignalAccepted,
@@ -39,9 +40,11 @@ fn run<T>(future: impl Future<Output = T>) -> T {
 
 struct ReplayHost {
     now: i64,
-    /// Events the scripted send emitted, in order; `next_event` drains them before the clock moves.
+    /// Events the scripted send or respond emitted, in order; `next_event` drains them first.
     events: VecDeque<WatchEvent>,
     sends: VecDeque<Value>,
+    /// One entry per `respond_approved` the recording made.
+    responds: VecDeque<Value>,
     run_still_active: bool,
     stop_requested: bool,
     /// `consumeError` of the last send's wake output: the stream error `consumeStream` throws.
@@ -55,6 +58,11 @@ impl ReplayHost {
             now: BASE_MS,
             events: VecDeque::new(),
             sends: input["sends"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into(),
+            responds: input["responds"]
                 .as_array()
                 .cloned()
                 .unwrap_or_default()
@@ -78,10 +86,17 @@ fn watch_event(value: &Value) -> Option<WatchEvent> {
         })),
         "error" => Some(WatchEvent::Error(Some(RunError {
             message: value["errorMessage"].as_str()?.to_owned(),
-            id: None,
+            id: value["errorId"].as_str().map(str::to_owned),
             http_status: value["statusCode"].as_i64(),
             provider_auth: false,
         }))),
+        "om_observation_failed" => Some(WatchEvent::OmFailure(
+            value["error"].as_str().map(str::to_owned),
+        )),
+        "tool_suspended" => Some(WatchEvent::ToolSuspended {
+            tool_name: value["toolName"].as_str()?.to_owned(),
+            tool_call_id: value["toolCallId"].as_str()?.to_owned(),
+        }),
         _ => None,
     }
 }
@@ -153,6 +168,7 @@ impl RunHost for ReplayHost {
             "dedupeKey": signal.dedupe_key,
             "ifActive": "deliver",
             "ifIdle": "wake",
+            "requestContext": signal.request_context,
         }));
         let step = self
             .sends
@@ -183,9 +199,27 @@ impl RunHost for ReplayHost {
         self.stop_requested
     }
 
-    async fn respond_approved(&mut self, tool_call_id: &str) -> Result<(), StartError> {
-        self.trace
-            .push(json!({"op": "respond", "toolCallId": tool_call_id}));
+    async fn respond_approved(
+        &mut self,
+        tool_call_id: &str,
+        request_context: &Value,
+    ) -> Result<(), StartError> {
+        self.trace.push(json!({
+            "op": "respond",
+            "toolCallId": tool_call_id,
+            "requestContext": request_context,
+        }));
+        let step = self
+            .responds
+            .pop_front()
+            .ok_or_else(|| StartError::unknown("recording has no scripted respond"))?;
+        self.events.extend(
+            step["events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(watch_event),
+        );
         Ok(())
     }
 
@@ -202,6 +236,33 @@ impl RunHost for ReplayHost {
             .now
             .saturating_add(i64::try_from(ms).unwrap_or(i64::MAX));
     }
+}
+
+/// The `requestContext` the dispatcher builds from the session it resolved (`factoryRequestContext`).
+fn request_context(context: &Value) -> Value {
+    let field = |name: &str| context[name].as_str().unwrap_or_default();
+    factory_request_context(&ContextInput {
+        user_id: field("userId"),
+        org_id: field("orgId"),
+        session_id: field("sessionId"),
+        thread_id: field("threadId"),
+        resource_id: field("resourceId"),
+        state: context["state"].clone(),
+        identity_id: field("identityId"),
+        owner_id: field("ownerId"),
+        model_id: Some(field("modelId")),
+        workspace: context["workspace"].clone(),
+    })
+}
+
+/// The exit tool `autoApprovedExitTool` returns for the recorded stages: the capture board's `exec`
+/// phase exits through `submit`, which is auto-approved.
+fn auto_approved_tool(input: &Value) -> Option<String> {
+    let exec = input["stages"]
+        .as_array()?
+        .iter()
+        .any(|stage| stage.as_str() == Some("exec"));
+    exec.then(|| "submit".to_owned())
 }
 
 /// The recording's `outcome` shape, built from the run's result the way `#dispatchPendingStart`
@@ -230,7 +291,7 @@ fn replay(case: &Value) -> Result<(), String> {
     let mut watch = RunWatch::new(WatchConfig {
         label: "Factory kickoff run".into(),
         timeout_ms,
-        auto_approved_tool: None,
+        auto_approved_tool: auto_approved_tool(input),
     });
     let record = KickoffRecord {
         id: "ps1".into(),
@@ -238,7 +299,12 @@ fn replay(case: &Value) -> Result<(), String> {
         kickoff_key: "k1".into(),
         attempts,
     };
-    let result = run(run_kickoff(&mut host, &mut watch, &record, &json!({})));
+    let result = run(run_kickoff(
+        &mut host,
+        &mut watch,
+        &record,
+        &request_context(&input["context"]),
+    ));
     let actual = json!({"trace": host.trace, "outcome": outcome(result, attempts)?});
     let expected = json!({"trace": case["trace"], "outcome": case["outcome"]});
     if actual == expected {

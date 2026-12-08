@@ -96,7 +96,7 @@ pub async fn run_kickoff<H: RunHost>(
     request_context: &serde_json::Value,
 ) -> Result<String, StartError> {
     let result = match redeliver(host, watch, record, request_context).await {
-        Ok(()) => run_watch::settle(host, watch).await,
+        Ok(()) => run_watch::settle(host, watch, request_context).await,
         Err(error) => Err(error),
     };
     run_watch::close(host, watch);

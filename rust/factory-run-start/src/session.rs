@@ -115,6 +115,7 @@ pub trait RunHost: Send {
     fn respond_approved(
         &mut self,
         tool_call_id: &str,
+        request_context: &Value,
     ) -> impl Future<Output = Result<(), StartError>> + Send;
 
     fn auto_approving(&mut self, change: AutoApproving);
