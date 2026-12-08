@@ -133,27 +133,7 @@ impl Inner {
             let console = Rc::clone(&console);
             Rc::new(move |message: &str| console.warn(&format!("[factory] {message}")))
         });
-        let none = HashSet::new();
-        let code_details = options
-            .code_boards
-            .iter()
-            .map(|code| {
-                let source = if code.builtin {
-                    DetailsSource::Builtin
-                } else {
-                    DetailsSource::App
-                };
-                let problems = find_board_skill_problems(&code.board, &options.code_skills, &none);
-                (
-                    code.board.id().to_owned(),
-                    BoardDetails {
-                        source,
-                        editable: true,
-                        problems,
-                    },
-                )
-            })
-            .collect();
+        let code_details = details_of(&options.code_boards, &options.code_skills);
         let seeds = options
             .code_boards
             .iter()
@@ -387,6 +367,28 @@ impl Inner {
             })
             .collect()
     }
+}
+
+/// The details of each code board: Factory's own is `builtin`, the app's is `app`.
+fn details_of(code_boards: &[CodeBoard], code_skills: &[String]) -> Vec<(String, BoardDetails)> {
+    let none = HashSet::new();
+    code_boards
+        .iter()
+        .map(|code| {
+            let source = if code.builtin {
+                DetailsSource::Builtin
+            } else {
+                DetailsSource::App
+            };
+            let problems = find_board_skill_problems(&code.board, code_skills, &none);
+            let details = BoardDetails {
+                source,
+                editable: true,
+                problems,
+            };
+            (code.board.id().to_owned(), details)
+        })
+        .collect()
 }
 
 fn system_now_ms() -> f64 {

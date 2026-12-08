@@ -453,6 +453,61 @@ scenario("project-skill-names-without-source-are-empty", {
   setup: { codeSkills: ["s1", "s2"] },
 });
 
+scenario("project-skill-names-are-a-set", {
+  setup: { projectSkills: true },
+  ports: { names: [ok(["b", "a", "b", "a"])] },
+  steps: [...run("projectSkillNames")],
+});
+scenario("remember-twice-keeps-the-later-board", {
+  steps: [
+    { op: "remember", board: "app" },
+    { op: "remember", board: "app", name: "Renamed app" },
+    { op: "seedFor", key: "app" },
+    { op: "seeds" },
+  ],
+});
+scenario("duplicate-stored-rows-of-a-code-board-the-later-wins", {
+  setup: { boards: ["work", "app"] },
+  ports: {
+    seededBoardKeys: [ok(["work", "app"])],
+    snapshot: [snapshot([row("app", { name: "First app" }), row("work"), row("app", { revision: 2, name: "Second app" })])],
+  },
+  steps: [...describeOnce()],
+});
+scenario("a-finished-load-leaves-the-load-that-replaced-it-running", {
+  ports: {
+    readVersion: [ok("v1")],
+    snapshot: [snapshot([], "v1", { gate: "g1" }), snapshot([row("app")], "v2", { gate: "g2" })],
+  },
+  steps: [
+    { op: "start", id: "a", call: "describe", scope: S1 },
+    { op: "flush" },
+    { op: "invalidate", scope: S1 },
+    { op: "start", id: "b", call: "describe", scope: S1 },
+    { op: "flush" },
+    { op: "release", gate: "g1" },
+    { op: "flush" },
+    { op: "settle", id: "a" },
+    { op: "start", id: "c", call: "describe", scope: S1 },
+    { op: "flush" },
+    { op: "pending" },
+    { op: "release", gate: "g2" },
+    { op: "flush" },
+    { op: "settle", id: "b" },
+    { op: "settle", id: "c" },
+  ],
+});
+scenario("migration-warnings-are-per-project", {
+  setup: { projects: false, occupiedPhases: true },
+  ports: {
+    applyBoardMigrations: [
+      ok([], { hooks: [{ name: "context", ops: "tx1", codePhases: [], warn: ["move cards"] }] }),
+      ok([], { hooks: [{ name: "context", ops: "tx2", codePhases: [], warn: ["move cards"] }] }),
+    ],
+  },
+  steps: [...describeOnce(S1), ...describeOnce(S2)],
+});
+
 // --- cache timing and reuse ------------------------------------------------------------------
 scenario("cache-serves-within-recheck-and-reuses-unchanged-version", {
   steps: [
@@ -907,7 +962,7 @@ async function runScenario({ name, spec }) {
           cache.invalidate(step.scope);
           break;
         case "remember":
-          cache.rememberBoardForAllProjects(DEFINITIONS[step.board]);
+          cache.rememberBoardForAllProjects(step.name === undefined ? DEFINITIONS[step.board] : { ...DEFINITIONS[step.board], name: step.name });
           rec({ t: "sync", op: "remember", out: step.board });
           break;
         case "seeds":

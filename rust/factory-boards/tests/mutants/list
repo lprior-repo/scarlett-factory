@@ -1,0 +1,76 @@
+default-recheck-interval @@@ src/project_board_cache/cache.rs @@@ DEFAULT_RECHECK_MS: f64 = 1000\.0 @@@ DEFAULT_RECHECK_MS: f64 = 5000.0
+preload-concurrency @@@ src/project_board_cache/cache.rs @@@ PRELOAD_CONCURRENCY: usize = 8 @@@ PRELOAD_CONCURRENCY: usize = 4
+snapshot-attempts @@@ src/project_board_cache/cache.rs @@@ SNAPSHOT_ATTEMPTS: usize = 3 @@@ SNAPSHOT_ATTEMPTS: usize = 2
+warn-once-never-dedups @@@ src/project_board_cache/cache.rs @@@ if !self\.state\.borrow_mut\(\)\.warned\.insert\(key\) \{\s*return;\s*\} @@@ self.state.borrow_mut().warned.insert(key);
+warn-once-debug-goes-to-warn @@@ src/project_board_cache/cache.rs @@@ if debug \{ @@@ if !debug {
+lookup-fresh-boundary-inclusive @@@ src/project_board_cache/cache.rs @@@ entry\.checked_at\.get\(\) < self\.cfg\.recheck_ms @@@ entry.checked_at.get() <= self.cfg.recheck_ms
+lookup-ignores-running-load @@@ src/project_board_cache/cache.rs @@@ state\.loading\.get\(&key\) \{ @@@ state.loading.get(&key).filter(|_| false) {
+finish-flight-removes-any @@@ src/project_board_cache/cache.rs @@@ \.is_some_and\(\|running\| running\.id\(\) == id\) @@@ .is_some_and(|running| running.id() != u64::MAX)
+seed-turn-yield-dropped @@@ src/project_board_cache/cache.rs @@@ if !self\.seed\(scope, key\)\.await \{\s*YieldNow::default\(\)\.await;\s*\} @@@ self.seed(scope, key).await;
+reuse-ignores-version @@@ src/project_board_cache/cache.rs @@@ && entry\.version == version @@@ && true
+reuse-ignores-review-in-use @@@ src/project_board_cache/cache.rs @@@ && entry\.review_in_use == review_in_use @@@ && true
+reuse-ignores-skills-revision @@@ src/project_board_cache/cache.rs @@@ && entry\.skills_revision == skills_revision @@@ && true
+reuse-trusts-unread-skills @@@ src/project_board_cache/cache.rs @@@ && skills_revision != UNREAD_SKILLS_REVISION @@@ && true
+reuse-checked-at-ungated @@@ src/project_board_cache/cache.rs @@@ if self\.generation\(key\) == generation \{\s*entry\.checked_at @@@ if true {\n entry.checked_at
+entry-insert-ungated @@@ src/project_board_cache/cache.rs @@@ if self\.generation\(key\) == generation \{\s*let entry = Entry @@@ if true {\n let entry = Entry
+entry-version-is-pre-snapshot-read @@@ src/project_board_cache/cache.rs @@@ version: snapshot\.version, @@@ version,
+unread-skills-still-cached @@@ src/project_board_cache/cache.rs @@@ skills_revision = UNREAD_SKILLS_REVISION;\s*\}\s*let none @@@ }\n let none
+snapshot-never-reread @@@ src/project_board_cache/cache.rs @@@ if self\.cfg\.storage\.read_version\(scope\.clone\(\)\)\.await\? == snapshot\.version \{ @@@ if true {
+skills-revision-error-reads-as-zero @@@ src/project_board_cache/cache.rs @@@ \.unwrap_or\(UNREAD_SKILLS_REVISION\) @@@ .unwrap_or(0)
+skill-names-not-deduplicated @@@ src/project_board_cache/cache.rs @@@ if !names\.contains\(&name\) \{ @@@ if true {
+compile-ignores-project-skills @@@ src/project_board_cache/cache.rs @@@ project_skills\.as_ref\(\)\.unwrap_or\(&none\), @@@ &none,
+factory-work-ignores-builtin-flag @@@ src/project_board_cache/cache.rs @@@ code\.board\.id\(\) == key && code\.builtin\) @@@ code.board.id() == key)
+seeds-lack-triage-substitution @@@ src/project_board_cache/cache.rs @@@ work_seed_with_triage\(\)\s*\} else \{\s*seed\.clone\(\) @@@ seed.clone()\n } else {\n seed.clone()
+seed-for-new-project-gets-triage @@@ src/project_board_cache/cache.rs @@@ created_by_new_project =\s*row\.is_some_and\(\|row\| row\.created_by == NEW_PROJECT_SEED_ACTOR\); @@@ created_by_new_project = false;
+seed-for-app-board-last @@@ src/project_board_cache/cache.rs @@@ if app\.is_some\(\) \{ @@@ if false {
+remember-board-never-replaces @@@ src/project_board_cache/cache.rs @@@ Some\(known\) => \*known = board, @@@ Some(_) => {}
+new-project-seed-without-actor @@@ src/project_board_cache/cache.rs @@@ actor: Some\(NEW_PROJECT_SEED_ACTOR\.to_owned\(\)\), @@@ actor: None,
+new-project-work-not-only-into-empty @@@ src/project_board_cache/cache.rs @@@ only_into_empty: self\.inner\.only_into_empty\(\), @@@ only_into_empty: Vec::new(),
+new-project-seeds-ignore-code-boards @@@ src/project_board_cache/cache.rs @@@ if !self\.inner\.seeds\.is_empty\(\) \|\| !into_empty\.is_empty\(\) \{ @@@ if !into_empty.is_empty() {
+for-project-blank-scope-needs-both @@@ src/project_board_cache/cache.rs @@@ scope\.org_id\.is_empty\(\) \|\| scope\.factory_project_id\.is_empty\(\) @@@ scope.org_id.is_empty()
+for-project-cold-warns-loudly @@@ src/project_board_cache/cache.rs @@@ true,\s*\);\s*ForProject \{\s*registry: code,\s*warm_up, @@@ false,\n );\n ForProject {\n registry: code,\n warm_up,
+for-project-cold-never-drives-load @@@ src/project_board_cache/cache.rs @@@ flight\.drive\(\); @@@ 
+invalidate-keeps-generation @@@ src/project_board_cache/cache.rs @@@ state\.generations\.insert\(key\.clone\(\), next\); @@@ let _ = next;
+invalidate-keeps-running-load @@@ src/project_board_cache/cache.rs @@@ state\.loading\.remove\(&key\);\s*if let Some\(entry\) @@@ if let Some(entry)
+invalidate-keeps-entry-fresh @@@ src/project_board_cache/cache.rs @@@ entry\.checked_at\.set\(f64::NEG_INFINITY\); @@@ entry.checked_at.set(entry.checked_at.get());
+preload-swallows-list-failure @@@ src/project_board_cache/cache.rs @@@ source\.list_all\(\)\.await\?, @@@ source.list_all().await.unwrap_or_default(),
+preload-warning-text @@@ src/project_board_cache/cache.rs @@@ did not load at startup; they load on first use @@@ did not load
+preload-skips-every-other-project @@@ src/project_board_cache/cache.rs @@@ next\.set\(next\.get\(\) \+ 1\); @@@ next.set(next.get() + 2);
+compile-unstored-board-keeps-details @@@ src/project_board_cache/compile.rs @@@ self\.details\.delete\(id\);\s*if !self @@@ if !self
+compile-unstored-problem-when-seeded @@@ src/project_board_cache/compile.rs @@@ if !self\.inner\.state\.borrow\(\)\.seeded\.contains @@@ if self.inner.state.borrow().seeded.contains
+compile-unstored-problem-text @@@ src/project_board_cache/compile.rs @@@ Factory stores it on the next load\. @@@ Factory stores it later.
+compile-review-seed-served @@@ src/project_board_cache/compile.rs @@@ if id == REVIEW_BOARD_KEY && is_untouched_review_seed\(row\) @@@ if id == REVIEW_BOARD_KEY && !is_untouched_review_seed(row)
+compile-owns-review-any-row @@@ src/project_board_cache/compile.rs @@@ \.is_some_and\(\|row\| !is_untouched_review_seed\(row\)\) @@@ .is_some_and(|_| true)
+compile-review-served-when-owned @@@ src/project_board_cache/compile.rs @@@ if review_in_use && !owns_review \{ @@@ if review_in_use {
+compile-code-review-editable @@@ src/project_board_cache/compile.rs @@@ editable: false, @@@ editable: true,
+compile-first-row-wins @@@ src/project_board_cache/compile.rs @@@ self\.rows\.iter\(\)\.rev\(\)\.find @@@ self.rows.iter().find
+report-dedup-ignores-revision @@@ src/project_board_cache/compile.rs @@@ row\.key,\s*row\.revision\s*\); @@@ row.key,\n 0\n );
+report-drops-problems @@@ src/project_board_cache/compile.rs @@@ self\.problems\.extend\(messages\); @@@ drop(messages);
+report-warning-lacks-project @@@ src/project_board_cache/compile.rs @@@ format!\("\{message\} \(project \{\}\)", self\.scope\.factory_project_id\) @@@ message.clone()
+load-failure-problem-text @@@ src/project_board_cache/compile.rs @@@ could not be loaded: @@@ could not load: 
+merged-drops-skill-problems @@@ src/project_board_cache/compile.rs @@@ all\.extend\(self\.skill_problems\(&board\)\); @@@ let _ = &board;
+merged-details-become-stored @@@ src/project_board_cache/compile.rs @@@ BoardDetails \{\s*problems: all,\s*\.\.known\s*\}, @@@ BoardDetails {\n problems: all,\n source: DetailsSource::Stored,\n editable: known.editable,\n },
+stored-pass-recompiles-code-boards @@@ src/project_board_cache/compile.rs @@@ if self\.inner\.code_registry\.has\(&row\.key\) \{ @@@ if false {
+stored-review-row-served-when-not-owned @@@ src/project_board_cache/compile.rs @@@ if row\.key == REVIEW_BOARD_KEY && !owns_review \{ @@@ if false {
+stored-board-source @@@ src/project_board_cache/compile.rs @@@ source: DetailsSource::Stored,\s*editable: true, @@@ source: DetailsSource::App,\n editable: true,
+stored-board-skill-problems-dropped @@@ src/project_board_cache/compile.rs @@@ problems: self\.skill_problems\(&board\), @@@ problems: Vec::new(),
+seed-repeats-for-seeded-project @@@ src/project_board_cache/seeding.rs @@@ if self\.state\.borrow\(\)\.seeded\.contains\(key\) \{ @@@ if false {
+seed-never-marks-project-seeded @@@ src/project_board_cache/seeding.rs @@@ Ok\(\(\)\) => \{\s*self\.state\.borrow_mut\(\)\.seeded\.insert\(key\.to_owned\(\)\);\s*\} @@@ Ok(()) => {}
+seed-failure-warning-text @@@ src/project_board_cache/seeding.rs @@@ Factory stores them on the next load @@@ Factory retries
+seed-failure-warns-every-time @@@ src/project_board_cache/seeding.rs @@@ format!\("seed:\{key\}"\) @@@ format!("seed:{key}:{}", self.state.borrow().warned.len())
+seed-skips-without-app-boards @@@ src/project_board_cache/seeding.rs @@@ if !self\.seeds\.is_empty\(\) \|\| !into_empty\.is_empty\(\) \{ @@@ if !into_empty.is_empty() {
+release-hook-runs-for-every-board @@@ src/project_board_cache/seeding.rs @@@ Some\(release\) if board == REVIEW_BOARD_KEY => @@@ Some(release) =>
+adopt-any-review-row @@@ src/project_board_cache/seeding.rs @@@ when: Rc::new\(is_untouched_review_seed\), @@@ when: Rc::new(|_| true),
+adopt-never-attempted @@@ src/project_board_cache/seeding.rs @@@ if let Some\(review\) = review \{ @@@ if let Some(review) = review.filter(|_| false) {
+migrate-ignores-seeded-before @@@ src/project_board_cache/seeding.rs @@@ self\.migrate\(scope, seeded\)\.await @@@ self.migrate(scope, None).await
+migrations-ignore-builtin-work @@@ src/project_board_cache/seeding.rs @@@ \.any\(\|code\| code\.board\.id\(\) == key && code\.builtin\) @@@ .any(|code| code.board.id() == key)
+migration-runs-over-app-board @@@ src/project_board_cache/seeding.rs @@@ state\.app_boards\.iter\(\)\.any\(\|known\| known\.key == board\) @@@ false
+migration-runs-over-unseeded-board @@@ src/project_board_cache/seeding.rs @@@ seeded_before\.is_some_and\(\|seeded\| !seeded\.iter\(\)\.any\(\|k\| k == board\)\) @@@ false
+migration-log-text @@@ src/project_board_cache/seeding.rs @@@ Migrated the boards of project @@@ Migrated boards of project
+migration-silent-when-unchanged-logged @@@ src/project_board_cache/seeding.rs @@@ if changed\.is_empty\(\) \{\s*return Ok\(\(\)\);\s*\} @@@ 
+migration-log-field-separator @@@ src/project_board_cache/seeding.rs @@@ change\.filled\.join\(", "\) @@@ change.filled.join(",")
+migration-log-board-separator @@@ src/project_board_cache/seeding.rs @@@ filled\.join\("; "\) @@@ filled.join(", ")
+occupied-phases-read-without-settings @@@ src/project_board_cache/seeding.rs @@@ \(Some\(_\), Some\(occupied\)\) @@@ (_, Some(occupied))
+migration-warning-dedup-key @@@ src/project_board_cache/seeding.rs @@@ format!\("migration:\{\}:\{message\}", scope\.key\(\)\) @@@ format!("migration:{message}")
+migration-warning-lacks-project @@@ src/project_board_cache/seeding.rs @@@ &format!\("\{message\} \(project \{\}\)", scope\.factory_project_id\), @@@ message,
+migration-code-phases-skip-first @@@ src/project_board_cache/seeding.rs @@@ \.map\(\|phase\| phase\.key\.clone\(\)\) @@@ .skip(1).map(|phase| phase.key.clone())

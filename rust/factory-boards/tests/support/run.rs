@@ -414,8 +414,11 @@ impl Run {
             }
             "remember" => {
                 let name = text(step, "board")?;
-                self.cache
-                    .remember_board_for_all_projects(self.library.definition(&name)?);
+                let mut board = self.library.definition(&name)?;
+                if let Some(renamed) = opt_text(step, "name") {
+                    board.name = renamed;
+                }
+                self.cache.remember_board_for_all_projects(board);
                 json!(name)
             }
             "seeds" => json!(
