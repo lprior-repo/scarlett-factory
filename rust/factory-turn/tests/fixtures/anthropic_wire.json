@@ -1,0 +1,135 @@
+{
+  "blank_user_text": {
+    "input": {
+      "instructions": "Be brief.",
+      "prompt": "",
+      "model": "claude-test",
+      "tools": []
+    },
+    "request": {
+      "path": "/v1/messages",
+      "headers": {
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+        "x-api-key": "test-key"
+      },
+      "body": {
+        "model": "claude-test",
+        "max_tokens": 128000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Be brief."
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": ""
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "root_allof_tool": {
+    "input": {
+      "instructions": "Be brief.",
+      "prompt": "go",
+      "model": "claude-test",
+      "tools": [
+        {
+          "name": "combine",
+          "description": "Combine two parts.",
+          "inputSchema": {
+            "type": "object",
+            "allOf": [
+              {
+                "properties": {
+                  "a": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "a"
+                ]
+              },
+              {
+                "properties": {
+                  "b": {
+                    "type": "number"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "request": {
+      "path": "/v1/messages",
+      "headers": {
+        "anthropic-beta": "structured-outputs-2025-11-13",
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+        "x-api-key": "test-key"
+      },
+      "body": {
+        "model": "claude-test",
+        "max_tokens": 128000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Be brief."
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "go"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "combine",
+            "description": "Combine two parts.",
+            "input_schema": {
+              "type": "object",
+              "allOf": [
+                {
+                  "properties": {
+                    "a": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "a"
+                  ]
+                },
+                {
+                  "properties": {
+                    "b": {
+                      "type": "number"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "tool_choice": {
+          "type": "auto"
+        }
+      }
+    }
+  }
+}
