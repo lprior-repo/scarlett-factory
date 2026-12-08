@@ -107,7 +107,11 @@ jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/hea
     printf 'Native datasets HTTP diverged from the shipped original\n' >&2
     return 1
   fi
-  printf 'PASS native datasets/experiments: %s HTTP cases\n' "$(jq -s length "$LAB/original.jsonl")"
+  if ! diff -u <(jq -cS . "$LAB/fake.provider.original.jsonl") <(jq -cS . "$LAB/fake.provider.native.jsonl"); then
+    printf 'Native provider requests diverged from the shipped original\n' >&2
+    return 1
+  fi
+  printf 'PASS native datasets/experiments: %s HTTP cases, %s provider requests\n' "$(jq -s length "$LAB/original.jsonl")" "$(jq -s length "$LAB/fake.provider.original.jsonl")"
 }
 
 if [[ ${1:-} == --inner ]]; then

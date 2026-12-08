@@ -3,7 +3,12 @@
 //! and `google` their native APIs, `mastra/` ids the Mastra gateway, and other `models.dev`
 //! providers an OpenAI-compatible chat completions endpoint.
 
-use axum::http::{StatusCode, header};
+use std::collections::BTreeMap;
+
+use axum::http::StatusCode;
+use factory_turn::FactoryError;
+use factory_turn::provider::WireRequest;
+use factory_turn::rig_http::{RawReply, RigHttp};
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agent_generate::{output_text, post_responses};
@@ -55,7 +60,7 @@ pub(super) async fn structured_output_text(
                 "schema":openai_strict_schema(schema)
             }}
         });
-        let response = raw_provider_json(post_responses(body).await)?;
+        let response = provider_json(post_responses(body).await.ok_or_else(provider_failed)?)?;
         return Ok(output_text(&response).map(str::to_owned));
     }
     if provider == "mastra" {
@@ -87,15 +92,17 @@ async fn post_chat_completions(
     api_key: &str,
     body: &Value,
 ) -> Result<Option<String>, DispatchError> {
-    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let sent = reqwest::Client::new()
-        .post(url)
-        .bearer_auth(api_key)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(serde_json::to_vec(body).unwrap_or_default())
-        .send()
-        .await;
-    let response = provider_json(Some(sent)).await?;
+    let bearer = format!("Bearer {api_key}");
+    let response = post_json(
+        base_url,
+        "/chat/completions".to_owned(),
+        &[
+            ("authorization", bearer.as_str()),
+            ("content-type", "application/json"),
+        ],
+        body.clone(),
+    )
+    .await?;
     Ok(response["choices"][0]["message"]["content"]
         .as_str()
         .map(str::to_owned))
@@ -167,18 +174,16 @@ async fn gemini_generate_content(
             "responseSchema": gemini_schema(schema)
         }
     });
-    let url = format!(
-        "{}/{model_path}:generateContent",
-        base_url.trim_end_matches('/')
-    );
-    let sent = reqwest::Client::new()
-        .post(url)
-        .header("x-goog-api-key", api_key)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(serde_json::to_vec(&body).unwrap_or_default())
-        .send()
-        .await;
-    let response = provider_json(Some(sent)).await?;
+    let response = post_json(
+        &base_url,
+        format!("/{model_path}:generateContent"),
+        &[
+            ("x-goog-api-key", api_key),
+            ("content-type", "application/json"),
+        ],
+        body,
+    )
+    .await?;
     Ok(gemini_text(&response))
 }
 
@@ -241,47 +246,37 @@ fn missing_provider_config(provider: &str, model: &str) -> DispatchError {
     )
 }
 
-/// Reads a provider response as JSON; a missing base url, transport error, or non-2xx status
-/// maps to the same 502 responses the original gives.
-async fn provider_json(
-    sent: Option<reqwest::Result<reqwest::Response>>,
+/// POSTs a JSON body to `path` under `base_url` through Rig's transport and parses the reply.
+async fn post_json(
+    base_url: &str,
+    path: String,
+    headers: &[(&str, &str)],
+    body: Value,
 ) -> Result<Value, DispatchError> {
-    let response = match sent {
-        Some(Ok(response)) if response.status().is_success() => response,
-        Some(Ok(response)) => {
-            return Err((
-                StatusCode::BAD_GATEWAY,
-                format!(
-                    "Model provider returned HTTP {}",
-                    response.status().as_u16()
-                ),
-            ));
-        }
-        None | Some(Err(_)) => return Err(provider_failed()),
+    let http = RigHttp::new(base_url.trim_end_matches('/')).map_err(|_| provider_failed())?;
+    let request = WireRequest {
+        path,
+        headers: headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect::<BTreeMap<_, _>>(),
+        body,
     };
-    let raw = response.bytes().await.map_err(|_| provider_failed())?;
-    serde_json::from_slice(&raw).map_err(|_| {
-        (
-            StatusCode::BAD_GATEWAY,
-            "Invalid response from model provider".to_owned(),
-        )
-    })
+    provider_json(http.send_raw(&request).await)
 }
 
-/// Reads a Rig-transport reply as JSON; a missing base url, transport error, or non-2xx status
-/// maps to the same 502 responses the original gives.
-fn raw_provider_json(
-    sent: Option<Result<factory_turn::rig_http::RawReply, factory_turn::FactoryError>>,
-) -> Result<Value, DispatchError> {
+/// Reads a Rig-transport reply as JSON; a transport error or non-2xx status maps to the same 502
+/// responses the original gives.
+fn provider_json(sent: Result<RawReply, FactoryError>) -> Result<Value, DispatchError> {
     let response = match sent {
-        Some(Ok(response)) if (200..300).contains(&response.status) => response,
-        Some(Ok(response)) => {
+        Ok(response) if (200..300).contains(&response.status) => response,
+        Ok(response) => {
             return Err((
                 StatusCode::BAD_GATEWAY,
                 format!("Model provider returned HTTP {}", response.status),
             ));
         }
-        None | Some(Err(_)) => return Err(provider_failed()),
+        Err(_) => return Err(provider_failed()),
     };
     serde_json::from_slice(&response.body).map_err(|_| {
         (
@@ -407,16 +402,17 @@ async fn anthropic_messages(
             "schema": anthropic_schema(schema)
         }}
     });
-    let url = format!("{}/messages", base_url.trim_end_matches('/'));
-    let sent = reqwest::Client::new()
-        .post(url)
-        .header("x-api-key", api_key)
-        .header("anthropic-version", "2023-06-01")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(serde_json::to_vec(&body).unwrap_or_default())
-        .send()
-        .await;
-    let response = provider_json(Some(sent)).await?;
+    let response = post_json(
+        &base_url,
+        "/messages".to_owned(),
+        &[
+            ("x-api-key", api_key),
+            ("anthropic-version", "2023-06-01"),
+            ("content-type", "application/json"),
+        ],
+        body,
+    )
+    .await?;
     Ok(anthropic_text(&response))
 }
 
