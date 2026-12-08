@@ -48,44 +48,53 @@ impl SessionRegistry {
         self.lock().get(id).cloned()
     }
 
-    /// Return the live session for `spec.id`, creating it when absent. The org seed
-    /// runs before the session is published, so nobody reads it unseeded.
-    /// Errors when the live session belongs to another resource.
+    /// Return the live session for `spec.id`, creating it when absent. The org seed runs
+    /// before a new session is published, so nobody reads it unseeded. An existing session
+    /// is adopted instead, as the shipped `createSession` does (see `adopt`).
     pub fn create_session(&self, spec: SessionSpec) -> Result<Arc<LiveSession>, SessionError> {
-        let SessionSpec {
-            id,
-            owner_id,
-            resource_id,
-            resource_explicit,
-            org_id,
-            thread_id,
-            project_id,
-            initial_state,
-        } = spec;
-        if let Some(existing) = self.get_session(&id) {
-            return check_resource(existing, &resource_id, resource_explicit);
+        if let Some(existing) = self.get_session(&spec.id) {
+            return adopt(existing, &spec);
         }
         let mut session = LiveSession::new(
-            id.clone(),
-            owner_id,
-            resource_id.clone(),
-            thread_id,
-            project_id,
-            initial_state,
+            spec.id.clone(),
+            spec.owner_id.clone(),
+            spec.resource_id.clone(),
+            spec.thread_id.clone(),
+            spec.project_id.clone(),
+            spec.initial_state.clone(),
         );
-        seed_session_org(&mut session, org_id.as_deref()).unwrap_or_else(|never| match never {});
+        seed_session_org(&mut session, spec.org_id.as_deref())
+            .unwrap_or_else(|never| match never {});
         let mut sessions = self.lock();
-        if let Some(existing) = sessions.get(&id) {
-            return check_resource(existing.clone(), &resource_id, resource_explicit);
+        if let Some(existing) = sessions.get(&spec.id).cloned() {
+            drop(sessions);
+            return adopt(existing, &spec);
         }
         let session = Arc::new(session);
-        sessions.insert(id, session.clone());
+        sessions.insert(spec.id, session.clone());
         Ok(session)
     }
 }
 
-/// The shipped `createSession` rejects only a resource the caller named. An omitted one
-/// returns the live session as-is; its FGA gate is not ported here.
+/// Adopt the live session for a repeated `createSession`: check the named resource, switch
+/// to the requested thread when it differs, and re-seed the org. An omitted resource returns
+/// the session as-is: the shipped FGA check runs only with a configured FGA provider, and
+/// Scarlett configures none. An empty thread id is ignored, as the shipped truthiness test does.
+fn adopt(session: Arc<LiveSession>, spec: &SessionSpec) -> Result<Arc<LiveSession>, SessionError> {
+    let session = check_resource(session, &spec.resource_id, spec.resource_explicit)?;
+    if let Some(thread_id) = spec
+        .thread_id
+        .as_deref()
+        .filter(|thread| !thread.is_empty())
+        && session.current_thread().as_deref() != Some(thread_id)
+    {
+        session.switch_thread(thread_id);
+    }
+    session.seed_org(spec.org_id.as_deref());
+    Ok(session)
+}
+
+/// The shipped `createSession` rejects only a resource the caller named.
 fn check_resource(
     session: Arc<LiveSession>,
     resource_id: &str,
@@ -202,5 +211,81 @@ mod tests {
             session.state().value("factoryOrgUnresolved"),
             Some(json!(0))
         );
+    }
+
+    /// Replays `harness-recorder/fixtures/session-create-existing.json`, recorded from the
+    /// shipped `createSession` (`agent-controller-uT4kW9LT.js:7726-7790`): re-creating a live
+    /// session without a resource returns that same session, and its resource and thread stay.
+    #[test]
+    fn an_omitted_resource_returns_the_existing_session_as_the_original_does() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../parity/harness-recorder/fixtures/session-create-existing.json"
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let case = &fixture["cases"][0];
+        let registry = SessionRegistry::new();
+        let first = registry
+            .create_session(spec("s1", "r1", None))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let default = case["effectiveDefaultResourceId"]
+            .as_str()
+            .unwrap_or_default();
+        let second = registry
+            .create_session(SessionSpec {
+                resource_explicit: false,
+                ..spec("s1", default, None)
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            json!(Arc::ptr_eq(&first, &second)),
+            case["secondCreate"]["sameObject"]
+        );
+        assert_eq!(
+            json!(second.resource_id()),
+            case["secondCreate"]["resourceId"]
+        );
+        assert_eq!(
+            json!(first.current_thread() == second.current_thread()),
+            case["sameThread"]
+        );
+    }
+
+    /// Shipped `createSession` (`agent-controller-uT4kW9LT.js:7761-7773`): a repeated create
+    /// with a different thread id switches the live session to that thread.
+    #[test]
+    fn a_repeated_create_switches_to_the_requested_thread() {
+        let registry = SessionRegistry::new();
+        registry
+            .create_session(SessionSpec {
+                thread_id: Some("t1".to_owned()),
+                ..spec("s1", "r1", None)
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        let second = registry
+            .create_session(SessionSpec {
+                thread_id: Some("t2".to_owned()),
+                ..spec("s1", "r1", None)
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(second.current_thread().as_deref(), Some("t2"));
+    }
+
+    /// The shipped truthiness test (`if (threadId && ...)`) ignores an empty thread id.
+    #[test]
+    fn an_empty_thread_id_on_a_repeated_create_keeps_the_current_thread() {
+        let registry = SessionRegistry::new();
+        registry
+            .create_session(SessionSpec {
+                thread_id: Some("t1".to_owned()),
+                ..spec("s1", "r1", None)
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        let second = registry
+            .create_session(SessionSpec {
+                thread_id: Some(String::new()),
+                ..spec("s1", "r1", None)
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(second.current_thread().as_deref(), Some("t1"));
     }
 }

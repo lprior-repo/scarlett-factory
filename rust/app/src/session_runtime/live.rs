@@ -1,24 +1,26 @@
 //! One live session: identity, thread binding, and state. Mirrors the session record `createSession` builds.
 
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::live_sessions::PendingSuspension;
-use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore};
+use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore, plan_org_seed};
 use serde_json::{Map, Value};
 
 use super::state::LiveSessionState;
 
-/// A session the registry tracks. Identity fields are fixed at creation; state changes
-/// through `&self`.
+/// A session the registry tracks. Identity fields are fixed at creation; the thread, the
+/// turn count, the pending approvals and the state change through `&self`.
 #[derive(Debug)]
 pub struct LiveSession {
     id: String,
     owner_id: String,
     resource_id: String,
-    thread_id: Option<String>,
+    thread_id: Mutex<Option<String>>,
     project_id: Option<String>,
-    running: AtomicBool,
+    active_turns: AtomicUsize,
+    pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
 }
 
@@ -35,9 +37,10 @@ impl LiveSession {
             id,
             owner_id,
             resource_id,
-            thread_id,
+            thread_id: Mutex::new(thread_id),
             project_id,
-            running: AtomicBool::new(false),
+            active_turns: AtomicUsize::new(0),
+            pending: Mutex::new(Vec::new()),
             state: LiveSessionState::new(initial_state),
         }
     }
@@ -58,9 +61,78 @@ impl LiveSession {
         &self.state
     }
 
-    /// Set while a turn is in flight; `send_message` holds it for the turn's duration.
-    pub(super) fn set_running(&self, running: bool) {
-        self.running.store(running, Ordering::Release);
+    /// The thread the session is bound to now, which a thread switch changes.
+    pub fn current_thread(&self) -> Option<String> {
+        self.thread_slot().clone()
+    }
+
+    fn thread_slot(&self) -> MutexGuard<'_, Option<String>> {
+        self.thread_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn pending_slot(&self) -> MutexGuard<'_, Vec<PendingSuspension>> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Bind the session to `thread_id`, as `session.thread.switch` does.
+    pub(super) fn switch_thread(&self, thread_id: &str) {
+        *self.thread_slot() = Some(thread_id.to_owned());
+    }
+
+    /// Count a turn as in flight; the session is running while any turn is.
+    pub(super) fn begin_turn(&self) {
+        self.active_turns.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(super) fn end_turn(&self) {
+        self.active_turns.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Fold one turn's events into the pending approvals, as the dist's event reducer does:
+    /// `tool_approval_required` adds the call (once, in arrival order) and `tool_end` drops it.
+    pub(super) fn record_events(&self, events: &[Value]) {
+        let mut pending = self.pending_slot();
+        for event in events {
+            let Some(tool_call_id) = event.get("toolCallId").and_then(Value::as_str) else {
+                continue;
+            };
+            match event.get("type").and_then(Value::as_str) {
+                Some("tool_approval_required") => {
+                    if !pending.iter().any(|p| p.tool_call_id == tool_call_id) {
+                        pending.push(PendingSuspension {
+                            tool_call_id: tool_call_id.to_owned(),
+                            tool_name: event
+                                .get("toolName")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned(),
+                        });
+                    }
+                }
+                Some("tool_end") => pending.retain(|p| p.tool_call_id != tool_call_id),
+                _ => {}
+            }
+        }
+    }
+
+    /// Seed the org state for `org_id`, as `seedSessionOrg` runs on every `createSession`.
+    pub(super) fn seed_org(&self, org_id: Option<&str>) {
+        let state = self.read_org_state().unwrap_or_else(|never| match never {});
+        if let Some(updates) = plan_org_seed(&state, org_id) {
+            self.apply_org_updates(&updates);
+        }
+    }
+
+    fn apply_org_updates(&self, updates: &OrgUpdates) {
+        if let Some(org_id) = &updates.factory_org_id {
+            self.state.set("factoryOrgId", Value::from(org_id.as_str()));
+        }
+        if let Some(unresolved) = updates.factory_org_unresolved {
+            self.state
+                .set("factoryOrgUnresolved", Value::from(unresolved));
+        }
     }
 }
 
@@ -70,20 +142,19 @@ impl factory_live_sessions::live_sessions::LiveSession for LiveSession {
     }
 
     fn is_running(&self) -> bool {
-        self.running.load(Ordering::Acquire)
+        self.active_turns.load(Ordering::Acquire) > 0
     }
 
-    fn thread_id(&self) -> Option<&str> {
-        self.thread_id.as_deref()
+    fn thread_id(&self) -> Option<String> {
+        self.current_thread()
     }
 
-    fn project_id(&self) -> Option<&str> {
-        self.project_id.as_deref()
+    fn project_id(&self) -> Option<String> {
+        self.project_id.clone()
     }
 
-    /// The approval stream that parks a run is not on this branch yet, so no suspension is recorded.
     fn pending_suspensions(&self) -> Vec<PendingSuspension> {
-        Vec::new()
+        self.pending_slot().clone()
     }
 }
 
@@ -118,13 +189,7 @@ impl SessionOrgStore for LiveSession {
     }
 
     fn write_org_state(&mut self, updates: &OrgUpdates) -> Result<(), Infallible> {
-        if let Some(org_id) = &updates.factory_org_id {
-            self.state.set("factoryOrgId", Value::from(org_id.as_str()));
-        }
-        if let Some(unresolved) = updates.factory_org_unresolved {
-            self.state
-                .set("factoryOrgUnresolved", Value::from(unresolved));
-        }
+        self.apply_org_updates(updates);
         Ok(())
     }
 }
