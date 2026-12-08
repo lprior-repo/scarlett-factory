@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
 
-use crate::commit_queue::{CommitQueue, Enqueued, Priority, Started};
+use crate::commit_queue::{AbortSignal, CommitQueue, Enqueued, Held, Priority, Rejected, Started};
 
 /// The operation kind `shouldTriggerAsyncObservation` checks for an in-process observation.
 pub const BUFFERING_OBSERVATION_OP: &str = "bufferingObservation";
@@ -129,14 +129,26 @@ impl BufferState {
         self.in_flight.contains_key(key)
     }
 
-    /// `runOMCommit(key, op, { priority })`: queues `work` behind the ops on `key`.
+    /// `runOMCommit(key, op, { priority, abortSignal })` from an op holding `held`.
     pub fn enqueue_commit(
         &mut self,
         key: &str,
         priority: Priority,
         work: CommitWork,
-    ) -> Enqueued<CommitWork> {
-        self.commits.enqueue(key, priority, work)
+        held: &Held,
+        signal: Option<&AbortSignal>,
+    ) -> Result<Enqueued<CommitWork>, Rejected> {
+        self.commits.enqueue(key, priority, work, held, signal)
+    }
+
+    /// `abortSignal` fired for queued op `token` on `key`: `true` when it was still queued.
+    pub fn abort_commit(&mut self, key: &str, token: u64) -> bool {
+        self.commits.abort_queued(key, token)
+    }
+
+    /// Advances the stall clock by `ms`; returns the ops that now hold their keys.
+    pub fn advance_commit_clock(&mut self, ms: u64) -> Vec<Started<CommitWork>> {
+        self.commits.advance(ms)
     }
 
     /// Op `token` on `key` settled: the next queued op on `key`, if any, is returned to run.
@@ -429,20 +441,20 @@ pub fn decide_observation_trigger(
     message_tokens_threshold: Option<f64>,
     current_tokens: f64,
     record: ObservationRecord<'_>,
-) -> TriggerOutcome {
+) -> Result<TriggerOutcome, Rejected> {
     if !is_async_observation_enabled(buffer_tokens) {
-        return TriggerOutcome {
+        return Ok(TriggerOutcome {
             trigger: false,
             flag_write: None,
-        };
+        });
     }
     let mut flag_write = None;
     if record.is_buffering_observation {
         if state.is_op_active(record.id, BUFFERING_OBSERVATION_OP) {
-            return TriggerOutcome {
+            return Ok(TriggerOutcome {
                 trigger: false,
                 flag_write: None,
-            };
+            });
         }
         if storage {
             flag_write = Some(state.enqueue_commit(
@@ -452,7 +464,9 @@ pub fn decide_observation_trigger(
                     record_id: record.id.to_owned(),
                     flag: false,
                 },
-            ));
+                &Held::default(),
+                None,
+            )?);
         }
     }
     let key = observation_buffer_key(lock_key);
@@ -464,8 +478,8 @@ pub fn decide_observation_trigger(
         mem_boundary_tokens: state.last_buffered_boundary(&key).unwrap_or(0.0),
         in_flight: state.has_op(&key),
     };
-    TriggerOutcome {
+    Ok(TriggerOutcome {
         trigger: mastra_memory::om::buffering::should_trigger_async_observation(input),
         flag_write,
-    }
+    })
 }

@@ -12,7 +12,7 @@ use mastra_om::buffering_state::{
     await_buffering, decide_observation_trigger, is_async_observation_enabled,
     is_async_reflection_enabled, lock_state, om_lock_key, reconcile_reflection_buffer_head,
 };
-use mastra_om::commit_queue::{Priority, Started};
+use mastra_om::commit_queue::{AbortSignal, Held, Priority, Rejected, Started};
 use serde_json::{Map, Value, json};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -28,6 +28,8 @@ struct Names {
     releases: HashMap<String, (String, u64)>,
     commit_specs: HashMap<String, CommitSpec>,
     held: HashMap<String, (String, u64)>,
+    signals: HashMap<String, AbortSignal>,
+    queued: HashMap<String, (String, String, u64)>,
     events: Vec<Value>,
     settled: Map<String, Value>,
 }
@@ -37,6 +39,23 @@ struct CommitSpec {
     hold: bool,
     throws: bool,
     value: Tagged,
+    nest: Option<Nest>,
+}
+
+/// A commit an op enqueues while it runs, as `nestCommit` in the generator does.
+#[derive(Clone)]
+struct Nest {
+    name: String,
+    key: String,
+    value: Value,
+}
+
+fn nest_of(step: &Value) -> Result<Nest, Box<dyn std::error::Error>> {
+    Ok(Nest {
+        name: text(step, "name")?.to_owned(),
+        key: text(step, "key")?.to_owned(),
+        value: step["value"].clone(),
+    })
 }
 
 /// A value as `generate.mjs` encodes it: `undefined`, a number (maybe NaN or infinite), or JSON.
@@ -162,6 +181,7 @@ fn drive(
         key,
         token,
         payload,
+        held,
     }) = next
     {
         match payload {
@@ -170,11 +190,17 @@ fn drive(
             }
             CommitWork::Op(name) => {
                 names.events.push(json!(["start", name]));
-                let spec = names
-                    .commit_specs
-                    .get(&name)
-                    .ok_or("commit spec recorded before its op")?;
-                if spec.hold {
+                let (hold, nest) = {
+                    let spec = names
+                        .commit_specs
+                        .get(&name)
+                        .ok_or("commit spec recorded before its op")?;
+                    (spec.hold, spec.nest.clone())
+                };
+                if let Some(nest) = nest {
+                    run_nest(state, names, &held, nest)?;
+                }
+                if hold {
                     names.held.insert(name, (key, token));
                     return Ok(());
                 }
@@ -184,6 +210,41 @@ fn drive(
         next = lock_state(state).finish_commit(&key, token);
     }
     Ok(())
+}
+
+/// The commit a running op enqueues on its own key, or on a key it holds (the dist rejects that).
+fn run_nest(
+    state: &Arc<Mutex<BufferState>>,
+    names: &mut Names,
+    held: &Held,
+    nest: Nest,
+) -> Result<(), Box<dyn std::error::Error>> {
+    names.commit_specs.insert(
+        nest.name.clone(),
+        CommitSpec {
+            hold: false,
+            throws: false,
+            value: tagged(Some(&nest.value)),
+            nest: None,
+        },
+    );
+    let enqueued = lock_state(state).enqueue_commit(
+        &nest.key,
+        Priority::Normal,
+        CommitWork::Op(nest.name.clone()),
+        held,
+        None,
+    );
+    match enqueued {
+        Err(rejected) => {
+            names
+                .settled
+                .insert(nest.name, json!({"err": rejected.to_string()}));
+            Ok(())
+        }
+        Ok(enq) if enq.started.is_none() => Err("nested commit queued behind another op".into()),
+        Ok(enq) => drive(state, names, enq.started),
+    }
 }
 
 async fn run_step(
@@ -336,9 +397,15 @@ async fn run_step(
         }
         "commitStart" => {
             let name = text(step, "name")?.to_owned();
+            let key = text(step, "key")?;
             let priority = match step["priority"].as_str() {
                 Some("reflection") => Priority::Reflection,
                 _ => Priority::Normal,
+            };
+            let signal_name = step["signal"].as_str();
+            let signal = match signal_name {
+                Some(s) => Some(names.signals.get(s).cloned().ok_or("unknown signal")?),
+                None => None,
             };
             names.commit_specs.insert(
                 name.clone(),
@@ -346,14 +413,30 @@ async fn run_step(
                     hold: step["hold"].as_bool().unwrap_or(false),
                     throws: step["throws"].as_bool().unwrap_or(false),
                     value: tagged(step.get("value")),
+                    nest: step.get("nest").map(nest_of).transpose()?,
                 },
             );
             let enqueued = lock_state(state).enqueue_commit(
-                text(step, "key")?,
+                key,
                 priority,
-                CommitWork::Op(name),
+                CommitWork::Op(name.clone()),
+                &Held::default(),
+                signal.as_ref(),
             );
-            drive(state, names, enqueued.started)?;
+            match enqueued {
+                Err(Rejected::Aborted { reason }) => {
+                    names.settled.insert(name, json!({"err": reason}));
+                }
+                Err(rejected) => return Err(rejected.into()),
+                Ok(enq) => {
+                    if let (Some(signal_name), None) = (signal_name, &enq.started) {
+                        names
+                            .queued
+                            .insert(signal_name.to_owned(), (name, key.to_owned(), enq.token));
+                    }
+                    drive(state, names, enq.started)?;
+                }
+            }
             commit_result(names, mark)
         }
         "commitRelease" => {
@@ -391,7 +474,7 @@ async fn run_step(
                             .unwrap_or(false),
                         last_buffered_at_tokens: record["lastBufferedAtTokens"].as_f64(),
                     },
-                );
+                )?;
                 (outcome.trigger, outcome.flag_write)
             };
             if active {
@@ -405,6 +488,34 @@ async fn run_step(
                 .collect();
             json!({"trigger": trigger, "flagCleared": flag_cleared})
         }
+        "newSignal" => {
+            names
+                .signals
+                .insert(text(step, "name")?.to_owned(), AbortSignal::new());
+            Value::Null
+        }
+        "abortSignal" => {
+            let name = text(step, "name")?;
+            let reason = text(step, "reason")?;
+            names
+                .signals
+                .get(name)
+                .ok_or("unknown signal")?
+                .abort(reason);
+            if let Some((commit, key, token)) = names.queued.remove(name)
+                && lock_state(state).abort_commit(&key, token)
+            {
+                names.settled.insert(commit, json!({"err": reason}));
+            }
+            commit_result(names, mark)
+        }
+        "advanceTime" => {
+            let started = lock_state(state).advance_commit_clock(step["ms"].as_u64().ok_or("ms")?);
+            for op in started {
+                drive(state, names, Some(op))?;
+            }
+            commit_result(names, mark)
+        }
         other => return Err(format!("unknown replay op {other}").into()),
     };
     Ok(result)
@@ -414,7 +525,7 @@ async fn run_step(
 async fn buffering_coordinator_matches_the_shipped_replay() -> TestResult {
     let replay: Value = serde_json::from_str(REPLAY)?;
     let steps = replay["steps"].as_array().ok_or("replay has no steps")?;
-    assert_eq!(steps.len(), 105);
+    assert_eq!(steps.len(), 126);
     let state = Arc::new(Mutex::new(BufferState::default()));
     let mut names = Names::default();
     for (index, step) in steps.iter().enumerate() {

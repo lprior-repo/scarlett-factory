@@ -104,4 +104,25 @@
  {"op":"commitStart","key":"thread:tag","name":"V4"},
  {"op":"trigger","bufferTokens":1000,"currentTokens":{"$num":"NaN"},"lockKey":"thread:tag","record":{"id":"vn","isBufferingObservation":false,"lastBufferedAtTokens":0}},
  {"op":"trigger","bufferTokens":1000,"currentTokens":{"$num":"Infinity"},"lockKey":"thread:tag","record":{"id":"vi","isBufferingObservation":false,"lastBufferedAtTokens":0}}
+ ,{"op":"commitStart","key":"thread:stall","name":"S1","hold":true,"value":"s1"}
+ ,{"op":"commitStart","key":"thread:stall","name":"S2","value":"s2"}
+ ,{"op":"advanceTime","ms":59999}
+ ,{"op":"advanceTime","ms":1}
+ ,{"op":"commitRelease","name":"S1"}
+ ,{"op":"commitStart","key":"thread:abort","name":"Q1","hold":true,"value":"q1"}
+ ,{"op":"newSignal","name":"QA"}
+ ,{"op":"commitStart","key":"thread:abort","name":"Q2","signal":"QA","value":"q2"}
+ ,{"op":"commitStart","key":"thread:abort","name":"Q3","value":"q3"}
+ ,{"op":"abortSignal","name":"QA","reason":"cancel QA"}
+ ,{"op":"commitRelease","name":"Q1"}
+ ,{"op":"newSignal","name":"QB"}
+ ,{"op":"commitStart","key":"thread:started","name":"P1","hold":true,"signal":"QB","value":"p1"}
+ ,{"op":"abortSignal","name":"QB","reason":"cancel QB"}
+ ,{"op":"commitRelease","name":"P1"}
+ ,{"op":"newSignal","name":"QC"}
+ ,{"op":"abortSignal","name":"QC","reason":"pre QC"}
+ ,{"op":"commitStart","key":"thread:pre","name":"PA1","signal":"QC","value":"pa1"}
+ ,{"op":"commitStart","key":"thread:pre","name":"PA2","value":"pa2"}
+ ,{"op":"commitStart","key":"thread:re","name":"RE1","value":"re1","nest":{"name":"RE1i","key":"thread:re","value":"re1i"}}
+ ,{"op":"commitStart","key":"thread:no","name":"NO1","value":"no1","nest":{"name":"NO1i","key":"thread:no_inner","value":"no1i"}}
 ]

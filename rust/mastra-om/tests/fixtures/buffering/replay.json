@@ -1578,6 +1578,1432 @@
         "trigger": true,
         "flagCleared": []
       }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:stall",
+      "name": "S1",
+      "hold": true,
+      "value": "s1",
+      "result": {
+        "events": [
+          [
+            "start",
+            "S1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:stall",
+      "name": "S2",
+      "value": "s2",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "advanceTime",
+      "ms": 59999,
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "advanceTime",
+      "ms": 1,
+      "result": {
+        "events": [
+          [
+            "start",
+            "S2"
+          ],
+          [
+            "end",
+            "S2"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitRelease",
+      "name": "S1",
+      "result": {
+        "events": [
+          [
+            "end",
+            "S1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:abort",
+      "name": "Q1",
+      "hold": true,
+      "value": "q1",
+      "result": {
+        "events": [
+          [
+            "start",
+            "Q1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          }
+        }
+      }
+    },
+    {
+      "op": "newSignal",
+      "name": "QA",
+      "result": null
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:abort",
+      "name": "Q2",
+      "signal": "QA",
+      "value": "q2",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:abort",
+      "name": "Q3",
+      "value": "q3",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          }
+        }
+      }
+    },
+    {
+      "op": "abortSignal",
+      "name": "QA",
+      "reason": "cancel QA",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitRelease",
+      "name": "Q1",
+      "result": {
+        "events": [
+          [
+            "end",
+            "Q1"
+          ],
+          [
+            "start",
+            "Q3"
+          ],
+          [
+            "end",
+            "Q3"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          }
+        }
+      }
+    },
+    {
+      "op": "newSignal",
+      "name": "QB",
+      "result": null
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:started",
+      "name": "P1",
+      "hold": true,
+      "signal": "QB",
+      "value": "p1",
+      "result": {
+        "events": [
+          [
+            "start",
+            "P1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          }
+        }
+      }
+    },
+    {
+      "op": "abortSignal",
+      "name": "QB",
+      "reason": "cancel QB",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitRelease",
+      "name": "P1",
+      "result": {
+        "events": [
+          [
+            "end",
+            "P1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          },
+          "P1": {
+            "ok": "p1"
+          }
+        }
+      }
+    },
+    {
+      "op": "newSignal",
+      "name": "QC",
+      "result": null
+    },
+    {
+      "op": "abortSignal",
+      "name": "QC",
+      "reason": "pre QC",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          },
+          "P1": {
+            "ok": "p1"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:pre",
+      "name": "PA1",
+      "signal": "QC",
+      "value": "pa1",
+      "result": {
+        "events": [],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          },
+          "P1": {
+            "ok": "p1"
+          },
+          "PA1": {
+            "err": "pre QC"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:pre",
+      "name": "PA2",
+      "value": "pa2",
+      "result": {
+        "events": [
+          [
+            "start",
+            "PA2"
+          ],
+          [
+            "end",
+            "PA2"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          },
+          "P1": {
+            "ok": "p1"
+          },
+          "PA1": {
+            "err": "pre QC"
+          },
+          "PA2": {
+            "ok": "pa2"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:re",
+      "name": "RE1",
+      "value": "re1",
+      "nest": {
+        "name": "RE1i",
+        "key": "thread:re",
+        "value": "re1i"
+      },
+      "result": {
+        "events": [
+          [
+            "start",
+            "RE1"
+          ],
+          [
+            "end",
+            "RE1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          },
+          "P1": {
+            "ok": "p1"
+          },
+          "PA1": {
+            "err": "pre QC"
+          },
+          "PA2": {
+            "ok": "pa2"
+          },
+          "RE1i": {
+            "err": "Re-entrant observational memory commit on \"thread:re\": an op cannot enqueue on the key it holds."
+          },
+          "RE1": {
+            "ok": "re1"
+          }
+        }
+      }
+    },
+    {
+      "op": "commitStart",
+      "key": "thread:no",
+      "name": "NO1",
+      "value": "no1",
+      "nest": {
+        "name": "NO1i",
+        "key": "thread:no_inner",
+        "value": "no1i"
+      },
+      "result": {
+        "events": [
+          [
+            "start",
+            "NO1"
+          ],
+          [
+            "start",
+            "NO1i"
+          ],
+          [
+            "end",
+            "NO1i"
+          ],
+          [
+            "end",
+            "NO1"
+          ]
+        ],
+        "settled": {
+          "F1": {
+            "ok": "f1"
+          },
+          "F3": {
+            "ok": "f3"
+          },
+          "F2": {
+            "ok": "f2"
+          },
+          "F4": {
+            "ok": "f4"
+          },
+          "F5": {
+            "ok": "f5"
+          },
+          "T1": {
+            "err": "boom T1"
+          },
+          "T2": {
+            "ok": "after"
+          },
+          "T3": {
+            "err": "boom T3"
+          },
+          "T4": {
+            "ok": "after4"
+          },
+          "H1": {
+            "ok": "h1"
+          },
+          "V1": {
+            "ok": {
+              "$num": "NaN"
+            }
+          },
+          "V2": {
+            "ok": {
+              "$num": "Infinity"
+            }
+          },
+          "V3": {
+            "ok": {
+              "$num": "-Infinity"
+            }
+          },
+          "V4": {
+            "ok": {
+              "$undef": true
+            }
+          },
+          "S2": {
+            "ok": "s2"
+          },
+          "S1": {
+            "ok": "s1"
+          },
+          "Q2": {
+            "err": "cancel QA"
+          },
+          "Q1": {
+            "ok": "q1"
+          },
+          "Q3": {
+            "ok": "q3"
+          },
+          "P1": {
+            "ok": "p1"
+          },
+          "PA1": {
+            "err": "pre QC"
+          },
+          "PA2": {
+            "ok": "pa2"
+          },
+          "RE1i": {
+            "err": "Re-entrant observational memory commit on \"thread:re\": an op cannot enqueue on the key it holds."
+          },
+          "RE1": {
+            "ok": "re1"
+          },
+          "NO1i": {
+            "ok": "no1i"
+          },
+          "NO1": {
+            "ok": "no1"
+          }
+        }
+      }
     }
   ]
 }

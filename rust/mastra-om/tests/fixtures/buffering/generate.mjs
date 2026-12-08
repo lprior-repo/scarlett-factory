@@ -34,10 +34,16 @@ cpSync(memoryDist, path.join(work, "dist"), { recursive: true });
 symlinkSync(path.resolve(memoryDist, "../../.."), path.join(work, "node_modules"));
 writeFileSync(path.join(work, "package.json"), '{"type":"module"}');
 const moduleFile = path.join(work, "dist", "src-CHDmfrJu.js");
+function patchOnce(source, from, to) {
+  if (source.split(from).length !== 2) throw new Error(`dist changed: expected one "${from}"`);
+  return source.replace(from, to);
+}
+let source = readFileSync(moduleFile, "utf8");
+source = patchOnce(source, "const stallTimer = setTimeout(() => {", "const stallTimer = globalThis.__omFakeSetTimeout(() => {");
+source = patchOnce(source, "clearTimeout(stallTimer);", "globalThis.__omFakeClearTimeout(stallTimer);");
 writeFileSync(
   moduleFile,
-  readFileSync(moduleFile, "utf8") +
-    "\nexport { BufferingCoordinator, getOMLockKey, registerOp, unregisterOp, runOMCommit };\n",
+  source + "\nexport { BufferingCoordinator, getOMLockKey, registerOp, unregisterOp, runOMCommit };\n",
 );
 const {
   BufferingCoordinator: BC,
@@ -56,6 +62,17 @@ const releases = new Map(); // name -> release function
 const gates = new Map(); // held commit op name -> resolve
 const events = []; // commit op and flag events, in the order they ran
 const settled = {}; // commit op name -> { ok } | { err }, set when the op settles
+const signals = new Map(); // name -> AbortController
+// The copy's stall timer runs on this clock. advanceTime moves it; timers fire in deadline order.
+let fakeNow = 0;
+let fakeSeq = 0;
+const fakeTimers = new Map(); // id -> { at, fn }
+globalThis.__omFakeSetTimeout = (fn, ms) => {
+  const id = ++fakeSeq;
+  fakeTimers.set(id, { at: fakeNow + ms, fn });
+  return { id, unref() {} };
+};
+globalThis.__omFakeClearTimeout = (timer) => fakeTimers.delete(timer.id);
 const flagStorage = {
   setBufferingObservationFlag: async (id, flag) => {
     events.push(["flag", id, flag]);
@@ -82,6 +99,35 @@ const dec = (v) => {
   }
   return v;
 };
+function advanceFake(ms) {
+  const target = fakeNow + ms;
+  for (;;) {
+    let due = null;
+    for (const [id, t] of fakeTimers) {
+      if (t.at <= target && (due === null || t.at < fakeTimers.get(due).at)) due = id;
+    }
+    if (due === null) break;
+    const t = fakeTimers.get(due);
+    fakeTimers.delete(due);
+    fakeNow = t.at;
+    t.fn();
+  }
+  fakeNow = target;
+}
+// A commit enqueued from inside an op: the same key is rejected (re-entrant), another key runs.
+const nestCommit = (nest) =>
+  runOMCommit(nest.key, async () => {
+    events.push(["start", nest.name]);
+    events.push(["end", nest.name]);
+    return dec(nest.value);
+  }).then(
+    (value) => {
+      settled[nest.name] = { ok: enc(value) };
+    },
+    (error) => {
+      settled[nest.name] = { err: error.message };
+    },
+  );
 
 function snapshot(key) {
   const owner = BC.observationBoundaryOwners.get(key);
@@ -194,6 +240,7 @@ async function run(step) {
     }
     case "commitStart": {
       const { name, key } = step;
+      const signal = step.signal ? signals.get(step.signal).signal : undefined;
       runOMCommit(
         key,
         async () => {
@@ -203,10 +250,11 @@ async function run(step) {
             events.push(["throw", name]);
             throw new Error(`boom ${name}`);
           }
+          if (step.nest) await nestCommit(step.nest);
           events.push(["end", name]);
           return dec(step.value);
         },
-        { priority: step.priority ?? "normal" },
+        { priority: step.priority ?? "normal", abortSignal: signal },
       ).then(
         (value) => {
           settled[name] = { ok: enc(value) };
@@ -251,6 +299,17 @@ async function run(step) {
         .map(([, id, flag]) => ({ id, flag }));
       return { trigger, flagCleared };
     }
+    case "advanceTime":
+      advanceFake(step.ms);
+      await sleep(20);
+      return { events: events.slice(mark), settled: { ...settled } };
+    case "newSignal":
+      signals.set(step.name, new AbortController());
+      return null;
+    case "abortSignal":
+      signals.get(step.name).abort(new Error(step.reason));
+      await sleep(20);
+      return { events: events.slice(mark), settled: { ...settled } };
     default:
       throw new Error(`unknown step ${step.op}`);
   }
