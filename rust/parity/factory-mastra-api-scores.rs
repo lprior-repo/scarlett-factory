@@ -21,11 +21,12 @@ use axum::{
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use super::factory_mastra_api_agents;
 use super::factory_mastra_api_stored_agents::{get_resolved, invalid_body, received};
 use super::factory_mastra_api_workflows::workflow_map;
-use super::{Original, ProjectReads, native_json};
+use super::{Original, ProjectReads, native_json, native_raw_json};
 
 const BODY_LIMIT: usize = 4_718_592;
 
@@ -51,7 +52,7 @@ pub(super) async fn handle(
     let path = request.uri().path();
     if path == "/api/scores" {
         return if request.method() == Method::POST {
-            save(request, &storage.pool).await
+            save(request).await
         } else {
             not_found()
         };
@@ -205,19 +206,22 @@ async fn entity_error(
 ) -> Result<Option<(StatusCode, String)>, String> {
     match entity_type {
         "AGENT" => {
-            if code_agent_exists(entity_id)
-                || get_resolved(pool, entity_id, "published")
-                    .await
-                    .map_err(|error| error.to_string())?
-                    .is_some()
-            {
+            if code_agent_exists(entity_id) {
                 return Ok(None);
             }
-            Ok(Some((
-                StatusCode::NOT_FOUND,
-                format!("Agent with id {entity_id} not found"),
-            )))
+            match get_resolved(pool, entity_id, "published")
+                .await
+                .map_err(|error| error.to_string())?
+            {
+                None => Ok(Some((
+                    StatusCode::NOT_FOUND,
+                    format!("Agent with id {entity_id} not found"),
+                ))),
+                Some(agent) if local_user_can_read(&agent) => Ok(None),
+                Some(_) => Ok(Some((StatusCode::NOT_FOUND, "Not found".to_owned()))),
+            }
         }
+
         "WORKFLOW" => {
             let workflows = workflow_map().map_err(|error| error.to_string())?;
             if workflows.get(entity_id).is_some() {
@@ -233,6 +237,16 @@ async fn entity_error(
     }
 }
 
+/// Original `assertReadAccess` (`getAgentFromSystem` access "read") for the single
+/// `LocalFactoryAuth` user: caller id `local`, no RBAC permissions. Ownerless and
+/// public rows are readable; other rows only by their owner.
+fn local_user_can_read(agent: &Value) -> bool {
+    let owned_by_local = agent
+        .get("authorId")
+        .is_none_or(|owner| owner.is_null() || owner.as_str() == Some("local"));
+    owned_by_local || agent.get("visibility").and_then(Value::as_str) == Some("public")
+}
+
 fn code_agent_exists(agent_id: &str) -> bool {
     let registry = factory_mastra_api_agents::registry();
     ["agentDetails", "agents"].into_iter().any(|view| {
@@ -243,7 +257,7 @@ fn code_agent_exists(agent_id: &str) -> bool {
     })
 }
 
-async fn save(request: Request, pool: &PgPool) -> Response {
+async fn save(request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
@@ -271,17 +285,8 @@ async fn save(request: Request, pool: &PgPool) -> Response {
         Some(Value::Null) => return score_read_error("null", headers),
         Some(score) => score,
     };
-    match stored_score(score, pool).await {
-        Ok(score) => native_json(StatusCode::OK, json!({"score": score}), headers),
-        Err(error) => {
-            eprintln!("Native score storage error: {error}");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Internal server error"}),
-                headers,
-            )
-        }
-    }
+    let stored = stored_score(score);
+    native_raw_json(StatusCode::OK, format!("{{\"score\":{stored}}}"), headers)
 }
 
 fn score_read_error(missing: &str, headers: &HeaderMap) -> Response {
@@ -293,27 +298,52 @@ fn score_read_error(missing: &str, headers: &HeaderMap) -> Response {
 }
 
 /// Original discarding `saveScore`: `{...score, id: score.id ?? uuid, createdAt, updatedAt}`.
-/// Spreading an array or string yields index keys; spreading a number or boolean yields nothing.
-async fn stored_score(score: Value, pool: &PgPool) -> Result<Value, sqlx::Error> {
+/// Spreading an array yields index keys; a string yields one key per UTF-16 code unit;
+/// a number or boolean yields nothing. Returns the stored score as JSON text.
+fn stored_score(score: Value) -> String {
     let mut fields = match score {
         Value::Object(fields) => fields,
         Value::Array(items) => index_keys(items),
-        Value::String(text) => index_keys(text.chars().map(|c| Value::String(c.to_string()))),
+        Value::String(text) => return stored_string_score(&text),
         _ => Map::new(),
     };
     let id = match fields.get("id") {
         Some(id) if !id.is_null() => id.clone(),
-        _ => Value::String(
-            sqlx::query_scalar::<_, String>("SELECT gen_random_uuid()::text")
-                .fetch_one(pool)
-                .await?,
-        ),
+        _ => Value::String(Uuid::new_v4().to_string()),
     };
-    let now = Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
+    let now = Value::String(timestamp());
     fields.insert("id".to_owned(), id);
     fields.insert("createdAt".to_owned(), now.clone());
     fields.insert("updatedAt".to_owned(), now);
-    Ok(Value::Object(fields))
+    Value::Object(fields).to_string()
+}
+
+/// JS spreads a string into one own property per UTF-16 code unit. A lone surrogate has no
+/// Rust `char`, so its JSON escape is written directly.
+fn stored_string_score(text: &str) -> String {
+    let mut entries: Vec<String> = text
+        .encode_utf16()
+        .enumerate()
+        .map(|(index, unit)| {
+            let value = match char::from_u32(u32::from(unit)) {
+                Some(c) => Value::String(c.to_string()).to_string(),
+                None => format!("\"\\u{unit:04x}\""),
+            };
+            format!("\"{index}\":{value}")
+        })
+        .collect();
+    entries.push(format!(
+        "\"id\":{}",
+        Value::String(Uuid::new_v4().to_string())
+    ));
+    let now = Value::String(timestamp());
+    entries.push(format!("\"createdAt\":{now}"));
+    entries.push(format!("\"updatedAt\":{now}"));
+    format!("{{{}}}", entries.join(","))
+}
+
+fn timestamp() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 fn index_keys(values: impl IntoIterator<Item = Value>) -> Map<String, Value> {
