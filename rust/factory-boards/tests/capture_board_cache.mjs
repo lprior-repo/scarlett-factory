@@ -48,7 +48,7 @@ const appBoard = compileBoardDefinition({
   sourceClosed: { completed: "done", canceled: "dropped" },
   phases: {
     todo: { name: "Todo", kind: "resting", nextPhases: ["doing", "done"] },
-    doing: { name: "Doing", kind: "working", runner: { skill: "app-skill", context: "work" }, nextPhases: ["done", "todo"] },
+    doing: { name: "Doing", kind: "working", runner: { skill: "app-skill", context: "work" }, autoStart: true, exitTool: { id: "app_exit", autoApprove: true }, nextPhases: ["done", "todo"] },
     done: { name: "Done", kind: "terminal" },
     dropped: { name: "Dropped", kind: "terminal" },
   },
@@ -386,12 +386,12 @@ scenario("compile-code-board-row-missing-phases-reports-every-problem", {
   },
   steps: [...describeOnce()],
 });
-scenario("compile-untouched-review-row-of-a-code-review-board-when-in-use", {
+scenario("compile-untouched-review-row-of-a-code-review-board-when-not-in-use", {
   setup: { boards: ["work", "review"], reviewBoardInUse: true },
   ports: {
     seededBoardKeys: [ok(["work", "review"])],
     snapshot: [snapshot([row("work"), row("review")])],
-    reviewBoardInUse: [ok(true)],
+    reviewBoardInUse: [ok(false)],
   },
   steps: [...describeOnce()],
 });
@@ -433,6 +433,22 @@ scenario("compile-edited-review-row-is-the-projects-own-board", {
   },
   steps: [...describeOnce()],
 });
+for (const [name, over] of [
+  ["revised", { revision: 2 }],
+  ["created-by-a-person", { createdBy: "u1" }],
+  ["edited-by-a-person", { updatedBy: "u1" }],
+  ["renamed", { name: "Reviews" }],
+]) {
+  scenario(`compile-review-row-${name}-alone-is-the-projects-own-board`, {
+    setup: { reviewBoardInUse: true },
+    ports: {
+      seededBoardKeys: [ok(["work"])],
+      snapshot: [snapshot([row("work"), row("review", over)])],
+      reviewBoardInUse: [ok(true)],
+    },
+    steps: [...describeOnce()],
+  });
+}
 scenario("compile-review-seed-shape-needs-the-seed-phases", {
   setup: { boards: ["work", "review"] },
   ports: {

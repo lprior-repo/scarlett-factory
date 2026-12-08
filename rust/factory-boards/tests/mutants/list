@@ -86,7 +86,8 @@ definition-drops-auto-start @@@ src/board_definition.rs @@@ auto_start: phase\.a
 definition-drops-runner @@@ src/board_definition.rs @@@ runner: phase\.runner\.as_ref\(\)\.map\(runner_decl\), @@@ runner: None,
 definition-drops-tools @@@ src/board_definition.rs @@@ tools: phase\.tools\.clone\(\), @@@ tools: Vec::new(),
 definition-drops-outcomes @@@ src/board_definition.rs @@@ outcomes: phase\.outcomes\.iter\(\)\.map\(outcome_decl\)\.collect\(\), @@@ outcomes: Vec::new(),
-definition-drops-exit-tool @@@ src/board_definition.rs @@@ exit_tool: phase\.exit_tool\.as_ref\(\)\.map\(\|tool\| ExitToolDecl \{ @@@ exit_tool: None.map(|tool: &crate::phase::ExitTool| ExitToolDecl {
+definition-drops-exit-tool-auto-approve @@@ src/board_definition.rs @@@ auto_approve: Some\(Flag::Bool\(tool\.auto_approve\)\), @@@ auto_approve: Some(Flag::Bool(false)),
+definition-drops-exit-tool-id @@@ src/board_definition.rs @@@ id: tool\.id\.clone\(\),\s*auto_approve @@@ id: String::new(),\n auto_approve
 skill-triage-is-a-bundled-skill @@@ src/skill_problems.rs @@@ "factory-triage", @@@ "factory-triaged",
 skill-configure-rules-is-a-bundled-skill @@@ src/skill_problems.rs @@@ "configure-factory-rules", @@@ "configure-factory-rule",
 skill-bundled-names-are-not-searched @@@ src/skill_problems.rs @@@ \|\| FACTORY_SKILL_NAMES\.contains\(&skill\) @@@ || false
@@ -94,27 +95,24 @@ skill-project-names-are-not-searched @@@ src/skill_problems.rs @@@ \|\| project_
 skill-code-names-are-not-searched @@@ src/skill_problems.rs @@@ code_skills\.iter\(\)\.any\(\|name\| name == skill\) @@@ false
 review-skill-in-any-context @@@ src/skill_problems.rs @@@ && runner\.context != "review" @@@ && false
 review-skill-in-review-context-is-a-problem @@@ src/skill_problems.rs @@@ && runner\.context != "review" @@@ && runner.context == "review"
-review-only-list-lacks-self-review @@@ src/skill_problems.rs @@@ "factory-review",\s*"factory-self-review",\s*\]; @@@ "factory-review",\n];
-review-only-list-lacks-review @@@ src/skill_problems.rs @@@ "factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ "factory-rereview",\n "factory-self-review",
-review-only-list-lacks-rereview @@@ src/skill_problems.rs @@@ "factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ "factory-gitlab-review",\n "factory-review",\n "factory-self-review",
-review-only-list-lacks-gitlab-review @@@ src/skill_problems.rs @@@ "factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ "factory-gitlab-rereview",\n "factory-rereview",\n "factory-review",\n "factory-self-review",
-review-only-list-lacks-gitlab-rereview @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review", @@@ [&str; 4] = [\n "factory-gitlab-review",
-skill-without-a-name-is-a-problem @@@ src/skill_problems.rs @@@ \.filter\(\|skill\| !skill\.is_empty\(\)\) @@@ .filter(|_| true)
 registry-is-empty-is-inverted @@@ src/registry.rs @@@ self\.boards\.is_empty\(\) @@@ !self.boards.is_empty()
-registry-len-off-by-one @@@ src/registry.rs @@@ self\.boards\.len\(\) @@@ self.boards.len() + 1
 registry-accepts-repeated-ids @@@ src/registry.rs @@@ if boards\[\.\.index\]\.iter\(\)\.any\(\|seen\| seen\.id\(\) == board\.id\(\)\) \{ @@@ if false {
 registry-values-reversed @@@ src/registry.rs @@@ self\.boards\.iter\(\)\s*\} @@@ self.boards.iter().rev()\n }
 report-dedup-key-ignores-message @@@ src/project_board_cache/compile.rs @@@ "row:\{\}:\{\}:\{\}:\{message\}", @@@ "row:{}:{}:{}",
 merged-code-board-reports-nothing @@@ src/project_board_cache/compile.rs @@@ self\.report\(row, problems\.clone\(\)\); @@@ let _ = &problems;
 untouched-review-row-keeps-code-details @@@ src/project_board_cache/compile.rs @@@ self\.details\.delete\(id\);\s*continue;\s*\}\s*let row = row\.clone\(\); @@@ continue;\n }\n let row = row.clone();
 details-set-never-overwrites @@@ src/project_board_cache/compile.rs @@@ Some\(slot\) => slot\.1 = details, @@@ Some(_) => {}
-# equivalent (see below): flight-completion-wakes-nobody @@@ src/project_board_cache/flight.rs @@@ self\.shared\.waiters\.wake_all\(\);\s*Some\(done\) @@@ Some(done)
-flight-registers-a-waiter-twice @@@ src/project_board_cache/flight.rs @@@ && !wakers\.iter\(\)\.any\(\|known\| known\.will_wake\(waker\)\) @@@ && true
+# mutant (wake_all dropped): flight-completion-wakes-nobody @@@ src/project_board_cache/flight.rs @@@ self\.shared\.waiters\.wake_all\(\);\s*Some\(done\) @@@ Some(done)
 flight-never-remembers-its-result @@@ src/project_board_cache/flight.rs @@@ \*self\.shared\.result\.borrow_mut\(\) = Some\(done\.clone\(\)\); @@@ let _ = &done;
 occupied-phases-keep-repeats @@@ src/project_boards.rs @@@ if !occupied\[at\]\.1\.contains\(stage\) \{ @@@ if true {
 occupied-phases-board-repeats-restart @@@ src/project_boards.rs @@@ \.position\(\|\(board, _\)\| \*board == item\.board\) @@@ .position(|(board, _)| *board == item.board && false)
 untouched-seed-ignores-revision @@@ src/project_boards.rs @@@ row\.revision != seed\.revision \|\| @@@ false ||
 untouched-seed-ignores-updated-by @@@ src/project_boards.rs @@@ row\.updated_by != seed\.updated_by \|\| @@@ false ||
+review-only-list-lacks-factory-gitlab-rereview @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ [&str; 4] = [\n "factory-gitlab-review",\n "factory-rereview",\n "factory-review",\n "factory-self-review",
+review-only-list-lacks-factory-gitlab-review @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ [&str; 4] = [\n "factory-gitlab-rereview",\n "factory-rereview",\n "factory-review",\n "factory-self-review",
+review-only-list-lacks-factory-rereview @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ [&str; 4] = [\n "factory-gitlab-rereview",\n "factory-gitlab-review",\n "factory-review",\n "factory-self-review",
+review-only-list-lacks-factory-review @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ [&str; 4] = [\n "factory-gitlab-rereview",\n "factory-gitlab-review",\n "factory-rereview",\n "factory-self-review",
+review-only-list-lacks-factory-self-review @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ [&str; 4] = [\n "factory-gitlab-rereview",\n "factory-gitlab-review",\n "factory-rereview",\n "factory-review",
 # Equivalent mutants (no input the port is given can tell them apart from the original):
 # - invalidate: `+ 1` vs `+ 2` (cache.rs): a generation is only ever compared for equality with the value a load
 #   read when it started, so any value different from the old one behaves the same.
@@ -129,6 +127,7 @@ untouched-seed-ignores-updated-by @@@ src/project_boards.rs @@@ row\.updated_by 
 #   so an id is never present twice.
 # - skill_problems.rs: dropping `phase.kind == PhaseKind::Working` from the runner filter: a resting or terminal phase
 #   has no runner (`resolve_phase`), so the filter never removes anything.
-# - flight.rs `wake_all` after a completed poll (the mutant above): the load completes inside a poll that its own waker
-#   (the waiter list) caused, which has already woken every waiter. It is kept so a waiter is never left parked if a load
-#   ever finishes without a wake; the executor of the replay cannot produce that case.
+# - flight.rs `will_wake` dedupe of a waiter that registers twice: a waker woken twice schedules one more poll of the same
+#   task, which finds the same state; the replay executor and the JS promise reactions cannot tell one wake from two.
+# - skill_problems.rs `!skill.is_empty()`: both definition compilers (`runner.skill must be a skill name`) refuse an
+#   empty skill name, so no board reaches the check with one.

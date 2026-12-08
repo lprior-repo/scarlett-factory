@@ -130,78 +130,53 @@ fn untouched_review_seed_cases_match_original() -> TestResult {
 
 #[test]
 fn occupied_phases_cases_match_original() -> TestResult {
-    let data = fixture()?;
+    let text = include_str!("fixtures/occupied_phases_capture.json");
+    let data: Value = serde_json::from_str(text)?;
     let cases = data
-        .get("occupiedPhases")
+        .get("cases")
         .and_then(Value::as_array)
-        .ok_or("missing occupiedPhases cases")?;
+        .ok_or("missing occupied phases cases")?;
+    assert_eq!(cases.len(), 7, "captured case count");
 
     for case in cases {
-        let label = text_of(case, "label")?;
-        let expected = case.get("result").cloned().unwrap_or(json!(null));
-
-        if label == "empty" {
-            let actual = occupied_phases_of(false, &[]);
-            let actual_json = match actual {
-                Some(map) => {
-                    let mut arr = Vec::new();
-                    for (board, phases) in map {
-                        arr.push(json!([board, phases]));
-                    }
-                    json!(arr)
-                }
-                None => json!(null),
-            };
-            assert_eq!(actual_json, expected, "occupiedPhases({label})");
-        } else if label == "multiple-boards-phases" {
-            // All items map to "work" because boardForWorkItem returns item.board ?? "work"
-            // and the capture used items without board field.
-            let items = vec![
-                WorkItemLocation {
-                    board: "work".to_owned(),
-                    stages: vec!["intake".to_owned()],
-                },
-                WorkItemLocation {
-                    board: "work".to_owned(),
-                    stages: vec!["planning".to_owned()],
-                },
-                WorkItemLocation {
-                    board: "work".to_owned(),
-                    stages: vec!["todo".to_owned()],
-                },
-                WorkItemLocation {
-                    board: "work".to_owned(),
-                    stages: vec!["doing".to_owned()],
-                },
-                WorkItemLocation {
-                    board: "work".to_owned(),
-                    stages: vec!["execute".to_owned()],
-                },
-            ];
-            let actual = occupied_phases_of(false, &items);
-            let actual_json = match actual {
-                Some(map) => {
-                    let mut arr = Vec::new();
-                    for (board, phases) in map {
-                        arr.push(json!([board, phases]));
-                    }
-                    json!(arr)
-                }
-                None => json!(null),
-            };
-            assert_eq!(actual_json, expected, "occupiedPhases({label})");
-        } else if label == "backfill-pending" {
-            let items = vec![WorkItemLocation {
-                board: "work".to_owned(),
-                stages: vec!["intake".to_owned()],
-            }];
-            let actual = occupied_phases_of(true, &items);
-            let actual_json = match actual {
-                Some(_) => json!("some"),
-                None => json!(null),
-            };
-            assert_eq!(actual_json, expected, "occupiedPhases({label})");
-        }
+        let name = text_of(case, "name")?;
+        let pending = case
+            .get("legacyBackfillPending")
+            .and_then(Value::as_bool)
+            .ok_or("missing legacyBackfillPending")?;
+        let items = case
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or("missing items")?
+            .iter()
+            .map(|item| {
+                let stages = item
+                    .get("stages")
+                    .and_then(Value::as_array)
+                    .ok_or("missing stages")?
+                    .iter()
+                    .map(|stage| stage.as_str().map(str::to_owned).ok_or("stage not text"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok::<_, Box<dyn Error>>(WorkItemLocation {
+                    board: text_of(item, "board")?,
+                    stages,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let actual = match occupied_phases_of(pending, &items) {
+            Some(boards) => Value::Array(
+                boards
+                    .into_iter()
+                    .map(|(board, phases)| json!([board, phases]))
+                    .collect(),
+            ),
+            None => Value::Null,
+        };
+        assert_eq!(
+            &actual,
+            case.get("result").ok_or("missing result")?,
+            "occupiedPhasesOf({name})"
+        );
     }
 
     Ok(())

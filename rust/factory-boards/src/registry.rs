@@ -34,10 +34,6 @@ impl BoardRegistry {
         self.get(id).is_some()
     }
 
-    pub fn len(&self) -> usize {
-        self.boards.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.boards.is_empty()
     }

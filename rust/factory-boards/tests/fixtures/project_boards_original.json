@@ -174,31 +174,6 @@
       "result": false
     }
   ],
-  "occupiedPhases": [
-    {
-      "label": "empty",
-      "result": []
-    },
-    {
-      "label": "multiple-boards-phases",
-      "result": [
-        [
-          "work",
-          [
-            "intake",
-            "planning",
-            "todo",
-            "doing",
-            "execute"
-          ]
-        ]
-      ]
-    },
-    {
-      "label": "backfill-pending",
-      "result": null
-    }
-  ],
   "ownReviewBoard": [
     {
       "label": "not-stored-no-review",
