@@ -628,6 +628,7 @@ dependencies = [
 name = "mastra-pg"
 version = "0.1.0"
 dependencies = [
+ "indexmap",
  "log",
  "mastra-contracts",
  "serde",
@@ -635,6 +636,7 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]

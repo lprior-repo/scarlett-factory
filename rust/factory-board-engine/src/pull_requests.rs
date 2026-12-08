@@ -11,7 +11,7 @@ use crate::board_events::{PullRequestSource, trusted_pull_request_source};
 const PULL_REQUEST_SOURCE_TYPE: &str = "pull-request";
 
 /// The metadata keys a provider's pull request number is stored under, in the order they are read.
-const PULL_REQUEST_NUMBER_KEYS: [&str; 3] =
+pub const PULL_REQUEST_NUMBER_KEYS: [&str; 3] =
     ["githubPullRequestNumber", "gitlabMergeRequestIid", "number"];
 
 /// The card's open-pull-request pointer key in its metadata.
@@ -47,7 +47,7 @@ impl PullRequestItem {
 }
 
 /// A source's metadata as an object; a missing or non-object value reads as no keys.
-fn source_metadata(source: &PullRequestSource) -> Option<&Map<String, Value>> {
+pub fn source_metadata(source: &PullRequestSource) -> Option<&Map<String, Value>> {
     source.metadata.as_ref().and_then(Value::as_object)
 }
 
@@ -58,13 +58,14 @@ fn non_null(value: Option<&Value>) -> Option<&Value> {
 
 /// The pull request number a source names: the first non-null of its provider's number keys, when
 /// that is a positive integer.
-pub fn pull_request_source_number(source: &PullRequestSource) -> Option<f64> {
+pub fn pull_request_source_number(source: &PullRequestSource) -> Option<u32> {
     let metadata = source_metadata(source);
     PULL_REQUEST_NUMBER_KEYS
         .iter()
         .find_map(|key| non_null(metadata.and_then(|m| m.get(*key))))
-        .and_then(Value::as_f64)
-        .filter(|number| number.fract() == 0.0 && *number > 0.0)
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|number| *number > 0)
 }
 
 /// Whether a source is settled: merged, or closed. Its state is the source's own, else its
@@ -119,22 +120,40 @@ fn pointer_number(item: &PullRequestItem) -> Option<f64> {
 /// names, unless it closed without merging; else the first trusted open one; else the first trusted
 /// one. An outsider's pull request is never picked on its own. `except` leaves one pull request out.
 pub fn working_pull_request(item: &PullRequestItem, except: Option<f64>) -> Option<usize> {
-    let candidates: Vec<(usize, &PullRequestSource)> = pull_request_sources(item)
-        .filter(|(_, source)| {
+    let sources = pull_request_sources(item).collect::<Vec<_>>();
+    for (_i, _source) in sources.iter() {}
+    let candidates: Vec<(usize, &PullRequestSource)> = sources
+        .into_iter()
+        .filter(|(_i, source)| {
             !closed_unmerged(source)
                 && match except {
                     None => true,
-                    Some(number) => pull_request_source_number(source) != Some(number),
+                    Some(number) => source_metadata(source)
+                        .map(|meta| {
+                            PULL_REQUEST_NUMBER_KEYS.iter().all(|key| {
+                                meta.get(*key)
+                                    .and_then(Value::as_f64)
+                                    .is_none_or(|n| n != number)
+                            })
+                        })
+                        .unwrap_or(true),
                 }
         })
         .collect();
+    let _pointer = pointer_number(item);
     let trusted =
         |source: &PullRequestSource| trusted_pull_request_source(item.metadata_map(), source);
     pointer_number(item)
         .and_then(|pointer| {
-            candidates
-                .iter()
-                .find(|(_, source)| pull_request_source_number(source) == Some(pointer))
+            candidates.iter().find(|(_, source)| {
+                source_metadata(source).is_some_and(|meta| {
+                    PULL_REQUEST_NUMBER_KEYS.iter().any(|key| {
+                        meta.get(*key)
+                            .and_then(Value::as_f64)
+                            .is_some_and(|n| n == pointer)
+                    })
+                })
+            })
         })
         .or_else(|| {
             candidates
@@ -152,7 +171,15 @@ pub fn pointed_pull_request(item: &PullRequestItem) -> Option<f64> {
     let pointer = pointer_number(item)?;
     let source = pull_request_sources(item)
         .map(|(_, source)| source)
-        .find(|source| pull_request_source_number(source) == Some(pointer));
+        .find(|source| {
+            source_metadata(source).is_some_and(|meta| {
+                PULL_REQUEST_NUMBER_KEYS.iter().any(|key| {
+                    meta.get(*key)
+                        .and_then(Value::as_f64)
+                        .is_some_and(|n| n == pointer)
+                })
+            })
+        });
     match source {
         Some(source) if closed_unmerged(source) => None,
         _ => Some(pointer),

@@ -1,0 +1,448 @@
+{
+  "work": {
+    "id": "work",
+    "name": "Work",
+    "title": "Work",
+    "initialPhase": "intake",
+    "phases": {
+      "intake": {
+        "name": "Intake",
+        "title": "Intake",
+        "kind": "resting",
+        "nextPhases": [
+          "planning",
+          "pr-review",
+          "done",
+          "canceled"
+        ]
+      },
+      "planning": {
+        "name": "Planning",
+        "title": "Planning",
+        "kind": "working",
+        "nextPhases": [
+          "execute",
+          "intake",
+          "done",
+          "canceled"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "work",
+          "skill": "factory-plan"
+        },
+        "role": "work",
+        "exitTool": {
+          "id": "submit_plan",
+          "autoApprove": false
+        },
+        "outcomes": [
+          {
+            "key": "advance",
+            "label": "Plan approved",
+            "to": "execute"
+          },
+          {
+            "key": "rest",
+            "label": "Needs a person before planning can go on",
+            "to": "intake"
+          },
+          {
+            "key": "done",
+            "label": "Already done; nothing to build",
+            "to": "done"
+          },
+          {
+            "key": "cancel",
+            "label": "Not worth doing",
+            "to": "canceled"
+          }
+        ]
+      },
+      "execute": {
+        "name": "Building",
+        "title": "Building",
+        "kind": "working",
+        "nextPhases": [
+          "pr-review",
+          "planning",
+          "done",
+          "canceled"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "work",
+          "skill": "factory-build",
+          "goal": {
+            "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+            "maxRuns": 20
+          }
+        },
+        "role": "work",
+        "outcomes": [
+          {
+            "key": "review",
+            "label": "Change request opened for review",
+            "to": "pr-review"
+          },
+          {
+            "key": "replan",
+            "label": "The plan proved wrong",
+            "to": "planning"
+          },
+          {
+            "key": "done",
+            "label": "Nothing left to change",
+            "to": "done"
+          },
+          {
+            "key": "cancel",
+            "label": "Not worth doing",
+            "to": "canceled"
+          }
+        ]
+      },
+      "pr-review": {
+        "name": "Review",
+        "title": "Review",
+        "kind": "working",
+        "nextPhases": [
+          "intake",
+          "planning",
+          "execute",
+          "done",
+          "canceled"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "review",
+          "skill": "factory-review"
+        },
+        "role": "review",
+        "tools": [
+          "factory_record_review_verdict",
+          "factory_review_source"
+        ]
+      },
+      "done": {
+        "name": "Done",
+        "title": "Done",
+        "kind": "terminal",
+        "nextPhases": [
+          "pr-review"
+        ]
+      },
+      "canceled": {
+        "name": "Canceled",
+        "title": "Canceled",
+        "kind": "terminal",
+        "nextPhases": [
+          "intake",
+          "pr-review"
+        ]
+      }
+    },
+    "transitions": {
+      "intake": [
+        {
+          "outcome": null,
+          "to": "planning"
+        },
+        {
+          "outcome": null,
+          "to": "pr-review"
+        },
+        {
+          "outcome": null,
+          "to": "done"
+        },
+        {
+          "outcome": null,
+          "to": "canceled"
+        }
+      ],
+      "planning": [
+        {
+          "outcome": null,
+          "to": "execute"
+        },
+        {
+          "outcome": null,
+          "to": "intake"
+        },
+        {
+          "outcome": null,
+          "to": "done"
+        },
+        {
+          "outcome": null,
+          "to": "canceled"
+        }
+      ],
+      "execute": [
+        {
+          "outcome": null,
+          "to": "pr-review"
+        },
+        {
+          "outcome": null,
+          "to": "planning"
+        },
+        {
+          "outcome": null,
+          "to": "done"
+        },
+        {
+          "outcome": null,
+          "to": "canceled"
+        }
+      ],
+      "pr-review": [
+        {
+          "outcome": null,
+          "to": "intake"
+        },
+        {
+          "outcome": null,
+          "to": "planning"
+        },
+        {
+          "outcome": null,
+          "to": "execute"
+        },
+        {
+          "outcome": null,
+          "to": "done"
+        },
+        {
+          "outcome": null,
+          "to": "canceled"
+        }
+      ],
+      "done": [
+        {
+          "outcome": null,
+          "to": "pr-review"
+        }
+      ],
+      "canceled": [
+        {
+          "outcome": null,
+          "to": "intake"
+        },
+        {
+          "outcome": null,
+          "to": "pr-review"
+        }
+      ]
+    },
+    "tools": {},
+    "events": {},
+    "sourceClosed": {
+      "completed": "done",
+      "canceled": "canceled"
+    }
+  },
+  "other": {
+    "id": "other",
+    "name": "Other",
+    "title": "Other",
+    "initialPhase": "triage",
+    "phases": {
+      "triage": {
+        "name": "Triage",
+        "title": "Triage",
+        "kind": "resting",
+        "nextPhases": [
+          "doing"
+        ]
+      },
+      "doing": {
+        "name": "Doing",
+        "title": "Doing",
+        "kind": "working",
+        "nextPhases": [
+          "closed"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "doer",
+          "skill": "do"
+        },
+        "role": "doer"
+      },
+      "closed": {
+        "name": "Closed",
+        "title": "Closed",
+        "kind": "terminal",
+        "nextPhases": []
+      }
+    },
+    "transitions": {
+      "triage": [
+        {
+          "outcome": null,
+          "to": "doing"
+        }
+      ],
+      "doing": [
+        {
+          "outcome": null,
+          "to": "closed"
+        }
+      ],
+      "closed": []
+    },
+    "tools": {},
+    "events": {}
+  },
+  "review": {
+    "id": "review",
+    "name": "Review",
+    "title": "Review",
+    "initialPhase": "intake",
+    "phases": {
+      "intake": {
+        "name": "Intake",
+        "title": "Intake",
+        "kind": "resting",
+        "nextPhases": [
+          "sort",
+          "build",
+          "pr",
+          "done"
+        ]
+      },
+      "sort": {
+        "name": "Sort",
+        "title": "Sort",
+        "kind": "working",
+        "nextPhases": [
+          "build"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "sorter",
+          "skill": "sort"
+        },
+        "role": "sorter"
+      },
+      "build": {
+        "name": "Build",
+        "title": "Build",
+        "kind": "working",
+        "nextPhases": [
+          "self",
+          "done"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "builder",
+          "skill": "b"
+        },
+        "role": "builder"
+      },
+      "self": {
+        "name": "Self review",
+        "title": "Self review",
+        "kind": "working",
+        "nextPhases": [
+          "build",
+          "done"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "review",
+          "skill": "r"
+        },
+        "role": "review",
+        "tools": [
+          "factory_record_review_verdict"
+        ]
+      },
+      "pr": {
+        "name": "PR review",
+        "title": "PR review",
+        "kind": "working",
+        "nextPhases": [
+          "build",
+          "done"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "review",
+          "skill": "p"
+        },
+        "role": "review",
+        "tools": [
+          "factory_review_source"
+        ]
+      },
+      "done": {
+        "name": "Done",
+        "title": "Done",
+        "kind": "terminal",
+        "nextPhases": []
+      }
+    },
+    "transitions": {
+      "intake": [
+        {
+          "outcome": null,
+          "to": "sort"
+        },
+        {
+          "outcome": null,
+          "to": "build"
+        },
+        {
+          "outcome": null,
+          "to": "pr"
+        },
+        {
+          "outcome": null,
+          "to": "done"
+        }
+      ],
+      "sort": [
+        {
+          "outcome": null,
+          "to": "build"
+        }
+      ],
+      "build": [
+        {
+          "outcome": null,
+          "to": "self"
+        },
+        {
+          "outcome": null,
+          "to": "done"
+        }
+      ],
+      "self": [
+        {
+          "outcome": null,
+          "to": "build"
+        },
+        {
+          "outcome": null,
+          "to": "done"
+        }
+      ],
+      "pr": [
+        {
+          "outcome": null,
+          "to": "build"
+        },
+        {
+          "outcome": null,
+          "to": "done"
+        }
+      ],
+      "done": []
+    },
+    "tools": {},
+    "events": {}
+  }
+}

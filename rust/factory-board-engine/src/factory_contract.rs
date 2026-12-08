@@ -130,19 +130,21 @@ pub fn work_item_branch(item: &Value) -> String {
         }
         return format!("factory/pr-{number}");
     }
-    if let Some(identifier) = source
-        .filter(|s| *s == "linear-issue")
-        .and_then(|_| metadata_map.and_then(|m| m.get("identifier")).and_then(Value::as_str))
-    {
+    if let Some(identifier) = source.filter(|s| *s == "linear-issue").and_then(|_| {
+        metadata_map
+            .and_then(|m| m.get("identifier"))
+            .and_then(Value::as_str)
+    }) {
         let identifier = identifier.trim().to_lowercase();
         if !identifier.is_empty() {
             return format!("factory/linear-{identifier}");
         }
     }
-    if let Some(identifier) = source
-        .filter(|s| *s == "jira-issue")
-        .and_then(|_| metadata_map.and_then(|m| m.get("identifier")).and_then(Value::as_str))
-    {
+    if let Some(identifier) = source.filter(|s| *s == "jira-issue").and_then(|_| {
+        metadata_map
+            .and_then(|m| m.get("identifier"))
+            .and_then(Value::as_str)
+    }) {
         let identifier = identifier.trim().to_lowercase();
         if !identifier.is_empty() {
             return format!("factory/jira-{identifier}");
@@ -150,7 +152,11 @@ pub fn work_item_branch(item: &Value) -> String {
     }
     if let Some(identifier) = source
         .filter(|s| *s == "incidentio-follow-up")
-        .and_then(|_| metadata_map.and_then(|m| m.get("identifier")).and_then(Value::as_str))
+        .and_then(|_| {
+            metadata_map
+                .and_then(|m| m.get("identifier"))
+                .and_then(Value::as_str)
+        })
     {
         let identifier = identifier.trim().to_lowercase();
         if !identifier.is_empty() {
@@ -174,17 +180,22 @@ pub fn work_item_branch(item: &Value) -> String {
     }
     if let Some(identifier) = source
         .filter(|s| *s == "vanta-vulnerability")
-        .and_then(|_| metadata_map.and_then(|m| m.get("identifier")).and_then(Value::as_str))
+        .and_then(|_| {
+            metadata_map
+                .and_then(|m| m.get("identifier"))
+                .and_then(Value::as_str)
+        })
     {
         let identifier = identifier.trim().to_lowercase();
         if !identifier.is_empty() {
             return format!("factory/vanta-{identifier}");
         }
     }
-    if let Some(identifier) = source
-        .filter(|s| *s == "detail-finding")
-        .and_then(|_| metadata_map.and_then(|m| m.get("identifier")).and_then(Value::as_str))
-    {
+    if let Some(identifier) = source.filter(|s| *s == "detail-finding").and_then(|_| {
+        metadata_map
+            .and_then(|m| m.get("identifier"))
+            .and_then(Value::as_str)
+    }) {
         let identifier = identifier.trim().to_lowercase();
         if !identifier.is_empty() {
             return format!("factory/detail-{identifier}");
