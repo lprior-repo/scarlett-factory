@@ -169,7 +169,8 @@ start_server() {
 }
 
 start_template_server() {
-  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null
+  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  pg_ctl -D "$pgdata" status >/dev/null || return
 }
 
 prepare_template() {
