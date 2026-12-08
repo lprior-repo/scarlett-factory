@@ -11,6 +11,7 @@ pub mod request;
 pub mod resume;
 pub mod rig;
 pub mod run;
+mod suspend_tools;
 
 mod stream;
 pub mod usage;

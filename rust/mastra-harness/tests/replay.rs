@@ -435,3 +435,45 @@ fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
     );
     Ok(())
 }
+
+const PARK_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../parity/harness-recorder/fixtures/park-decline-resume.json"
+);
+
+/// Parks a `submit_plan` call, declines it, and checks that the continuation's provider request
+/// and stored rows match the recorded decline.
+#[test]
+fn parked_call_declined_replays_through_continuation() -> TestResult {
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(PARK_FIXTURE)?)?;
+    let case = fixture["cases"]
+        .as_array()
+        .and_then(|cases| cases.iter().find(|c| c["name"] == "park-submit-plan-decline"))
+        .ok_or("park-submit-plan-decline case")?;
+    let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
+    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let begun = Arc::new(Mutex::new(Vec::new()));
+    let parking = runtime(&exchanges[..1], model_of(case), &ends, &begun);
+    let parked_turn = parking.run_turn(THREAD, "r1", prompt)?;
+    let parked = parked_turn.parked.clone().ok_or("turn did not park")?;
+    assert_eq!(parked.name, "submit_plan");
+
+    let declining = runtime(&exchanges[1..], model_of(case), &ends, &begun);
+    let continued = declining.decline_parked("r1", THREAD, "r1", prompt, &parked)?;
+
+    let seen = declining.provider.seen.borrow();
+    assert_eq!(seen.len(), 1, "continuation provider call count");
+    assert_eq!(seen[0], exchanges[1]["body"], "continuation provider request");
+    let text = continued
+        .messages
+        .iter()
+        .filter_map(|m| m["content"]["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("");
+    assert_eq!(text, "Done.", "continuation reply");
+    let recorded = ends.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(*recorded, vec![true, false], "run ends: park then complete");
+    Ok(())
+}
