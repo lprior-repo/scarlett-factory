@@ -7,7 +7,9 @@ license = "Apache-2.0"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+factory-board-engine = { path = "../factory-board-engine" }
 factory-boards = { path = "../factory-boards" }
+factory-integration-core = { path = "../factory-integration-core" }
 mastra-agent = { path = "../mastra-agent" }
 mastra-sessions = { path = "../mastra-sessions" }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

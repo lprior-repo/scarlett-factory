@@ -5,3 +5,4 @@ pub mod process_input;
 pub mod sessions;
 pub mod signal;
 pub mod task_state;
+pub mod work_item;
