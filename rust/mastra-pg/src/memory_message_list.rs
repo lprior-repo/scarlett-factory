@@ -216,6 +216,7 @@ fn merge_includes(
     desc: bool,
 ) -> Result<Vec<MemoryMessage>, MemoryThreadError> {
     let collator = id_collator()?;
+    let collator = collator.as_borrowed();
     let mut seen: HashSet<String> = page.iter().map(|m| m.id.clone()).collect();
     let mut out = page;
     for message in extra {
