@@ -202,6 +202,9 @@ run_case() {
         createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
+    replay-session-active-run.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
     replay-custom-provider-mutations.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"

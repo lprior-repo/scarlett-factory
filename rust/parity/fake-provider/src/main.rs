@@ -529,6 +529,23 @@ async fn log_exchange(
     Response::from_parts(parts, bytes.into())
 }
 
+/// Waits for the request to be released; `arrived` is touched as soon as the request is held.
+async fn wait_for_release(step: &Value) -> Value {
+    if let Some(arrived) = step["arrived"].as_str() {
+        let _ = std::fs::write(arrived, b"");
+    }
+    let release = std::path::Path::new(step["release"].as_str().unwrap_or_default());
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs(step["timeoutSecs"].as_u64().unwrap_or(120));
+    while !release.exists() {
+        if std::time::Instant::now() >= deadline {
+            return json!({"kind": "error", "status": 504, "body": {"error": "fake-provider hold was never released"}});
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    step["then"].clone()
+}
+
 async fn respond(
     state: &ProviderState,
     method: &axum::http::Method,
@@ -548,6 +565,12 @@ async fn respond(
         },
         _ => None,
     };
+    // `hold`: the request stays open until its `release` file exists, then answers with `then`.
+    let scripted = match scripted {
+        Some(step) if step["kind"] == "hold" => Some(wait_for_release(&step).await),
+        other => other,
+    };
+
     let (text, call) = match scripted {
         Some(step) => match scripted_reply(&step, &request_id) {
             Ok(reply) => reply,
