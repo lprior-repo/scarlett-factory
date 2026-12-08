@@ -378,3 +378,47 @@ fn recorded_sessions_replay_over_rig_kickoff() -> TestResult {
     }
     Ok(())
 }
+
+/// Every provider call fails at the transport layer, before any response arrives.
+struct Unreachable;
+
+impl Provider for Unreachable {
+    fn post_responses(&self, _body: &Value) -> ProviderResponse {
+        ProviderResponse::Transport {
+            message: "connection reset".to_owned(),
+        }
+    }
+}
+
+/// A transport failure ends the registered run as a non-suspended error through kickoff: the run
+/// is registered before its id is returned, and the failure surfaces from `finish`.
+#[test]
+fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let begun = Arc::new(Mutex::new(Vec::new()));
+    let runtime = Runtime {
+        provider: Unreachable,
+        env: FakeEnv { ids: Cell::new(0) },
+        lifecycle: Lifecycle {
+            ends: Arc::clone(&ends),
+            begun: Arc::clone(&begun),
+        },
+    };
+    let started = runtime.start_turn(THREAD.to_owned(), "r1".to_owned(), "hi".to_owned())?;
+    let run_id = started.run_id().to_owned();
+    assert!(
+        started.finish().is_err(),
+        "transport failure surfaces as an error"
+    );
+    assert_eq!(
+        *begun.lock().unwrap_or_else(PoisonError::into_inner),
+        vec![run_id],
+        "registered before kickoff returns"
+    );
+    assert_eq!(
+        *ends.lock().unwrap_or_else(PoisonError::into_inner),
+        vec![false],
+        "run ended on transport failure"
+    );
+    Ok(())
+}

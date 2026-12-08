@@ -48,6 +48,28 @@ pub trait RunGuard {
     fn agent_end(&mut self, suspended: bool);
 }
 
+/// Holds a registered run until its end is reported. Dropping it while still open ends the run
+/// as a non-suspended failure, so every early exit after `begin_run` leaves no live run behind.
+struct OpenRun<G: RunGuard> {
+    guard: G,
+    open: bool,
+}
+
+impl<G: RunGuard> RunGuard for OpenRun<G> {
+    fn agent_end(&mut self, suspended: bool) {
+        self.open = false;
+        self.guard.agent_end(suspended);
+    }
+}
+
+impl<G: RunGuard> Drop for OpenRun<G> {
+    fn drop(&mut self) {
+        if self.open {
+            self.guard.agent_end(false);
+        }
+    }
+}
+
 pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub provider: P,
     pub env: E,
@@ -230,7 +252,10 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         prompt: &str,
         registered: impl FnOnce(),
     ) -> Result<Turn, FactoryError> {
-        let mut guard = self.lifecycle.begin_run(thread, run_id);
+        let mut guard = OpenRun {
+            guard: self.lifecycle.begin_run(thread, run_id),
+            open: true,
+        };
         registered();
         let mut events = vec![json!({"type": "agent_start"})];
         let mut messages = Vec::new();
@@ -313,7 +338,9 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 events.push(json!({"type": "agent_end", "reason": "error"}));
                 guard.agent_end(false);
             }
-            Err(TurnFailure::Other(error)) => return Err(error),
+            Err(TurnFailure::Other(error)) => {
+                return Err(error);
+            }
             Err(TurnFailure::MissingApiKey) => {
                 return Err(FactoryError::new("missing API key"));
             }
