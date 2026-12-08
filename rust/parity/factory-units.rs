@@ -345,6 +345,9 @@ mod factory_work_item_create_route;
 mod factory_work_item_create_source;
 #[path = "factory-work-item-create-store.rs"]
 mod factory_work_item_create_store;
+#[cfg(test)]
+#[path = "factory-work-item-create-pg.rs"]
+mod factory_work_item_create_pg;
 #[path = "factory-work-item-delete.rs"]
 mod factory_work_item_delete;
 #[path = "factory-work-item-delete-store.rs"]
