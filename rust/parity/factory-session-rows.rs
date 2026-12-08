@@ -336,9 +336,6 @@ pub(super) async fn activity(
         Err(_) => return Ok(Read::Delegate),
     }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
-    if sessions.iter().any(|session| !session.ready) {
-        return Ok(Read::Delegate);
-    }
     let Some(cards) = project_cards(&mut tx, LOCAL, project_id).await? else {
         return Ok(Read::Delegate);
     };
