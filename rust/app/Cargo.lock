@@ -640,6 +640,7 @@ dependencies = [
  "chrono-tz",
  "cron",
  "factory-github",
+ "factory-integration-core",
  "factory-live-sessions",
  "factory-turn",
  "flate2",
@@ -821,6 +822,14 @@ dependencies = [
  "ryu-js",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "factory-integration-core"
+version = "0.1.0"
+dependencies = [
+ "mastra-memory",
+ "serde_json",
 ]
 
 [[package]]
