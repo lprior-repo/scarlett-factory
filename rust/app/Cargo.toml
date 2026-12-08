@@ -19,6 +19,8 @@ axum = "0.8"
 base64 = "0.22"
 chrono = "0.4"
 chrono-tz = "=0.10.4"
+cron = "=0.15.0"
+factory-github = { path = "../factory-github" }
 flate2 = "1"
 form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -27,6 +29,7 @@ icu_locale = "=2.4.0"
 indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }
+ring = "0.17"
 rustix = { version = "1", features = ["fs"] }
 ryu-js = "=1.0.4"
 saphyr = "=0.0.6"
