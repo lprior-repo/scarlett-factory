@@ -116,8 +116,7 @@ impl TurnWire for HarnessWire<'_> {
         transcript: &Vec<Message>,
         _tools: &ToolSet,
     ) -> Result<WireRequest, FactoryError> {
-        let body = turn_body(&self.model, self.prompt, transcript)
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let body = turn_body(&self.model, self.prompt, transcript)?;
         Ok(WireRequest {
             path: self.model.wire.path().to_owned(),
             headers: BTreeMap::new(),
