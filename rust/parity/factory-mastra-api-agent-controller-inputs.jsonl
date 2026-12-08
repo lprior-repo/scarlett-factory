@@ -128,3 +128,29 @@
 {"name":"session-create-session-private-unreachable","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"reach-private-session\"}","headers":{"content-type":"application/json"}}
 {"name":"session-create-session-visible-addressed","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"reach-visible-session\"}","headers":{"content-type":"application/json"}}
 {"name":"session-create-resource-with-thread","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"local\",\"threadId\":\"missing-thread\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-session-create","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"goal-session\",\"resourceId\":\"local\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-session-state","method":"GET","path":"/api/agent-controller/code/sessions/goal-session"}
+{"name":"goal-get-none","method":"GET","path":"/api/agent-controller/code/sessions/goal-session/goal"}
+{"name":"goal-set-empty-body","method":"POST","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{}","headers":{"content-type":"application/json"}}
+{"name":"goal-set-bad-max-runs","method":"POST","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{\"objective\":\"ship\",\"maxRuns\":\"two\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-set-happy","method":"POST","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{\"objective\":\"Ship the port\",\"maxRuns\":5}","headers":{"content-type":"application/json"}}
+{"name":"goal-get-after-set","method":"GET","path":"/api/agent-controller/code/sessions/goal-session/goal"}
+{"name":"goal-set-replaces","method":"POST","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{\"objective\":\"Ship it again\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-update-bad-status","method":"PUT","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{\"status\":\"stopped\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-update-bad-max-runs","method":"PUT","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{\"maxRuns\":\"x\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-update-paused","method":"PUT","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{\"status\":\"paused\",\"maxRuns\":3}","headers":{"content-type":"application/json"}}
+{"name":"goal-update-judge","method":"PUT","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{\"judgeModelId\":\"openai/gpt-4o-mini\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-get-after-update","method":"GET","path":"/api/agent-controller/code/sessions/goal-session/goal"}
+{"name":"goal-delete","method":"DELETE","path":"/api/agent-controller/code/sessions/goal-session/goal"}
+{"name":"goal-get-after-delete","method":"GET","path":"/api/agent-controller/code/sessions/goal-session/goal"}
+{"name":"goal-update-after-delete","method":"PUT","path":"/api/agent-controller/code/sessions/goal-session/goal","body":"{\"status\":\"done\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-delete-again","method":"DELETE","path":"/api/agent-controller/code/sessions/goal-session/goal"}
+{"name":"goal-get-missing-session","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/goal"}
+{"name":"goal-set-missing-session","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/goal","body":"{\"objective\":\"x\"}","headers":{"content-type":"application/json"}}
+{"name":"goal-delete-missing-session","method":"DELETE","path":"/api/agent-controller/code/sessions/missing-session/goal"}
+{"name":"goal-get-unknown-controller","method":"GET","path":"/api/agent-controller/missing/sessions/goal-session/goal"}
+{"name":"goal-set-unknown-controller","method":"POST","path":"/api/agent-controller/missing/sessions/goal-session/goal","body":"{\"objective\":\"x\"}","headers":{"content-type":"application/json"}}
+{"name":"session-state-unknown-controller","method":"GET","path":"/api/agent-controller/missing/sessions/goal-session"}
+{"name":"session-delete-absent","method":"DELETE","path":"/api/agent-controller/code/sessions/goal-session"}
+{"name":"session-list-absent","method":"GET","path":"/api/agent-controller/code/sessions"}
+{"name":"session-threads-after-goal","method":"GET","path":"/api/agent-controller/code/sessions/goal-session/threads"}

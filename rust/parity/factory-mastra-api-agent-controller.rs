@@ -14,16 +14,21 @@
 //! callers at `600-767,916-1206,1394-1614,1698-1978`. The special code transcript
 //! endpoint remains the separate native route in `factory-router.rs`.
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use axum::{
     body::{Body, to_bytes},
     extract::{Extension, Request, State},
     http::{Method, StatusCode},
     response::Response,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 use mastra_pg::thread_session_store::load_thread;
+use mastra_pg::thread_state::{ThreadStateError, ThreadStateStore};
 use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::PgPool;
@@ -66,7 +71,6 @@ fn body_contract(method: &Method, path: &str) -> Option<BodyContract> {
         (&Method::POST, p) if p.ends_with("/resource") => {
             Some(BodyContract::Required(&["newResourceId"]))
         }
-        (&Method::POST, p) if p.ends_with("/goal") => Some(BodyContract::Required(&["objective"])),
         // The original looks the session up before it validates a PUT body, so a missing
         // session (every native session today) answers 404. Re-add `BodyContract::Object`
         // here once the native registry can hold a session.
@@ -85,7 +89,7 @@ fn body_contract(method: &Method, path: &str) -> Option<BodyContract> {
 }
 
 fn validation_failure(contract: BodyContract, body: Option<&Value>) -> Option<Value> {
-    let issue = |field: &str, message: String| json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]});
+    let issue = |field: &str, message: String| invalid_body(field, message);
     let Some(Value::Object(object)) = body else {
         return Some(issue(
             "root",
@@ -440,6 +444,197 @@ fn session_not_started(session_id: &str) -> Value {
     )})
 }
 
+/// Records a created session with its thread so later routes on the session find it.
+static STARTED_SESSIONS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+fn record_started(response: &Value) {
+    let session = response
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
+    let thread = response.get("threadId").and_then(Value::as_str);
+    if let (Some(session), Some(thread)) = (session, thread)
+        && let Ok(mut started) = STARTED_SESSIONS.lock()
+    {
+        started.insert(session.to_owned(), thread.to_owned());
+    }
+}
+
+fn started_thread(session_id: &str) -> Option<String> {
+    STARTED_SESSIONS.lock().ok()?.get(session_id).cloned()
+}
+
+fn invalid_body(field: &str, message: String) -> Value {
+    json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]})
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn store_failure(error: ThreadStateError) -> (StatusCode, Value) {
+    eprintln!("Native session goal failed: {error}");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"error reading session goal"}),
+    )
+}
+
+/// Factory's goal body checks (`session-goal.js`), run after the session lookup.
+fn goal_fields<'a>(method: &Method, body: Option<&'a Value>) -> Result<&'a Map<String, Value>, Value> {
+    let Some(Value::Object(object)) = body else {
+        return Err(invalid_body(
+            "root",
+            "Invalid input: expected object, received undefined".to_owned(),
+        ));
+    };
+    let kind = |field: &str| object.get(field).map_or("undefined", json_kind);
+    if *method == Method::POST && !object.get("objective").is_some_and(Value::is_string) {
+        return Err(invalid_body(
+            "objective",
+            format!("Invalid input: expected string, received {}", kind("objective")),
+        ));
+    }
+    if object.get("maxRuns").is_some_and(|value| !value.is_number()) {
+        return Err(invalid_body(
+            "maxRuns",
+            format!("Invalid input: expected number, received {}", kind("maxRuns")),
+        ));
+    }
+    if *method == Method::PUT
+        && object
+            .get("status")
+            .is_some_and(|status| !matches!(status.as_str(), Some("active" | "paused" | "done")))
+    {
+        return Err(invalid_body(
+            "status",
+            "Invalid option: expected one of \"active\"|\"paused\"|\"done\"".to_owned(),
+        ));
+    }
+    if object.get("judgeModelId").is_some_and(|value| !value.is_string()) {
+        return Err(invalid_body(
+            "judgeModelId",
+            format!("Invalid input: expected string, received {}", kind("judgeModelId")),
+        ));
+    }
+    Ok(object)
+}
+
+/// Routes `/goal` on a started session over the thread's `goal` state. `None` for any other route.
+async fn started_goal(
+    pool: &PgPool,
+    thread_id: &str,
+    method: &Method,
+    segments: &[&str],
+    raw_body: Option<&[u8]>,
+    body: Option<&Value>,
+) -> Option<(StatusCode, Value)> {
+    if segments.len() != 7 || segments[6] != "goal" {
+        return None;
+    }
+    if !matches!(*method, Method::GET | Method::POST | Method::PUT | Method::DELETE) {
+        return None;
+    }
+    let store = match ThreadStateStore::new(pool.clone(), "public") {
+        Ok(store) => store,
+        Err(error) => return Some(store_failure(error)),
+    };
+    Some(
+        goal_route(&store, thread_id, method, body, raw_body)
+            .await
+            .unwrap_or_else(store_failure),
+    )
+}
+
+async fn goal_route(
+    store: &ThreadStateStore,
+    thread_id: &str,
+    method: &Method,
+    body: Option<&Value>,
+    raw_body: Option<&[u8]>,
+) -> Result<(StatusCode, Value), ThreadStateError> {
+    if *method == Method::GET {
+        let goal = store.get_state(thread_id, "goal").await?;
+        return Ok((
+            StatusCode::OK,
+            goal.map_or_else(|| json!({}), |goal| json!({"goal":goal})),
+        ));
+    }
+    if *method == Method::DELETE {
+        store.delete_state(thread_id, "goal").await?;
+        return Ok((StatusCode::OK, json!({"ok":true})));
+    }
+    let object = match goal_body(method, raw_body, body) {
+        Ok(object) => object,
+        Err(error) => return Ok((StatusCode::BAD_REQUEST, error)),
+    };
+    let now = now_millis();
+    if *method == Method::POST {
+        let Ok(id) = random_uuid(&SystemRandom::new()) else {
+            return Ok((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"error creating session goal"}),
+            ));
+        };
+        let mut goal = json!({
+            "id":id,
+            "objective":object["objective"].clone(),
+            "status":"active",
+            "runsUsed":0,
+            "activeDurationMs":0,
+            "startedAt":now,
+            "updatedAt":now,
+        });
+        for field in ["maxRuns", "judgeModelId"] {
+            if let Some(value) = object.get(field) {
+                goal[field] = value.clone();
+            }
+        }
+        store.set_state(thread_id, "goal", &goal).await?;
+        return Ok((StatusCode::OK, json!({"goal":goal})));
+    }
+    let Some(mut goal) = store.get_state(thread_id, "goal").await? else {
+        return Ok((StatusCode::OK, json!({})));
+    };
+    let prior_paused = goal["status"] == "paused";
+    if let Some(status) = object.get("status") {
+        goal["status"] = status.clone();
+    }
+    let keep_reason = prior_paused && goal["status"] == "paused";
+    if !keep_reason && let Some(record) = goal.as_object_mut() {
+        record.remove("pausedReason");
+    }
+    if let Some(max_runs) = object
+        .get("maxRuns")
+        .filter(|value| value.as_f64().is_some_and(|number| number > 0.0))
+    {
+        goal["maxRuns"] = max_runs.clone();
+    }
+    if let Some(judge) = object.get("judgeModelId") {
+        goal["judgeModelId"] = judge.clone();
+    }
+    goal["updatedAt"] = json!(now);
+    store.set_state(thread_id, "goal", &goal).await?;
+    Ok((StatusCode::OK, json!({"goal":goal})))
+}
+
+/// Body checks for a goal write: malformed JSON first, then Factory's field checks.
+fn goal_body<'a>(
+    method: &Method,
+    raw_body: Option<&[u8]>,
+    body: Option<&'a Value>,
+) -> Result<&'a Map<String, Value>, Value> {
+    if let (Some(bytes), None) = (raw_body, body)
+        && !bytes.is_empty()
+        && let Some(error) = malformed_body(bytes)
+    {
+        return Err(error);
+    }
+    goal_fields(method, body)
+}
+
 fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
     segments.len() >= 5
         && segments[1..3] == ["api", "agent-controller"]
@@ -504,7 +699,8 @@ pub(super) async fn handle(
             )
             || (segments.len() == 7
                 && segments[1..5] == ["api", "agent-controller", "code", "sessions"]
-                && segments[6] == "threads"));
+                && segments[6] == "threads"
+                && started_thread(segments[5]).is_none()));
     let no_session_route = recognized_session_path(request.method(), &segments);
     let controller_read_route = request.method() == Method::GET
         && segments.len() == 5
@@ -593,9 +789,13 @@ pub(super) async fn handle(
     let viewer = resolve_request_auth(&request);
     let (parts, body) = request.into_parts();
     let contract = body_contract(&parts.method, &path);
-    let raw_body = match contract {
-        Some(_) => to_bytes(body, BODY_LIMIT).await.ok(),
-        None => None,
+    let goal_write = segments.len() == 7
+        && segments[6] == "goal"
+        && matches!(parts.method, Method::POST | Method::PUT);
+    let raw_body = if contract.is_some() || goal_write {
+        to_bytes(body, BODY_LIMIT).await.ok()
+    } else {
+        None
     };
     let parsed_body = raw_body
         .as_ref()
@@ -661,10 +861,32 @@ pub(super) async fn handle(
         )
         .await
         {
+            if status == StatusCode::OK {
+                record_started(&response);
+            }
             return native_json(status, response, &parts.headers);
         }
         let body = raw_body.map_or_else(Body::empty, Body::from);
         return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
+    }
+    if goal_write
+        && parts.method == Method::POST
+        && let Err(error) = goal_body(&parts.method, raw_body.as_deref(), parsed_body.as_ref())
+    {
+        return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
+    }
+    if let Some(thread_id) = segments.get(5).and_then(|id| started_thread(id))
+        && let Some((status, response)) = started_goal(
+            &storage.pool,
+            &thread_id,
+            &parts.method,
+            &segments,
+            raw_body.as_deref(),
+            parsed_body.as_ref(),
+        )
+        .await
+    {
+        return native_json(status, response, &parts.headers);
     }
     let session_id = segments.get(5).copied().map_or("", |value| value);
     let (status, error) = if path.ends_with("/owner") {
