@@ -2,9 +2,11 @@
 
 mod catalog_environment;
 mod launch_environment;
+mod launch_root;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
+#[cfg(not(feature = "native-only"))]
 #[path = "original.rs"]
 mod generated_original;
 #[path = "../../parity/factory-units.rs"]
@@ -29,7 +31,7 @@ use axum::{
 };
 use dev::environment;
 use factory_spa::UiDist;
-use original::shutdown_signal;
+use launch_root::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
@@ -65,6 +67,7 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     }
     Ok(database_url)
 }
+#[cfg(not(feature = "native-only"))]
 mod original {
     use axum::{
         extract::{Request, State},
@@ -73,7 +76,6 @@ mod original {
     };
 
     use super::generated_original;
-    pub(super) use generated_original::{report_fallbacks, shutdown_signal};
 
     #[derive(Clone)]
     pub enum Original {
@@ -217,7 +219,7 @@ fn is_js_whitespace(character: char) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    launch_environment::load(generated_original::root())?;
+    launch_environment::load(launch_root::root())?;
     let database_url = disposable_database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
         Some(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
@@ -293,14 +295,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
             }
         });
-    original::report_fallbacks();
+    launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
         launch_environment::var("MASTRA_DEPLOYMENT_ID")
             .is_some_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
-    let native_only = generated_original::native_only();
+    let native_only = launch_root::native_only();
     let mcp_configuration = units::mcp_metadata::discover();
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
@@ -327,6 +329,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
+    #[cfg(not(feature = "native-only"))]
     let original = if native_only {
         original::Original::Disabled
     } else {
@@ -462,6 +465,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(backfill) = backfill {
         drop(backfill.await);
     }
+    #[cfg(not(feature = "native-only"))]
     if let original::Original::Comparison(process) = original {
         process.stop();
     }
