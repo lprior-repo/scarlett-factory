@@ -164,6 +164,7 @@ dependencies = [
  "factory-integration-core",
  "mastra-agent",
  "mastra-sessions",
+ "regex",
  "serde_json",
  "sha2",
 ]

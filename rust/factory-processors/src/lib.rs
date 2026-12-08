@@ -1,5 +1,7 @@
+pub mod agents_md;
 pub mod environment;
 pub mod js;
+pub mod js_string;
 pub mod notice;
 pub mod process_input;
 pub mod sessions;
