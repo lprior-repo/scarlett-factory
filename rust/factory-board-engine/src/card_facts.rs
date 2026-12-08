@@ -241,8 +241,10 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     }
 
     if let Some(author) = author {
-        if author.as_str().is_some() {
-            facts.insert("item.author".to_owned(), author);
+        if !author.is_null() {
+            if author.as_str().is_some() {
+                facts.insert("item.author".to_owned(), author);
+            }
         }
     }
     if let Some(key) = key {

@@ -343,7 +343,11 @@ impl ProviderAdapter for JiraAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(metadata.and_then(|m| m.get("author")))
+        string_value(
+            metadata
+                .and_then(|m| m.get("author"))
+                .or_else(|| metadata.and_then(|m| m.get("creator"))),
+        )
     }
 
     fn repository(
