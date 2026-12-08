@@ -173,6 +173,8 @@ mod factory_js_text;
 mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
+#[path = "factory-message-ui.rs"]
+mod factory_message_ui;
 #[path = "factory-mastra-api-agent-controller.rs"]
 mod factory_mastra_api_agent_controller;
 #[path = "factory-mastra-api-agent-generate.rs"]
