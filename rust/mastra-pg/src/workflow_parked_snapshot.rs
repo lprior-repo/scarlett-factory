@@ -231,6 +231,64 @@ pub async fn accept_decision(
     }))
 }
 
+/// The run that parks `tool_call_id` for this resource and thread, found by its durable rows.
+/// Serves an approval that arrives without a run id, including after a restart.
+///
+/// A suspended run parks the call in its `resumeLabels`; a run already accepting it records the
+/// call in its `decision`. Both forms are matched here, and the thread and resource must match.
+/// Two candidate runs for one call fail closed as `Refused`; `accept_decision` still locks and
+/// re-checks the chosen run before it writes.
+pub async fn find_parked_run(
+    pool: &PgPool,
+    schema: &str,
+    resource_id: &str,
+    thread_id: &str,
+    tool_call_id: &str,
+) -> Result<Option<String>, ParkError> {
+    let table = qualified_table(schema, "mastra_workflow_snapshot");
+    // The call id as a quoted JSON string: a plain substring filter, so no LIKE escaping.
+    let needle = serde_json::to_string(tool_call_id)?;
+    let rows = sqlx::query(&format!(
+        "SELECT run_id, snapshot::text AS snapshot FROM {table} \
+         WHERE workflow_name = $1 AND \"resourceId\" = $2 AND strpos(snapshot::text, $3) > 0"
+    ))
+    .bind(AGENTIC_LOOP_WORKFLOW)
+    .bind(resource_id)
+    .bind(&needle)
+    .fetch_all(pool)
+    .await?;
+
+    let mut found: Option<String> = None;
+    for row in rows {
+        let run_id: String = row.try_get("run_id")?;
+        let snapshot = decode_snapshot(&row.try_get::<String, _>("snapshot")?)?;
+        if thread_id_matches(&snapshot, thread_id)
+            && names_call(&snapshot, &run_id, resource_id, tool_call_id)
+        {
+            if found.replace(run_id).is_some() {
+                return Err(ParkError::Refused);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn thread_id_matches(snapshot: &Value, expected: &str) -> bool {
+    self::thread_id(snapshot) == Some(expected)
+}
+
+/// Whether this `agentic-loop` snapshot is the current holder of `tool_call_id`: a suspended run
+/// that parks it, or a running run whose current recorded decision is for it. A completed run, or
+/// a run that has moved on to another call, never matches; its consumed decision is history.
+fn names_call(snapshot: &Value, run_id: &str, resource_id: &str, tool_call_id: &str) -> bool {
+    match status_of(snapshot) {
+        Some("suspended") => parks_call(snapshot, tool_call_id),
+        Some("running") => recorded_decision(run_id, resource_id, snapshot)
+            .is_some_and(|recorded| recorded.tool_call_id == tool_call_id),
+        _ => false,
+    }
+}
+
 /// The decision a run accepted and is re-driving: a `running` `agentic-loop` row that carries it.
 /// Restart calls this to resume the run with the recorded decision.
 pub async fn load_accepted_decision(

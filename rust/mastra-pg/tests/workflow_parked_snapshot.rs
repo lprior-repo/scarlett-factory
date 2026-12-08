@@ -2,7 +2,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use mastra_pg::workflow_parked_snapshot::{
     AcceptedDecision, DecisionClaim, DecisionOutcome, EXECUTION_WORKFLOW, Park, ParkError,
-    accept_decision, load_accepted_decision, persist_park,
+    accept_decision, find_parked_run, load_accepted_decision, persist_park,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -427,6 +427,86 @@ async fn half_written_park_is_not_accepted_and_is_not_completed_by_an_insert() -
     assert_eq!(
         row_status(&pool, &schema, "agentic-loop").await?,
         "suspended"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_lookup_finds_only_the_matching_parked_call() -> TestResult {
+    let (pool, schema) = fixture("jsonb").await?;
+    park(&pool, &schema, RESOURCE, THREAD, CALL).await?;
+    let found = find_parked_run(&pool, &schema, RESOURCE, THREAD, CALL).await?;
+    assert_eq!(found.as_deref(), Some(RUN));
+
+    for (resource, thread, call) in [
+        ("other-resource", THREAD, CALL),
+        (RESOURCE, "other-thread", CALL),
+        (RESOURCE, THREAD, "other-call"),
+    ] {
+        assert_eq!(
+            find_parked_run(&pool, &schema, resource, thread, call).await?,
+            None,
+            "{resource}/{thread}/{call} must be indistinguishable from absence"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn lookup_finds_an_accepted_running_call_through_a_fresh_connection() -> TestResult {
+    let (pool, schema) = fixture("jsonb").await?;
+    park(&pool, &schema, RESOURCE, THREAD, CALL).await?;
+    let decision = json!({"approved": true});
+    accept_decision(
+        &pool,
+        &schema,
+        claim(RUN, RESOURCE, THREAD, CALL, &decision),
+    )
+    .await?;
+
+    let fresh = support::pool().await?;
+    assert_eq!(
+        find_parked_run(&fresh, &schema, RESOURCE, THREAD, CALL)
+            .await?
+            .as_deref(),
+        Some(RUN),
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn consumed_call_on_a_completed_run_is_not_found() -> TestResult {
+    let (pool, schema) = fixture("jsonb").await?;
+    park(&pool, &schema, RESOURCE, THREAD, CALL).await?;
+    let decision = json!({"approved": true});
+    accept_decision(
+        &pool,
+        &schema,
+        claim(RUN, RESOURCE, THREAD, CALL, &decision),
+    )
+    .await?;
+    sqlx::query(&format!(
+        "UPDATE \"{schema}\".mastra_workflow_snapshot \
+         SET snapshot = jsonb_set(snapshot, '{{status}}', '\"completed\"') \
+         WHERE workflow_name = 'agentic-loop' AND run_id = $1"
+    ))
+    .bind(RUN)
+    .execute(&pool)
+    .await?;
+    assert_eq!(
+        find_parked_run(&pool, &schema, RESOURCE, THREAD, CALL).await?,
+        None
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn storage_failure_is_an_error_not_an_absent_run() -> TestResult {
+    let (pool, _schema) = fixture("jsonb").await?;
+    let result = find_parked_run(&pool, "no_such_schema", RESOURCE, THREAD, CALL).await;
+    assert!(
+        result.is_err(),
+        "a failed lookup must surface, not read as 'no parked run'"
     );
     Ok(())
 }
