@@ -53,11 +53,10 @@ fn scripted_reply(step: &Value) -> ProviderReply {
         return ProviderReply {
             status: u16::try_from(status).unwrap_or(u16::MAX),
             body: step["body"].clone(),
+            raw: step["body"].to_string(),
         };
     }
-    ProviderReply {
-        status: 200,
-        body: json!({
+    let body = json!({
             "id": "msg_x",
             "type": "message",
             "role": "assistant",
@@ -66,7 +65,11 @@ fn scripted_reply(step: &Value) -> ProviderReply {
             "stop_reason": step["stop"],
             "stop_sequence": null,
             "usage": {"input_tokens": 3, "output_tokens": 2},
-        }),
+    });
+    ProviderReply {
+        status: 200,
+        raw: body.to_string(),
+        body,
     }
 }
 
@@ -154,7 +157,20 @@ fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
     let result = run_turn(&provider, &model_config(case), prompt, &tools);
     let sent = provider.sent.borrow().clone();
     assert_eq!(Value::Array(sent), case["requests"], "wire requests {name}");
-    assert_eq!(outcome_json(&result)?, case["outcome"], "outcome {name}");
+    check_outcome(name, &outcome_json(&result)?, &case["outcome"])
+}
+
+/// A success outcome must equal the capture. The capture projects an API error to
+/// `name`, `message` and `statusCode`; those keys must match, and the full error
+/// shape is replayed by `replay_messages_provider`.
+fn check_outcome(name: &str, actual: &Value, expected: &Value) -> Result<(), Box<dyn Error>> {
+    if expected["ok"] == json!(true) {
+        assert_eq!(actual, expected, "outcome {name}");
+        return Ok(());
+    }
+    for (key, value) in expected.as_object().ok_or("outcome object")? {
+        assert_eq!(&actual[key], value, "outcome {name}.{key}");
+    }
     Ok(())
 }
 

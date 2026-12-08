@@ -1,9 +1,13 @@
 pub mod board;
 pub mod board_events;
+pub mod card_facts;
+pub mod factory_contract;
 pub mod intake_routes;
 pub mod phase_automation;
 pub mod phase_outcome_move;
+pub mod provider_adapters;
 pub mod pull_requests;
 pub mod relocate;
+pub mod rule_group;
 pub mod store;
 pub mod transition_policy;

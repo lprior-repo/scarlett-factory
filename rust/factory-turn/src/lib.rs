@@ -8,17 +8,26 @@
 
 use std::fmt;
 
+pub mod approval_park;
+pub mod controller_chat;
+pub mod controller_rows;
+pub mod controller_turn;
 pub mod credential_policy;
 pub mod default_model;
+pub mod http_provider;
 pub mod memory_settings;
 pub mod message_store;
+pub mod messages_provider;
 pub mod model_packs;
 pub mod ports;
 pub mod provider;
 pub mod provider_ids;
 pub mod reply_credential;
 pub mod request;
+pub(crate) mod retry;
 pub mod routed_model_defaults;
+pub mod suspension_mirror;
+pub mod thread_history;
 pub mod turn_loop;
 pub mod turn_messages;
 pub mod turn_tools;

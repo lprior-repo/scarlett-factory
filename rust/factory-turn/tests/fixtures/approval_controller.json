@@ -1,0 +1,812 @@
+{
+  "_note": "Captured from @mastra/core AgentController by tests/capture/approval_capture.mjs; ids masked.",
+  "scenarios": [
+    {
+      "name": "approve-matching",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "approve",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": true
+          }
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "approve"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "decline-matching",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "decline",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": true
+          }
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "decline"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "always-allow-matching",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "always_allow_category",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": true
+          }
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "approve"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "unknown-decision-approves",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "maybe",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": true
+          }
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "approve"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "absent-decision-approves",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": true
+          }
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "approve"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "duplicate-response-not-pending",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "approve",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": true
+          }
+        },
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "decline",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "not_pending"
+          }
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "approve"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "stale-id-with-gate-parked",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "approve",
+            "toolCallId": "other"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "stale_tool_call"
+          }
+        },
+        {
+          "op": "list",
+          "args": {},
+          "out": [
+            {
+              "toolCallId": "call-1",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-1"
+            }
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "pending"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "not-pending-when-empty",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "approve",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "not_pending"
+          }
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "run-filter-mismatch-stale",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "respond",
+          "args": {
+            "decision": "approve",
+            "toolCallId": "call-1",
+            "runId": "run-2"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "stale_tool_call"
+          }
+        },
+        {
+          "op": "isArmed",
+          "args": {
+            "toolCallId": "call-1",
+            "runId": "run-2"
+          },
+          "out": false
+        },
+        {
+          "op": "isArmed",
+          "args": {
+            "toolCallId": "call-1"
+          },
+          "out": true
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "pending"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "run-filter-match",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "respond",
+          "args": {
+            "decision": "approve",
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": {
+            "accepted": true
+          }
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "approve"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "thread-filter-mismatch-stale",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "respond",
+          "args": {
+            "decision": "decline",
+            "toolCallId": "call-1",
+            "threadId": "<other-thread>"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "stale_tool_call"
+          }
+        },
+        {
+          "op": "isArmed",
+          "args": {
+            "toolCallId": "call-1",
+            "threadId": "<other-thread>"
+          },
+          "out": false
+        },
+        {
+          "op": "isArmed",
+          "args": {
+            "toolCallId": "call-1"
+          },
+          "out": true
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "pending"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "ambiguous-two-runs-stale",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "respond",
+          "args": {
+            "decision": "approve",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "stale_tool_call"
+          }
+        },
+        {
+          "op": "list",
+          "args": {},
+          "out": [
+            {
+              "toolCallId": "call-1",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-1"
+            },
+            {
+              "toolCallId": "call-1",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-2"
+            }
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "pending"
+        },
+        {
+          "toolCallId": "call-1",
+          "runId": "run-2",
+          "decision": "pending"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "arm-idempotent",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "list",
+          "args": {},
+          "out": [
+            {
+              "toolCallId": "call-1",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-1"
+            }
+          ]
+        },
+        {
+          "op": "respond",
+          "args": {
+            "decision": "approve",
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": true
+          }
+        },
+        {
+          "op": "list",
+          "args": {},
+          "out": []
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "approve"
+        },
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "approve"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "two-gates-respond-one",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "respond",
+          "args": {
+            "decision": "decline",
+            "toolCallId": "call-2"
+          },
+          "out": {
+            "accepted": true
+          }
+        },
+        {
+          "op": "list",
+          "args": {},
+          "out": [
+            {
+              "toolCallId": "call-1",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-1"
+            }
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "pending"
+        },
+        {
+          "toolCallId": "call-2",
+          "runId": "run-1",
+          "decision": "decline"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "suspension-claim-twice",
+      "suspensions": [
+        [
+          "call-1",
+          "run-1"
+        ]
+      ],
+      "ops": [
+        {
+          "op": "claim",
+          "args": {
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": {
+            "accepted": true,
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          }
+        },
+        {
+          "op": "claim",
+          "args": {
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "not_pending"
+          }
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "suspension-claim-unknown",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "claim",
+          "args": {
+            "toolCallId": "call-1"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "no_pending_suspension"
+          }
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "suspension-claim-by-run",
+      "suspensions": [
+        [
+          "call-1",
+          "run-1"
+        ],
+        [
+          "call-1",
+          "run-2"
+        ]
+      ],
+      "ops": [
+        {
+          "op": "claim",
+          "args": {
+            "toolCallId": "call-1",
+            "runId": "run-2"
+          },
+          "out": {
+            "accepted": true,
+            "toolCallId": "call-1",
+            "runId": "run-2"
+          }
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "suspension-claim-two-calls",
+      "suspensions": [
+        [
+          "call-1",
+          "run-1"
+        ],
+        [
+          "call-2",
+          "run-1"
+        ]
+      ],
+      "ops": [
+        {
+          "op": "claim",
+          "args": {
+            "toolCallId": "call-2",
+            "runId": "run-1"
+          },
+          "out": {
+            "accepted": true,
+            "toolCallId": "call-2",
+            "runId": "run-1"
+          }
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "resume-unknown-is-noop",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "resume",
+          "args": {
+            "resumeData": {
+              "action": "approved"
+            },
+            "toolCallId": "call-1"
+          },
+          "out": "returned"
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "resume-deletes-suspension",
+      "suspensions": [
+        [
+          "call-1",
+          "run-1"
+        ]
+      ],
+      "ops": [
+        {
+          "op": "resume",
+          "args": {
+            "resumeData": {
+              "action": "approved"
+            },
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": "returned"
+        },
+        {
+          "op": "hasSusp",
+          "args": {
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": false
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [
+        {
+          "runId": "run-1",
+          "toolCallId": "call-1",
+          "resumeData": {
+            "action": "approved"
+          }
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "resume-without-selector-two-pending",
+      "suspensions": [
+        [
+          "call-1",
+          "run-1"
+        ],
+        [
+          "call-2",
+          "run-1"
+        ]
+      ],
+      "ops": [
+        {
+          "op": "resume",
+          "args": {
+            "resumeData": {
+              "action": "approved"
+            }
+          },
+          "out": "returned"
+        },
+        {
+          "op": "hasSusp",
+          "args": {
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": true
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "resume-after-claim-still-delivers",
+      "suspensions": [
+        [
+          "call-1",
+          "run-1"
+        ]
+      ],
+      "ops": [
+        {
+          "op": "claim",
+          "args": {
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": {
+            "accepted": true,
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          }
+        },
+        {
+          "op": "resume",
+          "args": {
+            "resumeData": {
+              "action": "declined"
+            },
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": "returned"
+        },
+        {
+          "op": "hasSusp",
+          "args": {
+            "toolCallId": "call-1",
+            "runId": "run-1"
+          },
+          "out": false
+        }
+      ],
+      "gates": [],
+      "resumeCalls": [
+        {
+          "runId": "run-1",
+          "toolCallId": "call-1",
+          "resumeData": {
+            "action": "declined"
+          }
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "no-id-one-gate-declines",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "decline"
+          },
+          "out": {
+            "accepted": true
+          }
+        },
+        {
+          "op": "list",
+          "args": {},
+          "out": []
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "decline"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "no-id-two-gates-stale",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "approve"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "stale_tool_call"
+          }
+        },
+        {
+          "op": "list",
+          "args": {},
+          "out": [
+            {
+              "toolCallId": "call-1",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-1"
+            },
+            {
+              "toolCallId": "call-2",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-1"
+            }
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "pending"
+        },
+        {
+          "toolCallId": "call-2",
+          "runId": "run-1",
+          "decision": "pending"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    }
+  ]
+}

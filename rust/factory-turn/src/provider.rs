@@ -15,11 +15,13 @@ pub struct WireRequest {
     pub body: Value,
 }
 
-/// The provider's answer: the HTTP status and the parsed JSON body.
+/// The provider's answer: the HTTP status, the parsed JSON body and its raw text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProviderReply {
     pub status: u16,
     pub body: Value,
+    /// The body text as received, before parsing.
+    pub raw: String,
 }
 
 /// Sends one request. An `Err` is a transport failure, not an HTTP error status.

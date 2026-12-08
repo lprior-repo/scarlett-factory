@@ -33,11 +33,29 @@ use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
+/// Test-only trust root for the GitHub API client (the lab's fixture certificate).
+fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
+    let Some(path) = std::env::var_os("SCARLETT_PARITY_GITHUB_CA_FILE") else {
+        return Ok(None);
+    };
+    Ok(Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?))
+}
+
 fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
         return Err("the Rust front door requires the isolated Scarlett parity database".into());
     }
     let database_url = std::env::var("DATABASE_URL")?;
+    if let Some(socket_dir) =
+        database_url.strip_prefix("postgres://factory@localhost/scarlett_rust_parity?host=")
+    {
+        if !socket_dir.starts_with('/') {
+            return Err(
+                "the Rust front door requires an absolute parity database socket dir".into(),
+            );
+        }
+        return Ok(database_url);
+    }
     let port = database_url
         .strip_prefix("postgres://factory:factory@127.0.0.1:")
         .and_then(|value| value.strip_suffix("/scarlett_rust_parity"))
@@ -374,6 +392,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() != Some("v2"),
             catalog_state,
             gitlab,
+            github_webhook_secret: match &source_control_config.github {
+                Some(environment::GithubAuth::App { webhook_secret, .. }) => {
+                    webhook_secret.clone().unwrap_or_default()
+                }
+                _ => String::new(),
+            },
+            github_app: match &source_control_config.github {
+                Some(environment::GithubAuth::App {
+                    app_id,
+                    private_key,
+                    slug,
+                    ..
+                }) => Some(Arc::new(units::github_collaborator::GithubAppAuth::new(
+                    app_id.clone(),
+                    private_key.clone(),
+                    slug.clone(),
+                    github_test_root()?,
+                )?)),
+                _ => None,
+            },
+            gitlab_webhook_secret: source_control_config
+                .gitlab
+                .as_ref()
+                .and_then(|gitlab| gitlab.webhook_secret.clone())
+                .unwrap_or_default(),
             provider_check_client: reqwest::Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())

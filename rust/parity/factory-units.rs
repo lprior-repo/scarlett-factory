@@ -43,6 +43,8 @@ mod factory_board_reads;
 mod factory_board_replace;
 #[path = "factory-board-routes.rs"]
 mod factory_board_routes;
+#[path = "factory-board-shape-issues.rs"]
+mod factory_board_shape_issues;
 #[path = "factory-boards.rs"]
 mod factory_boards;
 #[path = "factory-build-history.rs"]
@@ -376,6 +378,8 @@ mod factory_work_item_wire;
 mod factory_work_item_working_pr;
 #[path = "factory-workspace-fs.rs"]
 mod factory_workspace_fs;
+#[path = "github-collaborator.rs"]
+pub(crate) mod github_collaborator;
 #[path = "factory-gitlab.rs"]
 pub(crate) mod gitlab;
 
@@ -453,6 +457,9 @@ pub struct ProjectReads {
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: reqwest::Client,
     pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
+    pub github_webhook_secret: String,
+    pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
+    pub gitlab_webhook_secret: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -514,4 +521,49 @@ type QueryPairs<'a> = Vec<(Cow<'a, str>, Cow<'a, str>)>;
 
 fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
     Some(form_urlencoded::parse(query_bytes(request)?).collect())
+}
+
+/// Express `qs` query parsing: a component whose percent-decoding fails keeps its
+/// plus-decoded raw text, so a malformed `expectedRevision` reaches the vendor's validator.
+pub(super) fn query_pairs_lenient(request: &Request) -> QueryPairs<'_> {
+    request
+        .uri()
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let (key, value) = part.split_once('=').unwrap_or((part, ""));
+            (qs_decode(key), qs_decode(value))
+        })
+        .collect()
+}
+
+fn qs_decode(raw: &str) -> Cow<'_, str> {
+    if !raw.contains(['%', '+']) {
+        return Cow::Borrowed(raw);
+    }
+    let plus = raw.replace('+', " ");
+    let bytes = plus.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let digits = bytes.get(index + 1..index + 3);
+            let Some(digits) = digits.filter(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+            else {
+                return Cow::Owned(plus);
+            };
+            let text = std::str::from_utf8(digits).unwrap_or_default();
+            out.push(u8::from_str_radix(text, 16).unwrap_or_default());
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    match String::from_utf8(out) {
+        Ok(decoded) => Cow::Owned(decoded),
+        Err(_) => Cow::Owned(plus),
+    }
 }

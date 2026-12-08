@@ -17,6 +17,7 @@ pub mod project_boards;
 pub mod registry;
 pub mod review_board;
 mod rules;
+pub mod semantics;
 mod skill_problems;
 pub mod stored_board;
 mod work_seed;

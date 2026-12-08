@@ -14,7 +14,7 @@ use super::factory_intake_registry::bump_definition_version;
 use super::factory_intake_rules::{DEFAULT_INTAKE_ROUTE_KEYS, project_not_found_body};
 use super::factory_js_text::parse_expected_revision;
 use super::factory_projects::is_uuid;
-use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs};
+use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs_lenient};
 
 const WORK_KEY: &str = "work";
 const WORK_DELETE_MESSAGE: &str =
@@ -26,11 +26,19 @@ const BOARD_REVISION: &str = "SELECT revision::bigint FROM factory_boards \
     WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3";
 
 // BoardWrites.remove counts every work item on the target board before refusing occupied boards
-// (board-writes.js:182-192, 244-257); only an orphan makes the native census incomplete.
-const CENSUS: &str = "SELECT COUNT(*) FILTER (WHERE b.board = $3), \
-    COALESCE(bool_or(w.id IS NULL), false) \
-    FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2";
+// (board-writes.js:182-192, 244-257). The count is a plain count of board rows on the board.
+const CENSUS: &str = "SELECT COUNT(*) FROM factory_board_items \
+    WHERE org_id = $1 AND factory_project_id = $2 AND board = $3";
+// Legacy dry-run serves work_items: Cards.findMany reads that table (cards.js:228) and the board
+// is item.board ?? "work" (semantics.js:12). Custom keys match only the stored board value.
+const LEGACY_CENSUS: &str = "SELECT COUNT(*) FROM work_items \
+    WHERE org_id = $1 AND factory_project_id = $2 AND board = $3";
+// Cards.findMany joins each board row to its work item and throws on the first orphan in
+// created_at/id descending order (cards.js:57; base.js:1390), for any board in the project.
+const FIRST_ORPHAN: &str = "SELECT b.id::text, b.work_item_id FROM factory_board_items b \
+    LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
+    WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL \
+    ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
 
 // Even a stale revision would first seed missing defaults. Do not skip those writes.
 const INTAKE_READY: &str = "SELECT EXISTS (SELECT 1 FROM factory_intake_route_locks \
@@ -59,15 +67,14 @@ pub(super) async fn handle(
     original: Original,
     request: Request,
 ) -> Response {
-    let Some(query) = query_pairs(&request) else {
-        return original::proxy(State(original), request).await;
-    };
+    let query = query_pairs_lenient(&request);
     let expected = query
         .iter()
         .find_map(|(key, value)| (key == "expectedRevision").then_some(value.as_ref()));
     let native = matches!(original, Original::Disabled);
+    let legacy = std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run");
     let headers = request.headers();
-    match preflight(pool, "local", project, key, expected, native).await {
+    match preflight(pool, "local", project, key, expected, native, legacy).await {
         Ok(Preflight::Refuse(refusal)) => native_json(refusal.status, refusal.body, headers),
         Ok(Preflight::Ready(expected)) => match delete(pool, "local", project, key, expected).await
         {
@@ -97,14 +104,13 @@ async fn preflight(
     board_key: &str,
     expected_revision: Option<&str>,
     native: bool,
+    legacy: bool,
 ) -> Result<Preflight, sqlx::Error> {
     if !is_uuid(project_id) {
         return Ok(refuse(StatusCode::NOT_FOUND, project_not_found_body()));
     }
-    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // The project lookup uses UUID, but the vendor scopes the board by the raw text.
-        return Ok(Preflight::Delegate);
-    }
+    // Boards are stored under the lowercase project id and the vendor matches the raw text,
+    // so an uppercase id finds no board below and takes the missing-board refusal.
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -151,15 +157,29 @@ async fn preflight(
             json!({"error":"board_not_found","message":format!("Board \"{board_key}\" does not exist.")}),
         ));
     };
-    let (cards, unsupported): (i64, bool) = sqlx::query_as(CENSUS)
+    // Split mode only: legacy dry-run has no board rows, so Cards.findMany cannot hit an orphan.
+    let orphan: Option<(String, String)> = if legacy {
+        None
+    } else {
+        sqlx::query_as(FIRST_ORPHAN)
+            .bind(org_id)
+            .bind(project_id)
+            .fetch_optional(&mut *tx)
+            .await?
+    };
+    if let Some((id, work_item)) = orphan {
+        return Ok(refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"internal_error","message":format!("Board item {id} has no work item {work_item}.")}),
+        ));
+    }
+    let census = if legacy { LEGACY_CENSUS } else { CENSUS };
+    let cards: i64 = sqlx::query_scalar(census)
         .bind(org_id)
         .bind(project_id)
         .bind(board_key)
         .fetch_one(&mut *tx)
         .await?;
-    if unsupported {
-        return Ok(Preflight::Delegate);
-    }
     if cards > 0 {
         return Ok(refuse(
             StatusCode::CONFLICT,
@@ -182,10 +202,11 @@ async fn preflight(
         .bind(DEFAULT_INTAKE_ROUTE_KEYS)
         .fetch_one(&mut *tx)
         .await?;
+    // Unseeded defaults: delete() runs ensure() first, then refuses the stale revision.
     Ok(if intake_ready {
         Preflight::Refuse(stale(board_key, current, expected))
     } else {
-        Preflight::Delegate
+        Preflight::Ready(expected)
     })
 }
 
