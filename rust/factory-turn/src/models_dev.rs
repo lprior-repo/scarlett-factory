@@ -58,3 +58,8 @@ mod tests {
         assert!(provider("netlify").is_none());
     }
 }
+
+/// Every provider entry in the shipped registry, whatever its gateway (`PROVIDER_REGISTRY`).
+pub fn all_providers() -> Option<&'static serde_json::Map<String, Value>> {
+    registry()?.get("providers")?.as_object()
+}

@@ -1,7 +1,7 @@
 //! Pure planning for the live provider-registry refresh, mirroring `syncGateways`,
 //! `startAutoRefresh`, and `syncGlobalCacheToLocal` in `@mastra/core`'s `provider-registry`.
 //! The shell performs HTTP, filesystem, and timer effects; this module decides what they are.
-
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -90,6 +90,24 @@ pub enum StampRead {
     /// `parseInt` gave NaN or a value outside JavaScript's `Date` range. The original's
     /// `new Date(...)` is then truthy but `now - date` is NaN, so it is never stale.
     Unparseable,
+    /// The stamp file exists but cannot be read. The original sets `modelRouterCacheFailed`,
+    /// which blocks the initial refresh and stops the hourly timer.
+    ReadFailed,
+}
+
+/// Process-wide count of registry writes to `dist`. Readers compare it to decide when to reload,
+/// standing in for the original's `registryData = null` after a successful refresh.
+static REGISTRY_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Record that `dist` changed, so native registry readers reload it on next use.
+pub fn bump_registry_revision() {
+    REGISTRY_REVISION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The current registry revision; see [`bump_registry_revision`].
+#[must_use]
+pub fn registry_revision() -> u64 {
+    REGISTRY_REVISION.load(Ordering::Acquire)
 }
 
 /// Parse the stamp file's contents like `new Date(parseInt(text.trim(), 10))`.
@@ -120,17 +138,13 @@ pub fn parse_stamp(text: &str) -> StampRead {
     }
 }
 
-/// Whether `startAutoRefresh` runs its initial sync, given the stamp and cache health:
-/// `!cacheFailed && (!last || now - last > interval)`.
+/// Whether `startAutoRefresh` runs its initial sync: `!flag && (!last || now - last > interval)`.
 #[must_use]
-pub fn initial_sync_due(stamp: StampRead, cache_failed: bool, now_ms: i64) -> bool {
-    if cache_failed {
-        return false;
-    }
+pub fn initial_sync_due(stamp: StampRead, now_ms: i64) -> bool {
     match stamp {
         StampRead::Missing => true,
         StampRead::At(last) => now_ms.saturating_sub(last) > REFRESH_INTERVAL_MS,
-        StampRead::Unparseable => false,
+        StampRead::Unparseable | StampRead::ReadFailed => false,
     }
 }
 
