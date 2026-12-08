@@ -33,6 +33,7 @@ use super::factory_mastra_api_agent_controller_send::{
 };
 use super::factory_request_auth::resolve_request_auth;
 use factory_live_sessions::live_runs::LiveRunRegistry;
+use mastra_harness::messages::UserTurn;
 use std::sync::Arc;
 
 use super::{
@@ -706,7 +707,11 @@ pub(super) async fn handle(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                dispatch_message(session, runs, model_id, message);
+                let turn = UserTurn {
+                    author: Some(auth.user_id.clone()),
+                    ..UserTurn::text(message)
+                };
+                dispatch_message(session, runs, model_id, turn);
                 return native_json(StatusCode::OK, json!({"ok":true}), &parts.headers);
             }
         }

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use factory_live_sessions::live_runs::{BlockingRun, LiveRunRegistry, Reservation};
 use factory_turn::FactoryError;
+use mastra_harness::messages::UserTurn;
 use mastra_harness::run::Turn;
 
 use super::live::LiveSession;
@@ -27,7 +28,7 @@ pub trait TurnRunner: Sync {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
     ) -> impl Future<Output = Result<Turn, FactoryError>> + Send;
 }
 
@@ -39,7 +40,7 @@ pub async fn send_message<R: TurnRunner>(
     runs: &Arc<LiveRunRegistry>,
     runner: &R,
     startup: &StartupPrompt,
-    prompt: &str,
+    prompt: &UserTurn,
 ) -> Result<Turn, FactoryError> {
     let thread = session
         .current_thread()
@@ -101,6 +102,7 @@ mod tests {
     use std::sync::Mutex;
 
     use factory_turn::FactoryError;
+    use mastra_harness::messages::UserTurn;
     use mastra_harness::run::Turn;
     use serde_json::{Map, Value, json};
 
@@ -138,7 +140,7 @@ mod tests {
             thread: &str,
             _resource: &str,
             _system: &str,
-            _prompt: &str,
+            _prompt: &UserTurn,
         ) -> impl Future<Output = Result<Turn, FactoryError>> + Send {
             self.threads
                 .lock()
@@ -186,7 +188,7 @@ mod tests {
             &runs,
             &runner,
             &StartupPrompt::default(),
-            "Read the file.",
+            &UserTurn::text("Read the file."),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -214,7 +216,7 @@ mod tests {
             &runs,
             &runner,
             &StartupPrompt::default(),
-            "Read the file.",
+            &UserTurn::text("Read the file."),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -249,9 +251,15 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+        send_message(
+            &session,
+            &runs,
+            &runner,
+            &StartupPrompt::default(),
+            &UserTurn::text("hi"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
         let threads = runner
             .threads
             .lock()
@@ -286,9 +294,15 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+        send_message(
+            &session,
+            &runs,
+            &runner,
+            &StartupPrompt::default(),
+            &UserTurn::text("hi"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
         let threads = runner
             .threads
             .lock()
@@ -307,9 +321,15 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        let err = send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
-            .await
-            .err();
+        let err = send_message(
+            &session,
+            &runs,
+            &runner,
+            &StartupPrompt::default(),
+            &UserTurn::text("hi"),
+        )
+        .await
+        .err();
         assert_eq!(err.map(|e| e.0).as_deref(), Some(PARKED));
         assert!(
             runner

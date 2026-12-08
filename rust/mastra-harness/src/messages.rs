@@ -4,28 +4,85 @@
 use crate::request::Model;
 use serde_json::{Value, json};
 
+/// One attached part of a user turn, in the order the model reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Attachment {
+    /// A text file, already rendered as a fenced `[File: name]` text block.
+    Text(String),
+    /// A binary file: base64 `data` (no `data:` prefix) with its media type.
+    File {
+        media_type: String,
+        data: String,
+        filename: Option<String>,
+    },
+}
+
+/// One user turn: the typed text, its attachments, and the authenticated author's id.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UserTurn {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+    pub author: Option<String>,
+}
+
+impl UserTurn {
+    /// A turn of plain text with no attachments and no recorded author.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            attachments: Vec::new(),
+            author: None,
+        }
+    }
+}
+
 pub const APPROVAL_RESUME_SCHEMA: &str = r#"{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"approved":{"type":"boolean","description":"Controls if the tool call is approved or not, should be true when approved and false when declined"},"reason":{"description":"Optional explanation for the decision, surfaced to the model when the tool call is declined","type":"string"}},"required":["approved"],"additionalProperties":false}"#;
 
 /// Signal message emitted when the user sends a turn.
-pub fn user_signal_event(id: &str, text: &str, ts: &str) -> Value {
+pub fn user_signal_event(id: &str, turn: &UserTurn, ts: &str) -> Value {
+    let mut signal = json!({
+        "id": id, "type": "user", "tagName": "user", "contents": turn.text,
+        "createdAt": ts, "acceptedAt": ts });
+    if let Some(author) = &turn.author {
+        signal["author"] = json!({ "id": author });
+    }
     json!({
         "id": id,
         "role": "signal",
         "content": {
             "format": 2,
-            "parts": [{ "type": "data-user-message", "data": {
-                "id": id, "type": "user", "tagName": "user", "contents": text,
-                "createdAt": ts, "acceptedAt": ts } }],
-            "metadata": { "signal": {
-                "id": id, "type": "user", "tagName": "user", "contents": text,
-                "createdAt": ts, "acceptedAt": ts } }
+            "parts": [{ "type": "data-user-message", "data": signal.clone() }],
+            "metadata": { "signal": signal }
         },
         "createdAt": ts
     })
 }
 
-/// Stored row for the user signal.
-pub fn user_row(id: &str, thread_id: &str, resource_id: &str, text: &str, ts: &str) -> Value {
+/// Stored row for the user signal: the typed text, then the attachments in order.
+pub fn user_row(id: &str, thread_id: &str, resource_id: &str, turn: &UserTurn, ts: &str) -> Value {
+    let mut signal = json!({
+        "id": id, "type": "user", "tagName": "user",
+        "createdAt": ts, "acceptedAt": ts });
+    if let Some(author) = &turn.author {
+        signal["author"] = json!({ "id": author });
+    }
+    let mut parts = vec![json!({ "type": "text", "text": turn.text, "createdAt": ts })];
+    for attachment in &turn.attachments {
+        parts.push(match attachment {
+            Attachment::Text(text) => json!({ "type": "text", "text": text, "createdAt": ts }),
+            Attachment::File {
+                media_type,
+                data,
+                filename,
+            } => {
+                let mut part = json!({ "type": "file", "data": data, "mediaType": media_type });
+                if let Some(filename) = filename {
+                    part["filename"] = json!(filename);
+                }
+                part
+            }
+        });
+    }
     json!({
         "id": id,
         "type": "user",
@@ -34,10 +91,8 @@ pub fn user_row(id: &str, thread_id: &str, resource_id: &str, text: &str, ts: &s
         "resourceId": resource_id,
         "content": {
             "format": 2,
-            "parts": [{ "type": "text", "text": text, "createdAt": ts }],
-            "metadata": { "signal": {
-                "id": id, "type": "user", "tagName": "user",
-                "createdAt": ts, "acceptedAt": ts } }
+            "parts": parts,
+            "metadata": { "signal": signal }
         },
         "role": "signal"
     })

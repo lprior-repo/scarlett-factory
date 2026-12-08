@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use mastra_harness::messages::UserTurn;
 use mastra_harness::request::{Model, Wire, anthropic, responses};
 use mastra_harness::rig::turn_model;
 use mastra_harness::{Env, Provider, ProviderResponse, RunGuard, RunLifecycle, Runtime, Turn};
@@ -221,13 +222,13 @@ fn check_turn(name: &str, case: &Value, turn: &Turn) -> TestResult {
 async fn run_case(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("case name")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
-    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+    let prompt = UserTurn::text(case["prompt"].as_str().ok_or("prompt")?);
 
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let runtime = runtime(exchanges, model_of(case), &ends, &begun);
     let turn = runtime
-        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, prompt)
+        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, &prompt)
         .await?;
     check_turn(name, case, &turn)?;
 
@@ -252,7 +253,7 @@ async fn run_case(case: &Value) -> TestResult {
 async fn run_case_through_kickoff(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("case name")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
-    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+    let prompt = UserTurn::text(case["prompt"].as_str().ok_or("prompt")?);
 
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
@@ -261,7 +262,7 @@ async fn run_case_through_kickoff(case: &Value) -> TestResult {
             THREAD.to_owned(),
             "r1".to_owned(),
             RECORDED_INSTRUCTIONS.to_owned(),
-            prompt.to_owned(),
+            prompt.clone(),
         )
         .await?;
     assert!(is_uuid(started.run_id()), "{name}: run id");
@@ -371,7 +372,7 @@ fn http_reply(response: &Value) -> String {
 async fn run_case_over_rig(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("case name")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
-    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+    let prompt = UserTurn::text(case["prompt"].as_str().ok_or("prompt")?);
 
     let (base, server) = serve_exchanges(exchanges)?;
     let ends = Arc::new(Mutex::new(Vec::new()));
@@ -391,7 +392,7 @@ async fn run_case_over_rig(case: &Value) -> TestResult {
             THREAD.to_owned(),
             "r1".to_owned(),
             RECORDED_INSTRUCTIONS.to_owned(),
-            prompt.to_owned(),
+            prompt.clone(),
         )
         .await?
         .finish()
@@ -451,7 +452,7 @@ async fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
             THREAD.to_owned(),
             "r1".to_owned(),
             RECORDED_INSTRUCTIONS.to_owned(),
-            "hi".to_owned(),
+            UserTurn::text("hi"),
         )
         .await?;
     let run_id = started.run_id().to_owned();
@@ -491,20 +492,20 @@ async fn parked_call_declined_replays_through_continuation() -> TestResult {
         })
         .ok_or("park-submit-plan-decline case")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
-    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+    let prompt = UserTurn::text(case["prompt"].as_str().ok_or("prompt")?);
 
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let parking = runtime(&exchanges[..1], model_of(case), &ends, &begun);
     let parked_turn = parking
-        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, prompt)
+        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, &prompt)
         .await?;
     let parked = parked_turn.parked.clone().ok_or("turn did not park")?;
     assert_eq!(parked.name, "submit_plan");
 
     let declining = runtime(&exchanges[1..], model_of(case), &ends, &begun);
     let continued = declining
-        .decline_parked("r1", THREAD, "r1", RECORDED_INSTRUCTIONS, prompt, &parked)
+        .decline_parked("r1", THREAD, "r1", RECORDED_INSTRUCTIONS, &prompt, &parked)
         .await?;
 
     let seen = declining
@@ -543,13 +544,13 @@ async fn parked_call_approved_after_restart_reparks_without_a_model_call() -> Te
         })
         .ok_or("park-submit-plan-decline case")?;
     let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
-    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+    let prompt = UserTurn::text(case["prompt"].as_str().ok_or("prompt")?);
 
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let parking = runtime(&exchanges[..1], model_of(case), &ends, &begun);
     let parked = parking
-        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, prompt)
+        .run_turn(THREAD, "r1", RECORDED_INSTRUCTIONS, &prompt)
         .await?
         .parked
         .ok_or("turn did not park")?;
@@ -561,7 +562,7 @@ async fn parked_call_approved_after_restart_reparks_without_a_model_call() -> Te
             THREAD,
             "r1",
             RECORDED_INSTRUCTIONS,
-            prompt,
+            &prompt,
             &parked,
             true,
         )

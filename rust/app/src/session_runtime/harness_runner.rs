@@ -8,6 +8,7 @@ use factory_turn::FactoryError;
 use factory_turn::rig_http::RigHttp;
 use factory_turn::turn_wire::ModelConfig;
 use mastra_harness::env::SystemEnv;
+use mastra_harness::messages::UserTurn;
 use mastra_harness::request::Model;
 use mastra_harness::rig::turn_model;
 use mastra_harness::run::{Runtime, Turn};
@@ -40,7 +41,7 @@ impl TurnRunner for HarnessRuntime {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
     ) -> impl Future<Output = Result<Turn, FactoryError>> + Send {
         Runtime::run_turn(self, thread, resource, system, prompt)
     }

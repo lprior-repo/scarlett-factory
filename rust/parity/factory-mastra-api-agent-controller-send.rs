@@ -9,6 +9,7 @@ use dev::session_runtime::{
 };
 use factory_live_sessions::live_runs::LiveRunRegistry;
 use factory_turn::models_dev;
+use mastra_harness::messages::UserTurn;
 use mastra_harness::request::{Model, Wire};
 use serde_json::{Map, Value};
 
@@ -45,16 +46,16 @@ pub(crate) fn session_model_id() -> Option<String> {
     Some(pack.models.get("build")?.as_str()?.to_owned())
 }
 
-/// Runs `message` as one turn on `session` in the background; the caller has already acknowledged
+/// Runs `turn` as one turn on `session` in the background; the caller has already acknowledged
 /// the request, as the original's `ackBackgroundSessionWork` does.
 pub(crate) fn dispatch_message(
     session: Arc<LiveSession>,
     runs: Arc<LiveRunRegistry>,
     model_id: String,
-    message: String,
+    turn: UserTurn,
 ) {
     tokio::spawn(async move {
-        if let Err(error) = run_message(&session, &runs, &model_id, &message).await {
+        if let Err(error) = run_message(&session, &runs, &model_id, &turn).await {
             eprintln!("agent controller sendMessage failed: {error}");
         }
     });
@@ -64,7 +65,7 @@ async fn run_message(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
     model_id: &str,
-    message: &str,
+    turn: &UserTurn,
 ) -> Result<(), String> {
     let (provider, model) = model_id
         .split_once('/')
@@ -85,7 +86,7 @@ async fn run_message(
         runs.clone(),
     )
     .map_err(|error| error.to_string())?;
-    send_message(session, runs, &runtime, &StartupPrompt::default(), message)
+    send_message(session, runs, &runtime, &StartupPrompt::default(), turn)
         .await
         .map(|_| ())
         .map_err(|error| error.to_string())

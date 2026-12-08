@@ -23,7 +23,7 @@ use factory_turn::turn_wire::{ModelStep, TurnWire, parse_step as parse_anthropic
 use serde_json::{Value, json};
 
 use crate::env::Env;
-use crate::messages::{provider_error_row, user_row, user_signal_event};
+use crate::messages::{UserTurn, provider_error_row, user_row, user_signal_event};
 use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
 use crate::request::{Model, Wire, turn_body};
 use crate::resume::{DECLINED_OUTPUT, PersistedFollowUp, approved_output, persisted_follow_up};
@@ -104,7 +104,7 @@ impl ToolAuthorizer for ParkAll {
 /// turn has so far.
 struct HarnessWire<'p> {
     system: &'p str,
-    prompt: &'p str,
+    prompt: &'p UserTurn,
     model: Model,
 }
 
@@ -278,7 +278,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
     ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
         self.run_turn_as(&run_id, thread, resource, system, prompt, || {})
@@ -293,7 +293,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
         registered: impl FnOnce(),
     ) -> Result<Turn, FactoryError> {
         let mut guard = OpenRun {
@@ -334,7 +334,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
         parked: &ParkedCall,
     ) -> Result<Turn, FactoryError> {
         let output = ToolOutput::Denied(DECLINED_OUTPUT.to_owned());
@@ -351,7 +351,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
         parked: &ParkedCall,
         approved: bool,
     ) -> Result<Turn, FactoryError> {
@@ -397,7 +397,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
         parked: &ParkedCall,
         answer: Option<&str>,
     ) -> Result<Turn, FactoryError> {
@@ -426,7 +426,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         thread: &str,
         resource: &str,
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
         parked: &ParkedCall,
         output: ToolOutput,
     ) -> Result<Turn, FactoryError> {
@@ -456,7 +456,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         guard: &mut OpenRun<L::Guard>,
         (run_id, thread, resource): (&str, &str, &str),
         system: &str,
-        prompt: &str,
+        prompt: &UserTurn,
         seed: Vec<Message>,
         turn: Turn,
     ) -> Result<Turn, FactoryError> {
@@ -484,7 +484,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 prompt,
                 model: self.model.clone(),
             },
-            TurnCall::new(prompt, &tools),
+            TurnCall::new(&prompt.text, &tools),
             seed,
         )
         .await;

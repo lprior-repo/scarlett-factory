@@ -2,6 +2,7 @@
 //! guidance is the original `buildToolGuidance` output for that configuration, and the prompt is
 //! the original `buildBasePrompt` output with it, both captured from the reference sources.
 
+use mastra_harness::messages::UserTurn;
 use mastra_harness::prompt::{BasePrompt, CoAuthor, render_base};
 use mastra_harness::request::{anthropic, turn_body};
 use serde_json::Value;
@@ -68,10 +69,11 @@ fn plan_mode_all_tools_matches_original() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
-fn provider_payload_carries_the_rendered_prompt_as_system() -> Result<(), Box<dyn std::error::Error>> {
+fn provider_payload_carries_the_rendered_prompt_as_system() -> Result<(), Box<dyn std::error::Error>>
+{
     let c = case("build_deny_exec_websearch")?;
     let system = render_base(&build_prompt("build", &c.tool_guidance, true));
-    let body = turn_body(&anthropic(), &system, "hi", &[])?;
+    let body = turn_body(&anthropic(), &system, &UserTurn::text("hi"), &[])?;
     assert_eq!(body["system"][0]["text"].as_str(), Some(c.prompt.as_str()));
     Ok(())
 }

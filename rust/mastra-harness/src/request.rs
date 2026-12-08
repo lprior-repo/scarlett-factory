@@ -1,5 +1,6 @@
 //! Request bodies for one harness turn, one per provider wire.
 
+use crate::messages::{Attachment, UserTurn};
 use factory_turn::FactoryError;
 use factory_turn::state_signal::signal_to_xml;
 use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
@@ -53,20 +54,22 @@ const ANTHROPIC_MAX_TOKENS: u64 = 128_000;
 const BUILTIN_TOOLS: &str = include_str!("../data/builtin-tools.json");
 const ANTHROPIC_TOOLS: &str = include_str!("../data/builtin-tools-anthropic.json");
 
-/// Builds the body for a turn: the system prompt, the user text, then the transcript the turn
+/// Builds the body for a turn: the system prompt, the user turn, then the transcript the turn
 /// has so far. An empty transcript is a turn with no prior history.
 pub fn turn_body(
     model: &Model,
     system: &str,
-    user_text: &str,
+    user: &UserTurn,
     history: &[Message],
 ) -> Result<Value, FactoryError> {
     match model.wire {
         Wire::Responses => {
             let tools = parse_tools(BUILTIN_TOOLS)?;
+            let mut content = vec![json!({ "text": user.text, "type": "input_text" })];
+            content.extend(user.attachments.iter().map(responses_attachment));
             let mut input = vec![
                 json!({ "content": system, "role": "system" }),
-                json!({ "content": [{ "text": user_text, "type": "input_text" }], "role": "user" }),
+                json!({ "content": content, "role": "user" }),
             ];
             for message in history {
                 responses_items(message, &mut input)?;
@@ -81,10 +84,9 @@ pub fn turn_body(
         }
         Wire::Anthropic => {
             let tools = parse_tools(ANTHROPIC_TOOLS)?;
-            let mut messages = vec![json!({
-                "content": [{ "text": user_text, "type": "text" }],
-                "role": "user"
-            })];
+            let mut content = vec![json!({ "text": user.text, "type": "text" })];
+            content.extend(user.attachments.iter().map(anthropic_attachment));
+            let mut messages = vec![json!({ "content": content, "role": "user" })];
             for message in history {
                 let next = anthropic_message(message)?;
                 // Consecutive same-role messages are one message on the wire: a tool result
@@ -191,4 +193,51 @@ fn tool_output_text(output: &ToolOutput) -> String {
 /// Parses one embedded tool list.
 fn parse_tools(json: &str) -> Result<Value, FactoryError> {
     serde_json::from_str(json).map_err(|error| FactoryError::new(error.to_string()))
+}
+
+/// One attachment as a Responses content part: images inline, other files as `input_file`.
+fn responses_attachment(attachment: &Attachment) -> Value {
+    match attachment {
+        Attachment::Text(text) => json!({ "text": text, "type": "input_text" }),
+        Attachment::File {
+            media_type, data, ..
+        } if media_type.starts_with("image/") => {
+            json!({ "detail": "auto", "image_url": data_url(media_type, data), "type": "input_image" })
+        }
+        Attachment::File {
+            media_type,
+            data,
+            filename,
+        } => {
+            let mut part = json!({ "file_data": data_url(media_type, data), "type": "input_file" });
+            if let Some(filename) = filename {
+                part["filename"] = json!(filename);
+            }
+            part
+        }
+    }
+}
+
+/// One attachment as an Anthropic content block: images as `image`, other files as `document`.
+fn anthropic_attachment(attachment: &Attachment) -> Value {
+    match attachment {
+        Attachment::Text(text) => json!({ "text": text, "type": "text" }),
+        Attachment::File {
+            media_type, data, ..
+        } => {
+            let kind = if media_type.starts_with("image/") {
+                "image"
+            } else {
+                "document"
+            };
+            json!({
+                "source": { "data": data, "media_type": media_type, "type": "base64" },
+                "type": kind
+            })
+        }
+    }
+}
+
+fn data_url(media_type: &str, data: &str) -> String {
+    format!("data:{media_type};base64,{data}")
 }
