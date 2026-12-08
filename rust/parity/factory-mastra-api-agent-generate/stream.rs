@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use factory_turn::{
     provider::WireRequest,
-    rig_http::{BodyStream, RigHttp},
+    rig_http::{BodyStream, RigHttp, StreamReply},
 };
 use futures_util::{StreamExt, future, stream};
 use mastra_contracts::js_json::write_js_value;
@@ -465,19 +465,30 @@ impl Relay {
     }
 }
 
-pub(super) async fn relay(
-    provider: Provider,
-    (headers_upstream, upstream): (HeaderMap, BodyStream),
-    agent_id: &str,
-    model_id: &str,
-    turns: &[Turn<'_>],
-    headers: &HeaderMap,
-    retry: Option<(RigHttp, WireRequest)>,
-) -> Response {
+pub(super) struct RelayInput<'a> {
+    pub(super) provider: Provider,
+    pub(super) upstream: StreamReply,
+    pub(super) agent_id: &'a str,
+    pub(super) model_id: &'a str,
+    pub(super) turns: &'a [Turn<'a>],
+    pub(super) headers: &'a HeaderMap,
+    pub(super) retry: Option<(RigHttp, WireRequest)>,
+}
+
+fn start_relay(input: RelayInput<'_>) -> Relay {
+    let RelayInput {
+        provider,
+        upstream: StreamReply { headers, body, .. },
+        agent_id,
+        model_id,
+        turns,
+        retry,
+        ..
+    } = input;
     let now = chrono::Utc::now();
-    let provider_headers = provider_headers(&headers_upstream);
+    let provider_headers = provider_headers(&headers);
     let legacy_anthropic_json = matches!(provider, Provider::Anthropic)
-        && headers_upstream
+        && headers
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| {
@@ -490,8 +501,8 @@ pub(super) async fn relay(
         Provider::OpenAi => ProviderDecoder::Responses(ResponsesState::default()),
         Provider::Anthropic => ProviderDecoder::Messages(AnthropicState::default()),
     };
-    let relay = Relay {
-        upstream,
+    Relay {
+        upstream: body,
         decoder,
         framer: SseFramer::new(),
         projection: Projection {
@@ -515,7 +526,12 @@ pub(super) async fn relay(
             remaining: 2,
             pending: false,
         }),
-    };
+    }
+}
+
+pub(super) async fn relay(input: RelayInput<'_>) -> Response {
+    let headers = input.headers;
+    let relay = start_relay(input);
     let chunks = stream::unfold(
         Some(relay),
         |state| async move { Some(state?.next().await) },
@@ -527,19 +543,12 @@ pub(super) async fn relay(
         })
     });
     let mut chunks = Box::pin(chunks);
-    let first = match chunks.next().await {
-        Some(Ok(chunk)) => chunk,
-        Some(Err(error)) => {
+    let first = match chunks.next().await.unwrap_or(Err(StreamFailure::Invalid)) {
+        Ok(chunk) => chunk,
+        Err(error) => {
             return native_json(
                 StatusCode::BAD_GATEWAY,
                 json!({"error":error.message()}),
-                headers,
-            );
-        }
-        None => {
-            return native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":StreamFailure::Invalid.message()}),
                 headers,
             );
         }

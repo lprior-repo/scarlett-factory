@@ -480,10 +480,9 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
 }
 
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
-    let method = request.method().clone();
-    let path = request.uri().path().to_string();
+    let (head, request_body) = request.into_parts();
 
-    let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
+    let body_bytes = match axum::body::to_bytes(request_body, MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return json_response(StatusCode::BAD_REQUEST, json!({"error": "request body exceeds fake provider limit"}));
@@ -498,10 +497,17 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
         }
     };
 
+    let path = head.uri.path();
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
     if let Some(log_path) = &state.log_path {
         if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(log_path).await {
-            let entry = json!({"method": method.to_string(), "path": path, "body": body});
+            let user_agent: Vec<_> = head
+                .headers
+                .get_all(axum::http::header::USER_AGENT)
+                .iter()
+                .map(|value| value.as_bytes())
+                .collect();
+            let entry = json!({"method": head.method.as_str(), "path": path, "body": body, "userAgent": user_agent});
             let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
         }
     }
