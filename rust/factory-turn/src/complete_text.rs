@@ -17,6 +17,7 @@ const OPENAI_DEFAULT_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_DEFAULT_BASE: &str = "https://api.anthropic.com/v1";
 const GOOGLE_DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 const MASTRA_DEFAULT_GATEWAY: &str = "https://gateway-api.mastra.ai";
+const UNLISTED_ANTHROPIC_OUTPUT_CAP: u64 = 4_096;
 
 /// One non-streamed completion from `provider` for `turns`, with `<think>…</think>` spans removed
 /// and the result trimmed. Each provider is called over its own wire; a provider with no
@@ -31,7 +32,7 @@ pub async fn complete_text(
         "anthropic" => anthropic(model_id, turns).await?,
         "google" => google(model_id, turns).await?,
         "mastra" => mastra(model_id, turns).await?,
-        other => models_dev_chat(other, model_id, turns).await?,
+        other => models_dev_text(other, model_id, turns).await?,
     };
     Ok(strip_think(&text))
 }
@@ -72,16 +73,24 @@ async fn anthropic(model_id: &str, turns: &[Turn<'_>]) -> Result<String, Factory
     let api_key = api_key("anthropic")?;
     let base =
         models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE.to_owned());
-    let max_tokens = anthropic_max_output_tokens(model_id).ok_or_else(|| {
-        FactoryError::new(format!("no Anthropic output cap for model {model_id}"))
-    })?;
+    anthropic_text(&api_key, &base, model_id, turns).await
+}
+
+/// One non-streamed Anthropic Messages call against `base`, the text blocks joined. Every registry
+/// Anthropic base ends in `/v1`, which `origin` strips before the `/v1/messages` path is appended.
+async fn anthropic_text(
+    api_key: &str,
+    base: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
     let exchange = Exchange {
         model: model_id,
-        max_tokens: Some(max_tokens),
+        max_tokens: Some(anthropic_output_cap(model_id)),
         turns,
     };
-    let wire = anthropic_unary(&api_key, &exchange)?;
-    let body = send_json(&RigHttp::new(origin(&base))?, &wire).await?;
+    let wire = anthropic_unary(api_key, &exchange)?;
+    let body = send_json(&RigHttp::new(origin(base))?, &wire).await?;
     let text: String = body["content"]
         .as_array()
         .into_iter()
@@ -92,6 +101,12 @@ async fn anthropic(model_id: &str, turns: &[Turn<'_>]) -> Result<String, Factory
     Ok(text)
 }
 
+/// The output cap `@ai-sdk/anthropic` sends for `model_id`: its table entry, else the 4096 the SDK
+/// uses for a model it does not list.
+fn anthropic_output_cap(model_id: &str) -> u64 {
+    anthropic_max_output_tokens(model_id).unwrap_or(UNLISTED_ANTHROPIC_OUTPUT_CAP)
+}
+
 /// `@ai-sdk/google` generateContent, non-streamed. The system turns go to `systemInstruction`
 /// (for Gemma models they are prepended to the first user turn instead, as the SDK does), each
 /// other turn is one `contents` entry, and the original's empty `generationConfig` is sent. A
@@ -100,11 +115,21 @@ async fn anthropic(model_id: &str, turns: &[Turn<'_>]) -> Result<String, Factory
 async fn google(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
     let api_key = api_key("google")?;
     let base = models_dev::base_url("google").unwrap_or_else(|| GOOGLE_DEFAULT_BASE.to_owned());
+    google_text(&api_key, &base, model_id, turns).await
+}
+
+/// One non-streamed generateContent call against `base`; the wire is described on [`google`].
+async fn google_text(
+    api_key: &str,
+    base: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
     let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
     let mut text = String::new();
     let mut continuation: Option<String> = None;
     loop {
-        let wire = google_wire(model_id, turns, &api_key, continuation.as_deref());
+        let wire = google_wire(model_id, turns, api_key, continuation.as_deref());
         let body = send_json(&http, &wire).await?;
         let candidate = &body["candidates"][0];
         push_text_parts(&mut text, &candidate["content"]["parts"]);
@@ -135,8 +160,41 @@ async fn mastra(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryErr
     chat_content(&body)
 }
 
-/// A provider served from the models.dev registry over OpenAI-compatible chat completions.
-async fn models_dev_chat(
+/// The wire a model is served over, as Mastra's `resolveLanguageModel` picks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wire {
+    Responses,
+    AnthropicMessages,
+    GenerateContent,
+    Chat,
+    /// Vercel's AI gateway, whose own protocol is not ported.
+    VercelGateway,
+}
+
+/// The wire for a models.dev provider: a `responses` model override first, then the provider id,
+/// then the `@ai-sdk` package the model is served through.
+fn models_dev_wire(provider: &str, responses_shape: bool, npm: Option<&str>) -> Wire {
+    if responses_shape {
+        return Wire::Responses;
+    }
+    match provider {
+        "openai" | "xai" => Wire::Responses,
+        "anthropic" | "moonshotai" | "moonshotai-cn" => Wire::AnthropicMessages,
+        "gemini" | "google" => Wire::GenerateContent,
+        "vercel" => Wire::VercelGateway,
+        "mistral" | "groq" | "openrouter" | "deepseek" | "perplexity" | "cerebras"
+        | "togetherai" | "deepinfra" => Wire::Chat,
+        _ if provider.contains("alibaba") => Wire::Chat,
+        _ => match npm {
+            Some("@ai-sdk/anthropic") => Wire::AnthropicMessages,
+            Some("@ai-sdk/google") => Wire::GenerateContent,
+            _ => Wire::Chat,
+        },
+    }
+}
+
+/// A provider served from the models.dev registry, over the wire [`models_dev_wire`] picks.
+async fn models_dev_text(
     provider: &str,
     model_id: &str,
     turns: &[Turn<'_>],
@@ -149,11 +207,31 @@ async fn models_dev_chat(
     let api_key = api_key(provider)?;
     let base = models_dev::model_base_url(provider, model_id)
         .ok_or_else(|| FactoryError::new(format!("no base url for provider {provider}")))?;
-    if models_dev::uses_responses(provider, model_id) {
-        return responses_text(&api_key, &base, model_id, turns).await;
+    let wire = models_dev_wire(
+        provider,
+        models_dev::uses_responses(provider, model_id),
+        models_dev::npm(provider, model_id),
+    );
+    match wire {
+        Wire::Responses => responses_text(&api_key, &base, model_id, turns).await,
+        Wire::AnthropicMessages => anthropic_text(&api_key, &base, model_id, turns).await,
+        Wire::GenerateContent => google_text(&api_key, &base, model_id, turns).await,
+        Wire::Chat => chat_text(&api_key, &base, model_id, turns).await,
+        Wire::VercelGateway => Err(FactoryError::new(format!(
+            "complete_text does not yet speak the {provider} gateway wire"
+        ))),
     }
+}
+
+/// One non-streamed OpenAI-compatible chat completion against `base`.
+async fn chat_text(
+    api_key: &str,
+    base: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
     let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
-    let wire = chat_request(&api_key, model_id, turns, ChatShape::Plain);
+    let wire = chat_request(api_key, model_id, turns, ChatShape::Plain);
     let body = send_json(&http, &wire).await?;
     chat_content(&body)
 }

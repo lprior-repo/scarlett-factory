@@ -51,6 +51,13 @@ pub fn uses_responses(provider_id: &str, model_id: &str) -> bool {
         .is_some_and(|shape| shape == "responses")
 }
 
+/// The `@ai-sdk` package serving `model_id`: the model override's `npm`, else the provider's.
+pub fn npm(provider_id: &str, model_id: &str) -> Option<&'static str> {
+    model_override(provider_id, model_id)
+        .and_then(|entry| entry.get("npm")?.as_str())
+        .or_else(|| registry_entry(provider_id)?.get("npm")?.as_str())
+}
+
 fn model_override(provider_id: &str, model_id: &str) -> Option<&'static Value> {
     registry_entry(provider_id)?
         .get("modelOverrides")?
