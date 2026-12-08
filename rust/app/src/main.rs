@@ -81,9 +81,10 @@ mod original {
         Disabled,
     }
 
-    pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
+    pub async fn proxy(State(original): State<Original>, mut request: Request) -> Response {
         match original {
             Original::Comparison(original) => {
+                super::units::restore_raw_uri(&mut request);
                 generated_original::proxy(State(original), request).await
             }
             Original::Disabled => (
@@ -435,10 +436,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         )),
         None => app,
     };
-    let serving = axum::serve(listener, app).with_graceful_shutdown(async move {
-        let mut shutdown = http_shutdown;
-        drop(shutdown.wait_for(|stopped| *stopped).await);
-    });
+    let app = tower::ServiceBuilder::new()
+        .map_request(units::route_on_hono_path)
+        .service(app);
+    let serving = axum::serve(listener, axum::ServiceExt::into_make_service(app))
+        .with_graceful_shutdown(async move {
+            let mut shutdown = http_shutdown;
+            drop(shutdown.wait_for(|stopped| *stopped).await);
+        });
     let serving = std::future::IntoFuture::into_future(serving);
     tokio::pin!(serving);
     let result = tokio::select! {

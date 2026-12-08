@@ -7,6 +7,9 @@
 {"name":"missing-query-is-not-a-path","method":"GET","path":"/web/config/absent?route=/web/config/models","headers":{"accept":"application/json"}}
 {"name":"registered-config-models","method":"GET","path":"/web/config/models","headers":{"accept":"application/json"}}
 {"name":"registered-encoded-config-models","method":"GET","path":"/web/config/%6dodels","headers":{"accept":"application/json"}}
+{"name":"registered-encoded-default-model","method":"GET","path":"/web/config/%64efault-model","headers":{"accept":"application/json"}}
+{"name":"registered-encoded-source-control-sessions","method":"GET","path":"/%77eb/source-control/projects/%30%30000000-0000-4000-8000-000000000001/sessions","headers":{"accept":"application/json"}}
+{"name":"registered-encoded-web-prefix-models","method":"GET","path":"/%77eb/config/%6dodels","headers":{"accept":"application/json"}}
 {"name":"registered-source-control-project-sessions","method":"GET","path":"/web/source-control/projects/00000000-0000-4000-8000-000000000001/sessions","headers":{"accept":"application/json"}}
 {"name":"registered-model-packs-via-defaults","method":"GET","path":"/web/config/default-model","headers":{"accept":"application/json"}}
 {"name":"spa-zero-json-quality","method":"GET","path":"/web/config/absent","headers":{"accept":"application/json;q=0, text/html"}}

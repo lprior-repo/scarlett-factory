@@ -427,6 +427,61 @@ pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
     factory_request_gate::login_redirect(request)
 }
 
+/// Hono routes on the decoded path (`hono_routed_path`). The request keeps the raw target in an
+/// extension so the original proxy and the sign-in `returnTo` still see what the client sent.
+#[derive(Clone)]
+struct RawTarget(axum::http::Uri);
+
+pub(crate) fn raw_uri(request: &Request) -> &axum::http::Uri {
+    request
+        .extensions()
+        .get::<RawTarget>()
+        .map_or(request.uri(), |raw| &raw.0)
+}
+
+pub(crate) fn restore_raw_uri(request: &mut Request) {
+    if let Some(RawTarget(uri)) = request.extensions_mut().remove::<RawTarget>() {
+        *request.uri_mut() = uri;
+    }
+}
+
+/// Node builds Hono's request from a WHATWG `URL`, which resolves dot segments (`%2e%2e`) before
+/// Hono decodes the path. `Url::set_path` runs that same path parser.
+fn whatwg_path(raw: &str) -> Option<String> {
+    let mut url = url::Url::parse("http://localhost").ok()?;
+    url.set_path(raw);
+    Some(url.path().to_owned())
+}
+
+/// Rewrites the target to Hono's routed path so axum matches the route Hono matches. A decoded
+/// path that is not a valid URI path (for example one containing a space) keeps the raw target.
+pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum::http::Request<B> {
+    let raw = request.uri().clone();
+    let Some(normalized) = whatwg_path(raw.path()) else {
+        return request;
+    };
+    let routed = factory_mastra_api_stored_agents::hono_routed_path(&normalized);
+    if routed == raw.path() {
+        return request;
+    }
+    let path_and_query = match raw.query() {
+        Some(query) => format!("{routed}?{query}"),
+        None => routed,
+    };
+    let Ok(path_and_query) = axum::http::uri::PathAndQuery::from_maybe_shared(path_and_query)
+    else {
+        return request;
+    };
+    let mut parts = raw.clone().into_parts();
+    parts.path_and_query = Some(path_and_query);
+    let Ok(uri) = axum::http::Uri::from_parts(parts) else {
+        return request;
+    };
+    request.extensions_mut().insert(RawTarget(raw));
+    *request.uri_mut() = uri;
+    request
+}
+
 pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
