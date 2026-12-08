@@ -1,0 +1,4173 @@
+{
+ "cases": [
+  {
+   "name": "not-item-url",
+   "url": "https://gitlab.example.com/grp/app/-/pipelines/3",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "value",
+    "value": null
+   },
+   "calls": [],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "issue-found-trusted",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "issue-found-untrusted",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 20,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": false,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "issue-member-throws",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": false,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": true,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "issue-no-author",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 40,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "authorTrusted": false,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "issue-closed",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "closed"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "closed"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "work-items-path",
+   "url": "https://gitlab.example.com/grp/app/-/work_items/7?x=1",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "mr-opened",
+   "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "opened",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "draft": false
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "open",
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "mr-locked",
+   "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "locked",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "draft": false
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "open",
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "mr-merged",
+   "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "merged",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "draft": false
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "closed",
+        "draft": false,
+        "merged": true,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "mr-closed",
+   "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "closed",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "draft": false
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "closed",
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "mr-draft-via-wip",
+   "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "opened",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "work_in_progress": true
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "open",
+        "draft": true,
+        "merged": false,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "mr-draft-null",
+   "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "opened",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "draft": null,
+    "work_in_progress": null
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "open",
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "item-not-found",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_found"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": true,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "resolve-throws",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "error",
+    "message": "resolve down"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": true,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "list-throws",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "error",
+    "message": "db down"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ],
+   "flags": {
+    "listThrows": true,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "no-source-control",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "absent",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_linked"
+    }
+   },
+   "calls": [],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "absent"
+   }
+  },
+  {
+   "name": "host-not-linked",
+   "url": "https://other.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_linked"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "path-not-linked",
+   "url": "https://gitlab.example.com/grp/other/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_linked"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "path-case-insensitive",
+   "url": "  HTTP://GitLab.Example.com/GRP/App/-/Issues/7  ",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "host-trailing-dot",
+   "url": "https://gitlab.example.com./grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "linked-host-trailing-dot",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "GitLab.Example.com."
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "non-string-host-skipped",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "e",
+      "providerMetadata": {
+       "host": 3
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p",
+        "connectionId": "c"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_linked"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "multi-connection-first-match",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-a",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/zz",
+        "externalId": "p-1",
+        "connectionId": "c-a"
+       }
+      }
+     ]
+    },
+    {
+     "installation": {
+      "externalId": "ext-b",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-2",
+        "connectionId": "c-b"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC0yIiwiaXNzdWVJaWQiOjd9",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-b",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-2",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-2",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "scope-no-linked-repo-empty-connections",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_linked"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "host-normalizes-empty-issue",
+   "url": "https://./grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "."
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "error",
+    "message": "GitLab issue reference is missing its instance host."
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      ""
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "host-normalizes-empty-mr",
+   "url": "https://./grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "."
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "opened",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "draft": false
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "",
+        "gitlabProjectId": null,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "open",
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      ""
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "project-id-numeric-string",
+   "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "opened",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "draft": false
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": 42,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "open",
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjo0MiwibWVyZ2VSZXF1ZXN0SWlkIjo5fQ",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "42",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "42",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "project-id-hex-spaced",
+   "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": " 0x1A ",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Add thing",
+    "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+    "author": {
+     "username": "carol"
+    },
+    "assignees": [],
+    "reviewers": [
+     {
+      "username": "dave"
+     }
+    ],
+    "labels": [],
+    "state": "opened",
+    "source_branch": "feat/x",
+    "target_branch": "main",
+    "draft": false
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
+     "facts": {
+      "__cardFacts": {
+       "title": "Add thing",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": 26,
+        "author": "carol",
+        "authorTrusted": true,
+        "assignees": [],
+        "labels": [],
+        "gitlabMergeRequestIid": 9,
+        "state": "open",
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [
+         "dave"
+        ],
+        "headBranch": "feat/x",
+        "baseBranch": "main"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-pr",
+         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoyNiwibWVyZ2VSZXF1ZXN0SWlkIjo5fQ",
+         "https://gitlab.example.com/grp/app/-/merge_requests/9"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      " 0x1A ",
+      "merge_request",
+      9
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      " 0x1A ",
+      "carol"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "project-id-empty",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": 0,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoiIiwiaXNzdWVJaWQiOjd9",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "project-id-exponent",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "1e3",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": 1000,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoiMWUzIiwiaXNzdWVJaWQiOjd9",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "1e3",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "1e3",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "iid-leading-zero",
+   "url": "https://gitlab.example.com/grp/app/-/issues/007",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "url-with-fragment",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7#note_1",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "url-suffix-letters",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7abc",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": null
+   },
+   "calls": [],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "url-host-with-port",
+   "url": "https://gitlab.example.com:8443/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 30,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_linked"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "author-empty-username",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": ""
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 40,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "authorTrusted": false,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "author-numeric-username",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": 5
+    },
+    "assignees": [
+     {
+      "username": "bob"
+     },
+     {
+      "username": null
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 40,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": 5,
+        "authorTrusted": true,
+        "assignees": [
+         "bob"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      5
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "assignee-null-element",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     null
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 40,
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of null (reading 'username')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  },
+  {
+   "name": "assignee-empty-username-filtered",
+   "url": "https://gitlab.example.com/grp/app/-/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "sourceControl": "store",
+   "connections": [
+    {
+     "installation": {
+      "externalId": "ext-1",
+      "providerMetadata": {
+       "host": "gitlab.example.com"
+      }
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "grp/app",
+        "externalId": "p-42",
+        "connectionId": "conn-1"
+       }
+      }
+     ]
+    }
+   ],
+   "item": {
+    "title": "Fix login",
+    "web_url": "https://gitlab.example.com/grp/app/-/issues/7",
+    "author": {
+     "username": "alice"
+    },
+    "assignees": [
+     {
+      "username": ""
+     },
+     {
+      "username": "x"
+     }
+    ],
+    "labels": [
+     "bug"
+    ],
+    "state": "opened"
+   },
+   "memberLevel": 40,
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://gitlab.example.com/grp/app/-/issues/7",
+     "facts": {
+      "__cardFacts": {
+       "title": "Fix login",
+       "metadata": {
+        "gitlabHost": "gitlab.example.com",
+        "gitlabProjectId": null,
+        "author": "alice",
+        "authorTrusted": true,
+        "assignees": [
+         "x"
+        ],
+        "labels": [
+         "bug"
+        ],
+        "gitlabIssueIid": 7,
+        "identifier": "grp/app#7",
+        "state": "open"
+       },
+       "externalSource": {
+        "__externalSource": [
+         "gitlab-issue",
+         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
+         "https://gitlab.example.com/grp/app/-/issues/7"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "resolveConnection",
+     "args": [
+      "ext-1",
+      "gitlab.example.com"
+     ]
+    },
+    {
+     "op": "readWorkItem",
+     "args": [
+      "conn-1",
+      "p-42",
+      "issue",
+      7
+     ]
+    },
+    {
+     "op": "getProjectMemberAccessLevel",
+     "args": [
+      "conn-1",
+      "p-42",
+      "alice"
+     ]
+    }
+   ],
+   "flags": {
+    "listThrows": false,
+    "resolveThrows": false,
+    "itemThrows": false,
+    "memberThrows": false,
+    "sourceControl": "store"
+   }
+  }
+ ]
+}

@@ -93,7 +93,7 @@ pub enum PrepareOutcome {
     Prepared(RequestUser),
 }
 
-fn non_empty(value: Option<&str>) -> Option<&str> {
+pub(crate) fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
 }
 
