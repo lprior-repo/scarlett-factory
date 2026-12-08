@@ -76,21 +76,31 @@ fn head_covers_cycle(head: &ObservationalMemoryRecord, cycle_message_ids: &[Stri
 
 /// Commits `processed` to the head of `target`'s lineage.
 ///
-/// `composed_from` is the `activeObservations` the cycle was composed against. `recompose` is
-/// called with a head whose observations differ, and returns the cycle's processed observations
+/// The seams a head commit takes from its caller. `recompose` rebuilds the cycle against a head
+/// that moved. `before_cas` runs once per attempt, after the head is read and before the
+/// conditional commit, so a write from another connection can land inside that window. The dist
+/// has no such point; production callers pass a no-op.
+pub struct CommitHooks<R, B> {
+    pub recompose: R,
+    pub before_cas: B,
+}
+
+/// `composed_from` is the `activeObservations` the cycle was composed against. `hooks.recompose`
+/// is called with a head whose observations differ, and returns the cycle's processed observations
 /// composed against it. The commit itself is row-locked and conditional on `composed_from`
 /// (`commit_active_observations`), so a concurrent write surfaces as `Conflict` and is retried.
-pub async fn commit_to_head<'a, E, R>(
+pub async fn commit_to_head<'a, E, R, B>(
     pool: &PgPool,
     clock: &dyn OmClock,
     mut target: ObservationalMemoryRecord,
     mut composed_from: String,
     mut processed: ProcessedObservations<'a>,
     cycle_message_ids: &[String],
-    mut recompose: R,
+    mut hooks: CommitHooks<R, B>,
 ) -> Result<HeadCommit<'a>, CommitError<E>>
 where
     R: AsyncFnMut(&ObservationalMemoryRecord) -> Result<ProcessedObservations<'a>, E>,
+    B: AsyncFnMut(),
 {
     for _attempt in 0..=MAX_HEAD_COMMIT_RETRIES {
         let Some(head) = lineage_head(pool, &target).await? else {
@@ -108,8 +118,11 @@ where
             }
             composed_from = head.active_observations.clone();
             target = head;
-            processed = recompose(&target).await.map_err(CommitError::Recompose)?;
+            processed = (hooks.recompose)(&target)
+                .await
+                .map_err(CommitError::Recompose)?;
         }
+        (hooks.before_cas)().await;
         let outcome = commit_active_observations(
             pool,
             CommitInput {
