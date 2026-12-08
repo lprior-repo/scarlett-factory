@@ -100,10 +100,9 @@ pub fn render_delta(ops: &[TaskOp]) -> String {
         .iter()
         .map(|op| match op {
             TaskOp::Remove(id) => format!("  \u{2212} removed {{id: {id}}}"),
-            TaskOp::Add(task) => format!(
-                "  + {{id: {}}} [{}] {}",
-                task.id, task.status, task.content
-            ),
+            TaskOp::Add(task) => {
+                format!("  + {{id: {}}} [{}] {}", task.id, task.status, task.content)
+            }
             TaskOp::Update(task) => format!(
                 "  {} {{id: {}}} [{}] {}",
                 status_icon(&task.status),

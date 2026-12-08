@@ -272,13 +272,7 @@ where
     J: GoalJudge + Sync,
 {
     drive_turn_signaled(
-        provider,
-        authorizer,
-        lifecycle,
-        wire,
-        call,
-        transcript,
-        &NoSignals,
+        provider, authorizer, lifecycle, wire, call, transcript, &NoSignals,
     )
     .await
 }
@@ -555,7 +549,7 @@ fn model_turn(step: &ModelStep, raw: &Value) -> Result<ModelTurn, TurnFailure> {
                     ToolFunction::new(tool_name, input.clone()),
                 )));
             }
-            Part::ToolResult { .. } => {}
+            Part::ToolResult { .. } | Part::Signal { .. } => {}
         }
     }
     let policy = TurnPolicy::new(executable, None, None)
@@ -606,7 +600,7 @@ pub fn outcome_json(result: &Result<TurnOutput, TurnFailure>) -> Result<Value, F
             "text": output.text,
             "finishReason": output.finish_reason,
             "steps": output.steps,
-            "responseMessages": output.transcript.iter().map(to_outcome).collect::<Vec<_>>(),
+            "responseMessages": output.transcript.iter().filter_map(to_outcome).collect::<Vec<_>>(),
         })),
         Err(TurnFailure::MissingApiKey) => Ok(json!({
             "ok": false,

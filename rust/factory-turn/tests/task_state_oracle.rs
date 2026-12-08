@@ -39,7 +39,10 @@ fn snapshot_without_base_lists_every_task() -> Result<(), Box<dyn Error>> {
         "tasks:1:a11:in_progress11:Write tests13:Writing tests|1:b7:pending4:Ship8:Shipping"
     );
     assert_eq!(signal.signal.tag_name, "current-task-list");
-    assert_eq!(signal.signal.attributes.get("count").map(String::as_str), Some("2"));
+    assert_eq!(
+        signal.signal.attributes.get("count").map(String::as_str),
+        Some("2")
+    );
     assert_eq!(
         signal.signal.contents,
         "\n  \u{25B8} [in_progress] {id: a} Write tests\n  \u{25CB} [pending] {id: b} Ship\n"
@@ -60,13 +63,27 @@ fn status_change_is_a_delta_update() -> Result<(), Box<dyn Error>> {
     })
     .ok_or("expected a signal")?;
     assert_eq!(signal.mode, SignalMode::Delta);
-    assert_eq!(signal.cache_key, "tasks:1:a9:completed11:Write tests13:Writing tests");
+    assert_eq!(
+        signal.cache_key,
+        "tasks:1:a9:completed11:Write tests13:Writing tests"
+    );
     assert_eq!(signal.signal.tag_name, "task-list-update");
-    assert_eq!(signal.signal.attributes.get("changes").map(String::as_str), Some("1"));
-    assert_eq!(signal.signal.contents, "\n  \u{2713} {id: a} [completed] Write tests\n");
+    assert_eq!(
+        signal.signal.attributes.get("changes").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        signal.signal.contents,
+        "\n  \u{2713} {id: a} [completed] Write tests\n"
+    );
     assert_eq!(
         signal.ops,
-        vec![TaskOp::Update(task("a", "Write tests", "completed", "Writing tests"))]
+        vec![TaskOp::Update(task(
+            "a",
+            "Write tests",
+            "completed",
+            "Writing tests"
+        ))]
     );
     Ok(())
 }
@@ -93,7 +110,10 @@ fn additions_and_removals_render_as_delta_lines() -> Result<(), Box<dyn Error>> 
         signal.cache_key,
         "tasks:1:a7:pending11:Write tests13:Writing tests|1:c11:in_progress3:New6:Newing"
     );
-    assert_eq!(signal.signal.attributes.get("changes").map(String::as_str), Some("2"));
+    assert_eq!(
+        signal.signal.attributes.get("changes").map(String::as_str),
+        Some("2")
+    );
     assert_eq!(
         signal.signal.contents,
         "\n  + {id: c} [in_progress] New\n  \u{2212} removed {id: z}\n"
@@ -147,7 +167,12 @@ fn tenth_delta_forces_a_snapshot() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn cache_key_counts_utf16_units_and_keeps_closing_tag_text() {
-    let carried = [task("\u{e9}", "na\u{ef}ve \u{1F600} </current-task-list>", "completed", "x")];
+    let carried = [task(
+        "\u{e9}",
+        "na\u{ef}ve \u{1F600} </current-task-list>",
+        "completed",
+        "x",
+    )];
     assert_eq!(
         stable_tasks_cache_key(&carried),
         "tasks:1:\u{e9}9:completed29:na\u{ef}ve \u{1F600} </current-task-list>1:x"

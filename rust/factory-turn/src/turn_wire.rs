@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 
 use crate::FactoryError;
 use crate::provider::WireRequest;
+use crate::state_signal::signal_to_xml;
 use crate::turn_messages::{Message, Part, Role, ToolOutput, upsert};
 use crate::turn_tools::ToolSet;
 
@@ -159,12 +160,24 @@ fn to_rig(message: &Message) -> Result<RigMessage, FactoryError> {
                         tool_name(name)?,
                         input.clone(),
                     )),
-                    Part::ToolResult { .. } => {
-                        Err(FactoryError::new("tool result in an assistant message"))
-                    }
+                    Part::ToolResult { .. } | Part::Signal { .. } => Err(FactoryError::new(
+                        "non-assistant part in an assistant message",
+                    )),
                 })
                 .collect::<Result<Vec<_>, FactoryError>>()?;
             Ok(RigMessage::Assistant(AssistantMessage::new(content)))
+        }
+        Role::User => {
+            let mut text = String::new();
+            for part in &message.parts {
+                match part {
+                    Part::Signal { signal, .. } => text.push_str(&signal_to_xml(signal)?),
+                    Part::Text(_) | Part::ToolCall { .. } | Part::ToolResult { .. } => {
+                        return Err(FactoryError::new("non-signal part in a user message"));
+                    }
+                }
+            }
+            Ok(RigMessage::user(text))
         }
         Role::Tool => {
             let results = message
@@ -179,7 +192,7 @@ fn to_rig(message: &Message) -> Result<RigMessage, FactoryError> {
                         content: vec![ToolResultContent::text(output_text(output))],
                         is_error: matches!(output, ToolOutput::ErrorText(_)),
                     }),
-                    Part::Text(_) | Part::ToolCall { .. } => {
+                    Part::Text(_) | Part::ToolCall { .. } | Part::Signal { .. } => {
                         Err(FactoryError::new("non-result part in a tool message"))
                     }
                 })
