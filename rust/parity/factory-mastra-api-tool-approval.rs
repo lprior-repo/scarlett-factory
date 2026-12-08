@@ -3,27 +3,37 @@
 //! Code Agent runs can suspend without any `requireApproval` tool: the built-in `ask_user` and
 //! `submit_plan` tools call `suspend()` and are registered for `code-agent` (Scarlett never sets
 //! `disableBuiltinTools`). The original's approve, decline and send paths resume such a run by
-//! `runId`, so the native not-found responses are correct only when no suspended run exists.
-//! The suspended-run lookup is NOT ported yet; it waits on ThreadMoveH2's park-snapshot reader.
+//! `runId`. A resume checks the stored suspended runs: an unknown run gets the not-found response,
+//! and a run that does not suspend the named tool call gets `tool_call_not_suspended`. A suspended
+//! `request_access` call is checked against its resume schema. Other suspended tools' resumes are
+//! not ported yet and keep the not-found response.
 
+use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
+use mastra_harness::resume::{
+    NO_MODEL_ERROR, REQUEST_ACCESS, StoredRun, invalid_resume_data, request_access_resume_error,
+    resume_data, stored_run, suspended_tool_name, target_is_suspended, tool_call_not_suspended,
+};
+use mastra_pg::workflow_legacy_snapshot::load_suspended_snapshots_by_run_id;
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agents::{malformed_json, root_not_object};
-use super::{Original, local_mutation_request, native_json, original};
+use super::{Original, ProjectReads, local_mutation_request, native_json, original};
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 /// Code Agent resolves model credentials per authenticated user before its network check.
 const CODE_AGENT: &str = "code-agent";
+/// Scarlett's workflow snapshots live in the `public` schema (`factory_board_workflow`).
+const WORKFLOW_SCHEMA: &str = "public";
 
 #[derive(Clone, Copy)]
 enum Action {
     /// `approve-tool-call` / `decline-tool-call` (stream) and their `-generate` twins.
-    Resume(&'static str),
+    Resume(&'static str, bool),
     /// `approve-network-tool-call` / `decline-network-tool-call`.
     Network,
     /// `send-tool-approval`.
@@ -36,7 +46,11 @@ enum Kind {
     Bool,
 }
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
     if !local_mutation_request(&request) {
@@ -80,7 +94,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         Err(error) => return malformed_json(&bytes, &error, &headers),
     };
     let fields: &[(&str, Kind)] = match action {
-        Action::Resume(_) => &[("runId", Kind::Str), ("toolCallId", Kind::Str)],
+        Action::Resume(..) => &[("runId", Kind::Str), ("toolCallId", Kind::Str)],
         Action::Network => &[("runId", Kind::Str)],
         Action::Send => &[
             ("resourceId", Kind::Str),
@@ -99,20 +113,57 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     }
     let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or_default();
     match action {
-        Action::Resume(_) | Action::Network if field("runId").is_empty() => native_json(
+        Action::Resume(..) | Action::Network if field("runId").is_empty() => native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Run id is required"}),
             &headers,
         ),
-        Action::Resume(method) => {
+        Action::Resume(method, approved) => {
             let run_id = field("runId");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": format!(
-                    "Agent \"{name}\" {method}() could not find a suspended run for runId \"{run_id}\". The run has already finished (for example, an earlier approval or resume already handled it), never suspended, or the runId is invalid. Ensure you are calling {method}() only with a runId from a currently-suspended run."
-                )}),
-                &headers,
-            )
+            let tool_call_id = field("toolCallId");
+            let snapshots =
+                match load_suspended_snapshots_by_run_id(&storage.pool, WORKFLOW_SCHEMA, run_id)
+                    .await
+                {
+                    Ok(rows) => rows
+                        .into_iter()
+                        .map(|(_, snapshot)| snapshot)
+                        .collect::<Vec<_>>(),
+                    Err(error) => {
+                        eprintln!("Tool approval suspended-run lookup failed: {error}");
+                        return native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":"Internal server error."}),
+                            &headers,
+                        );
+                    }
+                };
+            match stored_run(&snapshots) {
+                StoredRun::NotSuspended => no_suspended_run(name, method, run_id, &headers),
+                StoredRun::Suspended {
+                    suspended_tool_call_ids,
+                } => {
+                    let ids: Vec<&str> =
+                        suspended_tool_call_ids.iter().map(String::as_str).collect();
+                    if !target_is_suspended(&ids, Some(tool_call_id)) {
+                        native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error": tool_call_not_suspended(name, method, tool_call_id).message}),
+                            &headers,
+                        )
+                    } else {
+                        let reason = body.get("reason").and_then(Value::as_str);
+                        let data = resume_data(method, approved, reason);
+                        match suspended_tool_name(&snapshots, tool_call_id).as_deref() {
+                            Some(REQUEST_ACCESS) => {
+                                request_access_resume(name, method, &data, &headers)
+                            }
+                            // Other suspended tools' resume paths are not ported yet.
+                            _ => no_suspended_run(name, method, run_id, &headers),
+                        }
+                    }
+                }
+            }
         }
         Action::Network if agent_id == CODE_AGENT => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -138,13 +189,42 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     }
 }
 
+/// The not-found response for a resume whose `runId` names no run it can act on.
+fn no_suspended_run(name: &str, method: &str, run_id: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": format!(
+            "Agent \"{name}\" {method}() could not find a suspended run for runId \"{run_id}\". The run has already finished (for example, an earlier approval or resume already handled it), never suspended, or the runId is invalid. Ensure you are calling {method}() only with a runId from a currently-suspended run."
+        )}),
+        headers,
+    )
+}
+
+/// A resume of a suspended `request_access` call. The stream route sends `"yes"` or `"n"`, which
+/// passes its schema; the run then needs a controller session this port does not have. The
+/// generate route sends `{approved}`, which fails the `string | string[]` schema.
+fn request_access_resume(name: &str, method: &str, data: &Value, headers: &HeaderMap) -> Response {
+    if let Some(validation) = request_access_resume_error(data) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": invalid_resume_data(name, method, REQUEST_ACCESS, &validation).message}),
+            headers,
+        );
+    }
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": NO_MODEL_ERROR}),
+        headers,
+    )
+}
+
 fn parse_route(path: &str) -> Option<(&str, Action)> {
     let (agent_id, action) = path.strip_prefix("/api/agents/")?.split_once('/')?;
     let action = match action {
-        "approve-tool-call" | "decline-tool-call" => Action::Resume("resumeStream"),
-        "approve-tool-call-generate" | "decline-tool-call-generate" => {
-            Action::Resume("resumeGenerate")
-        }
+        "approve-tool-call" => Action::Resume("resumeStream", true),
+        "decline-tool-call" => Action::Resume("resumeStream", false),
+        "approve-tool-call-generate" => Action::Resume("resumeGenerate", true),
+        "decline-tool-call-generate" => Action::Resume("resumeGenerate", false),
         "approve-network-tool-call" | "decline-network-tool-call" => Action::Network,
         "send-tool-approval" => Action::Send,
         _ => return None,

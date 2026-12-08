@@ -11,6 +11,17 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 
 pub mod fixtures;
 
+/// Private cluster URL that `rust/parity/pg-lab-test.sh` exports; scratch databases are created
+/// under its admin database.
+pub fn pg_test_url() -> Result<String, Box<dyn Error>> {
+    std::env::var("SCARLETT_PG_TEST_URL").map_err(|_| {
+        std::io::Error::other(
+            "SCARLETT_PG_TEST_URL must be set; run PG tests through rust/parity/pg-lab-test.sh",
+        )
+        .into()
+    })
+}
+
 /// Builds a URL on the port the runner picked for this run (`SCARLETT_PARITY_PG_PORT`).
 pub fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT")

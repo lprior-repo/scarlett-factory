@@ -6,7 +6,24 @@
 //! `getSnapshotMemoryInfo` (stream-DuYKlc4x.js:1785) and `#getSnapshotAgentId` (:93028).
 //! The storage row is the caller's; every function here takes the parsed snapshot.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+/// A tool call parked in a suspended run, as `#getSuspendedToolCalls` lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuspendedToolCall {
+    /// `None` when the payload carries no id and no resume label names its step.
+    pub tool_call_id: Option<String>,
+    pub tool_name: Option<String>,
+    /// `true` for an approval-gated call; `false` for a tool that suspended itself (`ask_user`,
+    /// `submit_plan`, ...).
+    pub requires_approval: bool,
+    /// The raw `args` the listing carries for an approval-gated call (`requireToolApproval.args`,
+    /// or `args` of a `type: "approval"` payload); `None` when the payload has no such key.
+    pub args: Option<Value>,
+    /// The raw `toolCallSuspended` a self-suspended tool recorded; `None` for approval-gated calls
+    /// and when the payload has no such key.
+    pub suspend_payload: Option<Value>,
+}
 
 /// An approval-gated tool call parked in a suspended run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,17 +32,17 @@ pub struct ApprovalCall {
     pub tool_name: Option<String>,
 }
 
-/// Approval-gated tool calls in one stored snapshot, in step order.
+/// Every tool call parked in a stored snapshot, in step order (`#getSuspendedToolCalls`).
 ///
-/// Each suspended step's payload contributes its `requireToolApproval` call, or a
-/// `type: "approval"` payload's own call. Foreach iterations replace the step payload when any
-/// are suspended. A call without a string id is dropped: an approval can only target a known id.
-pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
+/// A `requireToolApproval` payload, or a `type: "approval"` payload, is approval-gated. Any other
+/// payload that names a tool, an id or a suspended tool call is a self-suspension. Foreach
+/// iterations replace the step payload when any are suspended.
+pub fn suspended_tool_calls(snapshot: &Value) -> Vec<SuspendedToolCall> {
     let mut calls = Vec::new();
     let Some(context) = snapshot.get("context").and_then(Value::as_object) else {
         return calls;
     };
-    for step in context.values() {
+    for (step_key, step) in js_ordered(context) {
         if step.get("status").and_then(Value::as_str) != Some("suspended") {
             continue;
         }
@@ -34,14 +51,59 @@ pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
         };
         let iterations = suspended_foreach_payloads(payload);
         if iterations.is_empty() {
-            push_approval_call(payload, &mut calls);
+            push_suspended_call(snapshot, step_key, payload, &mut calls);
         } else {
             for iteration in iterations {
-                push_approval_call(iteration, &mut calls);
+                push_suspended_call(snapshot, step_key, iteration, &mut calls);
             }
         }
     }
     calls
+}
+
+/// The approval-gated calls of a stored snapshot that carry an id: the calls an approve or decline
+/// can target.
+pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
+    suspended_tool_calls(snapshot)
+        .into_iter()
+        .filter_map(|call| match (call.requires_approval, call.tool_call_id) {
+            (true, Some(tool_call_id)) => Some(ApprovalCall {
+                tool_call_id,
+                tool_name: call.tool_name,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The entries of a JSON object in JavaScript's own-property order: array-index keys ascending,
+/// then the other keys in insertion order. Step keys are read in this order.
+fn js_ordered(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
+    let mut named: Vec<(&String, &Value)> = Vec::new();
+    for (key, value) in map {
+        match array_index(key) {
+            Some(index) => indexed.push((index, key, value)),
+            None => named.push((key, value)),
+        }
+    }
+    indexed.sort_by_key(|(index, _, _)| *index);
+    indexed
+        .into_iter()
+        .map(|(_, key, value)| (key, value))
+        .chain(named)
+        .collect()
+}
+
+/// An array index: a canonical decimal string below 2^32 - 1.
+fn array_index(key: &str) -> Option<u32> {
+    let canonical = key == "0"
+        || (key.starts_with(|c: char| ('1'..='9').contains(&c))
+            && key.bytes().all(|byte| byte.is_ascii_digit()));
+    if !canonical {
+        return None;
+    }
+    key.parse::<u32>().ok().filter(|index| *index < u32::MAX)
 }
 
 fn suspended_foreach_payloads(payload: &Value) -> Vec<&Value> {
@@ -92,11 +154,67 @@ fn push_approval_call(payload: &Value, calls: &mut Vec<ApprovalCall>) {
     }
 }
 
+fn push_suspended_call(
+    snapshot: &Value,
+    step_key: &str,
+    payload: &Value,
+    calls: &mut Vec<SuspendedToolCall>,
+) {
+    let str_field =
+        |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    if let Some(call) = payload
+        .get("requireToolApproval")
+        .filter(|call| is_truthy(call))
+    {
+        calls.push(SuspendedToolCall {
+            tool_call_id: str_field(call, "toolCallId"),
+            tool_name: str_field(call, "toolName"),
+            requires_approval: true,
+            args: call.get("args").cloned(),
+            suspend_payload: None,
+        });
+    } else if payload.get("type").and_then(Value::as_str) == Some("approval")
+        && payload.get("toolCallId").is_some_and(is_truthy)
+    {
+        calls.push(SuspendedToolCall {
+            tool_call_id: str_field(payload, "toolCallId"),
+            tool_name: str_field(payload, "toolName"),
+            requires_approval: true,
+            args: payload.get("args").cloned(),
+            suspend_payload: None,
+        });
+    } else if ["toolCallSuspended", "toolName", "toolCallId"]
+        .iter()
+        .any(|key| payload.get(*key).is_some_and(is_truthy))
+    {
+        calls.push(SuspendedToolCall {
+            tool_call_id: str_field(payload, "toolCallId")
+                .or_else(|| resume_label_for_step(snapshot, step_key)),
+            tool_name: str_field(payload, "toolName"),
+            requires_approval: false,
+            args: None,
+            suspend_payload: payload.get("toolCallSuspended").cloned(),
+        });
+    }
+}
+
+/// The one resume label that targets `step_key`; zero or several labels name none.
+fn resume_label_for_step(snapshot: &Value, step_key: &str) -> Option<String> {
+    let labels = snapshot.get("resumeLabels")?.as_object()?;
+    let mut matching = labels
+        .iter()
+        .filter(|(_, target)| target.get("stepId").and_then(Value::as_str) == Some(step_key));
+    match (matching.next(), matching.next()) {
+        (Some((label, _)), None) => Some(label.clone()),
+        _ => None,
+    }
+}
+
 /// The controller agent a stored run belongs to: the first suspended step's `__agentId`, else the
 /// workflow input's `agentId`.
 pub fn agent_id(snapshot: &Value) -> Option<&str> {
     let context = snapshot.get("context")?;
-    let suspended_marker = context.as_object()?.values().find_map(|step| {
+    let suspended_marker = js_ordered(context.as_object()?).into_iter().find_map(|(_, step)| {
         if step.get("status").and_then(Value::as_str) != Some("suspended") {
             return None;
         }
@@ -118,7 +236,7 @@ pub fn agent_id(snapshot: &Value) -> Option<&str> {
 /// info yields none, without falling back to the input.
 pub fn memory_info(snapshot: &Value) -> Option<&Value> {
     let context = snapshot.get("context")?.as_object()?;
-    let stream_state = context.values().find_map(|step| {
+    let stream_state = js_ordered(context).into_iter().find_map(|(_, step)| {
         if step.get("status").and_then(Value::as_str) != Some("suspended") {
             return None;
         }
@@ -201,6 +319,94 @@ mod tests {
     }
 
     #[test]
+    fn self_suspended_tools_are_listed_but_not_approvable() {
+        let snapshot = json!({
+            "context": {
+                "ask": {"status": "suspended", "suspendPayload": {"toolCallId": "call_2", "toolName": "ask_user"}}
+            }
+        });
+        assert_eq!(
+            suspended_tool_calls(&snapshot),
+            vec![SuspendedToolCall {
+                tool_call_id: Some("call_2".to_owned()),
+                tool_name: Some("ask_user".to_owned()),
+                requires_approval: false,
+                args: None,
+                suspend_payload: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn listed_calls_carry_the_raw_args_and_suspend_payload_the_payload_holds() {
+        let snapshot = json!({
+            "context": {
+                "gated": {"status": "suspended", "suspendPayload": {"requireToolApproval": {"toolCallId": "call_g", "toolName": "write_file", "args": {"path": "a", "n": null}}}},
+                "typed": {"status": "suspended", "suspendPayload": {"type": "approval", "toolCallId": "call_t", "toolName": "rm", "args": null}},
+                "asked": {"status": "suspended", "suspendPayload": {"toolName": "ask_user", "toolCallId": "call_a", "toolCallSuspended": {"question": "q"}}}
+            }
+        });
+        let calls = suspended_tool_calls(&snapshot);
+        assert_eq!(calls[0].args, Some(json!({"path": "a", "n": null})));
+        assert_eq!(calls[0].suspend_payload, None);
+        assert_eq!(calls[1].args, Some(Value::Null));
+        assert_eq!(calls[2].args, None);
+        assert_eq!(calls[2].suspend_payload, Some(json!({"question": "q"})));
+    }
+
+    #[test]
+    fn self_suspended_call_without_an_id_takes_the_single_resume_label_of_its_step() {
+        let snapshot = json!({
+            "resumeLabels": {"label_a": {"stepId": "ask"}, "label_b": {"stepId": "other"}},
+            "context": {
+                "ask": {"status": "suspended", "suspendPayload": {"toolName": "submit_plan", "toolCallSuspended": {"path": "p"}}}
+            }
+        });
+        assert_eq!(
+            suspended_tool_calls(&snapshot),
+            vec![SuspendedToolCall {
+                tool_call_id: Some("label_a".to_owned()),
+                tool_name: Some("submit_plan".to_owned()),
+                requires_approval: false,
+                args: None,
+                suspend_payload: Some(json!({"path": "p"})),
+            }]
+        );
+    }
+
+    #[test]
+    fn ambiguous_resume_labels_name_no_call() {
+        let snapshot = json!({
+            "resumeLabels": {"a": {"stepId": "ask"}, "b": {"stepId": "ask"}},
+            "context": {
+                "ask": {"status": "suspended", "suspendPayload": {"toolName": "ask_user"}}
+            }
+        });
+        assert_eq!(suspended_tool_calls(&snapshot)[0].tool_call_id, None);
+    }
+
+    #[test]
+    fn require_tool_approval_wins_over_the_self_suspend_shape() {
+        let snapshot = parked(
+            "oracle",
+            json!({
+                "toolName": "ask_user",
+                "requireToolApproval": {"toolCallId": "call_9", "toolName": "write_file"}
+            }),
+        );
+        assert_eq!(
+            suspended_tool_calls(&snapshot),
+            vec![SuspendedToolCall {
+                tool_call_id: Some("call_9".to_owned()),
+                tool_name: Some("write_file".to_owned()),
+                requires_approval: true,
+                args: None,
+                suspend_payload: None,
+            }]
+        );
+    }
+
+    #[test]
     fn approval_calls_read_the_gated_call_with_its_tool_name() {
         let snapshot = parked(
             "oracle",
@@ -216,6 +422,22 @@ mod tests {
                 tool_name: Some("submit_plan".to_owned()),
             }]
         );
+    }
+
+    #[test]
+    fn approval_calls_follow_the_snapshot_step_insertion_order() {
+        let snapshot: Value = serde_json::from_str(
+            r#"{"context":{
+                "zeta":{"status":"suspended","suspendPayload":{"requireToolApproval":{"toolCallId":"call_z"}}},
+                "alpha":{"status":"suspended","suspendPayload":{"requireToolApproval":{"toolCallId":"call_a"}}}
+            }}"#,
+        )
+        .expect("valid snapshot json");
+        let ids: Vec<String> = approval_calls(&snapshot)
+            .into_iter()
+            .map(|call| call.tool_call_id)
+            .collect();
+        assert_eq!(ids, vec!["call_z".to_owned(), "call_a".to_owned()]);
     }
 
     #[test]

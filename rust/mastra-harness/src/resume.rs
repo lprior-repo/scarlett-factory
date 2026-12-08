@@ -4,6 +4,7 @@
 //! `method` is the original's method name (`resumeStream`, `resumeGenerate`) or
 //! `sendToolApproval`.
 
+use mastra_sessions::suspended_runs::suspended_tool_calls;
 use serde_json::{Value, json};
 use std::fmt;
 
@@ -49,6 +50,66 @@ pub fn invalid_resume_data(
             "Agent \"{agent}\" {method}() received resume data that does not match the resumeSchema of tool \"{tool_name}\". The run is still suspended. {validation}"
         ),
     }
+}
+
+/// The tool whose resume data this port checks. Its `resumeSchema` is `string | string[]`.
+pub const REQUEST_ACCESS: &str = "request_access";
+
+/// The original's answer to resuming a run that started without a controller session: no model
+/// selection can be resolved.
+pub const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
+
+/// The data a resume sends for `method`. The stream route sends `"yes"` or `"n"`; the generate
+/// route sends `{approved}`, plus `reason` on a decline that gives one.
+pub fn resume_data(method: &str, approved: bool, reason: Option<&str>) -> Value {
+    match method {
+        "resumeStream" => Value::String(if approved { "yes" } else { "n" }.to_owned()),
+        _ => {
+            let mut data = json!({"approved": approved});
+            if let (false, Some(reason)) = (approved, reason) {
+                data["reason"] = json!(reason);
+            }
+            data
+        }
+    }
+}
+
+/// The validation message when resume data fails `request_access`'s `resumeSchema`, else `None`.
+pub fn request_access_resume_error(data: &Value) -> Option<String> {
+    let valid = match data {
+        Value::String(_) => true,
+        Value::Array(items) => items.iter().all(Value::is_string),
+        _ => false,
+    };
+    if valid {
+        return None;
+    }
+    Some(format!(
+        "Tool input validation failed for {REQUEST_ACCESS}. Please fix the following errors and try again:\n- root: Invalid input\n\nProvided arguments: {}",
+        truncate_utf16(&serde_json::to_string_pretty(data).unwrap_or_default(), 200)
+    ))
+}
+
+/// The tool name of the suspended call with `tool_call_id` across the stored snapshots.
+pub fn suspended_tool_name(snapshots: &[Value], tool_call_id: &str) -> Option<String> {
+    snapshots
+        .iter()
+        .flat_map(suspended_tool_calls)
+        .find(|call| call.tool_call_id.as_deref() == Some(tool_call_id))
+        .and_then(|call| call.tool_name)
+}
+
+/// Cuts `text` to at most `limit` UTF-16 units and marks the cut. A character that would cross
+/// the limit is left out.
+fn truncate_utf16(text: &str, limit: usize) -> String {
+    let mut units = 0;
+    for (index, character) in text.char_indices() {
+        units += character.len_utf16();
+        if units > limit {
+            return format!("{}... (truncated)", &text[..index]);
+        }
+    }
+    text.to_owned()
 }
 
 /// `sendToolApproval` with custom resume data on an approval-gated call: the data must be a
@@ -140,6 +201,32 @@ pub fn approved_output(tool_name: &str, answer: Option<&str>) -> Option<Value> {
 
 /// The refusal a declined call answers with: the output the model reads for it.
 pub const DECLINED_OUTPUT: &str = "Tool call was not approved by the user";
+
+/// What storage holds for a resume's `runId`: the suspended workflow snapshots that carry it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredRun {
+    /// No suspended snapshot carries the run id.
+    NotSuspended,
+    /// At least one suspended snapshot. `suspended_tool_call_ids` are the ids of every call parked
+    /// across them (approval-gated and self-suspended), in step order. Calls with no id are absent.
+    Suspended {
+        suspended_tool_call_ids: Vec<String>,
+    },
+}
+
+/// Classifies the suspended snapshots stored under a run id.
+pub fn stored_run(snapshots: &[Value]) -> StoredRun {
+    if snapshots.is_empty() {
+        return StoredRun::NotSuspended;
+    }
+    StoredRun::Suspended {
+        suspended_tool_call_ids: snapshots
+            .iter()
+            .flat_map(suspended_tool_calls)
+            .filter_map(|call| call.tool_call_id)
+            .collect(),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -434,5 +521,72 @@ mod tests {
             case,
             tool_call_id,
         )?)?)
+    }
+
+    fn self_suspended_snapshot(tool_call_id: &str) -> Value {
+        json!({"context": {"ask": {
+            "status": "suspended",
+            "suspendPayload": {"toolName": "ask_user", "toolCallId": tool_call_id}
+        }}})
+    }
+
+    #[test]
+    fn no_stored_snapshot_means_the_run_is_not_suspended() {
+        assert_eq!(stored_run(&[]), StoredRun::NotSuspended);
+    }
+
+    #[test]
+    fn stored_snapshot_lists_the_ids_of_the_calls_it_suspends() {
+        assert_eq!(
+            stored_run(&[self_suspended_snapshot("call_1")]),
+            StoredRun::Suspended {
+                suspended_tool_call_ids: vec!["call_1".to_owned()],
+            }
+        );
+    }
+
+    #[test]
+    fn request_access_schema_accepts_strings_and_string_lists_only() {
+        assert_eq!(request_access_resume_error(&json!("yes")), None);
+        assert_eq!(request_access_resume_error(&json!(["a", "b"])), None);
+        for bad in [json!({"approved": true}), json!(["a", 1]), json!(null)] {
+            assert!(request_access_resume_error(&bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn generate_decline_reports_the_provided_arguments() {
+        let data = resume_data("resumeGenerate", false, Some("oracle decline"));
+        assert_eq!(
+            request_access_resume_error(&data).as_deref(),
+            Some(
+                "Tool input validation failed for request_access. Please fix the following errors and try again:\n- root: Invalid input\n\nProvided arguments: {\n  \"approved\": false,\n  \"reason\": \"oracle decline\"\n}"
+            )
+        );
+    }
+
+    #[test]
+    fn resume_data_matches_each_route() {
+        assert_eq!(resume_data("resumeStream", true, None), json!("yes"));
+        assert_eq!(resume_data("resumeStream", false, Some("x")), json!("n"));
+        assert_eq!(request_access_resume_error(&resume_data("resumeStream", false, None)), None);
+        assert_eq!(
+            resume_data("resumeGenerate", true, Some("ignored")),
+            json!({"approved": true})
+        );
+    }
+
+    #[test]
+    fn provided_arguments_cut_at_200_utf16_units() {
+        assert_eq!(truncate_utf16(&"x".repeat(200), 200), "x".repeat(200));
+        assert_eq!(
+            truncate_utf16(&"x".repeat(201), 200),
+            format!("{}... (truncated)", "x".repeat(200))
+        );
+        // Each astral character is two UTF-16 units, so 101 of them cut back to 100.
+        assert_eq!(
+            truncate_utf16(&"\u{1F600}".repeat(101), 200),
+            format!("{}... (truncated)", "\u{1F600}".repeat(100))
+        );
     }
 }
