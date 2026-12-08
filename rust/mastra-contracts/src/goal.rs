@@ -232,7 +232,7 @@ pub fn build_judge_prompt(
     latest_user: Option<(&str, usize)>,
 ) -> Vec<u16> {
     let mut prompt: Vec<u16> = format!("Goal: {objective}").encode_utf16().collect();
-    if let Some((content, steps)) = latest_user {
+    if let Some((content, steps)) = latest_user.filter(|(content, _)| !content.is_empty()) {
         prompt.extend("\n\nLatest user message:\n".encode_utf16());
         prompt.extend(truncate_for_judge(content));
         prompt
@@ -291,6 +291,17 @@ pub fn partial_reason(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn judge_prompt_omits_latest_user_section_for_empty_content() {
+        let with_empty = build_judge_prompt("ship", "done", Some(("", 3)));
+        let without = build_judge_prompt("ship", "done", None);
+        assert_eq!(with_empty, without);
+        assert_eq!(
+            String::from_utf16_lossy(&without),
+            "Goal: ship\n\nLatest assistant message:\ndone"
+        );
+    }
 
     #[test]
     fn goal_state_absent_or_null_is_no_goal() {
