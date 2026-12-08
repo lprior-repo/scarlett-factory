@@ -108,7 +108,21 @@ pub(super) async fn github(
         Ok(GithubIngress::Acknowledged(ignored)) => {
             response(StatusCode::ACCEPTED, acknowledged(ignored), &parts.headers)
         }
-        Ok(GithubIngress::Proxy) | Err(_) => route_to_ingress(original, parts, body).await,
+        Ok(GithubIngress::Proxy) => route_to_ingress(original, parts, body).await,
+        // The original's ingest reads throw here; the factory's route error handler answers with
+        // the raw database message.
+        Err(error) => {
+            eprintln!("[Mastra Factory] POST /web/github/webhook failed: {error}");
+            let message = match &error {
+                sqlx::Error::Database(database) => database.message().to_owned(),
+                other => other.to_string(),
+            };
+            response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": message}),
+                &parts.headers,
+            )
+        }
     }
 }
 
@@ -192,11 +206,13 @@ async fn dispatch(
         ) else {
             continue;
         };
-        let thread_exists: bool = sqlx::query_scalar(THREAD_EXISTS_SQL)
+        // The original catches a failed per-subscription delivery and counts it, so a failed
+        // thread check is left to the original.
+        let thread_exists: Result<bool, sqlx::Error> = sqlx::query_scalar(THREAD_EXISTS_SQL)
             .bind(thread_id)
             .fetch_one(pool)
-            .await?;
-        if thread_exists {
+            .await;
+        if thread_exists.unwrap_or(true) {
             return Ok(GithubIngress::Proxy);
         }
     }

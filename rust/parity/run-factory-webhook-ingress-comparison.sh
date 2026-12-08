@@ -79,10 +79,16 @@ run_inner() {
     while IFS='|' read -r name event action linked; do
       body=$(jq -nc --arg action "$action" '{action:$action,installation:{id:42},repository:{id:99,full_name:"octo/repo"},sender:{login:"octocat",type:"User"},issue:{number:7,pull_request:{url:"x"}},pull_request:{number:7,html_url:"https://github.com/octo/repo/pull/7",merged:true},comment:{body:"please look",html_url:"https://github.com/octo/repo/pull/7#c"}}')
       sig="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $NF}')"
-      link_seed "${linked:-0}"
+      local broken=0
+      link_seed "$(( ${linked:-0} == 2 ? 1 : ${linked:-0} ))"
       before=$LAB/$kind.$name.before; after=$LAB/$kind.$name.after
       snapshot >"$before"
+      if [[ ${linked:-0} == 2 ]]; then
+        psql_q "alter table factory_project_repositories rename to factory_project_repositories_parity_off" >/dev/null
+        broken=1
+      fi
       status=$(curl -sS --max-time 10 -X POST -o "$LAB/$kind.$name.body" -w '%{http_code}' -H "content-type: application/json" -H "x-github-event: $event" -H "x-github-delivery: delivery-$name" -H "x-hub-signature-256: $sig" --data-binary "$body" http://127.0.0.1:4127/web/github/webhook 2>/dev/null || true)
+      if (( broken )); then psql_q "alter table factory_project_repositories_parity_off rename to factory_project_repositories" >/dev/null; fi
       snapshot >"$after"
       { printf '== %s status=%s\n' "$name" "$status"; cat "$LAB/$kind.$name.body"; printf '\n'; diff "$before" "$after" || true; } >>"$LAB/$kind.out"
     done <"$CASES"

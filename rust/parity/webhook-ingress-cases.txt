@@ -6,3 +6,4 @@ issue-comment-linked|issue_comment|created|1
 pr-merged-linked|pull_request|closed|1
 pr-synchronize-linked|pull_request|synchronize|1
 pr-reopened-linked|pull_request|reopened|1
+issue-comment-linked-db-error|issue_comment|created|2
