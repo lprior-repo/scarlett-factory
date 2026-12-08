@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+pub mod agent_catalog;
 pub mod credential_policy;
 pub mod default_model;
 pub mod memory_settings;
