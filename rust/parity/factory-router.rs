@@ -212,6 +212,16 @@ async fn source_control_settings(
             request.headers(),
         );
     };
+    if !factory_projects::is_uuid(&repository_id) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "internal_error",
+                "message": format!("invalid input syntax for type uuid: \"{repository_id}\""),
+            }),
+            request.headers(),
+        );
+    }
     match factory_source_control_reads::settings(&storage.pool, "local", &repository_id).await {
         Ok(Some(body)) if body.get("error").is_some() => {
             native_json(StatusCode::CONFLICT, body, request.headers())
@@ -1690,6 +1700,10 @@ pub fn router(
             any(original::proxy)
                 .get(source_control_settings)
                 .post(source_control_settings_write),
+        )
+        .route(
+            "/web/source-control/projects/{id}/sessions",
+            any(original::proxy).get(factory_source_control_sessions::source_control_sessions),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),
