@@ -3,9 +3,8 @@ use super::completion::provider_headers;
 use super::request::{Turn, stored_message};
 use super::stream::StreamContext;
 use super::usage::anthropic_usage;
-use super::{ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS, STABLE_UUID, native_json};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use super::{ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS, STABLE_UUID};
+use axum::http::HeaderMap;
 use serde_json::{Value, json};
 
 pub(super) fn anthropic_text(response: &Value) -> String {
@@ -32,34 +31,19 @@ pub(super) fn anthropic_provider_metadata(response: &Value) -> Value {
     }})
 }
 
-pub(super) fn anthropic_generate_result(
+pub(super) fn anthropic_generate_body(
     model_id: &str,
     request: &Value,
     turns: &[Turn<'_>],
     provider_response: &Value,
     response_headers: &HeaderMap,
-    headers: &HeaderMap,
-) -> Response {
+) -> Value {
     let text = anthropic_text(provider_response);
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let usage = anthropic_usage(provider_response);
-    let warnings = if super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(
-        model_id,
-    )
-    .is_none()
-    {
-        vec![json!({
-            "type":"compatibility",
-            "feature":"maxOutputTokens",
-            "details":format!(
-                "The model \"{model_id}\" is unknown. The max output tokens have been limited to {ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS}. Set maxOutputTokens explicitly to override this limit."
-            )
-        })]
-    } else {
-        Vec::new()
-    };
+    let warnings = anthropic_warnings(model_id);
     let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
     let provider_meta = anthropic_provider_metadata(provider_response);
     let request_data = json!({"body":request});
@@ -122,14 +106,27 @@ pub(super) fn anthropic_generate_result(
         "createdAt":timestamp,
         "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"anthropic"}}
     }));
-    let body = json!({
+    json!({
         "files":[],"finishReason":"stop","messages":messages,
         "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
         "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":warnings
-    });
-    native_json(StatusCode::OK, body, headers)
+    })
+}
+
+pub(super) fn anthropic_warnings(model_id: &str) -> Value {
+    if super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id).is_some()
+    {
+        return json!([]);
+    }
+    json!([{
+        "type":"compatibility",
+        "feature":"maxOutputTokens",
+        "details":format!(
+            "The model \"{model_id}\" is unknown. The max output tokens have been limited to {ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS}. Set maxOutputTokens explicitly to override this limit."
+        )
+    }])
 }
 
 pub(super) fn anthropic_stream_payload(

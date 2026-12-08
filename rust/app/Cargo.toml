@@ -30,6 +30,7 @@ icu_collator = "=2.4.0"
 icu_locale = "=2.4.0"
 indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
+mastra-pg = { path = "../mastra-pg" }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }
 rig-core = { version = "=0.47.1", default-features = false }
 ring = "0.17"
@@ -47,6 +48,7 @@ tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "
 tokio-util = { version = "0.7", features = ["io"] }
 scarlett-health-rs = { path = "../scarlett-health-rs" }
 tracing = { version = "0.1", features = ["attributes"] }
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
