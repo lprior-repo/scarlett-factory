@@ -1,0 +1,98 @@
+[
+  {
+    "variant": "healthy",
+    "method": "GET",
+    "label": "none",
+    "origin": null,
+    "raw_headers": "HTTP/1.1 200 OK\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 298\r\nDate: Tue, 08 Dec 2026 08:59:52 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": ""
+  },
+  {
+    "variant": "healthy",
+    "method": "GET",
+    "label": "allowed",
+    "origin": "http://localhost:4173",
+    "raw_headers": "HTTP/1.1 200 OK\r\naccess-control-allow-origin: http://localhost:4173\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 298\r\nDate: Tue, 08 Dec 2026 08:59:52 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"enabled\":true,\"sandboxEnabled\":true,\"connected\":false,\"installations\":[],\"reason\":\"not_connected\",\"diagnostics\":{\"githubAppConfigured\":true,\"factoryAuthEnabled\":true,\"appDbConfigured\":true,\"stateSecretConfigured\":true,\"sandboxEnabled\":true,\"sandboxProvider\":\"local\",\"missingGithubAppEnvVars\":[]}}"
+  },
+  {
+    "variant": "healthy",
+    "method": "GET",
+    "label": "disallowed",
+    "origin": "https://untrusted.invalid",
+    "raw_headers": "HTTP/1.1 401 Unauthorized\r\naccess-control-allow-origin: https://untrusted.invalid\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 49\r\nDate: Tue, 08 Dec 2026 08:59:52 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"enabled\":true,\"sandboxEnabled\":true,\"connected\":false,\"installations\":[],\"reason\":\"not_connected\",\"diagnostics\":{\"githubAppConfigured\":true,\"factoryAuthEnabled\":true,\"appDbConfigured\":true,\"stateSecretConfigured\":true,\"sandboxEnabled\":true,\"sandboxProvider\":\"local\",\"missingGithubAppEnvVars\":[]}}"
+  },
+  {
+    "variant": "healthy",
+    "method": "OPTIONS",
+    "label": "preflight-allowed",
+    "origin": "http://localhost:4173",
+    "raw_headers": "HTTP/1.1 204 No Content\r\naccess-control-allow-headers: Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name\r\naccess-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS\r\naccess-control-allow-origin: http://localhost:4173\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\naccess-control-max-age: 3600\r\nvary: Origin, Access-Control-Request-Headers\r\nDate: Tue, 08 Dec 2026 08:59:52 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"error\":\"unauthorized\",\"reason\":\"auth_required\"}"
+  },
+  {
+    "variant": "mismatch",
+    "method": "GET",
+    "label": "none",
+    "origin": null,
+    "raw_headers": "HTTP/1.1 503 Service Unavailable\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 222\r\nDate: Tue, 08 Dec 2026 09:00:37 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": ""
+  },
+  {
+    "variant": "mismatch",
+    "method": "GET",
+    "label": "allowed",
+    "origin": "http://localhost:4173",
+    "raw_headers": "HTTP/1.1 503 Service Unavailable\r\naccess-control-allow-origin: http://localhost:4173\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 222\r\nDate: Tue, 08 Dec 2026 09:00:37 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"error\":\"integration_unavailable\",\"message\":\"github integration is unavailable. Factory needs its encryption key. This deployment is using a different one than before. Set FACTORY_CREDENTIAL_ENCRYPTION_KEY and redeploy.\"}"
+  },
+  {
+    "variant": "mismatch",
+    "method": "GET",
+    "label": "disallowed",
+    "origin": "https://untrusted.invalid",
+    "raw_headers": "HTTP/1.1 503 Service Unavailable\r\naccess-control-allow-origin: https://untrusted.invalid\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 222\r\nDate: Tue, 08 Dec 2026 09:00:37 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"error\":\"integration_unavailable\",\"message\":\"github integration is unavailable. Factory needs its encryption key. This deployment is using a different one than before. Set FACTORY_CREDENTIAL_ENCRYPTION_KEY and redeploy.\"}"
+  },
+  {
+    "variant": "mismatch",
+    "method": "OPTIONS",
+    "label": "preflight-allowed",
+    "origin": "http://localhost:4173",
+    "raw_headers": "HTTP/1.1 204 No Content\r\naccess-control-allow-headers: Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name\r\naccess-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS\r\naccess-control-allow-origin: http://localhost:4173\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\naccess-control-max-age: 3600\r\nvary: Origin, Access-Control-Request-Headers\r\nDate: Tue, 08 Dec 2026 09:00:37 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"error\":\"integration_unavailable\",\"message\":\"github integration is unavailable. Factory needs its encryption key. This deployment is using a different one than before. Set FACTORY_CREDENTIAL_ENCRYPTION_KEY and redeploy.\"}"
+  },
+  {
+    "variant": "corrupt",
+    "method": "GET",
+    "label": "none",
+    "origin": null,
+    "raw_headers": "HTTP/1.1 503 Service Unavailable\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 194\r\nDate: Tue, 08 Dec 2026 09:01:26 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": ""
+  },
+  {
+    "variant": "corrupt",
+    "method": "GET",
+    "label": "allowed",
+    "origin": "http://localhost:4173",
+    "raw_headers": "HTTP/1.1 503 Service Unavailable\r\naccess-control-allow-origin: http://localhost:4173\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 194\r\nDate: Tue, 08 Dec 2026 09:01:26 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"error\":\"integration_unavailable\",\"message\":\"github integration is unavailable. Its storage failed to start. The server log line \\\"[factory] github integration is unavailable\\\" has the cause.\"}"
+  },
+  {
+    "variant": "corrupt",
+    "method": "GET",
+    "label": "disallowed",
+    "origin": "https://untrusted.invalid",
+    "raw_headers": "HTTP/1.1 503 Service Unavailable\r\naccess-control-allow-origin: https://untrusted.invalid\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\ncontent-type: application/json\r\nvary: Origin\r\ncontent-length: 194\r\nDate: Tue, 08 Dec 2026 09:01:27 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"error\":\"integration_unavailable\",\"message\":\"github integration is unavailable. Its storage failed to start. The server log line \\\"[factory] github integration is unavailable\\\" has the cause.\"}"
+  },
+  {
+    "variant": "corrupt",
+    "method": "OPTIONS",
+    "label": "preflight-allowed",
+    "origin": "http://localhost:4173",
+    "raw_headers": "HTTP/1.1 204 No Content\r\naccess-control-allow-headers: Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name\r\naccess-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS\r\naccess-control-allow-origin: http://localhost:4173\r\naccess-control-expose-headers: Content-Length,X-Requested-With,WWW-Authenticate\r\naccess-control-max-age: 3600\r\nvary: Origin, Access-Control-Request-Headers\r\nDate: Tue, 08 Dec 2026 09:01:27 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
+    "body": "{\"error\":\"integration_unavailable\",\"message\":\"github integration is unavailable. Its storage failed to start. The server log line \\\"[factory] github integration is unavailable\\\" has the cause.\"}"
+  }
+]
