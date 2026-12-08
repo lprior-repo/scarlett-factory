@@ -622,7 +622,33 @@ pub(crate) fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     if !matches!(err, rquickjs::Error::Exception) {
         return err.to_string();
     }
+    describe_thrown(ctx.catch())
+}
+
+/// Like `describe`, but a thrown error reports its JavaScript stack, as Node prints an uncaught exception.
+pub(crate) fn describe_stack(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
+    if !matches!(err, rquickjs::Error::Exception) {
+        return err.to_string();
+    }
     let thrown = ctx.catch();
+    let Some(object) = thrown.as_object() else {
+        return describe_thrown(thrown);
+    };
+    let Ok(stack) = object.get::<_, String>("stack") else {
+        return describe_thrown(thrown);
+    };
+    // QuickJS's `stack` lists only frames; V8 leads with `name: message`, which Node prints.
+    let name = object.get::<_, String>("name").unwrap_or_else(|_| "Error".to_owned());
+    let message = object.get::<_, String>("message").unwrap_or_default();
+    let header = if message.is_empty() { name } else { format!("{name}: {message}") };
+    if stack.starts_with(&header) {
+        stack
+    } else {
+        format!("{header}\n{stack}")
+    }
+}
+
+fn describe_thrown(thrown: rquickjs::Value<'_>) -> String {
     if let Some(object) = thrown.as_object()
         && let Ok(message) = object.get::<_, String>("message")
     {

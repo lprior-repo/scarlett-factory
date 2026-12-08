@@ -315,6 +315,15 @@ const errorsBinding = {
     kInvalidCommandLineArgument: 9, kBootstrapFailure: 10, kInvalidCommandLineArgument2: 12,
     kUnsettledTopLevelAwait: 13, kStartupSnapshotFailure: 14, kAbort: 134,
   },
+  noSideEffectsToString(value) {
+    if (typeof value === "string") return value;
+    if (typeof value === "function") return Function.prototype.toString.call(value);
+    if (value !== null && typeof value === "object") {
+      const ctor = Object.getPrototypeOf(value)?.constructor?.name;
+      return `#<${ctor || "Object"}>`;
+    }
+    return String(value);
+  },
   triggerUncaughtException(error) {
     throw error;
   },

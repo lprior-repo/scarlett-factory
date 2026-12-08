@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use rquickjs::Ctx;
 use rquickjs::promise::PromiseState;
 
-use super::plugin_modules::{PluginRuntime, describe, start_plugin};
+use super::plugin_modules::{PluginRuntime, describe, describe_stack, start_plugin};
 
 type Reply = Sender<Result<String, String>>;
 
@@ -158,8 +158,8 @@ fn pump(plugin: &mut Plugin) -> Result<Option<Instant>, String> {
             let tick = run_tick
                 .clone()
                 .restore(&ctx)
-                .map_err(|err| describe(&ctx, err))?;
-            let wait: f64 = tick.call(()).map_err(|err| describe(&ctx, err))?;
+                .map_err(|err| describe_stack(&ctx, err))?;
+            let wait: f64 = tick.call(()).map_err(|err| describe_stack(&ctx, err))?;
             if wait < 0.0 {
                 run_close(&ctx, close)?;
                 settle(&ctx, load, reply, true)?;
@@ -208,7 +208,7 @@ fn run_close(
         .clone()
         .restore(ctx)
         .map_err(|err| describe(ctx, err))?;
-    close.call::<_, ()>(()).map_err(|err| describe(ctx, err))
+    close.call::<_, ()>(()).map_err(|err| describe_stack(ctx, err))
 }
 
 /// Drops every plugin: pending loads are cancelled, and each runtime's queued jobs run before its
