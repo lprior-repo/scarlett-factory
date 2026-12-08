@@ -458,6 +458,17 @@ async fn work_item_starters_or_original(
             json!({"error": "Project not found"}),
             request.headers(),
         ),
+        Ok(Read::CorruptLinkage {
+            board_id,
+            work_item_id,
+        }) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "internal_error",
+                "message": format!("Board item {board_id} has no work item {work_item_id}."),
+            }),
+            request.headers(),
+        ),
         Ok(Read::Delegate) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native work item starters fallback: {error}");

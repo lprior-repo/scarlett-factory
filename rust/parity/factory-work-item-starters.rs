@@ -25,6 +25,10 @@ pub(super) enum Read {
     Native(Value),
     ProjectNotFound,
     Delegate,
+    CorruptLinkage {
+        board_id: String,
+        work_item_id: String,
+    },
 }
 
 /// The original answers every count as zero when its project has no compiled Work board.
@@ -75,8 +79,19 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
         Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
         Err(_) => return Ok(Read::Delegate),
     }
-    let Some(cards) = project_cards(&mut tx, org, project).await? else {
-        return Ok(Read::Delegate);
+    let cards = match project_cards(&mut tx, org, project).await {
+        Ok(Some(cards)) => cards,
+        Ok(None) => return Ok(Read::Delegate),
+        Err(WorkItemReadError::MissingWorkItem {
+            board_id,
+            work_item_id,
+        }) => {
+            return Ok(Read::CorruptLinkage {
+                board_id,
+                work_item_id,
+            });
+        }
+        Err(error) => return Err(error.into()),
     };
     let failed = waiting_cards(&mut tx, org, project, CardDecision::Failed).await?;
     tx.commit().await?;
