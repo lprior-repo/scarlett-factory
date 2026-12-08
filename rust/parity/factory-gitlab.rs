@@ -424,11 +424,24 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    eprintln!(
+        "GitLab status route called: method={} path={}",
+        request.method(),
+        request.uri().path()
+    );
+    let has_gitlab = storage.gitlab.is_some();
+    let is_get = request.method() == Method::GET;
+    let is_loopback = plain_loopback_request(&request);
+    eprintln!(
+        "GitLab status debug: has_gitlab={} is_get={} is_loopback={}",
+        has_gitlab, is_get, is_loopback
+    );
     let Some(status) = storage
         .gitlab
         .as_ref()
         .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
     else {
+        eprintln!("GitLab status proxying to original");
         return original::proxy(State(original), request).await;
     };
     let result = status.request(status.user_url.clone()).await;

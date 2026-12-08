@@ -50,9 +50,15 @@ run_inner() {
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
-      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
+      curl "${args[@]}" "http://127.0.0.1:4127$path" >/dev/null
+      status=$(cat "$LAB/headers" | head -1 | grep -o '[0-9][0-9][0-9]' || echo "000")
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+        {name:$name,status:$status,
+         body:(if $body == "" then null
+               else
+                 try ($body|fromjson) catch ($body|{"_text":.})
+               end),
+         headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$input"
   }
   for kind in original native; do

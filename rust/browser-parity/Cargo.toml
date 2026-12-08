@@ -10,3 +10,11 @@ publish = false
 base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[[bin]]
+name = "ui-native-only-driver"
+path = "../parity/ui-native-only-driver.rs"
+
+[[bin]]
+name = "ui-native-only-report"
+path = "../parity/ui-native-only-report.rs"

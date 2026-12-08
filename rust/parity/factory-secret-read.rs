@@ -156,9 +156,8 @@ fn matches_installed_factory_secret_reads() {
         expected: Value,
     }
 
-    let file = std::env::var_os("SCARLETT_SECRET_READ_RECEIPTS").expect("synthetic receipt path");
-    let bytes = std::fs::read(file).expect("read synthetic receipts");
-    let cases: Vec<Case> = serde_json::from_slice(&bytes).expect("valid synthetic receipts");
+    let cases: Vec<Case> = serde_json::from_str(include_str!("factory-secret-read-original.json"))
+        .expect("valid synthetic receipts");
     assert!(!cases.is_empty());
     let count = cases.len();
     for case in cases {

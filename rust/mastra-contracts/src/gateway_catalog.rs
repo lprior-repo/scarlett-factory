@@ -216,13 +216,10 @@ mod tests {
     #[test]
     #[ignore = "requires SCARLETT_GATEWAY_CATALOG_ORACLE set to rust/parity/factory-gateway-catalog-receipts.json"]
     fn matches_installed_gateway_catalog() -> Result<(), Box<dyn Error>> {
-        let file = env::var_os("SCARLETT_GATEWAY_CATALOG_ORACLE")
-            .ok_or_else(|| io::Error::other("missing gateway differential receipt path"))?;
-        let v1 = env::var_os("SCARLETT_GATEWAY_CATALOG_V1")
-            .ok_or_else(|| io::Error::other("missing ordered v1 catalog receipt path"))?;
-        let Receipts { differential } = serde_json::from_reader(fs::File::open(file)?)?;
+        let receipts_json = include_str!("../../../parity/factory-gateway-catalog-receipts.json");
+        let Receipts { differential } = serde_json::from_str(receipts_json)?;
         assert!(!differential.is_empty());
-        let pinned = fs::read_to_string(v1)?;
+        let pinned = include_str!("../../../parity/factory-gateway-catalog-v1.tsv");
         let expected = pinned.lines().map(|line| line.split_once('\t'));
         let actual = openrouter_models().map(|row| Some((row.name, row.release_date)));
         assert!(

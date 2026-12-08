@@ -258,9 +258,12 @@ async fn matches_installed_factory_credential_reads() {
         std::env::var("SCARLETT_CREDENTIAL_READ_DB").as_deref(),
         Ok(DB)
     );
-    let receipt = std::env::var_os("SCARLETT_CREDENTIAL_READ_RECEIPTS").expect("receipt path");
-    let bytes = std::fs::read(receipt).expect("read synthetic receipts");
-    let cases: Vec<Case> = serde_json::from_slice(&bytes).expect("valid synthetic receipts");
+    let receipts = include_str!("factory-model-credential-reads-original.jsonl");
+    let cases: Vec<Case> = receipts
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid synthetic receipt"))
+        .collect();
     assert!(!cases.is_empty());
     let pool = PgPoolOptions::new()
         .max_connections(2)

@@ -1409,7 +1409,7 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/intake-routes/reorder",
-            any(factory_intake_route_reorder::handle),
+            post(factory_intake_route_reorder::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake-routes/reroute",

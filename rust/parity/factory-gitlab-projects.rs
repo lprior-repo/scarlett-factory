@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 
 use super::super::{
     Original, ProjectReads, factory_audit_write, factory_gitlab_identity_store, native_json,
-    original, plain_loopback_request,
+    plain_loopback_request,
 };
-use super::LoopbackGitLab;
+use super::{LoopbackGitLab, error, respond};
 use super::result::{
     StatusResponse, TransportOutcome, fetch_failure, fetch_json_text, map_status, redact,
 };
@@ -23,16 +23,31 @@ use list::Projects;
 const LOCAL: &str = "local";
 
 pub(in crate::units) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    eprintln!(
+        "GitLab projects route called: method={} path={}",
+        request.method(),
+        request.uri().path()
+    );
+    let has_gitlab = storage.gitlab.is_some();
+    let is_get = request.method() == Method::GET;
+    let is_loopback = plain_loopback_request(&request);
+    eprintln!(
+        "GitLab projects debug: has_gitlab={} is_get={} is_loopback={}",
+        has_gitlab, is_get, is_loopback
+    );
     let Some(gitlab) = storage
         .gitlab
         .as_ref()
         .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
     else {
-        return original::proxy(State(original), request).await;
+        return respond(
+            error(StatusCode::NOT_FOUND, "route_not_found"),
+            request.headers(),
+        );
     };
     let projects = match list_projects(gitlab).await {
         Ok(projects) => projects,
@@ -42,7 +57,7 @@ pub(in crate::units) async fn handle(
     let receipt = match factory_gitlab_identity_store::reconcile(&storage.pool, LOCAL, &ids).await {
         Ok(factory_gitlab_identity_store::Outcome::Ready(receipt)) => receipt,
         Ok(factory_gitlab_identity_store::Outcome::UseOriginal) => {
-            return original::proxy(State(original), request).await;
+            return native_json(StatusCode::OK, projects.into_json(), request.headers());
         }
         Err(error) => {
             let message = error

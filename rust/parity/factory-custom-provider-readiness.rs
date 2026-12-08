@@ -540,13 +540,11 @@ mod tests {
             .expect("evolve legacy schemas");
         schema_tx.commit().await.expect("commit legacy DDL");
         let crypto = std::sync::Arc::new(fixture_crypto());
-        let wrapped_v1 = std::fs::read_to_string(
-            std::env::var_os("SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE")
-                .expect("source-generated v1 fixture path"),
-        )
-        .expect("read source-generated v1 fixture")
-        .trim()
-        .to_owned();
+        let wrapped_v1 =
+            std::fs::read_to_string("factory-custom-provider-readiness-v1-fixture.txt")
+                .expect("read checked-in v1 fixture")
+                .trim()
+                .to_owned();
         let org_id: String = sqlx::query_scalar(
             "INSERT INTO custom_providers
              (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at)
