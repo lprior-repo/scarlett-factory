@@ -35,8 +35,11 @@ use launch_root::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
-/// Test-only trust root for the GitHub API client (the lab's fixture certificate).
+/// Test-only trust root for the GitHub API client (the lab's fixture certificate), honored only in native-only parity launches.
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
+    if !launch_root::native_only() {
+        return Ok(None);
+    }
     let Some(path) = std::env::var_os("SCARLETT_PARITY_GITHUB_CA_FILE") else {
         return Ok(None);
     };
