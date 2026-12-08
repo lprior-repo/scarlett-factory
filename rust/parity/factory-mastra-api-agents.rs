@@ -893,7 +893,11 @@ fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
 
 /// Original `c.req.json()` failure: the V8 SyntaxError text for the body, as the stored
 /// routes report it.
-fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
+pub(super) fn malformed_json(
+    bytes: &[u8],
+    error: &serde_json::Error,
+    headers: &HeaderMap,
+) -> Response {
     let text = String::from_utf8_lossy(bytes);
     let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
     native_json(
@@ -904,7 +908,7 @@ fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) 
 }
 
 /// Zod's root-object failure for a JSON body that parsed to a non-object value.
-fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
     let received = match payload {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
@@ -1036,6 +1040,21 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
+    native_json(
+        StatusCode::OK,
+        available_agents_payload(),
+        request.headers(),
+    )
+}
+
+/// The `list-available-agents` tool's result: every agent but `workflow-builder`.
+///
+/// The original maps `description: a?.description`, reading the public
+/// `description` property. Mastra's `Agent` keeps its description in a private
+/// `#description` field, so that property is `undefined` for every registered
+/// agent and `JSON.stringify` drops the key. The registry's `description` is
+/// the `getDescription()` value, so it must not be emitted here.
+pub(super) fn available_agents_payload() -> Value {
     let agents = registry()
         .get("agents")
         .and_then(Value::as_object)
@@ -1051,7 +1070,7 @@ pub(super) async fn execute_tool(
             })
         })
         .collect::<Vec<_>>();
-    native_json(StatusCode::OK, json!({"agents": agents}), request.headers())
+    json!({"agents": agents})
 }
 
 pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) -> Response {

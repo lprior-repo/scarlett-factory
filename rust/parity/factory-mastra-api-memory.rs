@@ -638,7 +638,6 @@ async fn create_thread(
     )
     .await;
     match result {
-<<<<<<< HEAD
         Ok(Some(mut thread)) => {
             // An absent `metadata` is omitted from the original's response, not echoed as null.
             if body.get("metadata").is_none()
@@ -648,9 +647,6 @@ async fn create_thread(
             }
             native_json(StatusCode::OK, thread, headers)
         }
-=======
-        Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
->>>>>>> 1210e2ef (Port Rig agent generation with scoped Mastra memory)
         Ok(None) => session_not_found(headers),
         Err(_) => storage_failure(headers),
     }
@@ -827,17 +823,6 @@ async fn clone_thread(
     }
 }
 
-<<<<<<< HEAD
-async fn save_messages(
-    pool: &PgPool,
-    agent_id: &str,
-    body: &Value,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    if let Some(response) = agent_gate(pool, agent_id, headers).await {
-        return response;
-    }
-=======
 struct PreparedMessage<'a> {
     id: String,
     thread_id: &'a str,
@@ -862,8 +847,15 @@ fn prepare_message(message: &Value) -> Option<PreparedMessage<'_>> {
     })
 }
 
-async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::HeaderMap) -> Response {
->>>>>>> 1210e2ef (Port Rig agent generation with scoped Mastra memory)
+async fn save_messages(
+    pool: &PgPool,
+    agent_id: &str,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    if let Some(response) = agent_gate(pool, agent_id, headers).await {
+        return response;
+    }
     let Some(messages) = body.get("messages").and_then(Value::as_array) else {
         return native_json(
             StatusCode::BAD_REQUEST,

@@ -48,6 +48,8 @@ pub mod gitlab_webhook_host;
 pub mod gitlab_webhook_metadata;
 pub mod gitlab_webhook_notification;
 pub mod gitlab_webhook_request;
+pub mod goal;
+pub mod goal_verdict;
 pub mod integration_reconciliation_interval;
 pub mod integration_startup_summary;
 pub mod jira_jql_adf;

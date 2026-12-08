@@ -422,3 +422,10 @@ impl TurnWire for AnthropicWire<'_> {
         transcript
     }
 }
+
+/// The provider wire a turn speaks.
+#[derive(Clone, Copy)]
+pub enum WireKind {
+    OpenAi,
+    Anthropic,
+}

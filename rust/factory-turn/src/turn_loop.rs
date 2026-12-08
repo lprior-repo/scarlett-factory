@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use futures_executor::block_on;
+use mastra_contracts::goal::{AgentGoalSettings, GoalRecord};
 use rig_agent::run::{
     AgentRun, AgentRunStep, ModelTurn, ModelTurnOutcome, PendingToolCall, PromptError, TurnPolicy,
 };
@@ -18,6 +19,9 @@ use rig_core::tool::{ToolContext, ToolExecutionError, ToolResult};
 use serde_json::{Value, json};
 
 use crate::FactoryError;
+use crate::goal_step::{
+    GoalJudge, GoalStep, JUDGE_DEADLINE, SettledTurn, goal_step, settled_step_facts,
+};
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
 use crate::reply_source::ReplySource;
 use crate::turn_messages::{Message, Part, ToolOutput, to_outcome};
@@ -39,6 +43,65 @@ pub struct TurnOutput<T = Vec<Message>> {
     pub transcript: T,
     /// The call the turn stopped at, if it is waiting for an answer.
     pub parked: Option<ParkedCall>,
+    /// Usage and tool activity of each model step, in order.
+    pub step_records: Vec<StepRecord>,
+    /// The goal step for this turn; `None` when the turn had no goal context.
+    pub goal: Option<GoalStep>,
+}
+
+impl<T> TurnOutput<T> {
+    /// The turn's usage: every step's usage summed.
+    pub fn usage(&self) -> Usage {
+        self.step_records
+            .iter()
+            .fold(Usage::default(), |total, record| total + record.usage)
+    }
+}
+
+/// A turn's prompt and tools, and the goal it is judged against when it has one.
+pub struct TurnCall<'a, J> {
+    pub prompt: &'a str,
+    pub tools: &'a TurnTools,
+    pub goal: Option<GoalContext<'a, J>>,
+}
+
+impl<'a> TurnCall<'a, NoGoalJudge> {
+    /// A turn with no goal to judge.
+    pub fn new(prompt: &'a str, tools: &'a TurnTools) -> Self {
+        Self {
+            prompt,
+            tools,
+            goal: None,
+        }
+    }
+}
+
+/// The stored goal, the agent's settings and the judge the goal step runs on.
+pub struct GoalContext<'a, J> {
+    pub record: &'a GoalRecord,
+    pub agent: &'a AgentGoalSettings,
+    pub judge: &'a J,
+    pub now_ms: i64,
+    /// The goal is configured on the agent.
+    pub goal_configured: bool,
+    /// A background task is still running.
+    pub background_pending: bool,
+    /// The turn continues a previous one.
+    pub continued: bool,
+}
+
+/// The judge of turns with no goal. It has no values, so it is never called.
+pub enum NoGoalJudge {}
+
+impl GoalJudge for NoGoalJudge {
+    fn analyze(
+        &self,
+        _model_id: &str,
+        _instructions: &str,
+        _prompt: &[u16],
+    ) -> impl Future<Output = Result<String, FactoryError>> + Send {
+        async move { match *self {} }
+    }
 }
 
 /// A call the turn stopped at. Its step is in the transcript, without results.
@@ -47,6 +110,15 @@ pub struct ParkedCall {
     pub id: String,
     pub name: String,
     pub input: Value,
+}
+
+/// One model step: its usage, the tool calls it asked for, and their results.
+/// The results stay empty when the step ended the turn or parked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepRecord {
+    pub usage: Usage,
+    pub tool_calls: Vec<Part>,
+    pub tool_results: Vec<Part>,
 }
 
 /// Why a turn did not finish.
@@ -123,25 +195,24 @@ pub fn run_turn(
         &Unrestricted,
         &Unrestricted,
         config,
-        prompt,
-        tools,
+        TurnCall::new(prompt, tools),
     ))
 }
 
 /// Runs one turn over an async provider, consulting `authorizer` before each
 /// call and `lifecycle` between steps.
-pub async fn drive_turn<P, A, L>(
+pub async fn drive_turn<P, A, L, J>(
     provider: &P,
     authorizer: &A,
     lifecycle: &L,
     config: &ModelConfig,
-    prompt: &str,
-    tools: &TurnTools,
+    call: TurnCall<'_, J>,
 ) -> Result<TurnOutput, TurnFailure>
 where
     P: AsyncProvider,
     A: ToolAuthorizer,
     L: RunLifecycle,
+    J: GoalJudge + Sync,
 {
     let api_key = config
         .api_key
@@ -150,32 +221,64 @@ where
     let wire = AnthropicWire {
         config,
         api_key,
-        prompt,
+        prompt: call.prompt,
     };
-    drive_turn_with(provider, authorizer, lifecycle, &wire, prompt, tools).await
+    drive_turn_with(provider, authorizer, lifecycle, &wire, call).await
 }
 
 /// Runs one turn over `wire`. The loop is the same for every provider wire;
 /// only the request, the reading of a reply and the transcript differ.
-pub async fn drive_turn_with<P, A, L, W>(
+pub async fn drive_turn_with<P, A, L, W, J>(
     provider: &P,
     authorizer: &A,
     lifecycle: &L,
     wire: &W,
-    prompt: &str,
-    tools: &TurnTools,
+    call: TurnCall<'_, J>,
 ) -> Result<TurnOutput<W::Transcript>, TurnFailure>
 where
     P: ReplySource,
     A: ToolAuthorizer,
     L: RunLifecycle,
     W: TurnWire,
+    J: GoalJudge + Sync,
 {
+    drive_turn_seeded(
+        provider,
+        authorizer,
+        lifecycle,
+        wire,
+        call,
+        W::Transcript::default(),
+    )
+    .await
+}
+
+/// Runs one turn over `wire` from `transcript`, the steps and results a parked turn
+/// left behind. The first model call carries the transcript after the prompt.
+pub async fn drive_turn_seeded<P, A, L, W, J>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    call: TurnCall<'_, J>,
+    mut transcript: W::Transcript,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+    W: TurnWire,
+    J: GoalJudge + Sync,
+{
+    let TurnCall {
+        prompt,
+        tools,
+        goal,
+    } = call;
     let mut run = AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS);
-    let mut transcript = W::Transcript::default();
     let mut text = String::new();
     let mut finish_reason = "stop";
-    let mut steps = 0;
+    let mut step_records: Vec<StepRecord> = Vec::new();
     loop {
         match run.next_step() {
             Ok(AgentRunStep::CallModel { .. }) => {
@@ -190,10 +293,14 @@ where
                     return Err(api_error(reply));
                 }
                 let step = wire.read(&reply.body).map_err(TurnFailure::Other)?;
-                steps += 1;
                 text = step_text(&step);
                 finish_reason = step.stop.finish_reason();
                 let turn = model_turn(&step, &reply.body)?;
+                step_records.push(StepRecord {
+                    usage: step_usage(&reply.body),
+                    tool_calls: tool_calls_of(&step),
+                    tool_results: Vec::new(),
+                });
                 wire.record_step(&mut transcript, &request, &reply.body, step);
                 match run.model_response(turn).map_err(run_error)? {
                     ModelTurnOutcome::Continue { .. } => {}
@@ -224,9 +331,15 @@ where
                                 name: call.name().to_string(),
                                 input,
                             };
-                            let mut output = finished(text, finish_reason, steps, transcript);
-                            output.parked = Some(parked);
-                            return Ok(output);
+                            return Ok(TurnOutput {
+                                text,
+                                finish_reason,
+                                steps: step_records.len(),
+                                step_records,
+                                transcript,
+                                parked: Some(parked),
+                                goal: None,
+                            });
                         }
                     }
                 }
@@ -253,33 +366,96 @@ where
                     answers.push(call.answer(result));
                 }
                 run.answer_all(answers).map_err(run_error)?;
+                if let Some(record) = step_records.last_mut() {
+                    record.tool_results.clone_from(&parts);
+                }
                 wire.record_results(&mut transcript, parts);
-                lifecycle.checkpoint(steps, W::messages(&transcript));
+                lifecycle.checkpoint(step_records.len(), W::messages(&transcript));
             }
             Ok(AgentRunStep::Done(_)) => {
-                return Ok(finished(text, finish_reason, steps, transcript));
+                return Ok(finished(
+                    text,
+                    finish_reason,
+                    step_records,
+                    transcript,
+                    prompt,
+                    goal.as_ref(),
+                )
+                .await);
             }
             Err(PromptError::MaxTurns { .. }) => {
-                return Ok(finished(text, "tool-calls", steps, transcript));
+                return Ok(finished(
+                    text,
+                    "tool-calls",
+                    step_records,
+                    transcript,
+                    prompt,
+                    goal.as_ref(),
+                )
+                .await);
             }
             Err(error) => return Err(run_error(error)),
         }
     }
 }
 
-fn finished<T>(
+/// Settles a turn that ended without parking. A goal, if given, is judged over it.
+async fn finished<T, J: GoalJudge + Sync>(
     text: String,
     finish_reason: &'static str,
-    steps: usize,
+    step_records: Vec<StepRecord>,
     transcript: T,
+    prompt: &str,
+    goal: Option<&GoalContext<'_, J>>,
 ) -> TurnOutput<T> {
+    let goal = match goal {
+        Some(goal) => Some(judge_settled_turn(goal, prompt, &text, &step_records).await),
+        None => None,
+    };
     TurnOutput {
         text,
         finish_reason,
-        steps,
+        steps: step_records.len(),
+        step_records,
         transcript,
         parked: None,
+        goal,
     }
+}
+
+/// The goal step over a settled turn: the facts `evaluateGoal` reads, then the judge.
+async fn judge_settled_turn<J: GoalJudge + Sync>(
+    goal: &GoalContext<'_, J>,
+    prompt: &str,
+    text: &str,
+    step_records: &[StepRecord],
+) -> GoalStep {
+    let tool_names: Vec<&str> = step_records
+        .iter()
+        .flat_map(|record| record.tool_calls.iter())
+        .filter_map(|part| match part {
+            Part::ToolCall { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let facts = settled_step_facts(SettledTurn {
+        goal_configured: goal.goal_configured,
+        background_pending: goal.background_pending,
+        continued: goal.continued,
+        prompt,
+        text,
+        tool_names: &tool_names,
+        steps: step_records.len(),
+    });
+    goal_step(
+        goal.record,
+        goal.agent,
+        &facts,
+        goal.judge,
+        goal.now_ms,
+        JUDGE_DEADLINE,
+    )
+    .await
 }
 
 fn step_text(step: &ModelStep) -> String {
@@ -289,6 +465,24 @@ fn step_text(step: &ModelStep) -> String {
             Part::Text(text) => Some(text.as_str()),
             _ => None,
         })
+        .collect()
+}
+
+fn step_usage(body: &Value) -> Usage {
+    let usage = &body["usage"];
+    let mut total = Usage::default();
+    total.input_tokens = usage["input_tokens"].as_u64();
+    total.output_tokens = usage["output_tokens"].as_u64();
+    total.cached_input_tokens = usage["cache_read_input_tokens"].as_u64();
+    total.cache_creation_input_tokens = usage["cache_creation_input_tokens"].as_u64();
+    total
+}
+
+fn tool_calls_of(step: &ModelStep) -> Vec<Part> {
+    step.parts
+        .iter()
+        .filter(|part| matches!(part, Part::ToolCall { .. }))
+        .cloned()
         .collect()
 }
 

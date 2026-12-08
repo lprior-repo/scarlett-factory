@@ -38,9 +38,34 @@ pub(in super::super) enum Error {
     Status(#[from] OmError),
     #[error(transparent)]
     Write(#[from] OmLifecycleError),
+    #[error(transparent)]
+    Memory(#[from] mastra_pg::mastra_memory::MemoryError),
 }
 
-pub(super) async fn start(pool: &PgPool, run: &Run, now: DateTime<Utc>) -> Result<Value, Error> {
+pub(super) struct Prepared {
+    pub(super) status: Option<Value>,
+    record_id: String,
+    pending_tokens: i64,
+}
+
+impl Prepared {
+    pub(super) async fn commit(&self, pool: &PgPool) -> Result<(), Error> {
+        set_pending_message_tokens(
+            pool,
+            &SystemClock,
+            &self.record_id,
+            self.pending_tokens as f64,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+pub(super) async fn prepare(
+    pool: &PgPool,
+    run: &Run,
+    now: DateTime<Utc>,
+) -> Result<Prepared, Error> {
     let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
     let record = get_or_create(pool, run, now, config).await?;
     if record.resource_id != run.resource {
@@ -51,20 +76,26 @@ pub(super) async fn start(pool: &PgPool, run: &Run, now: DateTime<Utc>) -> Resul
         .iter()
         .map(history_message)
         .collect::<Result<Vec<_>, _>>()?;
-    messages.push(OmMessage {
-        // The input has not been persisted, so it cannot match an observed ID.
-        id: String::new(),
-        role: "user".to_owned(),
-        message_type: None,
-        created_at_ms: Some(now.timestamp_millis()),
-        content: user_content(&run.user_text, now.timestamp_millis()),
-    });
+    messages.extend(run.inputs.iter().enumerate().map(|(index, (role, text))| {
+        let ms = now.timestamp_millis() + index as i64;
+        OmMessage {
+            // The input has not been persisted, so it cannot match an observed ID.
+            id: String::new(),
+            role: role.clone(),
+            message_type: None,
+            created_at_ms: Some(ms),
+            content: user_content(text, ms),
+        }
+    }));
     let unobserved = get_unobserved_messages(&messages, &record, false);
     let pending_tokens = count_messages(&unobserved)?;
     let status = status_input(config, &record, pending_tokens)?;
     let part = om_status_part(&record, Some(&run.thread), 0, &status)?;
-    set_pending_message_tokens(pool, &SystemClock, &record.id, pending_tokens as f64).await?;
-    Ok(part)
+    Ok(Prepared {
+        status: Some(part),
+        record_id: record.id,
+        pending_tokens,
+    })
 }
 
 async fn get_or_create(
