@@ -12,3 +12,32 @@
 {"name":"spa-zero-json-quality","method":"GET","path":"/web/config/absent","headers":{"accept":"application/json;q=0, text/html"}}
 {"name":"spa-json-substring-in-parameter","method":"GET","path":"/web/config/absent","headers":{"accept":"text/html; detail=\"x, application/json\""}}
 {"name":"spa-wildcard-accept","method":"GET","path":"/web/config/absent","headers":{"accept":"*/*"}}
+{"name":"catch-all-root-get-html","method":"GET","path":"/","headers":{"Accept":"text/html"}}
+{"name":"catch-all-root-head","method":"HEAD","path":"/"}
+{"name":"catch-all-root-options","method":"OPTIONS","path":"/","headers":{"Origin":"https://client.example.invalid","Access-Control-Request-Method":"GET"}}
+{"name":"catch-all-root-json","method":"GET","path":"/","headers":{"Accept":"application/json"}}
+{"name":"catch-all-spa-route-html","method":"GET","path":"/projects/abc","headers":{"Accept":"text/html"}}
+{"name":"catch-all-spa-route-head","method":"HEAD","path":"/projects/abc","headers":{"Accept":"text/html"}}
+{"name":"catch-all-spa-route-no-accept","method":"GET","path":"/factory/projects"}
+{"name":"catch-all-spa-route-json","method":"GET","path":"/projects/abc","headers":{"Accept":"application/json"}}
+{"name":"catch-all-static-missing-js","method":"GET","path":"/assets/missing.js"}
+{"name":"catch-all-favicon","method":"GET","path":"/favicon.ico"}
+{"name":"catch-all-dotted-html","method":"GET","path":"/foo.bar","headers":{"Accept":"text/html"}}
+{"name":"catch-all-dotted-html-suffix","method":"GET","path":"/index.html","headers":{"Accept":"text/html"}}
+{"name":"catch-all-api-unknown-json","method":"GET","path":"/api/nope","headers":{"Accept":"application/json"}}
+{"name":"catch-all-api-unknown-post","method":"POST","path":"/api/nope","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"catch-all-api-unknown-head","method":"HEAD","path":"/api/nope"}
+{"name":"catch-all-api-unknown-options","method":"OPTIONS","path":"/api/nope","headers":{"Origin":"https://client.example.invalid","Access-Control-Request-Method":"GET"}}
+{"name":"catch-all-swagger-html","method":"GET","path":"/swagger-ui","headers":{"Accept":"text/html"}}
+{"name":"catch-all-openapi-json","method":"GET","path":"/openapi.json"}
+{"name":"catch-all-post-unknown","method":"POST","path":"/nope","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"catch-all-put-unknown","method":"PUT","path":"/nope"}
+{"name":"catch-all-delete-web-absent","method":"DELETE","path":"/web/config/absent"}
+{"name":"catch-all-options-web-absent","method":"OPTIONS","path":"/web/config/absent","headers":{"Origin":"https://client.example.invalid","Access-Control-Request-Method":"GET"}}
+{"name":"catch-all-head-web-absent-json","method":"HEAD","path":"/web/config/absent","headers":{"Accept":"application/json"}}
+{"name":"catch-all-web-trailing-slash","method":"GET","path":"/web/","headers":{"Accept":"application/json"}}
+{"name":"catch-all-web-dot-segment","method":"GET","path":"/web/%2e%2e/config/absent","headers":{"Accept":"application/json"}}
+{"name":"catch-all-web-encoded-slash-json","method":"GET","path":"/web/config%2Fmodels","headers":{"Accept":"application/json"}}
+{"name":"catch-all-mcp-html","method":"GET","path":"/mcp","headers":{"Accept":"text/html"}}
+{"name":"catch-all-mcp-delete","method":"DELETE","path":"/mcp"}
+{"name":"catch-all-login-post","method":"POST","path":"/login","headers":{"Content-Type":"application/json"},"body":"{}"}

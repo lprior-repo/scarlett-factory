@@ -329,8 +329,6 @@ mod factory_status_voice;
 #[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
-#[path = "factory-web-not-found.rs"]
-mod factory_web_not_found;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
 #[path = "factory-work-item-create-route.rs"]
@@ -393,13 +391,6 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::original::{self, Original};
-pub(crate) fn should_serve_spa_fallback(
-    method: &axum::http::Method,
-    path: &str,
-    request_headers: &HeaderMap,
-) -> bool {
-    factory_route_registry::should_serve_spa_fallback(method, path, request_headers)
-}
 pub(crate) fn should_serve_vite_html_fallback(
     method: &axum::http::Method,
     path: &str,
