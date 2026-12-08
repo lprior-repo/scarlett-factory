@@ -26,7 +26,7 @@ fn is_js_space(c: char) -> bool {
     )
 }
 
-fn js_trim(text: &str) -> &str {
+pub fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_space)
 }
 

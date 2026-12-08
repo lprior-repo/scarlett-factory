@@ -352,6 +352,12 @@ fn js_number(value: Option<&Value>) -> Value {
         }
         Value::Array(_) | Value::Object(_) => return Value::Null,
     };
+    if !number.is_finite() {
+        return Value::Null;
+    }
+    if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
+        return Value::from(number as i64);
+    }
     Number::from_f64(number)
         .map(Value::Number)
         .unwrap_or(Value::Null)
@@ -361,6 +367,12 @@ fn js_number(value: Option<&Value>) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn whole_numbers_serialize_without_fraction() {
+        assert_eq!(js_number(Some(&json!("7"))).to_string(), "7");
+        assert_eq!(js_number(Some(&json!(7.0))).to_string(), "7");
+    }
 
     #[test]
     fn positive_id_requires_canonical_safe_positive_decimal() {

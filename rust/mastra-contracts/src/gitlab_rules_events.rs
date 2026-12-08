@@ -7,7 +7,7 @@
 
 use serde_json::{Map, Value, json};
 
-const FACTORY_MANAGED_LABELS: [&str; 2] = ["status: needs approval", "status: auto-triaged"];
+use crate::factory_contract_events::{list_change, update_event_facts};
 
 /// Projects issue-comment and issue-edit deliveries into persistent activity signals.
 /// Missing optional context fields and ineligible actors produce no signal.
@@ -98,7 +98,7 @@ pub fn update_event_for(context: &Value, changes: Option<&Value>) -> Option<Valu
                 &label_names(change.get("current")),
             )
         })
-        .map(without_managed_labels);
+        .unwrap_or(Value::Null);
     let assignees = changes
         .and_then(|value| value.get("assignees"))
         .filter(|value| value.is_object())
@@ -107,16 +107,9 @@ pub fn update_event_for(context: &Value, changes: Option<&Value>) -> Option<Valu
                 &usernames(change.get("previous")),
                 &usernames(change.get("current")),
             )
-        });
-    let mut result = Map::new();
-    result.insert("type".into(), json!(event_type));
-    if let Some(labels) = labels.filter(change_present) {
-        result.insert("labels".into(), labels);
-    }
-    if let Some(assignees) = assignees.filter(change_present) {
-        result.insert("assignees".into(), assignees);
-    }
-    (result.len() > 1).then_some(Value::Object(result))
+        })
+        .unwrap_or(Value::Null);
+    update_event_facts(event_type, labels, assignees)
 }
 
 fn truthy(value: Option<&Value>) -> bool {
@@ -180,50 +173,6 @@ fn label_names(value: Option<&Value>) -> Vec<String> {
 
 fn nonempty_string(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.is_empty())
-}
-
-fn list_change(before: &[String], after: &[String]) -> Value {
-    let before_keys = before
-        .iter()
-        .map(|name| name.to_lowercase())
-        .collect::<Vec<_>>();
-    let after_keys = after
-        .iter()
-        .map(|name| name.to_lowercase())
-        .collect::<Vec<_>>();
-    json!({
-        "added": after.iter().zip(after_keys.iter()).filter(|(_, key)| !before_keys.contains(key)).map(|(name, _)| name).collect::<Vec<_>>(),
-        "removed": before.iter().zip(before_keys.iter()).filter(|(_, key)| !after_keys.contains(key)).map(|(name, _)| name).collect::<Vec<_>>()
-    })
-}
-
-fn without_managed_labels(change: Value) -> Value {
-    let is_managed = |value: &Value| {
-        value.as_str().is_some_and(|name| {
-            let lowered = name.to_lowercase();
-            FACTORY_MANAGED_LABELS.contains(&lowered.as_str())
-        })
-    };
-    let kept = |field: &str| {
-        change
-            .get(field)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|value| !is_managed(value))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    json!({"added": kept("added"), "removed": kept("removed")})
-}
-
-fn change_present(change: &Value) -> bool {
-    ["added", "removed"].into_iter().any(|field| {
-        change
-            .get(field)
-            .and_then(Value::as_array)
-            .is_some_and(|values| !values.is_empty())
-    })
 }
 
 #[cfg(test)]

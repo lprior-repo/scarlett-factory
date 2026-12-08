@@ -39,6 +39,10 @@ pub enum LinearError {
     DidNotAcceptIssueUpdate,
     /// The HTTP client failed before a response arrived, or a 2xx body was not JSON.
     Transport(String),
+    /// A platform Linear project source id that does not decode to a workspace and project.
+    InvalidProjectSourceId,
+    /// A platform Linear team source id that does not decode to a workspace and team.
+    InvalidTeamSourceId,
 }
 
 impl LinearError {
@@ -112,6 +116,8 @@ impl fmt::Display for LinearError {
             Self::DidNotAcceptComment => f.write_str("Linear did not accept the comment."),
             Self::DidNotAcceptIssueUpdate => f.write_str("Linear did not accept the issue update."),
             Self::Transport(detail) => f.write_str(detail),
+            Self::InvalidProjectSourceId => f.write_str("Linear project source id is invalid."),
+            Self::InvalidTeamSourceId => f.write_str("Linear team source id is invalid."),
         }
     }
 }
