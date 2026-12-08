@@ -15,7 +15,6 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 
 const LOCAL: &str = "local";
-const MAX_SESSIONS: i64 = 4_096;
 const WINDOW: usize = 5;
 const IDLE: &str = "idle";
 const WORK: &str = "work";
@@ -45,8 +44,7 @@ const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_reposit
     JOIN factory_project_source_control_connections c ON c.id::text = l.connection_id \
     WHERE s.org_id = $1 AND s.factory_project_id = $2 AND c.factory_project_id = $2 \
         AND c.integration_id = ANY($3) \
-        AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1) \
-    LIMIT $4";
+        AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1)";
 
 // Uppercase project ids match the project row but no scoped rows, so only stored raw-text rows need the original.
 const RAW_SCOPE_STORED: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
@@ -276,8 +274,7 @@ pub(super) async fn get(
         return Ok(Read::Delegate);
     };
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
-    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported())
-    {
+    if sessions.iter().any(|session| !session.supported()) {
         return Ok(Read::Delegate);
     }
     let Some(entries) = session_entries(&sessions, &cards, &awaiting) else {
@@ -298,9 +295,7 @@ pub(super) async fn activity(
     if !is_uuid(project_id) {
         return Ok(Read::ProjectNotFound);
     }
-    if project_id.bytes().any(|byte| byte.is_ascii_uppercase())
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-    {
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
         return Ok(Read::Delegate);
     }
     let mut tx = pool.begin().await?;
@@ -315,13 +310,36 @@ pub(super) async fn activity(
     if !exists {
         return Ok(Read::ProjectNotFound);
     }
+    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        // Same raw-text scope as `get`: with nothing stored under the uppercase id, the original renders no activity.
+        let needs_original: bool = sqlx::query_scalar(NEEDS_ORIGINAL)
+            .bind(LOCAL)
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if needs_original {
+            return Ok(Read::Delegate);
+        }
+        let stored: bool = sqlx::query_scalar(RAW_SCOPE_STORED)
+            .bind(LOCAL)
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !stored {
+            tx.commit().await?;
+            let Some(activity) = cold_activity(&[], &[], &HashSet::new()) else {
+                return Ok(Read::Delegate);
+            };
+            return Ok(Read::Native(serde_json::to_string(&activity)?));
+        }
+    }
     match require_seeded_work(&mut *tx, LOCAL, project_id).await {
         Ok(()) => {}
         Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
         Err(_) => return Ok(Read::Delegate),
     }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
-    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.ready) {
+    if sessions.iter().any(|session| !session.ready) {
         return Ok(Read::Delegate);
     }
     let Some(cards) = project_cards(&mut tx, LOCAL, project_id).await? else {
@@ -344,7 +362,6 @@ async fn visible_sessions(
         .bind(LOCAL)
         .bind(project_id)
         .bind(integrations)
-        .bind(MAX_SESSIONS + 1)
         .fetch_all(connection)
         .await
 }
