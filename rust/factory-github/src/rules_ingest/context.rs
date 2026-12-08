@@ -38,6 +38,17 @@ impl Actor {
     }
 }
 
+/// Collaborator permissions that make an actor trusted for rule evaluation (`TRUSTED_PERMISSIONS`
+/// in `integrations/github/rules.js`). Narrower than the sender gate's set: `maintain` does not
+/// count here.
+pub const TRUSTED_PERMISSIONS: [&str; 2] = ["write", "admin"];
+
+/// Whether a collaborator permission level makes the actor trusted. A failed or absent lookup
+/// (`None`) is untrusted, as `trustedCollaborator(...).catch(() => false)` does in the JS.
+pub fn is_trusted_permission(permission: Option<&str>) -> bool {
+    permission.is_some_and(|level| TRUSTED_PERMISSIONS.contains(&level))
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
