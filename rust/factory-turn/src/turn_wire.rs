@@ -37,12 +37,41 @@ const TOP_LEVEL_ORDER: [&str; 6] = [
 ];
 
 /// The model a turn calls. `api_key` is `None` when no key resolves.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ModelConfig {
     pub model: String,
     pub max_tokens: u64,
     pub instructions: Option<String>,
     pub api_key: Option<String>,
+}
+
+impl std::fmt::Debug for ModelConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModelConfig")
+            .field("model", &self.model)
+            .field("max_tokens", &self.max_tokens)
+            .field("instructions", &self.instructions)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_never_contains_the_api_key() {
+        let config = ModelConfig {
+            model: "claude-test".to_owned(),
+            max_tokens: 8,
+            instructions: None,
+            api_key: Some("sk-ant-secret-value".to_owned()),
+        };
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("sk-ant-secret-value"));
+        assert!(debug.contains("<redacted>"));
+    }
 }
 
 /// Builds the request for the next step: the prompt, then the messages so far.
