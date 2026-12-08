@@ -12,7 +12,8 @@ use factory_turn::turn_loop::{
     Authorization, RunLifecycle, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn,
 };
 use factory_turn::turn_messages::{Message, Part, ToolOutput};
-use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet, tool_set};
+use factory_turn::turn_registry::{Registry, TurnTools};
+use factory_turn::turn_tools::{Tool, ToolHandler};
 use factory_turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
 
@@ -91,13 +92,14 @@ impl ToolHandler for Shared {
     }
 }
 
-fn echo_tools(counter: &'static CountingEcho) -> Result<ToolSet, FactoryError> {
-    tool_set(vec![Tool {
+fn echo_tools(counter: &'static CountingEcho) -> Result<TurnTools, FactoryError> {
+    Registry::new(vec![Tool {
         name: "echo".to_owned(),
         description: "echo".to_owned(),
         input_schema: json!({"type": "object", "properties": {"text": {"type": "string"}}}),
         handler: Box::new(Shared(counter)),
-    }])
+    }])?
+    .for_turn(None)
 }
 
 fn config() -> ModelConfig {

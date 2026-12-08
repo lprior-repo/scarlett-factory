@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 use crate::FactoryError;
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
 use crate::turn_messages::{Message, Part, Role, ToolOutput, to_outcome, upsert};
-use crate::turn_tools::{ToolSet, unknown_tool_message};
+use crate::turn_registry::TurnTools;
+use crate::turn_tools::unknown_tool_message;
 use crate::turn_wire::{ModelConfig, ModelStep, build_request, parse_step};
 use rig_core::wire::Mode;
 
@@ -102,7 +103,7 @@ pub fn run_turn(
     provider: &dyn Provider,
     config: &ModelConfig,
     prompt: &str,
-    tools: &ToolSet,
+    tools: &TurnTools,
 ) -> Result<TurnOutput, TurnFailure> {
     block_on(drive_turn(
         &Blocking(provider),
@@ -122,7 +123,7 @@ pub async fn drive_turn<P, A, L>(
     lifecycle: &L,
     config: &ModelConfig,
     prompt: &str,
-    tools: &ToolSet,
+    tools: &TurnTools,
 ) -> Result<TurnOutput, TurnFailure>
 where
     P: AsyncProvider,
@@ -144,8 +145,9 @@ where
                 if lifecycle.is_cancelled() {
                     return Err(TurnFailure::Other(FactoryError::new("turn was cancelled")));
                 }
-                let request = build_request(config, api_key, prompt, &messages, tools, Mode::Unary)
-                    .map_err(TurnFailure::Other)?;
+                let request =
+                    build_request(config, api_key, prompt, &messages, &tools.set, Mode::Unary)
+                        .map_err(TurnFailure::Other)?;
                 let reply = provider.send(&request).await.map_err(TurnFailure::Other)?;
                 if !(200..300).contains(&reply.status) {
                     return Err(api_error(reply));
@@ -296,17 +298,20 @@ fn model_turn(step: &ModelStep, raw: &Value) -> Result<ModelTurn, TurnFailure> {
 
 /// Runs one call through the registry. A name nothing is registered under is
 /// answered with the model-facing text the original gives for it.
-async fn run_tool(tools: &ToolSet, name: &ToolName, input: &Value) -> ToolResult {
+async fn run_tool(tools: &TurnTools, name: &ToolName, input: &Value) -> ToolResult {
     let name = name.as_str();
-    if !tools.contains(name) {
-        let available: Vec<&str> = tools.names().collect();
+    if !tools.set.contains(name) {
+        let available: Vec<&str> = tools.available.iter().map(String::as_str).collect();
         return ToolResult::failed(
             ToolExecutionError::not_found(format!("no tool named `{name}` is registered"))
                 .with_model_feedback(unknown_tool_message(name, &available)),
         );
     }
     let mut context = ToolContext::default();
-    tools.execute(name, input.to_string(), &mut context).await
+    tools
+        .set
+        .execute(name, input.to_string(), &mut context)
+        .await
 }
 
 /// The tool result as the transcript records it.
