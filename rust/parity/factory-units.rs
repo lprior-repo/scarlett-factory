@@ -199,6 +199,8 @@ mod factory_mastra_api_providers;
 mod factory_mastra_api_schedules;
 #[path = "factory-mastra-api-scores.rs"]
 mod factory_mastra_api_scores;
+#[path = "factory-mastra-api-scores-json.rs"]
+mod factory_mastra_api_scores_json;
 #[path = "factory-mastra-api-stored-agent-schema.rs"]
 mod factory_mastra_api_stored_agent_schema;
 #[path = "factory-mastra-api-stored-agents.rs"]

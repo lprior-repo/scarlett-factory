@@ -28,3 +28,7 @@
 {"name":"scores-populated-run-beta","method":"GET","path":"/api/scores/run/run-beta"}
 {"name":"scores-entity-private-foreign-owner","method":"GET","path":"/api/scores/entity/AGENT/private-agent?page=0&perPage=10"}
 {"name":"scores-entity-published-private-foreign-owner","method":"GET","path":"/api/scores/entity/AGENT/published-private-agent?page=0&perPage=10"}
+{"name":"scores-post-duplicate-key-last-wins","method":"POST","path":"/api/scores","headers":{"Content-Type":"application/json"},"body":"{\"score\":{\"id\":\"dup-1\",\"x\":1,\"x\":2,\"scorerId\":\"scorer-alpha\"}}"}
+{"name":"scores-post-integer-keys","method":"POST","path":"/api/scores","headers":{"Content-Type":"application/json"},"body":"{\"score\":{\"id\":\"int-keys-1\",\"2\":\"b\",\"1\":\"a\"}}"}
+{"name":"scores-post-big-number-precision","method":"POST","path":"/api/scores","headers":{"Content-Type":"application/json"},"body":"{\"score\":{\"id\":\"big-1\",\"score\":9007199254740993}}"}
+{"name":"scores-post-lone-surrogate-string","method":"POST","path":"/api/scores","headers":{"Content-Type":"application/json"},"body":"{\"score\":{\"id\":\"sur-1\",\"input\":\"\\ud800x\"}}"}

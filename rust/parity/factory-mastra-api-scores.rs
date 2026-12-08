@@ -19,12 +19,14 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{SecondsFormat, Utc};
-use serde_json::{Map, Value, json};
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::factory_mastra_api_agents;
-use super::factory_mastra_api_stored_agents::{get_resolved, invalid_body, received};
+use super::factory_mastra_api_scores_json::{JsObject, JsValue, Malformed, parse};
+use super::factory_mastra_api_stored_agents::{get_resolved, invalid_body};
 use super::factory_mastra_api_workflows::workflow_map;
 use super::{Original, ProjectReads, native_json, native_raw_json};
 
@@ -269,27 +271,39 @@ async fn save(request: Request) -> Response {
     if bytes.is_empty() {
         return invalid_body(headers);
     }
-    let body = match serde_json::from_slice::<Value>(&bytes) {
+    let body = match parse(&bytes) {
         Ok(body) => body,
-        Err(error) => return factory_mastra_api_agents::malformed_json(&bytes, &error, headers),
+        Err(Malformed) => return malformed_body(&bytes, headers),
     };
     let mut object = match body {
-        Value::Object(object) => object,
+        JsValue::Object(object) => object,
         other => {
             return native_json(
                 StatusCode::BAD_REQUEST,
-                json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
+                json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", other.type_name())}]}),
                 headers,
             );
         }
     };
-    let score = match object.remove("score") {
+    let score = match object.take("score") {
         None => return score_read_error("undefined", headers),
-        Some(Value::Null) => return score_read_error("null", headers),
+        Some(JsValue::Null) => return score_read_error("null", headers),
         Some(score) => score,
     };
     let stored = stored_score(score);
     native_raw_json(StatusCode::OK, format!("{{\"score\":{stored}}}"), headers)
+}
+
+/// The V8 `JSON.parse` message for a body that is not JSON, as the stored routes report it.
+fn malformed_body(bytes: &[u8], headers: &HeaderMap) -> Response {
+    let decoded = String::from_utf8_lossy(bytes);
+    let text = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
+    let message = json_parse_error(text).unwrap_or_default();
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),
+        headers,
+    )
 }
 
 fn score_read_error(missing: &str, headers: &HeaderMap) -> Response {
@@ -301,60 +315,38 @@ fn score_read_error(missing: &str, headers: &HeaderMap) -> Response {
 }
 
 /// Original discarding `saveScore`: `{...score, id: score.id ?? uuid, createdAt, updatedAt}`.
-/// Spreading an array yields index keys; a string yields one key per UTF-16 code unit;
+/// Spreading an array or string yields one own property per element or UTF-16 code unit;
 /// a number or boolean yields nothing. Returns the stored score as JSON text.
-fn stored_score(score: Value) -> String {
+fn stored_score(score: JsValue) -> String {
     let mut fields = match score {
-        Value::Object(fields) => fields,
-        Value::Array(items) => index_keys(items),
-        Value::String(text) => return stored_string_score(&text),
-        _ => Map::new(),
+        JsValue::Object(fields) => fields,
+        JsValue::Array(items) => index_keys(items),
+        JsValue::String(units) => {
+            index_keys(units.into_iter().map(|unit| JsValue::String(vec![unit])))
+        }
+        _ => JsObject::default(),
     };
-    let id = match fields.get("id") {
-        Some(id) if !id.is_null() => id.clone(),
-        _ => Value::String(Uuid::new_v4().to_string()),
+    let id = match fields.take("id") {
+        None | Some(JsValue::Null) => JsValue::text(&Uuid::new_v4().to_string()),
+        Some(id) => id,
     };
-    let now = Value::String(timestamp());
-    fields.insert("id".to_owned(), id);
-    fields.insert("createdAt".to_owned(), now.clone());
-    fields.insert("updatedAt".to_owned(), now);
-    Value::Object(fields).to_string()
-}
-
-/// JS spreads a string into one own property per UTF-16 code unit. A lone surrogate has no
-/// Rust `char`, so its JSON escape is written directly.
-fn stored_string_score(text: &str) -> String {
-    let mut entries: Vec<String> = text
-        .encode_utf16()
-        .enumerate()
-        .map(|(index, unit)| {
-            let value = match char::from_u32(u32::from(unit)) {
-                Some(c) => Value::String(c.to_string()).to_string(),
-                None => format!("\"\\u{unit:04x}\""),
-            };
-            format!("\"{index}\":{value}")
-        })
-        .collect();
-    entries.push(format!(
-        "\"id\":{}",
-        Value::String(Uuid::new_v4().to_string())
-    ));
-    let now = Value::String(timestamp());
-    entries.push(format!("\"createdAt\":{now}"));
-    entries.push(format!("\"updatedAt\":{now}"));
-    format!("{{{}}}", entries.join(","))
+    let now = timestamp();
+    fields.insert("id", id);
+    fields.insert("createdAt", JsValue::text(&now));
+    fields.insert("updatedAt", JsValue::text(&now));
+    fields.to_json()
 }
 
 fn timestamp() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn index_keys(values: impl IntoIterator<Item = Value>) -> Map<String, Value> {
-    values
-        .into_iter()
-        .enumerate()
-        .map(|(index, value)| (index.to_string(), value))
-        .collect()
+fn index_keys(values: impl IntoIterator<Item = JsValue>) -> JsObject {
+    let mut fields = JsObject::default();
+    for (index, value) in values.into_iter().enumerate() {
+        fields.insert(&index.to_string(), value);
+    }
+    fields
 }
 
 fn not_found() -> Response {
