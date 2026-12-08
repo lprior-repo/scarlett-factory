@@ -23,7 +23,7 @@ done </proc/net/dev
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 out=$(realpath -m -- "$1")
 mkdir -p "$out"
-url=http://127.0.0.1:44313
+url=http://127.0.0.1:${SCARLETT_PARITY_HTTP_PORT:?}
 project=a1000000-0000-4000-8000-000000000001
 isolated=a1000000-0000-4000-8000-000000000002
 large=a1000000-0000-4000-8000-000000000003
@@ -81,10 +81,12 @@ post() {
     t0=$(date -u '+%Y-%m-%dT%H:%M:%S.%3NZ')
     if [[ -n $before ]]; then
         code=$(curl -s --max-time 5 -o "$body_file" -w '%{http_code}' -X POST -G \
-            --data-urlencode "before=$before" "$url/web/factory/projects/$project/attention/read-all")
+            --data-urlencode "before=$before" "$url/web/factory/projects/$project/attention/read-all") ||
+            { printf 'attention read-all %s: POST failed (curl exit %s) at %s\n' "${step##*/}" "$?" "$url" >&2; exit 1; }
     else
         code=$(curl -s --max-time 5 -o "$body_file" -w '%{http_code}' -X POST \
-            "$url/web/factory/projects/$project/attention/read-all")
+            "$url/web/factory/projects/$project/attention/read-all") ||
+            { printf 'attention read-all %s: POST failed (curl exit %s) at %s\n' "${step##*/}" "$?" "$url" >&2; exit 1; }
     fi
     t1=$(date -u '+%Y-%m-%dT%H:%M:%S.%3NZ')
     body=$(jq -c '.' "$body_file" 2>/dev/null || jq -Rc '.' "$body_file")
