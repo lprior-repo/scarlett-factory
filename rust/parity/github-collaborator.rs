@@ -29,6 +29,8 @@ const COLLABORATOR_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const COLLABORATOR_CACHE_MAX_ENTRIES: usize = 1000;
 /// Octokit's installation-token cache lifetime: one minute inside GitHub's one-hour token.
 const INSTALLATION_TOKEN_CACHE_TTL: Duration = Duration::from_secs(59 * 60);
+/// The original's installation-token cache bound (`integration.js`), evicted least-recently-used.
+const INSTALLATION_TOKEN_CACHE_MAX_ENTRIES: usize = 1000;
 
 /// The GitHub App credentials the collaborator lookup signs with. Clones share one lookup cache.
 #[derive(Clone)]
@@ -46,7 +48,40 @@ pub(crate) struct GithubAppAuth {
 struct CollaboratorLookups {
     cache: Mutex<IndexMap<String, CachedPermission>>,
     in_flight: Mutex<HashMap<String, Shared<BoxFuture<'static, Option<String>>>>>,
-    tokens: Mutex<HashMap<String, CachedToken>>,
+    tokens: Mutex<TokenCache>,
+}
+
+/// Installation tokens by installation id: at most `INSTALLATION_TOKEN_CACHE_MAX_ENTRIES`,
+/// least-recently-used evicted first. Expired entries are dropped when a lookup finds them.
+#[derive(Default)]
+struct TokenCache {
+    entries: IndexMap<String, CachedToken>,
+}
+
+impl TokenCache {
+    /// The token for `key` if still fresh at `now`; a hit becomes the most recently used.
+    fn get(&mut self, key: &str, now: Instant) -> Option<String> {
+        let entry = self.entries.shift_remove(key)?;
+        if entry.expires_at <= now {
+            return None;
+        }
+        let token = entry.token.clone();
+        self.entries.insert(key.to_owned(), entry);
+        Some(token)
+    }
+
+    /// Stores `key` as the most recently used entry, evicting the least recently used beyond the bound.
+    fn insert(&mut self, key: String, token: CachedToken) {
+        self.entries.shift_remove(&key);
+        self.entries.insert(key, token);
+        while self.entries.len() > INSTALLATION_TOKEN_CACHE_MAX_ENTRIES {
+            self.entries.shift_remove_index(0);
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.entries.shift_remove(key);
+    }
 }
 
 struct CachedPermission {
@@ -195,11 +230,8 @@ impl GithubAppAuth {
     /// 59-minute cache TTL lapses (`cache.js`), and this also stops at GitHub's `expires_at`.
     async fn installation_token(&self, installation_id: f64) -> Option<String> {
         let key = js_number_string(installation_id);
-        if let Some(cached) = locked(&self.lookups.tokens)
-            .get(&key)
-            .filter(|cached| cached.expires_at > Instant::now())
-        {
-            return Some(cached.token.clone());
+        if let Some(token) = locked(&self.lookups.tokens).get(&key, Instant::now()) {
+            return Some(token);
         }
         let jwt = self.app_jwt()?;
         let issued: InstallationToken = send_json(
@@ -291,4 +323,53 @@ fn pem_der(pem: &str) -> Option<Vec<u8>> {
         .filter(|line| !line.is_empty() && !line.starts_with("-----"))
         .collect();
     STANDARD.decode(body).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(expires_at: Instant) -> CachedToken {
+        CachedToken {
+            token: "t".to_owned(),
+            expires_at,
+        }
+    }
+
+    #[test]
+    fn token_cache_evicts_least_recently_used_beyond_the_bound() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(60);
+        let mut cache = TokenCache::default();
+        for id in 0..INSTALLATION_TOKEN_CACHE_MAX_ENTRIES {
+            cache.insert(id.to_string(), token(later));
+        }
+        assert_eq!(cache.get("0", now).as_deref(), Some("t"));
+        cache.insert("new".to_owned(), token(later));
+        assert_eq!(cache.entries.len(), INSTALLATION_TOKEN_CACHE_MAX_ENTRIES);
+        assert!(
+            cache.get("1", now).is_none(),
+            "least recently used is evicted"
+        );
+        assert!(
+            cache.get("0", now).is_some(),
+            "a recent hit survives eviction"
+        );
+        assert!(cache.get("new", now).is_some());
+    }
+
+    #[test]
+    fn token_cache_drops_an_expired_entry_when_found() {
+        let now = Instant::now();
+        let mut cache = TokenCache::default();
+        cache.insert("expired".to_owned(), token(now - Duration::from_secs(1)));
+        cache.insert("fresh".to_owned(), token(now + Duration::from_secs(60)));
+        assert!(cache.get("expired", now).is_none());
+        assert_eq!(
+            cache.entries.len(),
+            1,
+            "the expired entry is removed, not just skipped"
+        );
+        assert!(cache.get("fresh", now).is_some());
+    }
 }
