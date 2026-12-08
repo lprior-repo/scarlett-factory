@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
 # Compare the recorded Jira platform-mode status oracles against the native candidate, with Node absent.
+# Starts its own disposable PostgreSQL cluster; run it in a loopback-only network namespace (run-all-replays.sh or netns-run.sh).
 set -euo pipefail
 
 if (($# != 3)); then
     printf 'usage: %s ORIGINAL_RECORDING_ROOT JIRA_PLATFORM_CONNECT_FIXTURE CANDIDATE\n' "${0##*/}" >&2
-    exit 2
-fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
-if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
-    printf 'Refusing: exact disposable parity DB opt-in and URL are required.\n' >&2
     exit 2
 fi
 while IFS=: read -r interface _; do
@@ -24,7 +20,7 @@ fixture=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 rust_anything=$(command -v rust-anything) || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
 rust_anything=$(realpath -e -- "$rust_anything")
-for tool in curl jq realpath ss tail; do
+for tool in curl jq realpath ss tail initdb pg_ctl createdb; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
 [[ -d $original_root && -x $fixture && -x $candidate ]] || {
@@ -46,6 +42,26 @@ if ss -Hln 'sport = :4208' | grep -q . || ss -Hln 'sport = :44208' | grep -q .; 
     exit 2
 fi
 
+script_dir=$(dirname -- "${BASH_SOURCE[0]}")
+# shellcheck source=jira-platform-status-postgres.sh
+source "$script_dir/jira-platform-status-postgres.sh"
+work=
+fixture_pid=
+stop_fixture() {
+    if [[ -n ${fixture_pid:-} ]]; then
+        kill -TERM "$fixture_pid" 2>/dev/null || true
+        wait "$fixture_pid" 2>/dev/null || true
+        fixture_pid=
+    fi
+}
+cleanup() {
+    local status=$?
+    stop_fixture
+    jira_status_pg_stop "$status"
+}
+trap cleanup EXIT
+jira_status_pg_start
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/jira-platform-status-replay.XXXXXX")
 mkdir -p -- "$work/home" "$work/tmp" "$work/bin"
 fixture_log=$work/fixture.jsonl
@@ -60,15 +76,6 @@ native_wrapper=$work/run-native
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native_wrapper"
 chmod +x "$native_wrapper"
 
-fixture_pid=
-stop_fixture() {
-    if [[ -n ${fixture_pid:-} ]]; then
-        kill -TERM "$fixture_pid" 2>/dev/null || true
-        wait "$fixture_pid" 2>/dev/null || true
-        fixture_pid=
-    fi
-}
-trap stop_fixture EXIT
 env -i "PATH=$work/bin" "HOME=$work/home" "$fixture" "$fixture_log" >"$work/fixture.stdout" 2>"$work/fixture.stderr" &
 fixture_pid=$!
 fixture_ready=false
@@ -101,7 +108,7 @@ for profile in "${cases[@]}"; do
     cp -a -- "$source/rust" "$staged/"
     start_line=$(wc -l <"$fixture_log")
     clean=(env -i "PATH=$work/bin" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC
-        HOST=127.0.0.1 PORT=4208 "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
+        HOST=127.0.0.1 PORT=4208 "DATABASE_URL=$JIRA_STATUS_DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes
         MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
         MASTRA_AUTO_REFRESH_PROVIDERS=false
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -123,6 +130,5 @@ for profile in "${cases[@]}"; do
 done
 [[ $count == "${#cases[@]}" ]] || { printf 'Expected %s Jira platform status profiles, got %s.\n' "${#cases[@]}" "$count" >&2; exit 1; }
 stop_fixture
-trap - EXIT
 printf 'PASS: %s original Jira platform status recordings matched the native candidate with no bridge fallback. %s\n' \
     "$count" "$work"

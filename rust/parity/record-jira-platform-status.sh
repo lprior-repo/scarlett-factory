@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
 # Record Scarlett's Jira status behavior in Mastra Platform mode against synthetic loopback Connect responses only.
+# Starts its own disposable PostgreSQL cluster; run it in a loopback-only network namespace (run-all-replays.sh or netns-run.sh).
 set -euo pipefail
 
 if (($# != 3)); then
   echo "usage: $0 ISOLATED_LAB RECORDER JIRA_PLATFORM_CONNECT_FIXTURE" >&2
-  exit 2
-fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
-if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
-  echo 'Refusing: exact disposable parity DB opt-in and URL are required.' >&2
   exit 2
 fi
 while IFS=: read -r interface _; do
@@ -18,6 +14,10 @@ while IFS=: read -r interface _; do
     exit 2
   fi
 done </proc/net/dev
+node_bin=/home/lewis/.local/share/mise/installs/node/20.20.2/bin
+[[ -x $node_bin/node ]] || { echo "Missing pinned Node 20.20.2 at $node_bin." >&2; exit 2; }
+PATH="$node_bin:$PATH"
+[[ $(node --version) == v20.20.2 ]] || { echo 'Pinned Node 20.20.2 is not first on PATH.' >&2; exit 2; }
 for tool in ss curl jq realpath npm; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 2; }
 done
@@ -56,19 +56,10 @@ for port in 4208 44208; do
 done
 [[ -x $recorder && -x $fixture ]] || { echo 'Recorder and fixture must be executable.' >&2; exit 2; }
 
-recording=$(mktemp -d "$lab/jira-platform-status-oracle.XXXXXX")
-mkdir -p "$recording/tmp"
-token=synthetic-platform-token
-project_id=00000000-0000-4000-8000-0000000000aa
-clean=(env -i "PATH=$PATH" "TMPDIR=$recording/tmp" LANG=C.UTF-8 TZ=UTC
-  "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
-  MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
-  FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-  FACTORY_STATE_SECRET=jira-platform-status-private-oracle PORT=4208 HOST=127.0.0.1)
-fixture_log="$recording/jira-platform-connect-fixture.jsonl"
-: >"$fixture_log"
-env -i PATH="$PATH" HOME="$recording/home" "$fixture" "$fixture_log" >"$recording/fixture.stdout" 2>"$recording/fixture.stderr" &
-fixture_pid=$!
+script_dir=$(dirname -- "${BASH_SOURCE[0]}")
+# shellcheck source=jira-platform-status-postgres.sh
+source "$script_dir/jira-platform-status-postgres.sh"
+fixture_pid=
 stop_processes() {
   if [[ -n ${fixture_pid:-} ]]; then
     kill -TERM "$fixture_pid" 2>/dev/null || true
@@ -76,7 +67,27 @@ stop_processes() {
     fixture_pid=
   fi
 }
-trap stop_processes EXIT
+cleanup() {
+  local status=$?
+  stop_processes
+  jira_status_pg_stop "$status"
+}
+trap cleanup EXIT
+jira_status_pg_start
+
+recording=$(mktemp -d "$lab/jira-platform-status-oracle.XXXXXX")
+mkdir -p "$recording/tmp"
+token=synthetic-platform-token
+project_id=00000000-0000-4000-8000-0000000000aa
+clean=(env -i "PATH=$PATH" "TMPDIR=$recording/tmp" LANG=C.UTF-8 TZ=UTC
+  "DATABASE_URL=$JIRA_STATUS_DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes
+  MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
+  FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  FACTORY_STATE_SECRET=jira-platform-status-private-oracle PORT=4208 HOST=127.0.0.1)
+fixture_log="$recording/jira-platform-connect-fixture.jsonl"
+: >"$fixture_log"
+env -i PATH="$PATH" HOME="$recording/home" "$fixture" "$fixture_log" >"$recording/fixture.stdout" 2>"$recording/fixture.stderr" &
+fixture_pid=$!
 for ((attempt = 0; attempt < 100; attempt++)); do
   if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:44208/health >/dev/null 2>&1; then break; fi
   kill -0 "$fixture_pid" || { cat "$recording/fixture.stderr" >&2; exit 1; }
@@ -134,6 +145,5 @@ for profile in "${profiles[@]}"; do
 done
 
 stop_processes
-trap - EXIT
 printf 'PASS: %s original Jira platform status recordings (Connect loopback fixture, Bearer verified). %s\n' \
   "${#profiles[@]}" "$recording"
