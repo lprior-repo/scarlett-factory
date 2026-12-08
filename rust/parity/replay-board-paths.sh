@@ -34,7 +34,7 @@ mkdir -p -- "$recording" "$native/rust/app-cases/http"
 "$recorder" app record "$recording" --name board-paths --http --no-traps \
     --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases
-cp -- "$cases/rust-anything.json" "$native/rust/app-cases/"
+jq '.recorded |= map(select(endswith("-delegated") | not))' "$cases/rust-anything.json" >"$native/rust/app-cases/rust-anything.json"
 while read -r name; do
     case "$name" in
         *-delegated)
