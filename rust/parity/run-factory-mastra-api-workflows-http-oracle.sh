@@ -47,6 +47,12 @@ INSERT INTO mastra_workflow_snapshot
 VALUES
   ('code-agent-input-processor', 'oracle-seeded-run', NULL,
    '{"status":"success","timestamp":"2025-01-02T03:04:05.678Z","value":{},"context":{"input":{"seed":"oracle"}},"result":{"output":"done"},"activeStepsPath":[],"serializedStepGraph":[]}'::jsonb,
+   '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z'),
+  ('code-agent-input-processor', 'oracle-suspended-run', NULL,
+   '{"status":"suspended","timestamp":"2025-01-02T03:04:05.678Z","value":{},"context":{"input":{"seed":"suspended"},"processor:task-state":{"status":"suspended","payload":{},"suspendPayload":{"reason":"oracle"},"startedAt":1735787045678}},"activePaths":[],"activeStepsPath":{"processor:task-state":[0]},"suspendedPaths":{"processor:task-state":[0]},"serializedStepGraph":[]}'::jsonb,
+   '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z'),
+  ('code-agent-input-processor', 'oracle-running-run', NULL,
+   '{"status":"running","timestamp":"2025-01-02T03:04:05.678Z","value":{},"context":{"input":{"seed":"running"}},"activePaths":[],"activeStepsPath":{},"serializedStepGraph":[]}'::jsonb,
    '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z');
 SQL
   }
@@ -66,6 +72,18 @@ SQL
       if type == "object" and has("body") then .body |= norm else norm end
     ' "$1"
   }
+  clip_partial() {
+    # A stream cut off by --max-time stops at an arbitrary byte, so both sides are cut to their common length.
+    # $3 selects the side: 0 original, 1 native.
+    jq -cn --slurpfile o "$1" --slurpfile n "$2" --argjson side "$3" '
+      range(0; $o|length) as $i
+      | ($o[$i]) as $a | ($n[$i]) as $b
+      | (if $a.partial and $b.partial and ($a.body|type) == "string" and ($b.body|type) == "string"
+          then (([($a.body|length), ($b.body|length)] | min) as $m
+            | [($a | .body = .body[0:$m]), ($b | .body = .body[0:$m])])
+          else [$a, $b] end)
+      | .[$side]'
+  }
 
   replay() {
     local input=${1:-$ROOT/factory-mastra-api-workflows-inputs.jsonl}
@@ -79,9 +97,15 @@ SQL
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
-      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
-      jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+      local rc=0 partial=false
+      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path") || rc=$?
+      case $rc in
+        0) ;;
+        28) partial=true ;; # --max-time expired: the stream never closed, so keep the bytes received
+        *) printf 'curl failed for %s (exit %s)\n' "$name" "$rc" >&2; return 1 ;;
+      esac
+      jq -nc --arg name "$name" --arg status "${status:-0}" --argjson partial "$partial" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
+        {name:$name,status:($status|tonumber),partial:$partial,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$input"
   }
   start_app original
@@ -89,13 +113,17 @@ SQL
   replay >"$LAB/original.jsonl"
   stop_app
   capture_snapshots >"$LAB/original-db.json"
+  if [[ -n ${ORACLE_RECORD_ONLY:-} ]]; then
+    cat "$LAB/original.jsonl"
+    return 0
+  fi
   seed_snapshot
   start_app native
   replay >"$LAB/native.jsonl"
   stop_app
   capture_snapshots >"$LAB/native-db.json"
   local failed=0
-  if ! diff -u <(normalize_json "$LAB/original.jsonl") <(normalize_json "$LAB/native.jsonl"); then
+  if ! diff -u <(normalize_json <(clip_partial "$LAB/original.jsonl" "$LAB/native.jsonl" 0)) <(normalize_json <(clip_partial "$LAB/original.jsonl" "$LAB/native.jsonl" 1)); then
     printf 'Native Mastra workflow HTTP diverged from the shipped original\n' >&2
     failed=1
   fi
@@ -129,6 +157,7 @@ else
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
+    --setenv ORACLE_RECORD_ONLY "${ORACLE_RECORD_ONLY:-}" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     /bin/bash "$ROOT/run-factory-mastra-api-workflows-http-oracle.sh" --inner
 fi
