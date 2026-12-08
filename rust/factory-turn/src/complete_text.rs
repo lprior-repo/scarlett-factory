@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::provider::WireRequest;
@@ -81,56 +81,94 @@ async fn anthropic(model_id: &str, system: &str, user: &str) -> Result<String, F
     Ok(strip_think(&text))
 }
 
-/// `@ai-sdk/google` generateContent, non-streamed: the system prompt as `systemInstruction`,
-/// the user prompt as one text part, and the original's empty `generationConfig`.
+/// `@ai-sdk/google` generateContent, non-streamed: the system prompt as `systemInstruction`
+/// (omitted for Gemma models, as the SDK does), the user prompt as one text part, and the
+/// original's empty `generationConfig`. A `CONTINUATION` candidate is re-requested with its
+/// `continuationToken` until a final candidate arrives; text parts are joined in order.
 async fn google(model_id: &str, system: &str, user: &str) -> Result<String, FactoryError> {
     let api_key = std::env::var("GOOGLE_GENERATIVE_AI_API_KEY").unwrap_or_default();
     let base_url = std::env::var("GOOGLE_BASE_URL")
         .ok()
         .filter(|url| !url.is_empty())
         .unwrap_or_else(|| GOOGLE_DEFAULT_BASE.to_owned());
-    let origin = base_url.trim_end_matches('/').to_owned();
-    let reply = RigHttp::new(origin)?
-        .send_raw(&google_wire(model_id, system, user, &api_key))
-        .await?;
-    if reply.status / 100 != 2 {
-        return Err(FactoryError::new(format!(
-            "Model provider returned HTTP {}",
-            reply.status
-        )));
+    let http = RigHttp::new(base_url.trim_end_matches('/').to_owned())?;
+    let mut text = String::new();
+    let mut continuation: Option<String> = None;
+    loop {
+        let wire = google_wire(model_id, system, user, &api_key, continuation.as_deref());
+        let reply = http.send_raw(&wire).await?;
+        if reply.status / 100 != 2 {
+            return Err(FactoryError::new(format!(
+                "Model provider returned HTTP {}",
+                reply.status
+            )));
+        }
+        let body: Value = serde_json::from_slice(&reply.body)
+            .map_err(|error| FactoryError::new(format!("invalid model provider JSON: {error}")))?;
+        let candidate = &body["candidates"][0];
+        push_text_parts(&mut text, &candidate["content"]["parts"]);
+        continuation = if candidate["finishReason"] == "CONTINUATION" {
+            candidate["continuationToken"].as_str().map(str::to_owned)
+        } else {
+            None
+        };
+        if continuation.is_none() {
+            return Ok(strip_think(&text));
+        }
     }
-    let body: Value = serde_json::from_slice(&reply.body)
-        .map_err(|error| FactoryError::new(format!("invalid model provider JSON: {error}")))?;
-    let text: String = body["candidates"][0]["content"]["parts"]
+}
+
+/// Appends the non-thought text parts of one candidate, in order.
+fn push_text_parts(out: &mut String, parts: &Value) {
+    parts
         .as_array()
         .into_iter()
         .flatten()
         .filter(|part| part["thought"] != true)
         .filter_map(|part| part["text"].as_str())
-        .collect();
-    Ok(strip_think(&text))
+        .for_each(|text| out.push_str(text));
 }
 
 /// The generateContent request for `model_id`, as `@ai-sdk/google` builds it: `x-goog-api-key`
-/// auth, the system prompt as `systemInstruction`, one user text part, and an empty `generationConfig`.
-fn google_wire(model_id: &str, system: &str, user: &str, api_key: &str) -> WireRequest {
+/// auth, the system prompt as `systemInstruction` (omitted for `gemma-` models), one user text
+/// part, an empty `generationConfig`, and the `continuationToken` when resuming a response.
+fn google_wire(
+    model_id: &str,
+    system: &str,
+    user: &str,
+    api_key: &str,
+    continuation: Option<&str>,
+) -> WireRequest {
     let model_path = if model_id.contains('/') {
         model_id.to_owned()
     } else {
         format!("models/{model_id}")
     };
+    let mut body = json!({
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {},
+    });
+    if !is_gemma(model_id) {
+        body["systemInstruction"] = json!({"parts": [{"text": system}]});
+    }
+    if let Some(token) = continuation {
+        body["continuationToken"] = json!(token);
+    }
     WireRequest {
         path: format!("/{model_path}:generateContent"),
         headers: BTreeMap::from([
             ("content-type".to_owned(), "application/json".to_owned()),
             ("x-goog-api-key".to_owned(), api_key.to_owned()),
         ]),
-        body: serde_json::json!({
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "systemInstruction": {"parts": [{"text": system}]},
-            "generationConfig": {},
-        }),
+        body,
     }
+}
+
+/// `modelId.toLowerCase().startsWith("gemma-")` in `@ai-sdk/google`.
+fn is_gemma(model_id: &str) -> bool {
+    model_id
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("gemma-"))
 }
 
 /// Removes every `<think>` span up to its first `</think>`, as `/<think>[\s\S]*?<\/think>/g`
@@ -168,7 +206,7 @@ mod tests {
 
     #[test]
     fn google_wire_matches_generate_content_shape() {
-        let request = google_wire("gemini-2.5-flash", "sys", "hi", "key");
+        let request = google_wire("gemini-2.5-flash", "sys", "hi", "key", None);
         assert_eq!(request.path, "/models/gemini-2.5-flash:generateContent");
         assert_eq!(request.headers["x-goog-api-key"], "key");
         assert_eq!(
@@ -183,7 +221,21 @@ mod tests {
 
     #[test]
     fn google_wire_keeps_slashed_model_path() {
-        let request = google_wire("tunedModels/x", "", "hi", "k");
+        let request = google_wire("tunedModels/x", "", "hi", "k", None);
         assert_eq!(request.path, "/tunedModels/x:generateContent");
+    }
+
+    #[test]
+    fn google_wire_omits_system_instruction_for_gemma() {
+        let request = google_wire("Gemma-3-27b-it", "sys", "hi", "k", None);
+        assert!(request.body.get("systemInstruction").is_none());
+        assert_eq!(request.body["contents"][0]["parts"][0]["text"], "hi");
+    }
+
+    #[test]
+    fn google_wire_resends_continuation_token() {
+        let request = google_wire("gemini-2.5-flash", "sys", "hi", "k", Some("tok"));
+        assert_eq!(request.body["continuationToken"], "tok");
+        assert_eq!(request.body["systemInstruction"]["parts"][0]["text"], "sys");
     }
 }
