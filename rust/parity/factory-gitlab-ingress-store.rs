@@ -267,3 +267,113 @@ mod tests {
         assert_eq!(access_level_for(&json!({}), "alice"), None);
     }
 }
+
+#[cfg(test)]
+mod database_tests {
+    use super::*;
+    use factory_gitlab::subscriptions::GitLabId;
+    use sqlx::postgres::PgPoolOptions;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique(label: &str) -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        format!("{label}-{nanos}")
+    }
+
+    fn fields(target_key: &str, session_id: Option<&str>, resource_id: &str, thread_id: &str) -> SubscriptionFields {
+        SubscriptionFields {
+            org_id: "org-ingress-db".to_owned(),
+            target_key: target_key.to_owned(),
+            session_id: session_id.map(str::to_owned),
+            resource_id: resource_id.to_owned(),
+            thread_id: thread_id.to_owned(),
+            status: "active".to_owned(),
+            data: SubscriptionData {
+                host: "gitlab.example.test".to_owned(),
+                project_id: GitLabId::Number(42),
+                project_path: "group/project".to_owned(),
+                project_repository_id: "repo-1".to_owned(),
+                installation_external_id: "inst-1".to_owned(),
+                change_request_id: GitLabId::Number(7),
+                owner_id: "owner-1".to_owned(),
+                source: "mention".to_owned(),
+                subscribed_by_user_id: Some("user-1".to_owned()),
+            },
+        }
+    }
+
+    async fn pool() -> Result<PgPool, sqlx::Error> {
+        let url = std::env::var("SCARLETT_PG_TEST_URL")
+            .expect("SCARLETT_PG_TEST_URL must point at a disposable database for --ignored runs");
+        PgPoolOptions::new().max_connections(2).connect(&url).await
+    }
+
+    #[tokio::test]
+    #[ignore = "needs SCARLETT_PG_TEST_URL on a disposable database"]
+    async fn subscriptions_round_trip_and_stay_scoped_to_gitlab() -> Result<(), sqlx::Error> {
+        let pool = pool().await?;
+        let store = PgSubscriptionStore::new(pool.clone());
+        let target = unique("target");
+        let session = unique("session");
+        let created = store
+            .create(fields(&target, Some(&session), "resource-1", "thread-1"))
+            .await?;
+
+        assert_eq!(store.list_by_target(&target).await?, vec![created.clone()]);
+        assert_eq!(store.list_by_session(Some(&session)).await?, vec![created.clone()]);
+        assert_eq!(store.list_by_thread("resource-1", "thread-1").await?, vec![created.clone()]);
+
+        // A row with the same target on another integration must stay invisible to the gitlab store.
+        sqlx::query(
+            "INSERT INTO integration_subscriptions \
+             (id, integration_id, org_id, target_key, session_id, resource_id, thread_id, status, \
+              data, created_at, updated_at) \
+             VALUES (gen_random_uuid(), 'github', 'org-ingress-db', $1, NULL, 'r', 't', 'active', \
+              '{}'::jsonb, now(), now())",
+        )
+        .bind(target.as_str())
+        .execute(&pool)
+        .await?;
+        assert_eq!(store.list_by_target(&target).await?, vec![created.clone()]);
+
+        store.update_status(&created.id, "inactive").await?;
+        let updated = store.list_by_target(&target).await?;
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].fields.status, "inactive");
+
+        store.delete(&created.id).await?;
+        assert!(store.list_by_target(&target).await?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs SCARLETT_PG_TEST_URL on a disposable database"]
+    async fn session_lookup_returns_stored_owner_and_none_when_absent() -> Result<(), sqlx::Error> {
+        let pool = pool().await?;
+        let session_id = unique("sc-session");
+        sqlx::query(
+            "INSERT INTO source_control_sessions \
+             (id, session_id, project_repository_id, org_id, user_id, branch, base_branch, \
+              created_at, updated_at) \
+             VALUES (gen_random_uuid(), $1, 'repo-lookup', 'org-lookup', 'user-lookup', 'main', \
+              'main', now(), now())",
+        )
+        .bind(session_id.as_str())
+        .execute(&pool)
+        .await?;
+
+        let lookup = PgSessionLookup::new(pool.clone());
+        let Ok(Some(row)) = lookup.get_by_session_id(&session_id).await else {
+            panic!("lookup failed or missed the stored session");
+        };
+        assert_eq!(row.user_id.as_deref(), Some("user-lookup"));
+        assert_eq!(row.org_id.as_deref(), Some("org-lookup"));
+        assert_eq!(row.project_repository_id.as_deref(), Some("repo-lookup"));
+
+        let absent = lookup.get_by_session_id(&unique("absent")).await;
+        assert!(matches!(absent, Ok(None)));
+        Ok(())
+    }
+}
