@@ -13,8 +13,11 @@ import { pathToFileURL } from "node:url";
 
 const dist = process.env.MASTRA_FACTORY_DIST;
 if (!dist) throw new Error("set MASTRA_FACTORY_DIST to the @mastra/factory dist directory");
-const { FactoryDecisionDispatcher } = await import(pathToFileURL(join(dist, "rules/dispatcher.js")).href);
-const { FactoryDispatchError } = await import(pathToFileURL(join(dist, "rules/dispatch-errors.js")).href);
+const at = (file) => pathToFileURL(join(dist, file)).href;
+const { FactoryDecisionDispatcher } = await import(at("rules/dispatcher.js"));
+const { FactoryDispatchError } = await import(at("rules/dispatch-errors.js"));
+const { defineBoard } = await import(at("boards/define-board.js"));
+const { createBoardRegistry } = await import(at("boards/registry.js"));
 const pkgVersion = JSON.parse(readFileSync(join(dist, "../package.json"), "utf8")).version;
 
 const BINDING = {
@@ -38,10 +41,49 @@ const RECORD = {
   kickoffKey: "k1",
 };
 
+// The live session fields `factoryRequestContext` reads (dispatcher.js:258-279). `workspace` is null:
+// the fake's `getWorkspace()` returns it, and null survives JSON where undefined would vanish.
+const CONTEXT = {
+  userId: "user_1",
+  orgId: "o1",
+  sessionId: "s1",
+  threadId: "t1",
+  resourceId: "r1",
+  state: {},
+  identityId: "s1",
+  ownerId: "user_1",
+  modelId: "fake-model",
+  workspace: null,
+};
+
+// A board whose one working phase has an auto-approved exit tool, so a card in `exec` exercises the
+// dispatcher's own `autoApprovedExitTool` path (boards/phase-automation.js:33-38).
+const AUTO_BOARD = "auto-board";
+const board = defineBoard({
+  id: AUTO_BOARD,
+  name: "Auto",
+  initialPhase: "queue",
+  phases: {
+    queue: { name: "Queue", kind: "resting", nextPhases: ["exec"] },
+    exec: {
+      name: "Exec",
+      kind: "working",
+      runner: { skill: "factory-build", context: "work" },
+      nextPhases: ["done"],
+      exitTool: { id: "submit", autoApprove: true },
+      outcomes: [{ key: "done", label: "Done", to: "done" }],
+    },
+    done: { name: "Done", kind: "terminal" },
+  },
+});
+const boards = createBoardRegistry({ boards: [board] });
+
 const COMPLETE = [{ type: "agent_start" }, { type: "agent_end", reason: "complete" }];
+const SUSPEND_SUBMIT = [{ type: "tool_suspended", toolName: "submit", toolCallId: "tc1" }];
 
 // `sends[i]` scripts the reply to the i-th `sendNotificationSignal`. `events` are emitted to subscribers
-// synchronously during that send (the run's stream), after the send has been recorded.
+// synchronously during that send (the run's stream), after the send has been recorded. `responds[i]`
+// does the same for the i-th `respondToToolSuspension`.
 const SCENARIOS = [
   {
     name: "deliver_then_wake_completes",
@@ -75,6 +117,37 @@ const SCENARIOS = [
     ],
   },
   {
+    name: "run_error_unauthorized",
+    sends: [
+      {
+        reply: "wake",
+        output: true,
+        events: [
+          { type: "agent_start" },
+          { type: "error", errorMessage: "Provider rejected the key", statusCode: 401 },
+          { type: "agent_end", reason: "error" },
+        ],
+      },
+    ],
+  },
+  {
+    name: "run_error_no_user_credentials",
+    sends: [
+      {
+        reply: "wake",
+        output: true,
+        events: [
+          { type: "agent_start" },
+          {
+            type: "error",
+            errorMessage: "Tenant model credential policy could not be resolved: the request has no authenticated user",
+          },
+          { type: "agent_end", reason: "error" },
+        ],
+      },
+    ],
+  },
+  {
     name: "aborted_with_stop_requested",
     stopRequested: true,
     sends: [{ reply: "wake", output: true, events: [{ type: "agent_end", reason: "aborted" }] }],
@@ -82,6 +155,32 @@ const SCENARIOS = [
   {
     name: "aborted_without_stop",
     sends: [{ reply: "wake", output: true, events: [{ type: "agent_end", reason: "aborted" }] }],
+  },
+  {
+    name: "aborted_after_permanent_om_failure",
+    sends: [
+      {
+        reply: "wake",
+        output: true,
+        events: [
+          { type: "om_observation_failed", error: "HTTP 400 Bad Request" },
+          { type: "agent_end", reason: "aborted" },
+        ],
+      },
+    ],
+  },
+  {
+    name: "aborted_after_transient_om_failure",
+    sends: [
+      {
+        reply: "wake",
+        output: true,
+        events: [
+          { type: "om_observation_failed", error: "rate limit exceeded (429)" },
+          { type: "agent_end", reason: "aborted" },
+        ],
+      },
+    ],
   },
   {
     name: "stop_requested_during_redelivery_loop",
@@ -94,19 +193,68 @@ const SCENARIOS = [
   { name: "binding_missing", bindingMissing: true, sends: [] },
   { name: "no_owner", noOwner: true, sends: [] },
   { name: "wake_without_output_on_retry", attempts: 3, sends: [{ reply: "wake", output: false, events: [] }] },
+  {
+    name: "exit_plan_approval_limit",
+    stages: ["exec"],
+    timeoutMs: 50,
+    sends: [{ reply: "wake", output: true, events: SUSPEND_SUBMIT }],
+    responds: [{ events: SUSPEND_SUBMIT }, { events: SUSPEND_SUBMIT }, { events: SUSPEND_SUBMIT }],
+  },
+  {
+    name: "exit_auto_approved",
+    stages: ["exec"],
+    timeoutMs: 50,
+    sends: [{ reply: "wake", output: true, events: SUSPEND_SUBMIT }],
+    responds: [{ events: COMPLETE }],
+  },
+  {
+    name: "exit_resume_claimed_then_completes",
+    stages: ["exec"],
+    timeoutMs: 50,
+    sends: [{ reply: "wake", output: true, events: SUSPEND_SUBMIT }],
+    responds: [
+      { events: [{ type: "error", errorMessage: "run already claimed", errorId: "AGENT_RESUME_ALREADY_CLAIMED" }] },
+      { events: COMPLETE },
+    ],
+  },
+  {
+    name: "exit_resume_fails_terminal",
+    stages: ["exec"],
+    timeoutMs: 50,
+    sends: [{ reply: "wake", output: true, events: SUSPEND_SUBMIT }],
+    responds: [{ events: [{ type: "error", errorMessage: "bad model", statusCode: 400 }] }],
+  },
 ];
+
+/** `factoryRequestContext`'s registry as the JSON object the dispatcher set. */
+function contextOf(requestContext) {
+  return Object.fromEntries(requestContext.registry);
+}
+
+/** A scripted event as the subscriber sees it. Errors are `Error`s carrying `statusCode` and `id`. */
+function toWatchEvent(event) {
+  if (event.type !== "error") return event;
+  return {
+    type: "error",
+    error: Object.assign(new Error(event.errorMessage), { statusCode: event.statusCode, id: event.errorId }),
+  };
+}
 
 async function runScenario(scenario) {
   const trace = [];
   let sendIndex = 0;
+  let respondIndex = 0;
   let listener;
   const stopState = { requested: scenario.stopRequested ?? false };
+  const emit = (events) => {
+    for (const event of events) listener?.(toWatchEvent(event));
+  };
 
   const session = {
     identity: { getId: () => "s1", getOwnerId: () => "user_1" },
     state: { get: () => ({}) },
     model: { get: () => "fake-model" },
-    getWorkspace: () => undefined,
+    getWorkspace: () => null,
     thread: { requireId: () => "t1", switch: async () => {} },
     subscribe(fn) {
       listener = fn;
@@ -124,14 +272,9 @@ async function runScenario(scenario) {
         dedupeKey: input.dedupeKey,
         ifActive: options.ifActive.behavior,
         ifIdle: options.ifIdle.behavior,
+        requestContext: contextOf(options.requestContext),
       });
-      for (const event of step.events) {
-        listener?.(
-          event.type === "error"
-            ? { type: "error", error: Object.assign(new Error(event.errorMessage), { statusCode: event.statusCode }) }
-            : event,
-        );
-      }
+      emit(step.events);
       switch (step.reply) {
         case "throw":
           return Promise.reject(new Error(step.message));
@@ -164,8 +307,13 @@ async function runScenario(scenario) {
           throw new Error(`unknown reply ${step.reply}`);
       }
     },
-    async respondToToolSuspension({ toolCallId }) {
-      trace.push({ op: "respond", toolCallId });
+    respondToToolSuspension({ toolCallId, requestContext }) {
+      trace.push({ op: "respond", toolCallId, requestContext: contextOf(requestContext) });
+      const step = scenario.responds?.[respondIndex];
+      respondIndex += 1;
+      if (!step) throw new Error(`unscripted respond #${respondIndex}`);
+      emit(step.events);
+      return Promise.resolve();
     },
     abort() {
       trace.push({ op: "abort" });
@@ -195,7 +343,8 @@ async function runScenario(scenario) {
     get: async () => ({
       id: "w1",
       title: "Item",
-      stages: [],
+      board: AUTO_BOARD,
+      stages: scenario.stages ?? [],
       sessions: scenario.noOwner ? {} : { developer: { startedBy: "user_1" } },
     }),
     clearRunBindingStopRequest: async () => {
@@ -231,6 +380,7 @@ async function runScenario(scenario) {
   const dispatcher = new FactoryDecisionDispatcher({
     controller,
     storage,
+    boards,
     ownerId: "dispatcher-test",
     maxInFlight: 1,
     maxInteractiveInFlight: 0,
@@ -242,7 +392,7 @@ async function runScenario(scenario) {
   clearTimeout(guard);
   await dispatcher.stop();
   const { name, ...input } = scenario;
-  return { name, input, trace, outcome };
+  return { name, input: { ...input, context: CONTEXT }, trace, outcome };
 }
 
 const cases = [];

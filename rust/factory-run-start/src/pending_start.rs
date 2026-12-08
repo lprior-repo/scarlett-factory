@@ -274,19 +274,26 @@ async fn kickoff_and_settle<E: RunEffects, H: RunHost>(
     watch: &mut RunWatch,
     live: &LiveRun<'_>,
 ) -> Result<(), StartError> {
-    let kickoff_id = run_kickoff(host, watch, &live.kickoff, &live.request_context).await?;
-    effects
-        .record_run_start(
-            host,
-            &RunStart {
-                binding: live.binding,
-                kickoff_id,
-                started_by: live.started_by,
-                observed_end: watch.end_reason().cloned(),
-            },
-        )
-        .await?;
-    let verdict = run_watch::settle(host, watch).await;
+    let verdict = run_kickoff(
+        host,
+        watch,
+        &live.kickoff,
+        &live.request_context,
+        async |host: &mut H, watch: &RunWatch, kickoff_id: &str| {
+            effects
+                .record_run_start(
+                    host,
+                    &RunStart {
+                        binding: live.binding,
+                        kickoff_id: kickoff_id.to_owned(),
+                        started_by: live.started_by,
+                        observed_end: watch.end_reason().cloned(),
+                    },
+                )
+                .await
+        },
+    )
+    .await?;
     if let Err(error) = &verdict
         && is_reportable(error, live.kickoff.attempts)
     {

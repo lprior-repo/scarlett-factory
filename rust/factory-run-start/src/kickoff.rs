@@ -87,20 +87,25 @@ async fn send_kickoff<H: RunHost>(
     classify_delivery(host, sent).await
 }
 
-/// `sendKickoff` + the redelivery loop, then `settle` and `close` (the `try`/`finally` of
-/// dispatcher.js:2590-2656). Returns the run-start id.
-pub async fn run_kickoff<H: RunHost>(
+/// The kickoff leg of dispatcher.js:2590-2656: `sendKickoff` and the redelivery loop, then
+/// `#recordRunStart` through `record_start`, then the run's settle. An outer error is a kickoff-phase
+/// failure, which the dispatcher does not report; the inner result is the run's own verdict, which
+/// the dispatcher reports when it is terminal. The caller closes the watch.
+pub async fn run_kickoff<H, S>(
     host: &mut H,
     watch: &mut RunWatch,
     record: &KickoffRecord,
     request_context: &serde_json::Value,
-) -> Result<String, StartError> {
-    let result = match redeliver(host, watch, record, request_context).await {
-        Ok(()) => run_watch::settle(host, watch).await,
-        Err(error) => Err(error),
-    };
-    run_watch::close(host, watch);
-    result.map(|()| kickoff_run_id(&record.kickoff_key, record.attempts))
+    record_start: S,
+) -> Result<Result<(), StartError>, StartError>
+where
+    H: RunHost,
+    S: AsyncFnOnce(&mut H, &RunWatch, &str) -> Result<(), StartError>,
+{
+    let kickoff_id = kickoff_run_id(&record.kickoff_key, record.attempts);
+    redeliver(host, watch, record, request_context).await?;
+    record_start(host, watch, &kickoff_id).await?;
+    Ok(run_watch::settle(host, watch, request_context).await)
 }
 
 /// The send-and-redeliver loop: while the agent accepts a `deliver`, wait for the run to end, stop

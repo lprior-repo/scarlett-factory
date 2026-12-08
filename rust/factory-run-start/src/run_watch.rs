@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use mastra_contracts::factory_dispatch_errors::FailureCode;
 use regex::Regex;
+use serde_json::Value;
 
 use crate::StartError;
 use crate::session::{AutoApproving, EndReason, RunError, RunHost, WatchEvent};
@@ -188,7 +189,11 @@ pub fn close(host: &mut impl RunHost, watch: &mut RunWatch) {
 
 /// `settle()`: answer the auto-approved exit tool while the run parks on it (at most
 /// `MAX_PLAN_APPROVALS`), then turn the run's end into its verdict.
-pub async fn settle(host: &mut impl RunHost, watch: &mut RunWatch) -> Result<(), StartError> {
+pub async fn settle(
+    host: &mut impl RunHost,
+    watch: &mut RunWatch,
+    request_context: &Value,
+) -> Result<(), StartError> {
     let mut observed = wait(host, watch).await?;
     while let Some(tool_call_id) = watch.take_auto_approval() {
         if watch.approvals >= MAX_PLAN_APPROVALS {
@@ -202,7 +207,7 @@ pub async fn settle(host: &mut impl RunHost, watch: &mut RunWatch) -> Result<(),
             ));
         }
         watch.approvals += 1;
-        let resumed = resume(host, watch, &tool_call_id).await;
+        let resumed = resume(host, watch, &tool_call_id, request_context).await;
         host.auto_approving(AutoApproving::Remove(tool_call_id));
         resumed?;
         observed = wait(host, watch).await?;
@@ -239,11 +244,12 @@ async fn resume(
     host: &mut impl RunHost,
     watch: &mut RunWatch,
     tool_call_id: &str,
+    request_context: &Value,
 ) -> Result<(), StartError> {
     let mut attempt: u32 = 0;
     loop {
         watch.arm();
-        host.respond_approved(tool_call_id).await?;
+        host.respond_approved(tool_call_id, request_context).await?;
         drain(host, watch).await;
         let Some(error) = watch.run_error.clone() else {
             return Ok(());

@@ -6,17 +6,21 @@ use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use mastra_contracts::factory_dispatch_errors::FailureCode;
+use mastra_contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure};
 use serde_json::json;
 
 use crate::StartError;
+use crate::pending_start::{
+    ActiveBinding, PendingFailure, PendingStart, PendingStartStore, RunEffects, RunEndFailure,
+    RunStart, dispatch_pending_start,
+};
 use crate::request_context::{ContextInput, factory_request_context};
 use crate::run_watch::{
     self, RunWatch, WatchConfig, is_permanent_provider_rejection, run_error_failure,
 };
 use crate::session::{
-    AutoApproving, EndReason, KickoffSignal, RunError, RunHost, SendError, SignalAccepted,
-    WatchEvent,
+    AutoApproving, EndReason, KickoffSignal, Owner, RunBinding, RunError, RunHost, SendError,
+    SessionContext, SessionSource, SignalAccepted, SignalAction, WatchEvent,
 };
 
 /// The fake's futures never pend, so one poll resolves each; the loop only guards against a
@@ -40,11 +44,16 @@ struct FakeHost {
     wake_output_error: Option<String>,
     stop: bool,
     log: Vec<String>,
+    context: SessionContext,
 }
 
 impl RunHost for FakeHost {
     fn now_ms(&self) -> i64 {
         self.now
+    }
+
+    fn session_context(&self) -> SessionContext {
+        self.context.clone()
     }
 
     async fn next_event(&mut self, within_ms: u64) -> Option<WatchEvent> {
@@ -91,7 +100,11 @@ impl RunHost for FakeHost {
         self.stop
     }
 
-    async fn respond_approved(&mut self, tool_call_id: &str) -> Result<(), StartError> {
+    async fn respond_approved(
+        &mut self,
+        tool_call_id: &str,
+        _request_context: &serde_json::Value,
+    ) -> Result<(), StartError> {
         self.log.push(format!("respond:{tool_call_id}"));
         Ok(())
     }
@@ -131,6 +144,10 @@ fn end() -> WatchEvent {
     WatchEvent::AgentEnd(EndReason::Other("stop".into()))
 }
 
+fn accepted(action: SignalAction, has_output: bool) -> Option<SignalAccepted> {
+    Some(SignalAccepted { action, has_output })
+}
+
 fn claimed() -> WatchEvent {
     WatchEvent::Error(Some(RunError {
         message: "already claimed".into(),
@@ -147,7 +164,14 @@ fn settle_approves_the_exit_tool_then_observes_the_end() {
         ..FakeHost::default()
     };
     let mut watch = exit_watch(1_000_000);
-    assert_eq!(run(run_watch::settle(&mut host, &mut watch)), Ok(()));
+    assert_eq!(
+        run(run_watch::settle(
+            &mut host,
+            &mut watch,
+            &serde_json::Value::Null
+        )),
+        Ok(())
+    );
     assert_eq!(
         host.log,
         ["auto:Add(\"c0\")", "respond:c0", "auto:Remove(\"c0\")",]
@@ -166,7 +190,11 @@ fn settle_stops_the_run_after_three_plan_approvals() {
     };
     let mut watch = exit_watch(1_000_000);
     assert_eq!(
-        run(run_watch::settle(&mut host, &mut watch)),
+        run(run_watch::settle(
+            &mut host,
+            &mut watch,
+            &serde_json::Value::Null
+        )),
         Err(StartError::failed(
             FailureCode::PlanApprovalLimit,
             "Factory kickoff run resubmitted its plan more than 3 times and was stopped.",
@@ -183,7 +211,14 @@ fn claimed_resume_backs_off_then_completes() {
         ..FakeHost::default()
     };
     let mut watch = exit_watch(1_000_000);
-    assert_eq!(run(run_watch::settle(&mut host, &mut watch)), Ok(()));
+    assert_eq!(
+        run(run_watch::settle(
+            &mut host,
+            &mut watch,
+            &serde_json::Value::Null
+        )),
+        Ok(())
+    );
     assert_eq!(
         host.log,
         [
@@ -302,5 +337,422 @@ fn request_context_carries_user_and_controller_fields() {
                 "workspace": workspace,
             },
         })
+    );
+}
+
+fn active() -> ActiveBinding {
+    ActiveBinding {
+        run: RunBinding {
+            id: "bind1".into(),
+            thread_id: "t1".into(),
+            session_id: "s1".into(),
+            resource_id: "r1".into(),
+        },
+        org_id: "org1".into(),
+        factory_project_id: "proj1".into(),
+        work_item_id: "w1".into(),
+        role: "builder".into(),
+        title: Some("Title".into()),
+        started_by: Some("u1".into()),
+    }
+}
+
+fn pending(message: Option<&str>) -> PendingStart {
+    PendingStart {
+        id: "p1".into(),
+        org_id: "org1".into(),
+        factory_project_id: "proj1".into(),
+        binding_id: "bind1".into(),
+        message: message.map(Into::into),
+        kickoff_key: "K".into(),
+        attempts: 2,
+    }
+}
+
+#[derive(Default)]
+struct FakeStore {
+    binding: Option<ActiveBinding>,
+    lease_lost: bool,
+    renewal_failure: Option<String>,
+    log: Vec<&'static str>,
+    failure: Option<PendingFailure>,
+}
+
+impl PendingStartStore for FakeStore {
+    async fn active_binding(
+        &mut self,
+        _record: &PendingStart,
+    ) -> Result<Option<ActiveBinding>, StartError> {
+        self.log.push("lookup");
+        Ok(self.binding.clone())
+    }
+
+    async fn auto_approved_tool(
+        &mut self,
+        _binding: &ActiveBinding,
+    ) -> Result<Option<String>, StartError> {
+        Ok(None)
+    }
+
+    fn take_renewal_failure(&mut self) -> Option<String> {
+        self.renewal_failure.take()
+    }
+
+    async fn complete(&mut self, _record: &PendingStart) -> Result<bool, StartError> {
+        self.log.push("complete");
+        Ok(!self.lease_lost)
+    }
+
+    async fn fail(
+        &mut self,
+        _record: &PendingStart,
+        failure: PendingFailure,
+    ) -> Result<(), StartError> {
+        self.log.push("fail");
+        self.failure = Some(failure);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FakeEffects {
+    starts: Vec<String>,
+    reports: Vec<RunEndFailure>,
+}
+
+impl RunEffects for FakeEffects {
+    async fn record_run_start<H: RunHost>(
+        &mut self,
+        _host: &mut H,
+        start: &RunStart<'_>,
+    ) -> Result<(), StartError> {
+        self.starts.push(start.kickoff_id.clone());
+        Ok(())
+    }
+
+    fn report_run_end(&mut self, failure: RunEndFailure) {
+        self.reports.push(failure);
+    }
+}
+
+#[derive(Default)]
+struct FakeSessions {
+    host: Option<FakeHost>,
+    primed: Vec<String>,
+}
+
+impl SessionSource for FakeSessions {
+    type Session = FakeHost;
+
+    async fn prime_credentials(&mut self, owner: &Owner) -> Result<(), StartError> {
+        self.primed.push(owner.user_id.clone());
+        Ok(())
+    }
+
+    async fn require_session(
+        &mut self,
+        _binding: &RunBinding,
+        _owner: &Owner,
+    ) -> Result<FakeHost, StartError> {
+        self.host
+            .take()
+            .ok_or_else(|| StartError::failed(FailureCode::SessionUnavailable, "no live session"))
+    }
+}
+
+fn sessions_with(host: FakeHost) -> FakeSessions {
+    FakeSessions {
+        host: Some(host),
+        primed: Vec::new(),
+    }
+}
+
+fn dispatch(
+    store: &mut FakeStore,
+    effects: &mut FakeEffects,
+    sessions: &mut FakeSessions,
+    record: &PendingStart,
+) -> Result<(), StartError> {
+    run(dispatch_pending_start(
+        store, effects, sessions, record, 1_000, 7_200_000,
+    ))
+}
+
+fn pending_failure(
+    available_at_ms: i64,
+    last_error: &str,
+    failure_code: FailureCode,
+) -> PendingFailure {
+    PendingFailure {
+        available_at_ms,
+        last_error: last_error.into(),
+        failure_code,
+        terminal: is_terminal_failure(2, failure_code),
+    }
+}
+
+#[test]
+fn clean_run_completes_the_start_without_failure() {
+    let mut store = FakeStore {
+        binding: Some(active()),
+        ..FakeStore::default()
+    };
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost {
+        events: VecDeque::from([(5, end())]),
+        sends: VecDeque::from([Ok(accepted(SignalAction::Wake, true))]),
+        ..FakeHost::default()
+    });
+    assert_eq!(
+        dispatch(
+            &mut store,
+            &mut effects,
+            &mut sessions,
+            &pending(Some("go"))
+        ),
+        Ok(())
+    );
+    assert_eq!(store.log, ["lookup", "complete"]);
+    assert_eq!(store.failure, None);
+    assert_eq!(effects.starts, ["factory-kickoff:K:2"]);
+    assert!(effects.reports.is_empty());
+    assert_eq!(sessions.primed, ["u1"]);
+}
+
+#[test]
+fn message_less_start_completes_without_a_lookup() {
+    let mut store = FakeStore::default();
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost::default());
+    assert_eq!(
+        dispatch(&mut store, &mut effects, &mut sessions, &pending(None)),
+        Ok(())
+    );
+    assert_eq!(store.log, ["complete"]);
+    assert!(effects.starts.is_empty());
+    assert!(sessions.primed.is_empty());
+}
+
+#[test]
+fn missing_binding_fails_as_session_unavailable_for_retry() {
+    let mut store = FakeStore::default();
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost::default());
+    assert_eq!(
+        dispatch(
+            &mut store,
+            &mut effects,
+            &mut sessions,
+            &pending(Some("go"))
+        ),
+        Ok(())
+    );
+    assert_eq!(store.log, ["lookup", "fail"]);
+    assert_eq!(
+        store.failure,
+        Some(pending_failure(
+            3_000,
+            "Prepared Factory binding is unavailable or revoked.",
+            FailureCode::SessionUnavailable,
+        ))
+    );
+}
+
+#[test]
+fn binding_without_an_owner_fails_as_unknown() {
+    let mut store = FakeStore {
+        binding: Some(ActiveBinding {
+            started_by: None,
+            ..active()
+        }),
+        ..FakeStore::default()
+    };
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost::default());
+    assert_eq!(
+        dispatch(
+            &mut store,
+            &mut effects,
+            &mut sessions,
+            &pending(Some("go"))
+        ),
+        Ok(())
+    );
+    assert_eq!(store.log, ["lookup", "fail"]);
+    assert!(sessions.primed.is_empty());
+    assert_eq!(
+        store.failure,
+        Some(pending_failure(
+            3_000,
+            "Factory binding bind1 has no authenticated session owner.",
+            FailureCode::Unknown,
+        ))
+    );
+}
+
+#[test]
+fn stop_requested_mid_run_completes_without_failure_or_run_record() {
+    let mut store = FakeStore {
+        binding: Some(active()),
+        ..FakeStore::default()
+    };
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost {
+        stop: true,
+        events: VecDeque::from([(5, end())]),
+        sends: VecDeque::from([Ok(accepted(SignalAction::Deliver, false))]),
+        ..FakeHost::default()
+    });
+    assert_eq!(
+        dispatch(
+            &mut store,
+            &mut effects,
+            &mut sessions,
+            &pending(Some("go"))
+        ),
+        Ok(())
+    );
+    assert_eq!(store.log, ["lookup", "complete"]);
+    assert_eq!(store.failure, None);
+    assert!(effects.starts.is_empty());
+    assert!(effects.reports.is_empty());
+}
+
+#[test]
+fn lease_lost_at_completion_fails_for_retry() {
+    let mut store = FakeStore {
+        binding: Some(active()),
+        lease_lost: true,
+        ..FakeStore::default()
+    };
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost {
+        events: VecDeque::from([(5, end())]),
+        sends: VecDeque::from([Ok(accepted(SignalAction::Wake, true))]),
+        ..FakeHost::default()
+    });
+    assert_eq!(
+        dispatch(
+            &mut store,
+            &mut effects,
+            &mut sessions,
+            &pending(Some("go"))
+        ),
+        Ok(())
+    );
+    assert_eq!(store.log, ["lookup", "complete", "fail"]);
+    assert_eq!(
+        store.failure,
+        Some(pending_failure(
+            3_000,
+            "Factory kickoff lease was lost before completion.",
+            FailureCode::Unknown,
+        ))
+    );
+}
+
+#[test]
+fn renewal_failure_fails_even_after_the_run_record() {
+    let mut store = FakeStore {
+        binding: Some(active()),
+        renewal_failure: Some("Factory dispatch lease was lost during execution.".into()),
+        ..FakeStore::default()
+    };
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost {
+        events: VecDeque::from([(5, end())]),
+        sends: VecDeque::from([Ok(accepted(SignalAction::Wake, true))]),
+        ..FakeHost::default()
+    });
+    assert_eq!(
+        dispatch(
+            &mut store,
+            &mut effects,
+            &mut sessions,
+            &pending(Some("go"))
+        ),
+        Ok(())
+    );
+    assert_eq!(store.log, ["lookup", "fail"]);
+    assert_eq!(effects.starts, ["factory-kickoff:K:2"]);
+    assert_eq!(
+        store.failure,
+        Some(pending_failure(
+            3_000,
+            "Factory dispatch lease was lost during execution.",
+            FailureCode::Unknown,
+        ))
+    );
+}
+
+#[test]
+fn raw_send_failure_is_sanitized_before_it_is_stored() {
+    let mut store = FakeStore {
+        binding: Some(active()),
+        ..FakeStore::default()
+    };
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost {
+        sends: VecDeque::from([Err(SendError::Raw("token sk-abcdef123456 rejected".into()))]),
+        ..FakeHost::default()
+    });
+    assert_eq!(
+        dispatch(
+            &mut store,
+            &mut effects,
+            &mut sessions,
+            &pending(Some("go"))
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        store.failure.as_ref().map(|f| f.failure_code),
+        Some(FailureCode::NotificationDeliveryFailed)
+    );
+    assert!(store.failure.as_ref().is_some_and(|f| {
+        !f.last_error.contains("sk-abcdef123456")
+            && f.last_error
+                .starts_with("Factory notification delivery failed")
+    }));
+}
+
+#[test]
+fn overdue_run_at_settle_is_reported_once_and_marked_terminal() {
+    let overdue = "Factory kickoff run is still in flight after 2 hours and needs a person.";
+    let mut store = FakeStore {
+        binding: Some(active()),
+        ..FakeStore::default()
+    };
+    let mut effects = FakeEffects::default();
+    let mut sessions = sessions_with(FakeHost {
+        active: true,
+        sends: VecDeque::from([Ok(accepted(SignalAction::Wake, true))]),
+        ..FakeHost::default()
+    });
+    let mut record = pending(Some("go"));
+    record.attempts = 100;
+    assert_eq!(
+        dispatch(&mut store, &mut effects, &mut sessions, &record),
+        Ok(())
+    );
+    assert_eq!(
+        store.failure,
+        Some(PendingFailure {
+            available_at_ms: 61_000,
+            last_error: overdue.into(),
+            failure_code: FailureCode::RunOverdue,
+            terminal: true,
+        })
+    );
+    assert_eq!(effects.starts, ["factory-kickoff:K:100"]);
+    assert_eq!(
+        effects.reports,
+        [RunEndFailure {
+            binding: active(),
+            started_by: "u1".into(),
+            since_ms: 0,
+            failure_code: FailureCode::RunOverdue,
+            reason: overdue.into(),
+        }]
     );
 }
