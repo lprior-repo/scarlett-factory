@@ -159,6 +159,83 @@ fn stable_cache_key(tasks: &[Task]) -> String {
     format!("tasks:{}", fingerprints.join("|"))
 }
 
+/// The user message a signal reaches the model as (`signalToLLMMessage`,
+/// `signals-CqR_iWkg.js:267`): `signalToXmlMarkup` of the signal. The signal's
+/// `contents` may carry its own closing tag, which is escaped (`escapeXml`).
+pub(super) fn to_llm_message(signal: &Value) -> Value {
+    let tag = signal["tagName"].as_str().unwrap_or_default();
+    let contents = signal["contents"].as_str().unwrap_or_default();
+    let attributes = attributes_xml(&signal["attributes"]);
+    let markup = if contents.is_empty() {
+        format!("<{tag}{attributes} />")
+    } else {
+        format!(
+            "<{tag}{attributes}>{}</{tag}>",
+            escape_closing_tag(contents, tag)
+        )
+    };
+    json!({"role": "user", "content": markup})
+}
+
+/// `signalAttributesToXml`: null attributes dropped, names sorted, values escaped.
+fn attributes_xml(attributes: &Value) -> String {
+    let Some(map) = attributes.as_object() else {
+        return String::new();
+    };
+    let sorted: std::collections::BTreeMap<&String, &Value> =
+        map.iter().filter(|(_, value)| !value.is_null()).collect();
+    let rendered: Vec<String> = sorted
+        .into_iter()
+        .map(|(key, value)| {
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            format!("{key}=\"{}\"", escape_xml_attribute(&text))
+        })
+        .collect();
+    if rendered.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", rendered.join(" "))
+    }
+}
+
+/// Replaces each `</tag\s*>` in `contents` (case-insensitive) with its escaped
+/// form. ASCII lowercasing keeps byte offsets, so the match indexes `contents`.
+fn escape_closing_tag(contents: &str, tag: &str) -> String {
+    let lower = contents.to_ascii_lowercase();
+    let needle = format!("</{}", tag.to_ascii_lowercase());
+    let mut out = String::with_capacity(contents.len());
+    let mut cursor = 0;
+    while let Some(found) = lower[cursor..].find(&needle).map(|at| cursor + at) {
+        let after = found + needle.len();
+        let rest = &contents[after..];
+        let trimmed = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        if !trimmed.starts_with('>') {
+            out.push_str(&contents[cursor..after]);
+            cursor = after;
+            continue;
+        }
+        let end = contents.len() - trimmed.len() + 1;
+        out.push_str(&contents[cursor..found]);
+        out.push_str(&escape_xml(&contents[found..end]));
+        cursor = end;
+    }
+    out.push_str(&contents[cursor..]);
+    out
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn escape_xml_attribute(value: &str) -> String {
+    escape_xml(value).replace('"', "&quot;")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +298,44 @@ mod tests {
         let value = signal(&prior, &current, true, 10).expect("snapshot");
         assert_eq!(value["mode"], "snapshot");
         assert_eq!(value["tagName"], "current-task-list");
+    }
+
+    #[test]
+    fn empty_contents_render_a_self_closing_tag_with_sorted_attributes() {
+        let signal = json!({
+            "tagName": "task-list-update",
+            "contents": "",
+            "attributes": {"z": 1, "a": null, "m": "x"},
+        });
+        assert_eq!(
+            to_llm_message(&signal),
+            json!({"role": "user", "content": "<task-list-update m=\"x\" z=\"1\" />"})
+        );
+    }
+
+    #[test]
+    fn contents_escape_their_own_closing_tag_and_markup() {
+        let signal = json!({
+            "tagName": "current-task-list",
+            "contents": "a < b & </CURRENT-TASK-LIST > c",
+            "attributes": {"count": 2},
+        });
+        assert_eq!(
+            to_llm_message(&signal)["content"],
+            "<current-task-list count=\"2\">a < b & &lt;/CURRENT-TASK-LIST &gt; c</current-task-list>"
+        );
+    }
+
+    #[test]
+    fn attribute_values_escape_quotes_and_markup() {
+        let signal = json!({
+            "tagName": "t",
+            "contents": "",
+            "attributes": {"k": "a\"<b>&"},
+        });
+        assert_eq!(
+            to_llm_message(&signal)["content"],
+            "<t k=\"a&quot;&lt;b&gt;&amp;\" />"
+        );
     }
 }
