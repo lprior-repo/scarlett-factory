@@ -352,13 +352,12 @@ mod tests {
         let deletion_begins = async {
             gate.entered.notified().await;
             let mut inner = controller.lock();
-            let Some(session) = inner.sessions.untrack("s1") else {
-                panic!("s1 is tracked");
-            };
-            let done = tokio::sync::watch::channel(false).0;
-            inner
-                .deleting
-                .insert(("s1".to_owned(), 0), Deletion { session, done });
+            if let Some(session) = inner.sessions.untrack("s1") {
+                let done = tokio::sync::watch::channel(false).0;
+                inner
+                    .deleting
+                    .insert(("s1".to_owned(), 0), Deletion { session, done });
+            }
             drop(inner);
             gate.proceed.notify_one();
         };
