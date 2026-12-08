@@ -209,7 +209,7 @@ async fn prepare_in_tx<S: CardStore>(
         };
         let active = sqlx::query(
             "SELECT 1 FROM factory_run_bindings
-             WHERE id::text = $1 AND org_id = $2 AND factory_project_id = $3
+             WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
                AND work_item_id = $4 AND role = $5 AND status = 'active'",
         )
         .bind(expected)
@@ -388,7 +388,7 @@ async fn replayable<S: CardStore>(
 ) -> Result<Option<(S::Card, RunBinding)>, PrepareRunStartError<S::Error>> {
     let Some(row) = sqlx::query(&format!(
         "SELECT {BINDING_COLUMNS}, status FROM factory_run_bindings
-         WHERE id::text = $1 AND org_id = $2 AND factory_project_id = $3"
+         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3"
     ))
     .bind(&prior.binding_id)
     .bind(ctx.org_id)
