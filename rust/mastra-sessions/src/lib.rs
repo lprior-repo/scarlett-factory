@@ -4,6 +4,7 @@
 //! source-control session creation rules. Storage and controller I/O stay with
 //! the caller; every function here takes the already-loaded values.
 
+pub mod first_captures;
 pub mod memory_resource;
 pub mod session_create;
 pub mod session_title;
