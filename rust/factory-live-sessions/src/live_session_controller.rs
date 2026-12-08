@@ -26,18 +26,28 @@ pub trait SessionHost<S>: Sync {
     fn session_deleted(&self, session: &S);
 }
 
+/// A session whose deletion has started. It has already left the registry; `done` fires once
+/// the deletion has finished.
+struct Deletion<S> {
+    session: S,
+    done: watch::Sender<bool>,
+}
+
 struct Inner<S> {
     sessions: LiveSessions<S>,
-    /// Deletions in progress, by session id. Each sender fires once its deletion has finished.
-    deleting: HashMap<String, watch::Sender<bool>>,
+    /// Deletions in progress, by session id and generation.
+    deleting: HashMap<(String, u64), Deletion<S>>,
 }
 
 /// What `set_resource_id` does once the registry lock is released.
 enum ResourceStep {
-    /// A deletion is in progress: wait for it, then leave the session alone.
-    Wait(watch::Receiver<bool>),
-    /// Release the thread lock, then change the identity.
-    Release(Option<String>),
+    /// No session is tracked under the id, but deletions of it are in progress: wait for all.
+    Wait(Vec<watch::Receiver<bool>>),
+    /// Release the thread lock of the tracked generation, then change its identity.
+    Release {
+        generation: u64,
+        thread_id: Option<String>,
+    },
 }
 
 /// The sessions this process has materialized, with the controller operations on them.
@@ -71,29 +81,53 @@ impl<S: LiveSession, H: SessionHost<S>> NativeLiveSessions<S, H> {
     /// The lock-only part of `set_resource_id`, kept sync so no guard crosses an await.
     fn begin_resource_change(&self, session_id: &str) -> Result<ResourceStep, String> {
         let guard = self.lock();
-        if let Some(deletion) = guard.deleting.get(session_id) {
-            return Ok(ResourceStep::Wait(deletion.subscribe()));
+        match (
+            guard.sessions.session(session_id),
+            guard.sessions.generation(session_id),
+        ) {
+            (Some(session), Some(generation)) => Ok(ResourceStep::Release {
+                generation,
+                thread_id: session.thread_id(),
+            }),
+            _ => {
+                let deletions: Vec<_> = guard
+                    .deleting
+                    .iter()
+                    .filter(|((id, _), _)| id == session_id)
+                    .map(|(_, deletion)| deletion.done.subscribe())
+                    .collect();
+                if deletions.is_empty() {
+                    Err(format!("no live session {session_id}"))
+                } else {
+                    Ok(ResourceStep::Wait(deletions))
+                }
+            }
         }
-        let session = guard
-            .sessions
-            .session(session_id)
-            .ok_or_else(|| format!("no live session {session_id}"))?;
-        Ok(ResourceStep::Release(session.thread_id()))
     }
 
-    /// The identity change once the thread lock is released. A deletion that began during the
-    /// release has already claimed the session, so the change is dropped rather than applied.
-    fn finish_resource_change(&self, session_id: &str, resource_id: &str) -> Result<(), String> {
+    /// The identity change once the thread lock is released. A replacement or deletion that
+    /// began during the release has taken the session's place, so the change is dropped.
+    fn finish_resource_change(
+        &self,
+        session_id: &str,
+        generation: u64,
+        resource_id: &str,
+    ) -> Result<(), String> {
         let mut guard = self.lock();
         let Inner { sessions, deleting } = &mut *guard;
-        if deleting.contains_key(session_id) {
+        if sessions.generation(session_id) == Some(generation) {
+            if let Some(session) = sessions.session_mut(session_id) {
+                self.host.set_resource_id(session, resource_id);
+            }
             return Ok(());
         }
-        let session = sessions
-            .session_mut(session_id)
-            .ok_or_else(|| format!("no live session {session_id}"))?;
-        self.host.set_resource_id(session, resource_id);
-        Ok(())
+        let taken = sessions.generation(session_id).is_some()
+            || deleting.keys().any(|(id, _)| id == session_id);
+        if taken {
+            Ok(())
+        } else {
+            Err(format!("no live session {session_id}"))
+        }
     }
 }
 
@@ -103,34 +137,37 @@ where
     H: SessionHost<S> + Send + Sync + 'static,
 {
     fn live_session_exists(&self, session_id: &str) -> bool {
-        self.lock().sessions.session(session_id).is_some()
+        let guard = self.lock();
+        guard.sessions.session(session_id).is_some()
+            || guard.deleting.keys().any(|(id, _)| id == session_id)
     }
 
     /// The deletion runs on a spawned task, so a caller that stops waiting leaves it to finish,
-    /// as `deleteSession`'s own promise does. Absent sessions, and sessions already being
-    /// deleted, are a no-op. No lock is held across the lock release.
+    /// as `deleteSession`'s own promise does. Absent sessions are a no-op. The session leaves
+    /// the registry before the thread lock is released, and its deleted notification always
+    /// fires, even when a replacement has been tracked under the same id meanwhile.
     async fn delete_session(&self, session_id: &str) -> Result<(), String> {
-        let (thread_id, generation) = {
+        let (thread_id, key) = {
             let mut guard = self.lock();
-            let Inner { sessions, deleting } = &mut *guard;
-            if deleting.contains_key(session_id) {
-                return Ok(());
-            }
-            let Some(generation) = sessions.generation(session_id) else {
+            let Some(generation) = guard.sessions.generation(session_id) else {
                 return Ok(());
             };
-            let Some(session) = sessions.session_mut(session_id) else {
+            let Some(mut session) = guard.sessions.untrack_generation(session_id, generation)
+            else {
                 return Ok(());
             };
-            self.host.abort_local(session);
+            self.host.abort_local(&mut session);
             let thread_id = session.thread_id();
-            deleting.insert(session_id.to_owned(), watch::channel(false).0);
-            (thread_id, generation)
+            let key = (session_id.to_owned(), generation);
+            let done = watch::channel(false).0;
+            guard
+                .deleting
+                .insert(key.clone(), Deletion { session, done });
+            (thread_id, key)
         };
         let inner = Arc::clone(&self.inner);
         let runs = Arc::clone(&self.runs);
         let host = Arc::clone(&self.host);
-        let session_id = session_id.to_owned();
         let deletion = tokio::spawn(async move {
             let released = match &thread_id {
                 Some(thread_id) => host.clear_and_release_lock(thread_id).await,
@@ -140,11 +177,8 @@ where
                 runs.finish_thread(thread_id);
             }
             let mut guard = inner.lock().unwrap_or_else(PoisonError::into_inner);
-            let Inner { sessions, deleting } = &mut *guard;
-            if let Some(done) = deleting.remove(&session_id) {
+            if let Some(Deletion { session, done }) = guard.deleting.remove(&key) {
                 done.send_replace(true);
-            }
-            if let Some(session) = sessions.untrack_generation(&session_id, generation) {
                 host.session_deleted(&session);
             }
             released
@@ -152,22 +186,27 @@ where
         deletion.await.map_err(|error| error.to_string())?
     }
 
-    /// `setResourceId` waits out a deletion in progress and then leaves the session alone.
+    /// `setResourceId` waits out the deletions in progress when no replacement is tracked.
     /// Otherwise the thread lock is released first (a release failure is ignored), and only
-    /// then does the identity change.
+    /// then does the identity of the tracked generation change.
     async fn set_resource_id(&self, session_id: &str, resource_id: &str) -> Result<(), String> {
         match self.begin_resource_change(session_id)? {
-            ResourceStep::Wait(mut deletion) => {
-                // `wait_for` errs only once the sender is gone, which the deletion never does
-                // before it fires.
-                let _ = deletion.wait_for(|done| *done).await;
+            ResourceStep::Wait(deletions) => {
+                for mut deletion in deletions {
+                    // `wait_for` errs only once the sender is gone, which a deletion never does
+                    // before it fires.
+                    let _ = deletion.wait_for(|done| *done).await;
+                }
                 Ok(())
             }
-            ResourceStep::Release(thread_id) => {
+            ResourceStep::Release {
+                generation,
+                thread_id,
+            } => {
                 if let Some(thread_id) = &thread_id {
                     let _ = self.host.clear_and_release_lock(thread_id).await;
                 }
-                self.finish_resource_change(session_id, resource_id)
+                self.finish_resource_change(session_id, generation, resource_id)
             }
         }
     }
@@ -312,19 +351,24 @@ mod tests {
         let change = controller.set_resource_id("s1", "r9");
         let deletion_begins = async {
             gate.entered.notified().await;
-            controller
-                .lock()
+            let mut inner = controller.lock();
+            let Some(session) = inner.sessions.untrack("s1") else {
+                panic!("s1 is tracked");
+            };
+            let done = tokio::sync::watch::channel(false).0;
+            inner
                 .deleting
-                .insert("s1".to_owned(), tokio::sync::watch::channel(false).0);
+                .insert(("s1".to_owned(), 0), Deletion { session, done });
+            drop(inner);
             gate.proceed.notify_one();
         };
         let (result, ()) = tokio::join!(change, deletion_begins);
         assert_eq!(result, Ok(()));
         let resource = controller
             .lock()
-            .sessions
-            .session("s1")
-            .map(|session| session.resource.clone());
+            .deleting
+            .get(&("s1".to_owned(), 0))
+            .map(|deletion| deletion.session.resource.clone());
         assert_eq!(resource, Some("r0".to_owned()));
     }
 
@@ -358,6 +402,7 @@ mod tests {
         };
         let (result, ()) = tokio::join!(controller.delete_session("s1"), replacement);
         assert_eq!(result, Ok(()));
+        assert!(log(&controller).contains(&"deleted:s1".to_owned()));
         let resource = controller
             .lock()
             .sessions
