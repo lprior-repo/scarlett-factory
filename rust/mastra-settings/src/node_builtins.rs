@@ -5,8 +5,17 @@
 /// Source of the Node-internal module `id` (e.g. `events`, `internal/util`), if vendored.
 pub fn source(id: &str) -> Option<&'static str> {
     Some(match id {
+        "async_hooks" => include_str!("../node-lib/async_hooks.js"),
         "events" => include_str!("../node-lib/events.js"),
         "internal/assert" => include_str!("../node-lib/internal/assert.js"),
+        "internal/async_context_frame" => include_str!("../node-lib/internal/async_context_frame.js"),
+        "internal/async_hooks" => include_str!("../node-lib/internal/async_hooks.js"),
+        "internal/async_local_storage/async_context_frame" => {
+            include_str!("../node-lib/internal/async_local_storage/async_context_frame.js")
+        }
+        "internal/async_local_storage/async_hooks" => {
+            include_str!("../node-lib/internal/async_local_storage/async_hooks.js")
+        }
         "internal/errors" => include_str!("../node-lib/internal/errors.js"),
         "internal/events/abort_listener" => {
             include_str!("../node-lib/internal/events/abort_listener.js")
@@ -15,6 +24,7 @@ pub fn source(id: &str) -> Option<&'static str> {
         "internal/per_context/primordials" => {
             include_str!("../node-lib/internal/per_context/primordials.js")
         }
+        "internal/promise_hooks" => include_str!("../node-lib/internal/promise_hooks.js"),
         "internal/util" => include_str!("../node-lib/internal/util.js"),
         "internal/util/inspect" => include_str!("../node-lib/internal/util/inspect.js"),
         "internal/util/types" => include_str!("../node-lib/internal/util/types.js"),

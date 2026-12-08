@@ -188,6 +188,152 @@ const cliOptions = {
   "--no-deprecation": false,
 };
 
+// async_wrap state. Node's C++ owns these arrays and JS reads them through the binding object, so
+// each array is created once and shared by reference; `async_ids_stack` is replaced only when it grows.
+const asyncProviderNames = [
+  "NONE", "DIRHANDLE", "DNSCHANNEL", "ELDHISTOGRAM", "FILEHANDLE", "FILEHANDLECLOSEREQ", "BLOBREADER",
+  "FSEVENTWRAP", "FSREQCALLBACK", "FSREQPROMISE", "GETADDRINFOREQWRAP", "GETNAMEINFOREQWRAP",
+  "HEAPSNAPSHOT", "HTTP2SESSION", "HTTP2STREAM", "HTTP2PING", "HTTP2SETTINGS", "HTTPINCOMINGMESSAGE",
+  "HTTPCLIENTREQUEST", "LOCKS", "JSSTREAM", "JSUDPWRAP", "MESSAGEPORT", "PIPECONNECTWRAP",
+  "PIPESERVERWRAP", "PIPEWRAP", "PROCESSWRAP", "PROMISE", "QUERYWRAP", "QUIC_ENDPOINT", "QUIC_LOGSTREAM",
+  "QUIC_PACKET", "QUIC_SESSION", "QUIC_STREAM", "QUIC_UDP", "SHUTDOWNWRAP", "SIGNALWRAP", "STATWATCHER",
+  "STREAMPIPE", "TCPCONNECTWRAP", "TCPSERVERWRAP", "TCPWRAP", "TTYWRAP", "UDPSENDWRAP", "UDPWRAP",
+  "SIGINTWATCHDOG", "WORKER", "WORKERCPUPROFILE", "WORKERCPUUSAGE", "WORKERHEAPPROFILE",
+  "WORKERHEAPSNAPSHOT", "WORKERHEAPSTATISTICS", "WRITEWRAP", "ZLIB", "CHECKPRIMEREQUEST",
+  "PBKDF2REQUEST", "KEYPAIRGENREQUEST", "KEYGENREQUEST", "KEYEXPORTREQUEST", "ARGON2REQUEST",
+  "CIPHERREQUEST", "DERIVEBITSREQUEST", "HASHREQUEST", "RANDOMBYTESREQUEST", "RANDOMPRIMEREQUEST",
+  "SCRYPTREQUEST", "SIGNREQUEST", "TLSWRAP", "VERIFYREQUEST",
+];
+const asyncHookFields = new Uint32Array([0, 0, 0, 0, 0, 0, 1, 1, 0]);
+const asyncIdFields = new Float64Array([1, 0, 1, -1]);
+const asyncExecutionResources = [];
+const asyncTopLevelResource = {};
+const asyncPromiseHooks = [undefined, undefined, undefined, undefined];
+const asyncDestroyQueue = [];
+let asyncNativeHooks;
+let asyncDestroyScheduled = false;
+let asyncContinuationData;
+const kCheck = 6;
+const kStackLength = 7;
+const kExecutionAsyncId = 0;
+const kTriggerAsyncId = 1;
+
+function drainAsyncDestroyQueue() {
+  asyncDestroyScheduled = false;
+  for (const asyncId of asyncDestroyQueue.splice(0)) asyncNativeHooks.destroy(asyncId);
+}
+
+function queueAsyncDestroy(asyncId) {
+  asyncDestroyQueue.push(asyncId);
+  if (!asyncDestroyScheduled) {
+    asyncDestroyScheduled = true;
+    Promise.resolve().then(drainAsyncDestroyQueue);
+  }
+}
+
+// Node runs destroy hooks when the resource is collected; QuickJS reports that through a
+// finalization callback, which is the only collection signal available here.
+const asyncDestroyRegistry = new FinalizationRegistry(({ asyncId, destroyed }) => {
+  if (destroyed?.destroyed !== true) queueAsyncDestroy(asyncId);
+});
+
+const asyncWrap = {
+  async_hook_fields: asyncHookFields,
+  async_id_fields: asyncIdFields,
+  async_ids_stack: new Float64Array(32),
+  execution_async_resources: asyncExecutionResources,
+  constants: {
+    kInit: 0, kBefore: 1, kAfter: 2, kDestroy: 3, kPromiseResolve: 4, kTotals: 5, kCheck,
+    kExecutionAsyncId, kTriggerAsyncId, kAsyncIdCounter: 2, kDefaultTriggerAsyncId: 3,
+    kUsesExecutionAsyncResource: 8, kStackLength,
+  },
+  Providers: Object.fromEntries(asyncProviderNames.map((name, index) => [name, index])),
+  setupHooks(hooks) {
+    asyncNativeHooks = hooks;
+  },
+  // QuickJS never calls back through the async-hooks trampoline, so the callback is accepted and unused.
+  setCallbackTrampoline() {},
+  pushAsyncContext(asyncId, triggerAsyncId) {
+    const offset = asyncHookFields[kStackLength];
+    if (offset * 2 >= asyncWrap.async_ids_stack.length) {
+      const grown = new Float64Array(asyncWrap.async_ids_stack.length * 2);
+      grown.set(asyncWrap.async_ids_stack);
+      asyncWrap.async_ids_stack = grown;
+    }
+    asyncWrap.async_ids_stack[offset * 2] = asyncIdFields[kExecutionAsyncId];
+    asyncWrap.async_ids_stack[offset * 2 + 1] = asyncIdFields[kTriggerAsyncId];
+    asyncHookFields[kStackLength] = offset + 1;
+    asyncIdFields[kExecutionAsyncId] = asyncId;
+    asyncIdFields[kTriggerAsyncId] = triggerAsyncId;
+  },
+  popAsyncContext(asyncId) {
+    const stackLength = asyncHookFields[kStackLength];
+    if (stackLength === 0) return false;
+    if (asyncHookFields[kCheck] > 0 && asyncIdFields[kExecutionAsyncId] !== asyncId) {
+      throw new Error(
+        `async hook stack has become corrupted (actual: ${asyncIdFields[kExecutionAsyncId]}, expected: ${asyncId})`,
+      );
+    }
+    const offset = stackLength - 1;
+    asyncIdFields[kExecutionAsyncId] = asyncWrap.async_ids_stack[2 * offset];
+    asyncIdFields[kTriggerAsyncId] = asyncWrap.async_ids_stack[2 * offset + 1];
+    asyncExecutionResources.length = offset;
+    asyncHookFields[kStackLength] = offset;
+    return offset > 0;
+  },
+  executionAsyncResource(index) {
+    return index === 0 ? asyncTopLevelResource : undefined;
+  },
+  clearAsyncIdStack() {
+    asyncIdFields[kExecutionAsyncId] = 0;
+    asyncIdFields[kTriggerAsyncId] = 0;
+    asyncHookFields[kStackLength] = 0;
+    asyncExecutionResources.length = 0;
+  },
+  queueDestroyAsyncId: queueAsyncDestroy,
+  // QuickJS has no promise hook API; the values are stored so getPromiseHooks reports what was set.
+  setPromiseHooks(init, before, after, settled) {
+    asyncPromiseHooks.splice(0, 4, init, before, after, settled);
+  },
+  getPromiseHooks() {
+    return [...asyncPromiseHooks];
+  },
+  registerDestroyHook(resource, asyncId, destroyed) {
+    asyncDestroyRegistry.register(resource, { asyncId, destroyed });
+  },
+};
+
+const errorsBinding = {
+  exitCodes: {
+    kNoFailure: 0, kGenericUserError: 1, kInternalJSParseError: 3, kInternalJSEvaluationFailure: 4,
+    kV8FatalError: 5, kInvalidFatalExceptionMonkeyPatching: 6, kExceptionInFatalExceptionHandler: 7,
+    kInvalidCommandLineArgument: 9, kBootstrapFailure: 10, kInvalidCommandLineArgument2: 12,
+    kUnsettledTopLevelAwait: 13, kStartupSnapshotFailure: 14, kAbort: 134,
+  },
+  triggerUncaughtException(error) {
+    throw error;
+  },
+};
+
+const symbols = Object.fromEntries(
+  [
+    "fs_use_promises_symbol", "async_id_symbol", "constructor_key_symbol", "handle_onclose",
+    "no_message_symbol", "messaging_deserialize_symbol", "imported_cjs_symbol",
+    "messaging_transfer_symbol", "messaging_clone_symbol", "messaging_transfer_list_symbol", "oninit",
+    "owner_symbol", "onpskexchange", "resource_symbol", "trigger_async_id_symbol",
+    "source_text_module_default_hdo", "vm_context_no_contextify", "vm_dynamic_import_default_internal",
+    "vm_dynamic_import_main_context_default", "vm_dynamic_import_missing_flag",
+    "vm_dynamic_import_no_callback",
+  ].map((name) => [name, Symbol(name)]),
+);
+
+const asyncContextFrame = {
+  getContinuationPreservedEmbedderData: () => asyncContinuationData,
+  setContinuationPreservedEmbedderData: (value) => {
+    asyncContinuationData = value;
+  },
+};
+
 const bindings = {
   constants: () => ({ os: { signals }, fs: {}, crypto: {}, zlib: {}, trace: {} }),
   config: () => ({ hasIntl: false, hasInspector: false, noBrowserGlobals: false, bits: 64 }),
@@ -222,6 +368,15 @@ const bindings = {
     sleep: () => {},
     guessHandleType: () => "UNKNOWN",
   }),
+  async_wrap: () => asyncWrap,
+  errors: () => errorsBinding,
+  task_queue: () => ({
+    enqueueMicrotask: (fn) => {
+      Promise.resolve().then(fn);
+    },
+  }),
+  symbols: () => symbols,
+  async_context_frame: () => asyncContextFrame,
 };
 
 function internalBinding(name) {
@@ -305,6 +460,7 @@ function requireBuiltin(id) {
     source,
   );
   run(module.exports, requireBuiltin, module, process, internalBinding, primordialsObject());
+  if (id === "internal/async_hooks") internalBinding("async_wrap").setupHooks(module.exports.nativeHooks);
   return module.exports;
 }
 

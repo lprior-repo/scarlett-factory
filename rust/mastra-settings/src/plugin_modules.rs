@@ -20,6 +20,17 @@ const INTERNAL_PREFIX: &str = "scarlett-internal:";
 const LOADER_MODULE: &str = "scarlett-internal:node-loader";
 const NODE_LOADER_SOURCE: &str = include_str!("plugin_node_loader.js");
 const EVENTS_SPECIFIER: &str = "node:events";
+const ASYNC_HOOKS_SPECIFIER: &str = "node:async_hooks";
+/// Named exports of `node:async_hooks` in Node 24.14.0: its ES namespace keys besides `default`.
+const ASYNC_HOOKS_EXPORTS: [&str; 7] = [
+    "AsyncLocalStorage",
+    "AsyncResource",
+    "asyncWrapProviders",
+    "createHook",
+    "executionAsyncId",
+    "executionAsyncResource",
+    "triggerAsyncId",
+];
 /// Named exports of `node:events` in Node 24.14.0: its ES namespace keys besides `default`.
 const EVENTS_EXPORTS: [&str; 15] = [
     "EventEmitter",
@@ -115,6 +126,9 @@ impl Loader for NodeLoader {
         }
         if name == EVENTS_SPECIFIER {
             return Module::declare(ctx.clone(), name, node_facade_source("events", &EVENTS_EXPORTS));
+        }
+        if name == ASYNC_HOOKS_SPECIFIER {
+            return Module::declare(ctx.clone(), name, node_facade_source("async_hooks", &ASYNC_HOOKS_EXPORTS));
         }
         if name == PATH_SPECIFIER {
             return Module::declare(ctx.clone(), name, PATH_SOURCE);
