@@ -152,10 +152,21 @@ fn row_by_id<'a>(rows: &'a [Row], id: &str) -> Result<&'a Row, Box<dyn std::erro
         .ok_or_else(|| format!("row {id} missing").into())
 }
 
+/// The URL `scripts/pg-lab-run.sh` creates its throwaway database under. The test
+/// drops and recreates a table, so it runs only against exactly this database.
+const PG_LAB_TEST_URL: &str =
+    "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
+
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "needs PG_URL and pgvector; run via scripts/pg-lab-run.sh"]
 async fn observation_table_matches_recorded_rows_and_mutations() -> TestResult {
     let url = std::env::var("PG_URL")?;
+    if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes") {
+        return Err("refusing to drop tables: set SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes (scripts/pg-lab-run.sh does)".into());
+    }
+    if url != PG_LAB_TEST_URL {
+        return Err(format!("refusing to drop tables: PG_URL must be {PG_LAB_TEST_URL} (scripts/pg-lab-run.sh sets it)").into());
+    }
     let (client, connection) = tokio_postgres::connect(&url, NoTls).await?;
     let connection_task = tokio::spawn(connection);
 
