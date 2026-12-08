@@ -22,6 +22,8 @@ pub mod reply_source;
 pub mod request;
 pub mod responses_stream;
 pub mod responses_wire;
+pub mod rig_boundary;
+pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod step_observer;
 pub mod turn_loop;
