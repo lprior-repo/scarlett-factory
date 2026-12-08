@@ -43,6 +43,7 @@ host_tmp="$HOME/.cache/tmp"
 mkdir -p -- "$host_tmp"
 export TMPDIR="$host_tmp"
 PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+export PGPORT=$PG_PORT
 replay_only=${SCARLETT_REPLAY_ONLY:-}
 run_root=$(mktemp -d "$host_tmp/scarlett-all-replays.XXXXXX")
 chmod 700 "$run_root"
