@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
-# Privilege-fault harness for the owner transfer. The native binary runs as the app role `factory`, a non-superuser
-# with no table rights of its own. `scarlett_boot` is a fixture-only superuser that owns the database and creates
-# the table. Boot gets temporary table rights for `factory`; after readiness and the seed, each phase revokes one
-# privilege, expects the PostgreSQL error as a raw 500, then restores it. No Node is on PATH.
+# Privilege-fault harness for the owner transfer. The app role `factory` is a non-superuser with no table rights of
+# its own. `scarlett_boot` is a fixture-only superuser that owns the database and creates the table. Boot gets
+# temporary table rights for `factory`; after readiness and the seed, each phase revokes one privilege, expects the
+# PostgreSQL error as a raw 500, then restores it. Native mode runs the binary with no Node on PATH. With
+# SCARLETT_PARITY_ORIGINAL_APP set, the same phases run that private original Mastra app (`npm run dev`) instead,
+# with SCARLETT_PARITY_NODE_BIN (a Node 24 bin dir) first on PATH.
 set -euo pipefail
 
 if [[ ${1:-} == --inner ]]; then
   shift
   inner() {
     local db=${SCARLETT_PARITY_DB:-scarlett_rust_parity} port=$SCARLETT_PARITY_PG_PORT
+    app_log="$LAB/app.log"
     local owner_path=/api/agent-controller/code/sessions/local/threads/owner-t-other/owner
     local -a admin=(psql -h 127.0.0.1 -p "$port" -U scarlett_boot -d "$db" -v ON_ERROR_STOP=1 -q)
     server=""
     cleanup() {
       [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
       pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
+      cat "$app_log" >&2 2>/dev/null || true
     }
     trap cleanup EXIT
 
@@ -24,19 +28,30 @@ if [[ ${1:-} == --inner ]]; then
       -c "GRANT CONNECT ON DATABASE $db TO factory" -c "GRANT USAGE ON SCHEMA public TO factory"
 
     start_app() {
-      local deadline=$((SECONDS + 60))
-      setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL="postgres://factory:factory@127.0.0.1:$port/$db" \
-        SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
-        FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
-        "$BINARY" >"$LAB/native.log" 2>&1 &
+      local budget=60
+      [[ -z ${ORIGINAL_APP:-} ]] || budget=240
+      local deadline=$((SECONDS + budget))
+      if [[ -n ${ORIGINAL_APP:-} ]]; then
+        setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT="$port" \
+          DATABASE_URL="postgres://factory:factory@127.0.0.1:$port/$db" \
+          SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
+          FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+          FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false \
+          npm --prefix "$ORIGINAL_APP" run dev >"$app_log" 2>&1 &
+      else
+        setsid env -i PATH=/nonexistent HOME="$LAB/home" \
+          DATABASE_URL="postgres://factory:factory@127.0.0.1:$port/$db" \
+          SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
+          FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
+          "$BINARY" >"$app_log" 2>&1 &
+      fi
       server=$!
       while (( SECONDS < deadline )); do
         curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1 && return 0
-        kill -0 "$server" 2>/dev/null || { cat "$LAB/native.log" >&2; return 1; }
+        kill -0 "$server" 2>/dev/null || { cat "$app_log" >&2; return 1; }
         sleep .2
       done
-      cat "$LAB/native.log" >&2
+      cat "$app_log" >&2
       return 1
     }
 
@@ -139,7 +154,7 @@ if [[ ${1:-} == --inner ]]; then
     mark=$(log_mark)
     status=$(call owner-d POST "$owner_path"); show owner-d "$status"
     expect_status "$status" 500 owner-d
-    expect_error owner-d "permission denied for table mastra_threads"
+    expect_error owner-d "Failed to persist owner for thread: owner-t-other"
     echo "-- app-role PG statements/errors:"; log_since "$mark"
     echo "-- rows (must still be someone-else):"; rows
     "${admin[@]}" -c "GRANT UPDATE ON mastra_threads TO factory"
@@ -147,7 +162,7 @@ if [[ ${1:-} == --inner ]]; then
     echo "== PHASE F: DB trigger fault on owner-t-fault (fixture RAISE 'parity owner fault')"
     status=$(call owner-f POST /api/agent-controller/code/sessions/local/threads/owner-t-fault/owner); show owner-f "$status"
     expect_status "$status" 500 owner-f
-    expect_error owner-f "parity owner fault"
+    expect_error owner-f "Failed to persist owner for thread: owner-t-fault"
     echo "-- rows (owner-t-fault must be unchanged):"; rows
 
     echo "== PHASE E: every grant restored, health and healthy transfer"
@@ -167,6 +182,14 @@ app_binary=$(realpath -e -- "${1:?usage: $0 NATIVE_BINARY}")
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 self=$(realpath -e -- "${BASH_SOURCE[0]}")
 [[ -x $app_binary ]] || { printf 'Rust binary is not executable: %s\n' "$app_binary" >&2; exit 2; }
+original_app=""
+if [[ -n ${SCARLETT_PARITY_ORIGINAL_APP:-} ]]; then
+  original_app=$(realpath -e -- "$SCARLETT_PARITY_ORIGINAL_APP")
+  [[ -f $original_app/package.json ]] || { printf 'Not an app dir: %s\n' "$original_app" >&2; exit 2; }
+  : "${SCARLETT_PARITY_NODE_BIN:?set SCARLETT_PARITY_NODE_BIN to the Node 24 bin dir for the original}"
+  PATH="$SCARLETT_PARITY_NODE_BIN:$PATH"
+  command -v npm >/dev/null || { printf 'npm not found in %s\n' "$SCARLETT_PARITY_NODE_BIN" >&2; exit 2; }
+fi
 for tool in bwrap initdb pg_ctl createdb psql curl jq setsid; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
@@ -178,9 +201,14 @@ mkdir -p "$lab/home" "$lab/pgsock"
 initdb -D "$lab/pgdata" --auth=trust --username=scarlett_boot >/dev/null
 printf "log_statement = 'all'\nlog_line_prefix = '%%m user=%%u db=%%d '\n" >> "$lab/pgdata/postgresql.conf"
 
+# The original app writes .mastra and src/mastra/public under its tree; the tree is a private reflink copy, so bind it
+# read-write. Its node_modules and sources stay as they are on disk.
+bind_app=()
+[[ -z $original_app ]] || bind_app=(--bind "$original_app" "$original_app")
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$lab" "$lab" \
-  --proc /proc --dev /dev \
+  "${bind_app[@]}" --proc /proc --dev /dev \
   --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv LAB "$lab" --setenv ROOT "$root" \
   --setenv BINARY "$app_binary" --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" \
   --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" \
+  --setenv ORIGINAL_APP "$original_app" \
   /bin/bash "$self" --inner

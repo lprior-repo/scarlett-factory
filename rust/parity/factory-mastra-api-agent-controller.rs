@@ -404,8 +404,8 @@ fn session_integrations(
 /// Mastra's `transferOwnership` for a thread. Without a viewer the auth middleware answers first; the
 /// session resolves to its thread's resource or to `sessionId`; the owner is the viewer. A stored owner that
 /// is not a string falls back to the controller identity (`mastra-code`); a thread the viewer already owns
-/// is left untouched. A zero-row owner write answers Mastra's `Failed to persist owner` 500; a failed read or
-/// write answers the driver's message as a 500, as Mastra's `handleError` does.
+/// is left untouched. A zero-row or failed owner write answers Mastra's `Failed to persist owner` 500 (its
+/// `setMetadata` wrap); a failed read answers the driver's message as a 500, as Mastra's `handleError` does.
 async fn owner_transfer(
     storage: &ProjectReads,
     author: Option<&str>,
@@ -455,13 +455,12 @@ async fn owner_transfer(
         .await;
         match updated {
             Ok(result) if result.rows_affected() == 1 => {}
-            Ok(_) => {
+            Ok(_) | Err(_) => {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     json!({"error":format!("Failed to persist owner for thread: {thread_id}")}),
                 );
             }
-            Err(error) => return owner_read_failure(&error),
         }
     }
     (StatusCode::OK, json!({"ok":true,"ownerId":author}))
