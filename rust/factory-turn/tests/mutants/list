@@ -10,3 +10,4 @@ always-allow-drops-thread @@@ src/approval_park.rs @@@ \.push\(\(gate\.tool\.clo
 suspension-ignores-binding @@@ src/suspension_mirror.rs @@@ \.is_some_and\(\|b\| b\.resource == s\.resource && b\.thread == s\.thread\) @@@ .is_some()
 delete-for-run-drops-others @@@ src/suspension_mirror.rs @@@ \.partition\(\|s\| s\.run == run\); @@@ .partition(|_| true);
 reregister-keeps-old-tool @@@ src/suspension_mirror.rs @@@ Some\(existing\) => \*existing = record, @@@ Some(existing) => { let tool = existing.tool.clone(); *existing = Suspension { tool, ..record }; }
+respond-ignores-close @@@ src/approval_park.rs @@@ if self\.closed \{\n            return json!\(\{ "accepted": false, "reason": "not_pending" \}\);\n        \} @@@ 
