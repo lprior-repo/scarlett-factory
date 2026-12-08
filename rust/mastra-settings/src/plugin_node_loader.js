@@ -359,18 +359,55 @@ const timersBinding = {
 };
 
 function timerCallbacks() {
-  timerState.callbacks ??= requireBuiltin("internal/timers").getTimerCallbacks(host.drainMicrotasks);
+  timerState.callbacks ??= requireBuiltin("internal/timers").getTimerCallbacks(closeScope);
   return timerState.callbacks;
 }
 
-// Native-initiated calls go through the async_hooks trampoline once hooks are enabled. Afterwards the queued
-// microtasks run, as Node's InternalCallbackScope does when it closes.
-function runNative(fn, ...args) {
-  const result = asyncCallbackTrampoline === undefined
+// Native-initiated calls go through the async_hooks trampoline once hooks are enabled. The queued ticks and
+// microtasks run afterwards, as Node's InternalCallbackScope does when it closes: `runNative` closes at once,
+// `runNativeOpen` leaves the scope open for the caller to close.
+function runNativeOpen(fn, ...args) {
+  return asyncCallbackTrampoline === undefined
     ? fn(...args)
     : asyncCallbackTrampoline(0, {}, fn, ...args);
-  host.drainMicrotasks();
+}
+
+function runNative(fn, ...args) {
+  const result = runNativeOpen(fn, ...args);
+  closeScope();
   return result;
+}
+
+// `task_queue` binding: `internal/process/task_queues` owns the tick queue. `closeScope` is the native side that
+// Node's InternalCallbackScope runs when a callback returns: drain microtasks, then the tick callback if ticks or
+// rejections are pending.
+const tickInfo = new Uint8Array(2); // [kHasTickScheduled, kHasRejectionToWarn]
+let tickCallback;
+const taskQueueBinding = {
+  tickInfo,
+  runMicrotasks: () => host.drainMicrotasks(),
+  setTickCallback(fn) {
+    tickCallback = fn;
+  },
+  enqueueMicrotask: (fn) => {
+    Promise.resolve().then(fn);
+  },
+  promiseRejectEvents: {
+    kPromiseRejectWithNoHandler: 0,
+    kPromiseHandlerAddedAfterReject: 1,
+    kPromiseRejectAfterResolved: 2,
+    kPromiseResolveAfterResolved: 3,
+  },
+  setPromiseRejectCallback: (fn) => host.setPromiseRejectCallback(fn),
+};
+
+function closeScope() {
+  if (tickInfo[0] === 0 && tickInfo[1] === 0) host.drainMicrotasks();
+  if (tickInfo[0] !== 0 || tickInfo[1] !== 0) tickCallback();
+}
+
+export function runNodeClose() {
+  closeScope();
 }
 
 const bindings = {
@@ -448,11 +485,7 @@ const bindings = {
   },
   async_wrap: () => asyncWrap,
   errors: () => errorsBinding,
-  task_queue: () => ({
-    enqueueMicrotask: (fn) => {
-      Promise.resolve().then(fn);
-    },
-  }),
+  task_queue: () => taskQueueBinding,
   symbols: () => symbols,
   async_context_frame: () => asyncContextFrame,
   timers: () => timersBinding,
@@ -493,6 +526,8 @@ function defineLazyProperties(target, id, keys, enumerable = true) {
 
 const process = {
   versions: { node: "24.14.0" },
+  pid: host.pid(),
+  stderr: { isTTY: false, write: (chunk) => { host.writeStderr(String(chunk)); return true; } },
   env: {},
   platform: "linux",
   argv: [],
@@ -541,8 +576,8 @@ function requireBuiltin(id) {
   run(module.exports, requireBuiltin, module, process, internalBinding, primordialsObject());
   if (id === "internal/async_hooks") internalBinding("async_wrap").setupHooks(module.exports.nativeHooks);
   // Node's bootstrap runs `initializeDebugEnv(NODE_DEBUG)` before user code. `internal/timers` calls `debug()`
-  // on every insert, which throws until this runs; the loader passes no `NODE_DEBUG`, as a run without it does.
-  if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(undefined);
+  // on every insert, which throws until this runs.
+  if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(host.nodeDebugEnv());
   return module.exports;
 }
 
@@ -556,9 +591,12 @@ export function runNodeTick() {
   const { processImmediate, processTimers } = timerCallbacks();
   const now = host.monotonicMs();
   if (timerState.nextTimerDue !== 0 && timerState.nextTimerDue <= now) {
-    const ret = runNative(processTimers, now);
+    // `RunTimers` reads processTimers' expiry before its callback scope closes, so a timer that a microtask schedules
+    // from the timer callback is kept.
+    const ret = runNativeOpen(processTimers, now);
     timerState.nextTimerDue = ret === 0 ? 0 : Math.abs(ret);
     timerState.timerRefed = ret > 0;
+    closeScope();
   }
   if (immediateInfo[0] > 0) runNative(processImmediate);
   if (immediateInfo[1] > 0) return 0;
@@ -582,4 +620,27 @@ export function runNodeTick() {
       configurable: true,
     });
   }
+}
+
+// Node's `process` global is a replaceable accessor: reads return the process object, writes replace it.
+Object.defineProperty(globalThis, "process", {
+  __proto__: null,
+  get() {
+    return process;
+  },
+  set(value) {
+    Object.defineProperty(globalThis, "process", { __proto__: null, value, writable: true, enumerable: false, configurable: true });
+  },
+  enumerable: false,
+  configurable: true,
+});
+
+// Node's bootstrap makes `process` an EventEmitter (promise rejections report through `process.emit`) and installs
+// `process.nextTick` from the task queue before user code runs.
+{
+  const EventEmitter = requireBuiltin("events");
+  Object.setPrototypeOf(process, EventEmitter.prototype);
+  EventEmitter.call(process);
+  process._exiting = false;
+  process.nextTick = requireBuiltin("internal/process/task_queues").setupTaskQueue().nextTick;
 }

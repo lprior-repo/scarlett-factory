@@ -1,0 +1,81 @@
+//! A plugin's ref'd interval keeps firing after its load settles, and `clearInterval` from a later callback
+//! stops it, as in Node 24.14.0 (`tests/oracle/generate_node_interval_vectors.mjs`). The case runs in a child
+//! process: the parent's stderr lines are compared with Node's, and the child waits for the timers to finish
+//! after the load returns, as the long-running app does.
+
+use std::fs;
+use std::process::Command;
+use std::time::Duration;
+
+use mastra_settings::plugin_driver::shutdown;
+use mastra_settings::plugin_modules::load_plugin;
+use mastra_settings::plugin_url::file_href;
+use serde_json::json;
+
+const CHILD_ENV: &str = "MASTRA_PLUGIN_DRIVER_CHILD";
+
+#[test]
+fn interval_keeps_firing_after_load_matches_node_24_14() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let dir =
+            std::env::temp_dir().join(format!("mastra-settings-driver-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let entry = dir.join("entry.mjs");
+        fs::write(
+            &entry,
+            "process.stderr.write(\"loaded\\n\");\n\
+             setTimeout(() => {\n\
+               let n = 0;\n\
+               const id = setInterval(() => {\n\
+                 n += 1;\n\
+                 process.stderr.write(`tick ${n}\\n`);\n\
+                 if (n === 3) clearInterval(id);\n\
+               }, 10);\n\
+             }, 300);\n\
+             export default { id: \"oracle\", instructions: \"done\" };\n",
+        )
+        .expect("entry");
+        let input = json!({
+            "record": { "id": "oracle", "scope": "project", "config": {} },
+            "entryPath": file_href(&entry),
+            "pluginDir": dir.to_string_lossy(),
+            "projectRoot": dir.to_string_lossy(),
+            "skillPaths": [],
+            "commandPaths": [],
+        });
+        let outcome = load_plugin(&input.to_string()).expect("load");
+        assert!(
+            outcome.contains("\"active\""),
+            "load did not activate: {outcome}"
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        shutdown();
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+    let exe = std::env::current_exe().expect("test binary");
+    let output = Command::new(exe)
+        .args([
+            "--exact",
+            "interval_keeps_firing_after_load_matches_node_24_14",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .output()
+        .expect("spawn child");
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let got: Vec<&str> = stderr
+        .lines()
+        .filter(|line| *line == "loaded" || line.starts_with("tick "))
+        .collect();
+    assert_eq!(
+        got,
+        ["loaded", "tick 1", "tick 2", "tick 3"],
+        "stderr differs from Node 24.14.0: {stderr}"
+    );
+}

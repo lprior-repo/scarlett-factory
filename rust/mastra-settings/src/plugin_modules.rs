@@ -4,15 +4,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
-use rquickjs::promise::PromiseState;
-use rquickjs::{Context, Ctx, Exception, Function, Module, Promise, Runtime};
+use rquickjs::{Context, Ctx, Exception, Function, Module, Persistent, Promise, Runtime};
 use serde_json::{Map, Value};
 
-use super::node_host::{HOST_MODULE, NodeHost, install_promise_dispatcher, prepare_promise_hooks};
+use super::node_host::{HOST_MODULE, NodeHost, install_promise_dispatcher, prepare_host_slots};
+use super::plugin_driver;
 use super::plugin_entry::normalize;
 use super::plugin_transform::strip_types;
 use super::plugin_url::{FILE_PREFIX, file_href, module_path};
@@ -25,10 +24,10 @@ const EVENTS_SPECIFIER: &str = "node:events";
 const ASYNC_HOOKS_SPECIFIER: &str = "node:async_hooks";
 const TIMERS_SPECIFIER: &str = "node:timers";
 const TIMERS_PROMISES_SPECIFIER: &str = "node:timers/promises";
-/// Declared by `load_plugin` to reach `runNodeTick`; its `scarlett-internal:` name passes the resolver.
+/// Declared by `start_plugin` to reach `runNodeTick` and `runNodeClose`; its `scarlett-internal:` name passes the resolver.
 const TIMER_BRIDGE_NAME: &str = "scarlett-internal:timer-bridge";
 const TIMER_BRIDGE_SOURCE: &str =
-    "export { runNodeTick } from \"scarlett-internal:node-loader\";\n";
+    "export { runNodeClose, runNodeTick } from \"scarlett-internal:node-loader\";\n";
 /// Named exports of `node:async_hooks` in Node 24.14.0: its ES namespace keys besides `default`.
 const ASYNC_HOOKS_EXPORTS: [&str; 7] = [
     "AsyncLocalStorage",
@@ -548,18 +547,36 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(text)
 }
 
-/// Runs `loader.js`'s post-import steps for one plugin entry. `input_json` is the object
-/// `plugin_loader.js` reads; the returned text is its JSON result.
+/// Runs `loader.js`'s post-import steps for one plugin entry on the plugin driver, which keeps the
+/// plugin's runtime alive for the app's lifetime. `input_json` is the object `plugin_loader.js` reads;
+/// the returned text is its JSON result, once the load settles.
 pub fn load_plugin(input_json: &str) -> Result<String, String> {
+    plugin_driver::load(input_json.to_owned())
+}
+
+/// A plugin's runtime after its entry was started: the `load` promise, Node's `runNodeTick`, and `runNodeClose`,
+/// which drains the tick queue and microtasks as Node's callback scope does.
+/// Fields drop in declaration order, so the persistent values go before the context they belong to.
+pub(crate) struct PluginRuntime {
+    pub(crate) run_tick: Persistent<Function<'static>>,
+    pub(crate) close: Persistent<Function<'static>>,
+    pub(crate) load: Persistent<Promise<'static>>,
+    pub(crate) context: Context,
+    pub(crate) _runtime: Runtime,
+}
+
+/// Creates the plugin's runtime and evaluates its entry through the loader, leaving the load
+/// promise pending.
+pub(crate) fn start_plugin(input_json: &str) -> Result<PluginRuntime, String> {
     let runtime = Runtime::new().map_err(|err| err.to_string())?;
     runtime.set_loader(NodeResolver, NodeLoader);
     install_promise_dispatcher(&runtime);
     let context = Context::full(&runtime).map_err(|err| err.to_string())?;
-    context.with(|ctx| {
-        prepare_promise_hooks(&ctx)?;
+    let (run_tick, close, load) = context.with(|ctx| {
+        prepare_host_slots(&ctx)?;
         ctx.eval::<(), _>(LOADER_SOURCE)
             .map_err(|err| describe(&ctx, err))?;
-        let run_tick = node_tick(&ctx)?;
+        let (run_tick, close) = node_bridge(&ctx)?;
         let load: Function = ctx
             .globals()
             .get("__scarlettLoadPlugin")
@@ -567,49 +584,41 @@ pub fn load_plugin(input_json: &str) -> Result<String, String> {
         let promise: Promise = load
             .call((input_json.to_owned(),))
             .map_err(|err| describe(&ctx, err))?;
-        run_until_settled(&ctx, &promise, &run_tick)?;
-        promise
-            .finish::<String>()
-            .map_err(|err| describe(&ctx, err))
+        Ok::<_, String>((
+            Persistent::save(&ctx, run_tick),
+            Persistent::save(&ctx, close),
+            Persistent::save(&ctx, promise),
+        ))
+    })?;
+    Ok(PluginRuntime {
+        run_tick,
+        close,
+        load,
+        context,
+        _runtime: runtime,
     })
 }
 
-/// The loader's `runNodeTick`, reached through the bridge module.
-fn node_tick<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>, String> {
+/// The loader's `runNodeTick` and `runNodeClose`, reached through the bridge module.
+fn node_bridge<'js>(ctx: &Ctx<'js>) -> Result<(Function<'js>, Function<'js>), String> {
     let bridge = Module::declare(ctx.clone(), TIMER_BRIDGE_NAME, TIMER_BRIDGE_SOURCE)
         .map_err(|err| describe(ctx, err))?;
-    let (evaluated, _) = bridge.eval().map_err(|err| describe(ctx, err))?;
-    evaluated
-        .namespace()
-        .map_err(|err| describe(ctx, err))?
+    let (evaluated, eval_promise) = bridge.eval().map_err(|err| describe(ctx, err))?;
+    eval_promise
+        .finish::<()>()
+        .map_err(|err| describe(ctx, err))?;
+    let namespace = evaluated.namespace().map_err(|err| describe(ctx, err))?;
+    let run_tick: Function<'js> = namespace
         .get("runNodeTick")
-        .map_err(|err| describe(ctx, err))
-}
-
-/// Drains the job queue and runs Node's timer queue until `promise` settles or nothing ref'd is
-/// left to run. An idle wait sleeps until the next ref'd timer is due.
-fn run_until_settled<'js>(
-    ctx: &Ctx<'js>,
-    promise: &Promise<'js>,
-    run_tick: &Function<'js>,
-) -> Result<(), String> {
-    loop {
-        while ctx.execute_pending_job() {}
-        if promise.state() != PromiseState::Pending {
-            return Ok(());
-        }
-        let wait: f64 = run_tick.call(()).map_err(|err| describe(ctx, err))?;
-        if wait < 0.0 {
-            return Ok(());
-        }
-        if wait > 0.0 {
-            std::thread::sleep(Duration::from_secs_f64(wait / 1000.0));
-        }
-    }
+        .map_err(|err| describe(ctx, err))?;
+    let close: Function<'js> = namespace
+        .get("runNodeClose")
+        .map_err(|err| describe(ctx, err))?;
+    Ok((run_tick, close))
 }
 
 /// Text of a pending JavaScript exception, or the Rust error when none is pending.
-fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
+pub(crate) fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     if !matches!(err, rquickjs::Error::Exception) {
         return err.to_string();
     }
