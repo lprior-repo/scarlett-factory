@@ -131,15 +131,18 @@ bwrap --unshare-net --die-with-parent --ro-bind / / --bind "$LAB" "$LAB" --dev /
 PG=$!
 pg_stop() {
   [[ -n ${PG:-} ]] || return 0
-  local postmaster
-  postmaster=$(head -n1 "$LAB/pgdata/postmaster.pid" 2>/dev/null || true)
-  kill -INT "${postmaster:-$PG}" 2>/dev/null || true
-  local i
-  for i in $(seq 100); do
-    if ! kill -0 "$PG" 2>/dev/null; then wait "$PG" 2>/dev/null || true; return 0; fi
-    sleep .2
-  done
-  echo "pg_stop: PostgreSQL ignored fast shutdown for 20s; sending KILL (lab DB is disposable)" >&2
+  # bwrap (--die-with-parent) forks a monitor: $PG is the monitor and the postmaster is its child in this PID namespace.
+  # Signal only a postmaster whose parent is $PG; a pid from a stale postmaster.pid is never signalled.
+  local pm
+  pm=$(head -n1 "$LAB/pgdata/postmaster.pid" 2>/dev/null || true)
+  if [[ $pm =~ ^[0-9]+$ ]] && [[ $(ps -o ppid= -p "$pm" 2>/dev/null | tr -d ' ') == "$PG" ]]; then
+    if pg_ctl -D "$LAB/pgdata" stop -m fast -w -t 20 >/dev/null 2>&1; then
+      wait "$PG" 2>/dev/null || true
+      return 0
+    fi
+    echo "pg_stop: owned postmaster $pm ignored fast shutdown for 20s; sending KILL (lab DB is disposable)" >&2
+    kill -KILL "$pm" 2>/dev/null || true
+  fi
   kill -KILL "$PG" 2>/dev/null || true
   wait "$PG" 2>/dev/null || true
   exit 1
