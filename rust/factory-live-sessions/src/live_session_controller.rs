@@ -80,6 +80,21 @@ impl<S: LiveSession, H: SessionHost<S>> NativeLiveSessions<S, H> {
             .ok_or_else(|| format!("no live session {session_id}"))?;
         Ok(ResourceStep::Release(session.thread_id()))
     }
+
+    /// The identity change once the thread lock is released. A deletion that began during the
+    /// release has already claimed the session, so the change is dropped rather than applied.
+    fn finish_resource_change(&self, session_id: &str, resource_id: &str) -> Result<(), String> {
+        let mut guard = self.lock();
+        let Inner { sessions, deleting } = &mut *guard;
+        if deleting.contains_key(session_id) {
+            return Ok(());
+        }
+        let session = sessions
+            .session_mut(session_id)
+            .ok_or_else(|| format!("no live session {session_id}"))?;
+        self.host.set_resource_id(session, resource_id);
+        Ok(())
+    }
 }
 
 impl<S, H> LiveSessionController for NativeLiveSessions<S, H>
@@ -95,19 +110,22 @@ where
     /// as `deleteSession`'s own promise does. Absent sessions, and sessions already being
     /// deleted, are a no-op. No lock is held across the lock release.
     async fn delete_session(&self, session_id: &str) -> Result<(), String> {
-        let thread_id = {
+        let (thread_id, generation) = {
             let mut guard = self.lock();
             let Inner { sessions, deleting } = &mut *guard;
             if deleting.contains_key(session_id) {
                 return Ok(());
             }
+            let Some(generation) = sessions.generation(session_id) else {
+                return Ok(());
+            };
             let Some(session) = sessions.session_mut(session_id) else {
                 return Ok(());
             };
             self.host.abort_local(session);
             let thread_id = session.thread_id();
             deleting.insert(session_id.to_owned(), watch::channel(false).0);
-            thread_id
+            (thread_id, generation)
         };
         let inner = Arc::clone(&self.inner);
         let runs = Arc::clone(&self.runs);
@@ -126,7 +144,7 @@ where
             if let Some(done) = deleting.remove(&session_id) {
                 done.send_replace(true);
             }
-            if let Some(session) = sessions.untrack(&session_id) {
+            if let Some(session) = sessions.untrack_generation(&session_id, generation) {
                 host.session_deleted(&session);
             }
             released
@@ -149,13 +167,7 @@ where
                 if let Some(thread_id) = &thread_id {
                     let _ = self.host.clear_and_release_lock(thread_id).await;
                 }
-                let mut guard = self.lock();
-                let session = guard
-                    .sessions
-                    .session_mut(session_id)
-                    .ok_or_else(|| format!("no live session {session_id}"))?;
-                self.host.set_resource_id(session, resource_id);
-                Ok(())
+                self.finish_resource_change(session_id, resource_id)
             }
         }
     }
@@ -192,10 +204,18 @@ mod tests {
         }
     }
 
+    /// Holds the first thread-lock release until the test lets it finish.
+    #[derive(Default)]
+    struct Gate {
+        entered: tokio::sync::Notify,
+        proceed: tokio::sync::Notify,
+    }
+
     #[derive(Default)]
     struct FakeHost {
         log: Mutex<Vec<String>>,
         release_error: Option<String>,
+        gate: Option<Arc<Gate>>,
     }
 
     impl FakeHost {
@@ -216,7 +236,15 @@ mod tests {
             thread_id: &str,
         ) -> impl Future<Output = Result<(), String>> + Send {
             self.record(format!("release:{thread_id}"));
-            std::future::ready(self.release_error.clone().map_or(Ok(()), Err))
+            let release = self.release_error.clone();
+            let gate = self.gate.clone();
+            async move {
+                if let Some(gate) = gate {
+                    gate.entered.notify_one();
+                    gate.proceed.notified().await;
+                }
+                release.map_or(Ok(()), Err)
+            }
         }
         fn set_resource_id(&self, session: &mut FakeSession, resource_id: &str) {
             session.resource = resource_id.to_owned();
@@ -233,6 +261,7 @@ mod tests {
         let host = FakeHost {
             log: Mutex::default(),
             release_error: release_error.map(str::to_owned),
+            gate: None,
         };
         let controller = NativeLiveSessions::new(host, runs);
         controller.track(
@@ -262,6 +291,79 @@ mod tests {
         assert_eq!(controller.delete_session("s1").await, Ok(()));
         assert!(!controller.live_session_exists("s1"));
         assert_eq!(log(&controller), ["abort:s1", "release:t1", "deleted:s1"]);
+    }
+
+    #[tokio::test]
+    async fn a_deletion_begun_during_the_release_leaves_the_identity_alone() {
+        let gate = Arc::new(Gate::default());
+        let host = FakeHost {
+            gate: Some(gate.clone()),
+            ..FakeHost::default()
+        };
+        let controller = NativeLiveSessions::new(host, Arc::new(LiveRunRegistry::default()));
+        controller.track(
+            FakeSession {
+                id: "s1".to_owned(),
+                thread: Some("t1".to_owned()),
+                resource: "r0".to_owned(),
+            },
+            0,
+        );
+        let change = controller.set_resource_id("s1", "r9");
+        let deletion_begins = async {
+            gate.entered.notified().await;
+            controller
+                .lock()
+                .deleting
+                .insert("s1".to_owned(), tokio::sync::watch::channel(false).0);
+            gate.proceed.notify_one();
+        };
+        let (result, ()) = tokio::join!(change, deletion_begins);
+        assert_eq!(result, Ok(()));
+        let resource = controller
+            .lock()
+            .sessions
+            .session("s1")
+            .map(|session| session.resource.clone());
+        assert_eq!(resource, Some("r0".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_replacement_tracked_during_the_release_survives_the_deletion() {
+        let gate = Arc::new(Gate::default());
+        let host = FakeHost {
+            gate: Some(gate.clone()),
+            ..FakeHost::default()
+        };
+        let controller = NativeLiveSessions::new(host, Arc::new(LiveRunRegistry::default()));
+        controller.track(
+            FakeSession {
+                id: "s1".to_owned(),
+                thread: Some("t1".to_owned()),
+                resource: "r0".to_owned(),
+            },
+            0,
+        );
+        let replacement = async {
+            gate.entered.notified().await;
+            controller.track(
+                FakeSession {
+                    id: "s1".to_owned(),
+                    thread: Some("t2".to_owned()),
+                    resource: "r7".to_owned(),
+                },
+                1,
+            );
+            gate.proceed.notify_one();
+        };
+        let (result, ()) = tokio::join!(controller.delete_session("s1"), replacement);
+        assert_eq!(result, Ok(()));
+        let resource = controller
+            .lock()
+            .sessions
+            .session("s1")
+            .map(|session| session.resource.clone());
+        assert_eq!(resource, Some("r7".to_owned()));
     }
 
     #[tokio::test]
