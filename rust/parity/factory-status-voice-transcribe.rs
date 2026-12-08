@@ -25,10 +25,9 @@ const MAX_AUDIO_BYTES: usize = 8_388_608;
 const STT_TIMEOUT: Duration = Duration::from_secs(60);
 /// `MINT_TIMEOUT_MS` (voice/realtime.js:5).
 const MINT_TIMEOUT: Duration = Duration::from_secs(10);
-const CLIENT_SESSIONS_URL: &str = "https://api.mistral.ai/v1/client/sessions";
+const MISTRAL_BASE_URL: &str = "https://api.mistral.ai/v1";
 const REALTIME_URL: &str = "wss://api.mistral.ai/v1/audio/transcriptions/realtime";
-const MISTRAL_TRANSCRIPTIONS_URL: &str = "https://api.mistral.ai/v1/audio/transcriptions";
-const DEEPGRAM_LISTEN_URL: &str = "https://api.deepgram.com/v1/listen";
+const DEEPGRAM_BASE_URL: &str = "https://api.deepgram.com/v1";
 const MULTIPART_BOUNDARY: &str = "ScarlettVoiceBoundary4c1e8f";
 
 /// `VOICE_REQUESTS_PER_MINUTE` and `WINDOW_MS` (voice/rate-limit.js:1-2). Local mode has one
@@ -356,19 +355,37 @@ fn part_mime(filetype: &str) -> &'static str {
     }
 }
 
-/// The OpenAI-compatible base URL for a provider (code-sdk stt-registry.js).
-fn compatible_base(provider: &str) -> Option<&'static str> {
-    match provider {
-        "openai" => Some("https://api.openai.com/v1"),
-        "groq" => Some("https://api.groq.com/openai/v1"),
-        "alibaba" => Some("https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
-        "alibaba-cn" => Some("https://dashscope.aliyuncs.com/compatible-mode/v1"),
-        "scaleway" => Some("https://api.scaleway.ai/v1"),
-        "nvidia" => Some("https://integrate.api.nvidia.com/v1"),
-        "nearai" => Some("https://cloud-api.near.ai/v1"),
-        "evroc" => Some("https://models.think.evroc.com/v1"),
-        _ => None,
+/// The OpenAI-compatible base URL for a provider (code-sdk stt-registry.js), or the lab's override.
+fn compatible_base(provider: &str) -> Option<String> {
+    let default = match provider {
+        "openai" => "https://api.openai.com/v1",
+        "groq" => "https://api.groq.com/openai/v1",
+        "alibaba" => "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "alibaba-cn" => "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "scaleway" => "https://api.scaleway.ai/v1",
+        "nvidia" => "https://integrate.api.nvidia.com/v1",
+        "nearai" => "https://cloud-api.near.ai/v1",
+        "evroc" => "https://models.think.evroc.com/v1",
+        _ => return None,
+    };
+    Some(provider_base(provider, default))
+}
+
+/// The base URL a provider's requests go to. Under the disposable parity database guard the
+/// `SCARLETT_PARITY_STT_BASE_<PROVIDER>` variable replaces the default, so the lab can point the
+/// same requests at a local fake; `main.rs` refuses to start without that guard.
+fn provider_base(provider: &str, default: &str) -> String {
+    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+        return default.to_owned();
     }
+    let name = format!(
+        "SCARLETT_PARITY_STT_BASE_{}",
+        provider.replace('-', "_").to_ascii_uppercase()
+    );
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| default.to_owned())
 }
 
 fn realtime_model(provider: &str, model: &str) -> Option<&'static str> {
@@ -388,7 +405,8 @@ async fn transcribe_audio(
     let model = selection.model;
     if selection.provider == "deepgram" {
         let url = format!(
-            "{DEEPGRAM_LISTEN_URL}?model={}",
+            "{}/listen?model={}",
+            provider_base("deepgram", DEEPGRAM_BASE_URL),
             encode_uri_component(model)
         );
         let body = audio.clone();
@@ -404,7 +422,13 @@ async fn transcribe_audio(
     }
     // Mistral's SDK makes no retry; the OpenAI SDK retries once (code-sdk transcribe.js:6).
     let (base, attempts) = if selection.provider == "mistral" {
-        (MISTRAL_TRANSCRIPTIONS_URL.to_owned(), 1)
+        (
+            format!(
+                "{}/audio/transcriptions",
+                provider_base("mistral", MISTRAL_BASE_URL)
+            ),
+            1,
+        )
     } else {
         let base = compatible_base(selection.provider).ok_or(Failure::Other)?;
         (format!("{base}/audio/transcriptions"), 2)
@@ -613,7 +637,10 @@ enum Mint {
 async fn mint_realtime(client: &reqwest::Client, api_key: &str, model: &str) -> Mint {
     let body = json!({"purpose":"realtime","model":model}).to_string();
     let response = client
-        .post(CLIENT_SESSIONS_URL)
+        .post(format!(
+            "{}/client/sessions",
+            provider_base("mistral", MISTRAL_BASE_URL)
+        ))
         .header(header::AUTHORIZATION, format!("Bearer {api_key}"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(body)
@@ -661,4 +688,34 @@ fn encode_uri_component(text: &str) -> String {
         }
     }
     encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compatible_base;
+
+    /// The default base URLs must equal the code-sdk registry (`stt-registry.js:31-107`).
+    #[test]
+    fn default_provider_bases_match_the_code_sdk_registry() {
+        let expected = [
+            ("openai", "https://api.openai.com/v1"),
+            ("groq", "https://api.groq.com/openai/v1"),
+            (
+                "alibaba",
+                "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            ),
+            (
+                "alibaba-cn",
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            ),
+            ("scaleway", "https://api.scaleway.ai/v1"),
+            ("nvidia", "https://integrate.api.nvidia.com/v1"),
+            ("nearai", "https://cloud-api.near.ai/v1"),
+            ("evroc", "https://models.think.evroc.com/v1"),
+        ];
+        for (provider, base) in expected {
+            assert_eq!(compatible_base(provider).as_deref(), Some(base));
+        }
+        assert_eq!(compatible_base("mistral"), None);
+    }
 }

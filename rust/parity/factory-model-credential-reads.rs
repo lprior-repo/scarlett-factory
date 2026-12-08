@@ -104,6 +104,8 @@ struct Row {
     refresh_failed: bool,
 }
 
+// The dist stores one `apikey:<provider>` record per provider (code-sdk/dist/auth/storage.js:319,327),
+// so a provider never has two conflicting credential rows and no conflict fixture is needed.
 async fn read_initialized_credentials(
     pool: &PgPool,
     org: &str,
