@@ -355,9 +355,9 @@ mod tests {
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
     use sqlx::{Connection, PgConnection};
 
-    use super::super::factory_metrics_storage::{SplitBootState, SplitWindow};
+    use super::super::factory_metrics_storage::SplitWindow;
     use super::super::factory_work_item_split_migration::plan_card;
-    use super::{backfill_legacy_cards, watch};
+    use super::{backfill_legacy_cards, begin_split_window, watch};
 
     #[derive(serde::Deserialize, Debug, PartialEq)]
     struct OracleMarker {
@@ -377,9 +377,23 @@ mod tests {
     }
 
     #[derive(serde::Deserialize)]
-    struct OracleFixture {
+    struct OracleRun {
         aborted: OracleState,
         resumed: OracleState,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct OraclePriorMarker {
+        prior: OracleState,
+        aborted: OracleState,
+        resumed: OracleState,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct OracleFixture {
+        fresh: OracleRun,
+        #[serde(rename = "priorMarker")]
+        prior_marker: OraclePriorMarker,
     }
 
     /// Snapshots recorded by node 24 driving the shipped `WorkItemsStorage`
@@ -446,37 +460,39 @@ mod tests {
         plans_preapproved_at timestamptz, accepted_at timestamptz, comment_count integer DEFAULT 0, \
         feed_activity_at timestamptz, revision integer DEFAULT 1, created_by text NOT NULL, \
         created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)";
-    const LEGACY_ROWS_SQL: &str = "INSERT INTO work_items (id, org_id, factory_project_id, board, \
-        title, stages, stage_history, sessions, metadata, revision, created_by, created_at, updated_at) \
-        VALUES ('d6000000-0000-4000-8000-000000000201', 'local', 'a1000000-0000-4000-8000-000000000001', \
-        'work', 'First legacy card', '[\"planning\"]', '[]', '{}', '{}', 1, 'local', \
-        '2026-01-10T00:00:00Z', '2026-01-10T00:00:00Z'), \
-        ('d6000000-0000-4000-8000-000000000202', 'local', 'a1000000-0000-4000-8000-000000000001', \
-        'work', 'Second legacy card', '[\"planning\"]', '[]', '{}', '{}', 1, 'local', \
-        '2026-01-11T00:00:00Z', '2026-01-11T00:00:00Z')";
 
-    /// A stop that lands while the first card's board insert waits on a lock must let that write
-    /// finish, skip the rest, and leave the marker absent and the split pending, as the original's
-    /// abort does (split-migration.js `report.aborted`). A second connection holds the lock, so the
-    /// pass blocks at a known statement, and the stop is set only once that block is visible.
-    #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn stop_mid_pass_leaves_marker_absent_and_resumed_pass_completes()
-    -> Result<(), Box<dyn Error>> {
+    /// One legacy card row. `card` numbers the id suffix (`card` 1 is ...201), `day` is the
+    /// January day of both timestamps, so the watermark order follows the card number.
+    fn legacy_row(card: u8, title: &str, day: u8) -> String {
+        format!(
+            "INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages, \
+             stage_history, sessions, metadata, revision, created_by, created_at, updated_at) \
+             VALUES ('d6000000-0000-4000-8000-0000000002{card:02}', 'local', \
+             'a1000000-0000-4000-8000-000000000001', 'work', '{title}', '[\"planning\"]', '[]', \
+             '{{}}', '{{}}', 1, 'local', '2026-01-{day:02}T00:00:00Z', '2026-01-{day:02}T00:00:00Z')"
+        )
+    }
+
+    /// A fresh disposable database named for `label`, holding the legacy table and `seed` rows.
+    /// None when the lab is not opted in.
+    async fn disposable_db(
+        label: &str,
+        seed: &[String],
+    ) -> Result<Option<(sqlx::PgPool, PgConnectOptions)>, Box<dyn Error>> {
         let Ok(database_url) = std::env::var("DATABASE_URL") else {
             eprintln!(
                 "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
             );
-            return Ok(());
+            return Ok(None);
         };
         if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
             eprintln!(
                 "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
             );
-            return Ok(());
+            return Ok(None);
         }
         let mut admin = PgConnection::connect(&database_url).await?;
-        let name = format!("scarlett_split_abort_{}", std::process::id());
+        let name = format!("scarlett_split_{label}_{}", std::process::id());
         sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
             .execute(&mut admin)
             .await?;
@@ -495,19 +511,36 @@ mod tests {
             .connect_with(options.clone())
             .await?;
         sqlx::query(LEGACY_TABLE_DDL).execute(&pool).await?;
-        sqlx::query(LEGACY_ROWS_SQL).execute(&pool).await?;
+        for row in seed {
+            sqlx::query(row).execute(&pool).await?;
+        }
+        Ok(Some((pool, options)))
+    }
 
-        let mut holder = PgConnection::connect_with(&options).await?;
+    /// Boots `pool` the way the server does (`begin_split_window`), then runs the pass with a stop
+    /// that lands while the first card's board insert waits on a lock. That write must finish, the
+    /// rest must be skipped, and the marker must stay absent with the split pending, as the
+    /// original's abort does (split-migration.js `report.aborted`). The stop is set only once the
+    /// block is visible. The resumed pass must copy `resumed_copies` cards and record the marker.
+    async fn stop_mid_pass_then_resume(
+        pool: &sqlx::PgPool,
+        options: &PgConnectOptions,
+        aborted: &OracleState,
+        resumed: &OracleState,
+        resumed_copies: usize,
+    ) -> Result<(), Box<dyn Error>> {
+        let window = SplitWindow::default();
+        begin_split_window(pool, &window).await?;
+        assert!(
+            window.pending(),
+            "a boot over unfinished legacy rows starts the split pending"
+        );
+
+        let mut holder = PgConnection::connect_with(options).await?;
         sqlx::query("BEGIN").execute(&mut holder).await?;
         sqlx::query("LOCK TABLE factory_board_items IN SHARE MODE")
             .execute(&mut holder)
             .await?;
-
-        let window = SplitWindow::default();
-        window.set(SplitBootState {
-            pending: true,
-            since: None,
-        });
         let (stop, stop_rx) = watch::channel(false);
         let backfill = {
             let (pool, window) = (pool.clone(), window.clone());
@@ -519,7 +552,7 @@ mod tests {
                     "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() \
                      AND wait_event_type = 'Lock' AND query ILIKE 'INSERT INTO factory_board_items%')",
                 )
-                .fetch_one(&pool)
+                .fetch_one(pool)
                 .await?;
                 if blocked {
                     return Ok::<(), sqlx::Error>(());
@@ -540,26 +573,77 @@ mod tests {
             window.pending(),
             "an aborted pass must leave the split pending"
         );
-        let expected = oracle_fixture()?;
         assert_eq!(
-            split_state(&pool).await?,
-            expected.aborted,
+            split_state(pool).await?,
+            *aborted,
             "the in-flight card finishes, the next is not written, and no marker is recorded"
         );
 
         let (_resume_stop, resume_rx) = watch::channel(false);
-        let copied = backfill_legacy_cards(&pool, &window, &resume_rx).await?;
+        let copied = backfill_legacy_cards(pool, &window, &resume_rx).await?;
         assert_eq!(
             copied,
-            Some(1),
-            "the resumed pass copies only the card left behind"
+            Some(resumed_copies),
+            "the resumed pass copies only the cards left behind"
         );
         assert!(!window.pending());
         assert_eq!(
-            split_state(&pool).await?,
-            expected.resumed,
+            split_state(pool).await?,
+            *resumed,
             "the resumed pass records the marker at the newest legacy row"
         );
         Ok(())
+    }
+
+    /// Fresh database: both cards are pending on the first boot and no marker exists.
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn stop_mid_pass_leaves_marker_absent_and_resumed_pass_completes()
+    -> Result<(), Box<dyn Error>> {
+        let seed = [
+            legacy_row(1, "First legacy card", 10),
+            legacy_row(2, "Second legacy card", 11),
+        ];
+        let Some((pool, options)) = disposable_db("abort", &seed).await? else {
+            return Ok(());
+        };
+        let expected = oracle_fixture()?.fresh;
+        stop_mid_pass_then_resume(&pool, &options, &expected.aborted, &expected.resumed, 1).await
+    }
+
+    /// Prior marker: boot 1 completes a pass over card 201 and records the marker at it. Cards 202
+    /// and 203 arrive afterwards. Boot 2 reads that marker, so its pass starts after 201; the abort
+    /// lands after 202 and must leave the marker at 201, and the resumed pass moves it to 203.
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn stop_after_prior_marker_keeps_marker_and_resumed_pass_completes()
+    -> Result<(), Box<dyn Error>> {
+        let seed = [legacy_row(1, "First legacy card", 10)];
+        let Some((pool, options)) = disposable_db("prior", &seed).await? else {
+            return Ok(());
+        };
+        let expected = oracle_fixture()?.prior_marker;
+
+        let boot_one = SplitWindow::default();
+        begin_split_window(&pool, &boot_one).await?;
+        let (_keep_running, never_stop) = watch::channel(false);
+        assert_eq!(
+            backfill_legacy_cards(&pool, &boot_one, &never_stop).await?,
+            Some(1),
+            "boot 1 copies card 201"
+        );
+        assert_eq!(
+            split_state(&pool).await?,
+            expected.prior,
+            "boot 1 records the marker at card 201"
+        );
+
+        sqlx::query(&legacy_row(2, "Second legacy card", 11))
+            .execute(&pool)
+            .await?;
+        sqlx::query(&legacy_row(3, "Third legacy card", 12))
+            .execute(&pool)
+            .await?;
+        stop_mid_pass_then_resume(&pool, &options, &expected.aborted, &expected.resumed, 1).await
     }
 }
