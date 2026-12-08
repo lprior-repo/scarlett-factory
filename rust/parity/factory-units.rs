@@ -326,6 +326,8 @@ mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 #[path = "factory-skill-yaml.rs"]
 mod factory_skill_yaml;
+#[path = "factory-workspace-skills.rs"]
+mod factory_workspace_skills;
 #[path = "factory-source-control-connection-create.rs"]
 mod factory_source_control_connection_create;
 #[path = "factory-source-control-reads.rs"]

@@ -1,4 +1,5 @@
-//! Native validation and local-session authorization for controller skill requests.
+//! Native validation, local-session authorization and skill preparation for controller skill
+//! requests. Invocation still answers through the original until the session send owner lands.
 
 use axum::Extension;
 use axum::body::{Body, to_bytes};
@@ -10,6 +11,9 @@ use sqlx::PgPool;
 
 use crate::original::{self, Original};
 
+use super::factory_workspace_skills::{
+    Lookup, find_effective_skill, invocation_contents, invocation_message,
+};
 use super::{ProjectReads, factory_webhooks::proxy_or_unavailable, native_json};
 
 const CONTROLLER_ID: &str = "code";
@@ -23,13 +27,20 @@ const SESSION_ACCESS: &str = "SELECT EXISTS (\
         AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $3)\
 )";
 
+/// Which route answered: `prepare` only resolves the skill, `invoke` also dispatches it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Prepare,
+    Invoke,
+}
+
 pub(super) async fn prepare(
     AxumState(original): AxumState<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    handle(original, storage.pool, path, request).await
+    handle(Route::Prepare, original, storage, path, request).await
 }
 
 pub(super) async fn invoke(
@@ -38,12 +49,13 @@ pub(super) async fn invoke(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    handle(original, storage.pool, path, request).await
+    handle(Route::Invoke, original, storage, path, request).await
 }
 
 async fn handle(
+    route: Route,
     original: Original,
-    pool: PgPool,
+    storage: ProjectReads,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -89,13 +101,14 @@ async fn handle(
             "Invalid JSON body.",
         );
     };
-    let Some(session_id) = parse_body(&input) else {
+    let Some(skill_request) = parse_body(&input) else {
         return denied(
             StatusCode::BAD_REQUEST,
             "invalid_request",
             "Invalid skill invocation request.",
         );
     };
+    let session_id = skill_request.session_id;
     if session_id == LOCAL_USER_ID {
         return denied(
             StatusCode::NOT_FOUND,
@@ -110,10 +123,58 @@ async fn handle(
             "Invalid skill invocation request.",
         );
     }
-    match session_access(&pool, session_id).await {
-        Ok(true) => {
-            proxy_or_unavailable(original, Request::from_parts(parts, Body::from(bytes))).await
-        }
+    match session_access(&storage.pool, session_id).await {
+        Ok(true) => match storage.sessions.get_session(session_id) {
+            None => denied(
+                StatusCode::NOT_FOUND,
+                "session_not_found",
+                "Agent controller session not found.",
+            ),
+            Some(session) => match route {
+                Route::Invoke => {
+                    proxy_or_unavailable(original, Request::from_parts(parts, Body::from(bytes)))
+                        .await
+                }
+                Route::Prepare => {
+                    let project =
+                        factory_live_sessions::live_sessions::LiveSession::project_id(&*session);
+                    match find_effective_skill(&storage.pool, project.as_deref(), skill_request.name)
+                        .await
+                    {
+                        Ok(Lookup::Found(skill)) => {
+                            let contents =
+                                invocation_contents(&skill, skill_request.arguments);
+                            let message = invocation_message(&skill.name, &contents);
+                            native_json(
+                                StatusCode::OK,
+                                json!({"ok": true, "skill": skill.name, "message": message}),
+                                &parts.headers,
+                            )
+                        }
+                        Ok(Lookup::NotFound) => denied(
+                            StatusCode::NOT_FOUND,
+                            "skill_not_found",
+                            &format!("Skill not found: {}.", skill_request.name),
+                        ),
+                        Ok(Lookup::Unsupported) => {
+                            proxy_or_unavailable(
+                                original,
+                                Request::from_parts(parts, Body::from(bytes)),
+                            )
+                            .await
+                        }
+                        Err(error) => {
+                            eprintln!("Native skill preparation failed: {error}");
+                            denied(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "internal_error",
+                                "Internal server error.",
+                            )
+                        }
+                    }
+                }
+            },
+        },
         Ok(false) => denied(
             StatusCode::FORBIDDEN,
             "session_forbidden",
@@ -130,7 +191,15 @@ async fn handle(
     }
 }
 
-fn parse_body(input: &Value) -> Option<&str> {
+/// The validated fields of a skill request body.
+#[derive(Debug, PartialEq, Eq)]
+struct SkillRequest<'a> {
+    session_id: &'a str,
+    name: &'a str,
+    arguments: Option<&'a str>,
+}
+
+fn parse_body(input: &Value) -> Option<SkillRequest<'_>> {
     let object = input.as_object()?;
     let session_id = object.get("sessionId")?.as_str()?;
     if session_id.is_empty() || session_id.encode_utf16().count() > MAX_SESSION_ID_LENGTH {
@@ -140,14 +209,21 @@ fn parse_body(input: &Value) -> Option<&str> {
     if name.len() > 64 || !is_skill_name(name) {
         return None;
     }
-    if let Some(arguments) = object.get("arguments")
-        && arguments
-            .as_str()
-            .is_none_or(|value| value.encode_utf16().count() > MAX_ARGUMENTS_LENGTH)
-    {
-        return None;
-    }
-    Some(session_id)
+    let arguments = match object.get("arguments") {
+        None => None,
+        Some(arguments) => {
+            let value = arguments.as_str()?;
+            if value.encode_utf16().count() > MAX_ARGUMENTS_LENGTH {
+                return None;
+            }
+            Some(value)
+        }
+    };
+    Some(SkillRequest {
+        session_id,
+        name,
+        arguments,
+    })
 }
 
 fn is_skill_name(name: &str) -> bool {
@@ -213,7 +289,7 @@ async fn session_access(pool: &PgPool, session_id: &str) -> Result<bool, sqlx::E
 
 #[cfg(test)]
 mod tests {
-    use super::{is_auth_uuid, is_skill_name, parse_body};
+    use super::{SkillRequest, is_auth_uuid, is_skill_name, parse_body};
     use serde_json::json;
 
     #[test]
@@ -222,7 +298,11 @@ mod tests {
             parse_body(
                 &json!({"sessionId":"session","name":"prepare-release","arguments":"--dry-run"})
             ),
-            Some("session")
+            Some(SkillRequest {
+                session_id: "session",
+                name: "prepare-release",
+                arguments: Some("--dry-run"),
+            })
         );
     }
 

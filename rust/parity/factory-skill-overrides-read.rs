@@ -314,6 +314,13 @@ fn parse_skill_markdown(
     })
 }
 
+/// The frontmatter mapping and the trimmed body of a SKILL.md, or `None` when its frontmatter
+/// cannot be decoded. Matches `extractSkillFrontmatter`: `instructions` is the body after the fence.
+pub(super) fn skill_document(raw: &str, yaml: YamlDecoder<'_>) -> Option<(Map<String, Value>, String)> {
+    let (data, body) = read_frontmatter(raw, yaml).ok()?;
+    Some((data, js_trim(body).to_owned()))
+}
+
 /// `parseFrontmatter`: the decoded mapping and the body after the closing fence. `Err` is
 /// frontmatter that cannot be decoded. Text without an opening fence has an empty mapping.
 fn read_frontmatter<'a>(
@@ -553,7 +560,7 @@ fn utf16_len(text: &str) -> usize {
 }
 
 /// JavaScript `String.prototype.trim`: WhiteSpace and LineTerminator, including U+FEFF but not U+0085.
-fn js_trim(raw: &str) -> &str {
+pub(super) fn js_trim(raw: &str) -> &str {
     raw.trim_matches(|c: char| c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
