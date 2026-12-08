@@ -13,11 +13,11 @@ use serde_json::Value;
 use sqlx::{PgExecutor, PgPool, Row, postgres::PgRow};
 use thiserror::Error;
 
-const OM_TABLE: &str = "\"public\".\"mastra_observational_memory\"";
+pub(crate) const OM_TABLE: &str = "\"public\".\"mastra_observational_memory\"";
 /// `OM_GENERATION_ORDER` (`dist/index.js:13306`): the newest generation first.
-const GENERATION_ORDER: &str = "\"generationCount\" DESC, \"createdAt\" ASC, id ASC";
+pub(crate) const GENERATION_ORDER: &str = "\"generationCount\" DESC, \"createdAt\" ASC, id ASC";
 
-const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourceId",
+pub(crate) const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourceId",
     ROUND(EXTRACT(EPOCH FROM "createdAtZ") * 1000)::bigint AS created_at_ms,
     ROUND(EXTRACT(EPOCH FROM "updatedAtZ") * 1000)::bigint AS updated_at_ms,
     ROUND(EXTRACT(EPOCH FROM "lastObservedAtZ") * 1000)::bigint AS last_observed_at_ms,
@@ -222,7 +222,7 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
 }
 
 /// `parseOMRow` (`dist/index.js:15306`) over the columns named by `SELECT_RECORD`.
-fn record_from_row(row: &PgRow) -> Result<ObservationalMemoryRecord, OmRecordError> {
+pub(crate) fn record_from_row(row: &PgRow) -> Result<ObservationalMemoryRecord, OmRecordError> {
     let config_text: String = row.try_get("config")?;
     let config = if config_text.is_empty() {
         Value::Object(serde_json::Map::new())
