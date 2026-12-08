@@ -295,6 +295,14 @@ fn is_js_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
+/// Build-mode marker read by `scripts/package-native.sh`, which refuses a `--bin` that is not the native-only build.
+#[cfg(feature = "native-only")]
+#[used]
+static BUILD_MODE: &str = "scarlett-build-mode:native-only";
+#[cfg(not(feature = "native-only"))]
+#[used]
+static BUILD_MODE: &str = "scarlett-build-mode:node-comparison";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     launch_environment::load(launch_root::root())?;
