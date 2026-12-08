@@ -1,0 +1,247 @@
+{
+	"anchorId": "0001020304050607",
+	"cases": [
+		{
+			"name": "plain-sections-no-source",
+			"output": "<observations>\n* 🔴 (14:00) User prefers tabs\n* 🟡 (14:05) Build uses cargo\n</observations>\n<current-task>\nFinish the parser\n</current-task>\n<suggested-response>\nContinue with the parser tests\n</suggested-response>",
+			"source": null,
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "* 🔴 (14:00) User prefers tabs\n* 🟡 (14:05) Build uses cargo",
+				"degenerate": false,
+				"suggestedContinuation": "Continue with the parser tests",
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "ephemeral-anchors-stripped",
+			"output": "<observations>\n[O1] * 🔴 (14:00) keep this\n[O2-N3] line two\n</observations>",
+			"source": null,
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "* 🔴 (14:00) keep this\nline two",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "list-items-fallback",
+			"output": "- 🔴 (09:00) first item\n- 🟡 (09:01) second\nnot a list",
+			"source": null,
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "- 🔴 (09:00) first item\n- 🟡 (09:01) second",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "degenerate-repetition",
+			"output": "* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated",
+			"source": null,
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated\n* 🟡 (10:00) same line repeated",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "empty-observations-with-source",
+			"output": "<observations></observations>",
+			"source": "<observation-group id=\"O1\" range=\"1:4\">\n* 🔴 (14:00) User prefers tabs over spaces\n</observation-group>\n\n<observation-group id=\"O2\" range=\"5:9\">\n* 🟡 (14:10) Build uses cargo with locked deps\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observation-group id=\"0001020304050607\" range=\"1:9\" kind=\"reflection\">\n<observations></observations>\n</observation-group>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "derived-groups-from-headings",
+			"output": "<observations>\n## Group `O1`\n_range: `1:4`_\n\n* 🔴 (14:00) User prefers tabs over spaces\n\n## Group `O2`\n_range: `5:9`_\n\n* 🟡 (14:10) Build uses cargo with locked deps\n</observations>",
+			"source": "<observation-group id=\"O1\" range=\"1:4\">\n* 🔴 (14:00) User prefers tabs over spaces\n</observation-group>\n\n<observation-group id=\"O2\" range=\"5:9\">\n* 🟡 (14:10) Build uses cargo with locked deps\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observation-group id=\"O1\" range=\"1:4\" kind=\"reflection\">\n* 🔴 (14:00) User prefers tabs over spaces\n</observation-group>\n\n<observation-group id=\"O2\" range=\"5:9\" kind=\"reflection\">\n* 🟡 (14:10) Build uses cargo with locked deps\n</observation-group>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "derived-group-with-contributing-source",
+			"output": "## Group `O2`\n\n* line from O1\n* line from O2",
+			"source": "<observation-group id=\"O1\" range=\"1:4\">\n* line from O1\n</observation-group>\n\n<observation-group id=\"O2\" range=\"5:9\">\n* line from O2\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observation-group id=\"0001020304050607\" range=\"1:9\" kind=\"reflection\">\n* line from O1\n* line from O2\n</observation-group>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "fallback-wrap-numeric-span",
+			"output": "* 🔴 (15:00) plain bullets",
+			"source": "<observation-group id=\"O1\" range=\"1:4\">\n* 🔴 (14:00) User prefers tabs over spaces\n</observation-group>\n\n<observation-group id=\"O2\" range=\"5:9\">\n* 🟡 (14:10) Build uses cargo with locked deps\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observation-group id=\"0001020304050607\" range=\"1:9\" kind=\"reflection\">\n* 🔴 (15:00) plain bullets\n</observation-group>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "fallback-wrap-non-numeric-span",
+			"output": "* 🔴 (15:30) plain bullets again",
+			"source": "<observation-group id=\"O1\" range=\"a:b\">\n* 🔴 (09:00) Alpha note\n</observation-group>\n\n<observation-group id=\"O2\" range=\"5:9\">\n* 🟡 (09:10) Beta note\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observation-group id=\"0001020304050607\" range=\"a:9\" kind=\"reflection\">\n* 🔴 (15:30) plain bullets again\n</observation-group>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "source-without-ranges",
+			"output": "<observations>* z</observations>",
+			"source": "<observation-group id=\"O1\">\n* orphan\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observations>* z</observations>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "malformed-extracted-values-json",
+			"output": "<extracted-values>{\"a\": </extracted-values>\n<observations>\n* 🔴 (16:00) kept\n</observations>",
+			"source": null,
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "* 🔴 (16:00) kept",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": [
+					{
+						"slug": "extracted-values",
+						"error": null
+					}
+				]
+			}
+		},
+		{
+			"name": "extracted-values-not-object",
+			"output": "<extracted-values>[1,2]</extracted-values>\n<observations>* x</observations>",
+			"source": null,
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observations>* x</observations>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": [
+					{
+						"slug": "extracted-values",
+						"error": "extracted-values must contain a JSON object."
+					}
+				]
+			}
+		},
+		{
+			"name": "extracted-values-placeholder-ignored",
+			"output": "<extracted-values>Write only the extracted values JSON object here.</extracted-values>\n<observations>* y</observations>",
+			"source": null,
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observations>* y</observations>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		},
+		{
+			"name": "extracted-values-object-accepted",
+			"output": "<extracted-values>{\"k\":\"v\"}</extracted-values>\n<observations>* w</observations>",
+			"source": null,
+			"anchorId": "0001020304050607",
+			"expected": {
+				"observations": "<observations>* w</observations>",
+				"degenerate": false,
+				"suggestedContinuation": null,
+				"extractionFailures": []
+			}
+		}
+	],
+	"reconcile": [
+		{
+			"name": "reconcile-no-source-groups",
+			"content": "* a",
+			"source": "<observation-group id=\"O1\">\n* orphan\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": null
+		},
+		{
+			"name": "reconcile-empty-content",
+			"content": "   ",
+			"source": "<observation-group id=\"O1\" range=\"1:4\">\n* 🔴 (14:00) User prefers tabs over spaces\n</observation-group>\n\n<observation-group id=\"O2\" range=\"5:9\">\n* 🟡 (14:10) Build uses cargo with locked deps\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": ""
+		},
+		{
+			"name": "reconcile-fallback",
+			"content": "* b",
+			"source": "<observation-group id=\"O1\" range=\"1:4\">\n* 🔴 (14:00) User prefers tabs over spaces\n</observation-group>\n\n<observation-group id=\"O2\" range=\"5:9\">\n* 🟡 (14:10) Build uses cargo with locked deps\n</observation-group>",
+			"anchorId": "0001020304050607",
+			"expected": "<observation-group id=\"0001020304050607\" range=\"1:9\" kind=\"reflection\">\n* b\n</observation-group>"
+		}
+	],
+	"combine": [
+		{
+			"name": "combine-numeric",
+			"ranges": [
+				"1:4",
+				"5:9"
+			],
+			"expected": "1:9"
+		},
+		{
+			"name": "combine-reversed-pair",
+			"ranges": [
+				"9:5",
+				"2:3"
+			],
+			"expected": "2:9"
+		},
+		{
+			"name": "combine-non-numeric",
+			"ranges": [
+				"a:b",
+				"5:9"
+			],
+			"expected": "a:9"
+		},
+		{
+			"name": "combine-dedupe-and-empty-segments",
+			"ranges": [
+				"1:4, 1:4 ,",
+				"7:8"
+			],
+			"expected": "1:8"
+		},
+		{
+			"name": "combine-unsafe-integer",
+			"ranges": [
+				"9007199254740993:9007199254740995"
+			],
+			"expected": "9007199254740993:9007199254740995"
+		}
+	]
+}
