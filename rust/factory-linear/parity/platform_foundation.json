@@ -1,0 +1,241 @@
+[
+  {
+    "name": "connectionCredential basic",
+    "type": "connectionCredential",
+    "input": {
+      "prefix": "platform-managed",
+      "connectionId": "conn-123"
+    },
+    "expected": {
+      "type": "oauth",
+      "accessToken": "platform-managedconn-123"
+    }
+  },
+  {
+    "name": "connectionCredential with separator",
+    "type": "connectionCredential",
+    "input": {
+      "prefix": "platform-managed:",
+      "connectionId": "conn-abc"
+    },
+    "expected": {
+      "type": "oauth",
+      "accessToken": "platform-managed:conn-abc"
+    }
+  },
+  {
+    "name": "connectionCredential empty id",
+    "type": "connectionCredential",
+    "input": {
+      "prefix": "platform-",
+      "connectionId": ""
+    },
+    "expected": {
+      "type": "oauth",
+      "accessToken": "platform-"
+    }
+  },
+  {
+    "name": "connectionIdOf matching prefix",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "platform-managedconn-456"
+      }
+    },
+    "expected": "conn-456"
+  },
+  {
+    "name": "connectionIdOf matching with separator",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed:",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "platform-managed:conn-789"
+      }
+    },
+    "expected": "conn-789"
+  },
+  {
+    "name": "connectionIdOf wrong type",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed",
+      "connection": {
+        "type": "password",
+        "accessToken": "platform-managedconn-101"
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "connectionIdOf no prefix match",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "other-prefixconn-202"
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "connectionIdOf exact prefix only",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "platform-managed"
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "connectionIdOf longer prefix",
+    "type": "connectionIdOf",
+    "input": {
+      "prefix": "platform-managed-longer",
+      "connection": {
+        "type": "oauth",
+        "accessToken": "platform-managedconn-303"
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "activeConnectionById finds active",
+    "type": "activeConnectionById",
+    "input": {
+      "connectionId": "conn-A",
+      "connections": [
+        {
+          "id": "conn-A",
+          "status": "active"
+        },
+        {
+          "id": "conn-B",
+          "status": "inactive"
+        }
+      ]
+    },
+    "expected": {
+      "found": true,
+      "id": "conn-A"
+    }
+  },
+  {
+    "name": "activeConnectionById finds among inactives",
+    "type": "activeConnectionById",
+    "input": {
+      "connectionId": "conn-C",
+      "connections": [
+        {
+          "id": "conn-A",
+          "status": "inactive"
+        },
+        {
+          "id": "conn-B",
+          "status": "inactive"
+        },
+        {
+          "id": "conn-C",
+          "status": "active"
+        }
+      ]
+    },
+    "expected": {
+      "found": true,
+      "id": "conn-C"
+    }
+  },
+  {
+    "name": "activeConnectionById not found",
+    "type": "activeConnectionById",
+    "input": {
+      "connectionId": "conn-Z",
+      "connections": [
+        {
+          "id": "conn-A",
+          "status": "active"
+        },
+        {
+          "id": "conn-B",
+          "status": "active"
+        }
+      ]
+    },
+    "expected": {
+      "found": false,
+      "error": "PlatformConnectionNotConnectedError",
+      "connectionId": "conn-Z"
+    }
+  },
+  {
+    "name": "activeConnectionById wrong status",
+    "type": "activeConnectionById",
+    "input": {
+      "connectionId": "conn-A",
+      "connections": [
+        {
+          "id": "conn-A",
+          "status": "inactive"
+        }
+      ]
+    },
+    "expected": {
+      "found": false,
+      "error": "PlatformConnectionNotConnectedError",
+      "connectionId": "conn-A"
+    }
+  },
+  {
+    "name": "activeConnectionById empty list",
+    "type": "activeConnectionById",
+    "input": {
+      "connectionId": "conn-X",
+      "connections": []
+    },
+    "expected": {
+      "found": false,
+      "error": "PlatformConnectionNotConnectedError",
+      "connectionId": "conn-X"
+    }
+  },
+  {
+    "name": "error message format",
+    "type": "errorMessage",
+    "input": {
+      "connectionId": "conn-err-1"
+    },
+    "expected": "Connection conn-err-1 needs to be reconnected in Mastra Platform."
+  },
+  {
+    "name": "error message format special chars",
+    "type": "errorMessage",
+    "input": {
+      "connectionId": "conn:abc/def"
+    },
+    "expected": "Connection conn:abc/def needs to be reconnected in Mastra Platform."
+  },
+  {
+    "name": "linear error message format",
+    "type": "linearErrorMessage",
+    "input": {
+      "workspaceId": "ws-123"
+    },
+    "expected": "Linear workspace ws-123 is not connected to this Factory."
+  },
+  {
+    "name": "linear error message special chars",
+    "type": "linearErrorMessage",
+    "input": {
+      "workspaceId": "acme-inc"
+    },
+    "expected": "Linear workspace acme-inc is not connected to this Factory."
+  }
+]
