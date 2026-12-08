@@ -104,30 +104,32 @@ pub async fn load_workflow_snapshot_v1(
     }
 }
 
-/// The newest suspended v1 snapshot for `run_id` under any workflow, with its workflow name, so
-/// a resume can key its follow-up writes on the workflow that parked it.
-pub async fn load_suspended_snapshot_by_run_id(
+/// Every suspended v1 snapshot for `run_id`, oldest first, each with its workflow name. A parked
+/// run writes one row per workflow it ran (the outer loop and the execution workflow), so a resume
+/// picks the row that owns the suspended step rather than the newest one.
+pub async fn load_suspended_snapshots_by_run_id(
     pool: &PgPool,
     schema: &str,
     run_id: &str,
-) -> Result<Option<(String, Value)>, WorkflowLegacySnapshotError> {
+) -> Result<Vec<(String, Value)>, WorkflowLegacySnapshotError> {
     let snapshot_type = snapshot_column_type(pool, schema).await?;
     let table = qualified_table(schema, "mastra_workflow_snapshot");
     let status = status_expression("snapshot", &snapshot_type);
-    let row = sqlx::query(&format!(
+    let rows = sqlx::query(&format!(
         "SELECT workflow_name, snapshot::text AS snapshot FROM {table} \
          WHERE run_id = $1 AND {status} = 'suspended' \
-         ORDER BY \"createdAt\" DESC LIMIT 1"
+         ORDER BY \"createdAt\" ASC"
     ))
     .bind(run_id)
-    .fetch_optional(pool)
+    .fetch_all(pool)
     .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let workflow_name: String = row.try_get("workflow_name")?;
-    let raw: String = row.try_get("snapshot")?;
-    Ok(Some((workflow_name, decode_snapshot(&raw)?)))
+    rows.iter()
+        .map(|row| {
+            let workflow_name: String = row.try_get("workflow_name")?;
+            let raw: String = row.try_get("snapshot")?;
+            Ok((workflow_name, decode_snapshot(&raw)?))
+        })
+        .collect()
 }
 
 async fn run_upsert(
