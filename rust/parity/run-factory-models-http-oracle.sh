@@ -168,6 +168,9 @@ run_inner() {
       createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     }
     seed_models() {
+      # reset_db leaves no schema: bootstrap it with an empty-start original, then seed.
+      start_app models-bootstrap
+      stop_app
       SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
         psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-models-http-seed.sql"
