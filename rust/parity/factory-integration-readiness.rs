@@ -91,7 +91,7 @@ impl IntegrationReadiness {
     where
         S: Clone + Send + Sync + 'static,
     {
-        route.route_layer(middleware::from_fn_with_state(
+        route.layer(middleware::from_fn_with_state(
             Guard {
                 readiness: Arc::clone(self),
                 integration,
@@ -169,9 +169,25 @@ struct Guard {
 }
 
 async fn guard_request(State(guard): State<Guard>, request: Request, next: Next) -> Response {
+    let origin = request.headers().get(axum::http::header::ORIGIN).cloned();
     match guard.readiness.ensure().await {
         Ok(()) => next.run(request).await,
-        Err(failure) => unavailable(guard.integration, failure),
+        Err(failure) => {
+            let mut response = unavailable(guard.integration, failure);
+            let headers = response.headers_mut();
+            if let Some(origin) = origin.filter(|origin| !origin.is_empty()) {
+                headers.insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            }
+            headers.insert(
+                axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                axum::http::HeaderValue::from_static("Content-Length,X-Requested-With,WWW-Authenticate"),
+            );
+            headers.insert(
+                axum::http::header::VARY,
+                axum::http::HeaderValue::from_static("Origin"),
+            );
+            response
+        }
     }
 }
 
