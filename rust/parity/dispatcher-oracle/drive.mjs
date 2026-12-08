@@ -1,0 +1,256 @@
+// In-process oracle driver for the shipped FactoryDecisionDispatcher.
+// Usage: node drive.mjs LAB_DIR [SCENARIO...]
+// Loads LAB_DIR/node_modules/@mastra/factory/dist/rules/dispatcher.js with a controlled clock and a
+// recording in-memory store. Every storage, controller, board and audit call is written to stdout as
+// one JSON line, so the Rust port can be compared call by call. Storage methods the scenario does
+// not model throw and are recorded, which shows the surfaces the port still has to cover.
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+
+const labDir = path.resolve(process.argv[2] ?? "");
+const requested = process.argv.slice(3);
+
+const START_MS = Date.parse("2026-06-01T00:00:00.000Z");
+let nowMs = START_MS;
+const RealDate = Date;
+globalThis.Date = class FakeDate extends RealDate {
+  constructor(...args) {
+    if (args.length === 0) super(nowMs);
+    else super(...args);
+  }
+  static now() {
+    return nowMs;
+  }
+};
+
+const emit = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+
+function plain(value) {
+  if (value instanceof RealDate) return { $date: value.toISOString() };
+  if (typeof value === "function") return "[fn]";
+  if (Array.isArray(value)) return value.map(plain);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
+  }
+  return value;
+}
+
+// Decision records follow the storage row shape the dispatcher reads.
+function makeRecord(id, decision, extra = {}) {
+  return {
+    id,
+    orgId: "org-1",
+    factoryProjectId: "project-1",
+    workItemId: "item-1",
+    evaluationId: "eval-1",
+    decision,
+    causalChain: [],
+    actor: null,
+    attempts: 0,
+    createdAt: new RealDate(START_MS),
+    approvedAt: null,
+    leaseOwner: null,
+    leaseExpiresAt: null,
+    availableAt: new RealDate(START_MS),
+    status: "queued",
+    ...extra,
+  };
+}
+
+const RUN_BEARING = new Set(["invokeSkill", "sendMessage", "signalActivity"]);
+const interactiveFilter = (decision, { actor, causalChain }) =>
+  (decision.type === "sendMessage" || decision.type === "signalActivity") &&
+  decision.idleBehavior !== "persist" &&
+  causalChain.length === 0 &&
+  actor?.type === "github" &&
+  actor.human === true &&
+  actor.trusted === true &&
+  actor.factoryAuthored === false;
+const automatedFilter = (decision, provenance) =>
+  RUN_BEARING.has(decision.type) && !interactiveFilter(decision, provenance);
+const bookkeepingFilter = (decision) => !RUN_BEARING.has(decision.type);
+
+function buildStore(calls, queue) {
+  const record = (op, args) => calls.push({ op, args: plain(args) });
+  const unhandled = (op) => async () => {
+    record(`storage.${op}`, []);
+    throw new Error(`driver: storage.${op} is not modelled`);
+  };
+  const claim = (op, filter) => async (args) => {
+    record(`storage.${op}`, args);
+    const rows = [];
+    for (const row of queue) {
+      if (rows.length >= args.limit) break;
+      if (row.status !== "queued" || row.availableAt.getTime() > args.now.getTime()) continue;
+      if (filter && !filter(row.decision, row)) continue;
+      row.status = "leased";
+      row.leaseOwner = args.ownerId;
+      row.leaseExpiresAt = args.leaseExpiresAt;
+      row.attempts += 1;
+      rows.push(plain(row));
+    }
+    return rows;
+  };
+  const storage = {
+    onClaimableWork: () => () => {},
+    nextClaimableAt: async () => {
+      record("storage.nextClaimableAt", []);
+      const due = queue.filter((row) => row.status === "queued").map((row) => row.availableAt);
+      return due.length ? new RealDate(Math.min(...due.map((d) => d.getTime()))) : null;
+    },
+    claimDeferredDecisions: async (args) => {
+      const { decisionFilter, ...rest } = args;
+      return claim("claimDeferredDecisions", decisionFilter)({ ...rest, decisionFilter: decisionFilter ? "[fn]" : undefined });
+    },
+    claimPendingStarts: async (args) => {
+      record("storage.claimPendingStarts", args);
+      return [];
+    },
+    revokeStaleRunBindings: async (args) => {
+      record("storage.revokeStaleRunBindings", { olderThan: args.olderThan, now: args.now });
+      return 0;
+    },
+    listRunBindings: async (orgId, projectId, workItemId) => {
+      record("storage.listRunBindings", { orgId, projectId, workItemId });
+      return [];
+    },
+    get: async (args) => {
+      record("storage.get", args);
+      if (args.id !== "item-1") return null;
+      return { id: "item-1", orgId: "org-1", factoryProjectId: "project-1", title: "Seed item", status: "open", stages: ["s"], board: "b", boardKey: "b" };
+    },
+    getTransitionResultByIngress: async (args) => {
+      record("storage.getTransitionResultByIngress", args);
+      return null;
+    },
+    listDecisionsForEvaluations: async (orgId, projectId, evaluationIds) => {
+      record("storage.listDecisionsForEvaluations", { orgId, projectId, evaluationIds });
+      return [];
+    },
+    renewDeferredDecisionLease: async (identity, leaseExpiresAt) => {
+      record("storage.renewDeferredDecisionLease", { identity, leaseExpiresAt });
+      return true;
+    },
+    completeDeferredDecision: async (identity, now) => {
+      record("storage.completeDeferredDecision", { identity, now });
+      const row = queue.find((r) => r.id === identity.id);
+      if (row) row.status = "completed";
+      return true;
+    },
+    failDeferredDecision: async (args) => {
+      record("storage.failDeferredDecision", args);
+      const row = queue.find((r) => r.id === args.id);
+      if (row) {
+        row.status = args.terminal ? "failed" : "queued";
+        row.availableAt = args.availableAt;
+        row.lastError = args.lastError;
+        row.failureCode = args.failureCode;
+      }
+      return row ? plain(row) : null;
+    },
+    postponeDeferredDecision: async (identity, availableAt, now) => {
+      record("storage.postponeDeferredDecision", { identity, availableAt, now });
+      const row = queue.find((r) => r.id === identity.id);
+      if (row) {
+        row.status = "queued";
+        row.availableAt = availableAt;
+      }
+      return true;
+    },
+    proposeDeferredDecision: async (identity, now) => {
+      record("storage.proposeDeferredDecision", { identity, now });
+      const row = queue.find((r) => r.id === identity.id);
+      if (row) row.status = "proposed";
+      return true;
+    },
+    supersedeLeasedDecision: async (identity, now) => {
+      record("storage.supersedeLeasedDecision", { identity, now });
+      const row = queue.find((r) => r.id === identity.id);
+      if (row) row.status = "superseded";
+      return true;
+    },
+    supersedeDecisionsForWorkItem: unhandled("supersedeDecisionsForWorkItem"),
+  };
+  return new Proxy(storage, {
+    get(target, prop) {
+      if (prop in target || typeof prop !== "string" || prop === "then") return target[prop];
+      return unhandled(prop);
+    },
+  });
+}
+
+function buildController(calls) {
+  return {
+    getSession: async (sessionId) => {
+      calls.push({ op: "controller.getSession", args: { sessionId } });
+      return null;
+    },
+    listActiveThreadRuns: () => {
+      calls.push({ op: "controller.listActiveThreadRuns", args: {} });
+      return [];
+    },
+  };
+}
+
+function nullProxy(name, calls) {
+  return new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (typeof prop !== "string" || prop === "then") return undefined;
+        return (...args) => {
+          calls.push({ op: `${name}.${prop}`, args: plain(args) });
+          throw new Error(`driver: ${name}.${prop} is not modelled`);
+        };
+      },
+    },
+  );
+}
+
+const SCENARIOS = {
+  // One automated run decision, one interactive wake, one bookkeeping transition, all claimable.
+  "lanes-one-each": () => [
+    makeRecord("d-auto", { type: "invokeSkill", idempotencyKey: "k-auto", role: "r", skillName: "s", arguments: "x" }),
+    makeRecord("d-inter", { type: "sendMessage", idempotencyKey: "k-inter", role: "r", message: "m", idleBehavior: "wake" }, {
+      actor: { type: "github", human: true, trusted: true, factoryAuthored: false },
+    }),
+    makeRecord("d-book", { type: "transition", idempotencyKey: "k-book", board: "b", stage: "s" }),
+  ],
+};
+
+async function runScenario(name, makeQueue) {
+  nowMs = START_MS;
+  const calls = [];
+  const queue = makeQueue();
+  const { FactoryDecisionDispatcher } = await import(
+    pathToFileURL(path.join(labDir, "node_modules/@mastra/factory/dist/rules/dispatcher.js")).href
+  );
+  const dispatcher = new FactoryDecisionDispatcher({
+    audit: nullProxy("audit", calls),
+    openRuns: nullProxy("openRuns", calls),
+    controller: buildController(calls),
+    boardEngine: nullProxy("boardEngine", calls),
+    boards: nullProxy("boards", calls),
+    intakeRoutes: nullProxy("intakeRoutes", calls),
+    storage: buildStore(calls, queue),
+    ownerId: "owner-1",
+  });
+  emit({ scenario: name, event: "begin", now: new RealDate(nowMs).toISOString() });
+  await dispatcher.runOnce(new Date());
+  // Let fire-and-forget dispatches settle before the trace is closed.
+  for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  for (const call of calls) emit({ scenario: name, ...call });
+  emit({
+    scenario: name,
+    event: "end",
+    rows: queue.map((row) => ({ id: row.id, status: row.status, attempts: row.attempts })),
+    slots: dispatcher.runSlots(),
+  });
+}
+
+const names = requested.length ? requested : Object.keys(SCENARIOS);
+for (const name of names) {
+  const make = SCENARIOS[name];
+  if (!make) throw new Error(`unknown scenario ${name}`);
+  await runScenario(name, make);
+}
