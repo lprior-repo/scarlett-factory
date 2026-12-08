@@ -51,9 +51,13 @@ impl OmRole {
 /// A role's selection as the controller restores it from thread metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ControllerRoleState {
-    /// `state.<role>ModelSelection`: `"auto"`, a concrete model id, or absent.
+    /// `state.<role>ModelSelection` or the legacy `state.<role>ModelId`: the model id, or absent.
+    /// An object `modelId` of `auto` stays an ordinary id that fails to resolve.
     pub selection: Option<String>,
-    /// `state.<role>ModelId`: the legacy concrete id; `None` when the selection is `"auto"`.
+    /// `true` only for the string selection `"auto"` (`memory.js` L102), which means Memory's
+    /// auto policy.
+    pub auto: bool,
+    /// `state.<role>ModelId`: the legacy concrete id; `None` for the string selection `"auto"`.
     pub legacy_model_id: Option<String>,
 }
 
@@ -62,19 +66,25 @@ pub struct ControllerRoleState {
 /// selection, or a `{modelId}` object with a non-empty string `modelId`, wins. Otherwise a
 /// non-empty string legacy id seeds both fields. A concrete selection is also its legacy id.
 pub fn controller_role_state(meta: &Map<String, Value>, role: OmRole) -> ControllerRoleState {
-    let selection = match meta.get(role.selection_key()) {
-        Some(Value::String(selection)) if !selection.is_empty() => Some(selection.clone()),
-        Some(Value::Object(object)) => object
-            .get("modelId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned),
-        _ => None,
+    let (selection, auto) = match meta.get(role.selection_key()) {
+        Some(Value::String(selection)) if !selection.is_empty() => {
+            (Some(selection.clone()), selection == "auto")
+        }
+        Some(Value::Object(object)) => (
+            object
+                .get("modelId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+            false,
+        ),
+        _ => (None, false),
     };
     if let Some(selection) = selection {
-        let legacy_model_id = (selection != "auto").then(|| selection.clone());
+        let legacy_model_id = (!auto).then(|| selection.clone());
         return ControllerRoleState {
             selection: Some(selection),
+            auto,
             legacy_model_id,
         };
     }
@@ -85,6 +95,7 @@ pub fn controller_role_state(meta: &Map<String, Value>, role: OmRole) -> Control
     {
         Some(model_id) => ControllerRoleState {
             selection: Some(model_id.to_owned()),
+            auto: false,
             legacy_model_id: Some(model_id.to_owned()),
         },
         None => ControllerRoleState::default(),
@@ -259,7 +270,10 @@ pub struct OmRoleInput {
 /// memory model list when the active route names more than one (`memory.js` L94-99).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoleModel<'a> {
+    /// Memory's `auto` policy, from the string selection `"auto"` only.
     Auto,
+    /// A concrete id. An object selection `{modelId: "auto"}` lands here as `Model("auto")`, and
+    /// the resolver must throw `Invalid model id: auto` for it (`agents/model.js:135`).
     Model(String),
     Route(&'a [RouteMemoryModel]),
 }
@@ -292,10 +306,10 @@ pub fn resolve_om_role_model(input: &OmRoleInput) -> RoleModel<'_> {
         },
         RouteMemory::None => {}
     }
+    if input.controller.auto {
+        return RoleModel::Auto;
+    }
     if let Some(selection) = input.controller.selection.as_deref() {
-        if selection == "auto" {
-            return RoleModel::Auto;
-        }
         if !selection.is_empty() {
             return RoleModel::Model(selection.to_owned());
         }
@@ -353,6 +367,7 @@ mod tests {
         );
         assert_eq!(state.selection.as_deref(), Some("auto"));
         assert_eq!(state.legacy_model_id, None);
+        assert!(state.auto);
     }
 
     #[test]
@@ -362,6 +377,7 @@ mod tests {
             state,
             ControllerRoleState {
                 selection: Some("m".to_owned()),
+                auto: false,
                 legacy_model_id: Some("m".to_owned()),
             }
         );
@@ -388,6 +404,7 @@ mod tests {
             state,
             ControllerRoleState {
                 selection: Some("openai/o".to_owned()),
+                auto: false,
                 legacy_model_id: Some("openai/o".to_owned()),
             }
         );
@@ -401,6 +418,42 @@ mod tests {
         );
         assert_eq!(state.selection.as_deref(), Some("m"));
         assert_eq!(state.legacy_model_id.as_deref(), Some("m"));
+    }
+
+    #[test]
+    fn controller_object_auto_is_an_ordinary_id() {
+        let state = controller_role_state(
+            &meta(json!({"observerModelSelection": {"modelId": "auto"}})),
+            OmRole::Observer,
+        );
+        assert!(!state.auto);
+        assert_eq!(state.selection.as_deref(), Some("auto"));
+    }
+
+    #[test]
+    fn object_auto_selection_is_not_the_auto_policy() {
+        let mut input = base(OmRole::Observer);
+        input.controller = ControllerRoleState {
+            selection: Some("auto".to_owned()),
+            auto: false,
+            legacy_model_id: Some("auto".to_owned()),
+        };
+        assert_eq!(
+            resolve_om_role_model(&input),
+            RoleModel::Model("auto".to_owned())
+        );
+    }
+
+    #[test]
+    fn string_auto_selection_beats_settings_override() {
+        let mut input = base(OmRole::Observer);
+        input.controller = ControllerRoleState {
+            selection: Some("auto".to_owned()),
+            auto: true,
+            legacy_model_id: None,
+        };
+        input.settings_override = Some("ovr".to_owned());
+        assert_eq!(resolve_om_role_model(&input), RoleModel::Auto);
     }
 
     #[test]
@@ -539,7 +592,10 @@ mod tests {
     #[test]
     fn selection_auto_is_auto_and_beats_override() {
         let mut input = base(OmRole::Observer);
-        input.controller.selection = Some("auto".to_owned());
+        input.controller = controller_role_state(
+            &meta(json!({"observerModelSelection": "auto"})),
+            OmRole::Observer,
+        );
         input.settings_override = Some("ovr".to_owned());
         assert_eq!(resolve_om_role_model(&input), RoleModel::Auto);
     }
@@ -549,6 +605,7 @@ mod tests {
         let mut input = base(OmRole::Observer);
         input.controller = ControllerRoleState {
             selection: Some("sel".to_owned()),
+            auto: false,
             legacy_model_id: Some("legacy".to_owned()),
         };
         input.settings_override = Some("ovr".to_owned());
