@@ -88,7 +88,7 @@ run_inner() {
   stop_app() { kill -TERM -- -"$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; server=''; }
   replay() {
     local fixtures="$ROOT/factory-mastra-api-agent-generate-inputs.jsonl"
-    if [[ $STREAM_MEMORY_ORACLE == yes ]]; then
+    if [[ ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
       fixtures="$ROOT/factory-mastra-api-agent-stream-memory-inputs.jsonl"
     fi
     while IFS= read -r line; do
@@ -224,6 +224,7 @@ else
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
+    --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \
     --setenv PROVIDER_ENDPOINTS "$endpoint_mode" \
     /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner || oracle_status=$?
   if [[ -n ${ORACLE_ARTIFACT_DIR:-} ]]; then

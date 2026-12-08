@@ -223,9 +223,6 @@ pub(super) async fn handle(
     };
     let is_stream = action == "stream";
     let memory = if input.get("memory").is_some() {
-        if is_stream {
-            return unavailable(&headers);
-        }
         let call = memory::Call {
             provider,
             agent_id,
@@ -286,6 +283,11 @@ pub(super) async fn handle(
         Some(Err(error)) => return provider_transport_error(&error, &headers),
     };
     if is_stream {
+        let response = match http.send_stream(&wire).await {
+            Ok(response) if (200..300).contains(&response.status) => response,
+            Ok(response) => return provider_status_error(response.status, &headers),
+            Err(error) => return provider_transport_error(&error, &headers),
+        };
         let memory = match stored {
             Some(run) => match memory::StreamTurn::start(&storage.pool, run).await {
                 Ok(turn) => Some(turn),
@@ -296,23 +298,17 @@ pub(super) async fn handle(
             },
             None => None,
         };
-        return match http.send_stream(&wire).await {
-            Ok(response) if (200..300).contains(&response.status) => {
-                stream::relay(stream::RelayInput {
-                    provider,
-                    upstream: response,
-                    agent_id,
-                    model_id,
-                    turns: &turns,
-                    headers: &headers,
-                    retry: matches!(provider, Provider::OpenAi).then_some((http, wire)),
-                    memory,
-                })
-                .await
-            }
-            Ok(response) => provider_status_error(response.status, &headers),
-            Err(error) => provider_transport_error(&error, &headers),
-        };
+        return stream::relay(stream::RelayInput {
+            provider,
+            upstream: response,
+            agent_id,
+            model_id,
+            turns: &turns,
+            headers: &headers,
+            retry: matches!(provider, Provider::OpenAi).then_some((http, wire)),
+            memory,
+        })
+        .await;
     }
     let response = match http.send_raw(&wire).await {
         Ok(response) if (200..300).contains(&response.status) => response,

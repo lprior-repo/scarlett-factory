@@ -38,9 +38,34 @@ pub(in super::super) enum Error {
     Status(#[from] OmError),
     #[error(transparent)]
     Write(#[from] OmLifecycleError),
+    #[error(transparent)]
+    Memory(#[from] mastra_pg::mastra_memory::MemoryError),
 }
 
-pub(super) async fn start(pool: &PgPool, run: &Run, now: DateTime<Utc>) -> Result<Value, Error> {
+pub(super) struct Prepared {
+    pub(super) status: Option<Value>,
+    record_id: String,
+    pending_tokens: i64,
+}
+
+impl Prepared {
+    pub(super) async fn commit(&self, pool: &PgPool) -> Result<(), Error> {
+        set_pending_message_tokens(
+            pool,
+            &SystemClock,
+            &self.record_id,
+            self.pending_tokens as f64,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+pub(super) async fn prepare(
+    pool: &PgPool,
+    run: &Run,
+    now: DateTime<Utc>,
+) -> Result<Prepared, Error> {
     let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
     let record = get_or_create(pool, run, now, config).await?;
     if record.resource_id != run.resource {
@@ -63,8 +88,11 @@ pub(super) async fn start(pool: &PgPool, run: &Run, now: DateTime<Utc>) -> Resul
     let pending_tokens = count_messages(&unobserved)?;
     let status = status_input(config, &record, pending_tokens)?;
     let part = om_status_part(&record, Some(&run.thread), 0, &status)?;
-    set_pending_message_tokens(pool, &SystemClock, &record.id, pending_tokens as f64).await?;
-    Ok(part)
+    Ok(Prepared {
+        status: Some(part),
+        record_id: record.id,
+        pending_tokens,
+    })
 }
 
 async fn get_or_create(

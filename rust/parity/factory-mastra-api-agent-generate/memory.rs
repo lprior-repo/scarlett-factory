@@ -385,18 +385,18 @@ pub(super) struct StreamTurn {
     pool: PgPool,
     run: Run,
     started_at: DateTime<Utc>,
-    status: Option<Value>,
+    observation: observer::Prepared,
 }
 
 impl StreamTurn {
     pub(super) async fn start(pool: &PgPool, run: Run) -> Result<Self, observer::Error> {
         let started_at = Utc::now();
-        let status = observer::start(pool, &run, started_at).await?;
+        let observation = observer::prepare(pool, &run, started_at).await?;
         Ok(Self {
             pool: pool.clone(),
             run,
             started_at,
-            status: Some(status),
+            observation,
         })
     }
 
@@ -406,16 +406,17 @@ impl StreamTurn {
 
     pub(super) fn take_projection(&mut self) -> (Vec<Value>, Vec<Value>, Option<Value>) {
         let (history, input) = self.run.stream_messages(self.started_at.timestamp_millis());
-        (history, input, self.status.take())
+        (history, input, self.observation.status.take())
     }
     pub(super) async fn save(
         &self,
         outcome: StreamOutcome<'_>,
-    ) -> Result<StreamFinish<'_>, mastra_memory::MemoryError> {
+    ) -> Result<StreamFinish<'_>, observer::Error> {
         let assistant = self
             .run
             .save_stream(&self.pool, self.started_at, outcome)
             .await?;
+        self.observation.commit(&self.pool).await?;
         Ok(StreamFinish {
             run: &self.run,
             assistant,
