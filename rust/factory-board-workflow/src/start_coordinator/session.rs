@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use super::js::{field, get, object, str_of, truthy};
+use super::js::{field, get, object, strict_eq, template, truthy};
 use super::ports::{Failure, StartPorts, call_array};
 
 /// `resolveSourceSession`: the caller's own session on this project.
@@ -13,8 +13,8 @@ pub fn resolve_source_session(ports: &dyn StartPorts, request: &Value) -> Result
         get(request, "sessionId").clone(),
     )?;
     if !truthy(&session)
-        || get(&session, "orgId") != get(request, "orgId")
-        || get(&session, "userId") != get(request, "userId")
+        || !strict_eq(session.get("orgId"), request.get("orgId"))
+        || !strict_eq(session.get("userId"), request.get("userId"))
     {
         return Err(Failure::error("Factory session not found"));
     }
@@ -41,7 +41,10 @@ pub fn resolve_source_session(ports: &dyn StartPorts, request: &Value) -> Result
         ]),
     )?;
     if !truthy(&connection)
-        || get(&connection, "factoryProjectId") != get(request, "factoryProjectId")
+        || !strict_eq(
+            connection.get("factoryProjectId"),
+            request.get("factoryProjectId"),
+        )
     {
         return Err(Failure::error(
             "Factory session does not belong to this project",
@@ -81,36 +84,38 @@ pub fn memory_resource(
     request: &Value,
     source: &Value,
     untrusted: bool,
-) -> Result<Value, Failure> {
-    let session_id = get(source, "sessionId");
+) -> Result<Option<Value>, Failure> {
+    let session_id = source.get("sessionId");
     let existing = ports.call(
         "controller.queryThreadById",
-        object(vec![("threadId", Some(session_id.clone()))]),
+        object(vec![("threadId", session_id.cloned())]),
     )?;
-    if get(&existing, "resourceId") == session_id && truthy(session_id) {
-        return Ok(session_id.clone());
+    let resource = existing.get("resourceId");
+    if strict_eq(resource, session_id) {
+        return Ok(session_id.cloned());
     }
     if !untrusted {
-        let resource = get(&existing, "resourceId");
-        return Ok(if resource.is_null() {
-            get(request, "factoryProjectId").clone()
-        } else {
-            resource.clone()
+        return Ok(match resource {
+            Some(resource) if !resource.is_null() => Some(resource.clone()),
+            _ => request.get("factoryProjectId").cloned(),
         });
     }
     if truthy(&existing) {
         let message = format!(
             "Session {} already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session.",
-            str_of(session_id)
+            template(session_id)
         );
-        return Err(Failure::named("UntrustedSharedSessionError", message)
-            .with("sessionId", session_id.clone()));
+        let failure = Failure::named("UntrustedSharedSessionError", message);
+        return Err(match session_id {
+            Some(id) => failure.with("sessionId", id.clone()),
+            None => failure,
+        });
     }
-    Ok(session_id.clone())
+    Ok(session_id.cloned())
 }
 
 /// `configureThread`: title and pin the thread, and record the session on it.
-pub fn configure_thread(ports: &dyn StartPorts, request: &Value) -> Result<String, Failure> {
+pub fn configure_thread(ports: &dyn StartPorts, request: &Value) -> Result<Option<Value>, Failure> {
     let thread_id = call_array(ports, "session.thread.requireId", Vec::new())?;
     ports.call(
         "session.thread.rename",
@@ -126,5 +131,5 @@ pub fn configure_thread(ports: &dyn StartPorts, request: &Value) -> Result<Strin
             ("value", field(request, "sessionId")),
         ]),
     )?;
-    Ok(str_of(&thread_id).to_string())
+    Ok((!thread_id.is_null()).then_some(thread_id))
 }

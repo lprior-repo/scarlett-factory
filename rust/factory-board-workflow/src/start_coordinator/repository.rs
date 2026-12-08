@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use super::js::{field, get, nullish, object, str_of, to_js_string, truthy};
+use super::js::{field, get, nullish, object, read, str_of, to_js_string, truthy};
 use super::ports::{Failure, StartPorts, warn};
 
 const CONNECTION_NOT_FOUND: &str = "SourceControlConnectionNotFoundError";
@@ -45,8 +45,8 @@ enum Work {
 pub struct RepositoryArgs<'a> {
     pub ports: &'a dyn StartPorts,
     pub integration: &'a str,
-    pub org_id: &'a Value,
-    pub factory_project_id: &'a Value,
+    pub org_id: Option<&'a Value>,
+    pub factory_project_id: Option<&'a Value>,
     pub item: &'a Value,
     pub bound_project_repository_id: &'a Value,
 }
@@ -58,15 +58,44 @@ fn items(value: &Value, what: &str) -> Result<Vec<Value>, Failure> {
         .ok_or_else(|| Failure::type_error(format!("{what} is not iterable")))
 }
 
-fn id_args(org_id: &Value, id: Option<Value>) -> Value {
-    object(vec![("orgId", Some(org_id.clone())), ("id", id)])
+/// `connections.filter(...)`'s array, or V8's error for anything else.
+fn filterable(value: &Value) -> Result<Vec<Value>, Failure> {
+    items(value, "connections").map_err(|_| {
+        Failure::type_error(
+            "connections.filter is not a function or its return value is not iterable",
+        )
+    })
+}
+
+/// The connections of this integration; `connection.integrationId` is read on each.
+fn of_integration(connections: Vec<Value>, integration: &str) -> Result<Vec<Value>, Failure> {
+    let mut kept = Vec::new();
+    for connection in connections {
+        let id = read(Some(&connection), "integrationId")?;
+        if id.and_then(Value::as_str) == Some(integration) {
+            kept.push(connection);
+        }
+    }
+    Ok(kept)
+}
+
+/// The arguments of `connections.list`: an absent project id drops out.
+fn connection_args(args: &RepositoryArgs) -> Value {
+    object(vec![
+        ("orgId", args.org_id.cloned()),
+        ("factoryProjectId", args.factory_project_id.cloned()),
+    ])
+}
+
+fn id_args(org_id: Option<&Value>, id: Option<Value>) -> Value {
+    object(vec![("orgId", org_id.cloned()), ("id", id)])
 }
 
 fn list_connection(args: &RepositoryArgs, connection: &Value) -> Result<Vec<Linked>, Failure> {
     let listed = args.ports.call(
         "sourceControl.projectRepositories.list",
         object(vec![
-            ("orgId", Some(args.org_id.clone())),
+            ("orgId", args.org_id.cloned()),
             ("connectionId", field(connection, "id")),
         ]),
     )?;
@@ -97,18 +126,11 @@ fn list_connection(args: &RepositoryArgs, connection: &Value) -> Result<Vec<Link
 }
 
 fn list_linked_repositories(args: &RepositoryArgs) -> Result<Vec<Linked>, Failure> {
-    let connections = args.ports.call(
-        "sourceControl.connections.list",
-        object(vec![
-            ("orgId", Some(args.org_id.clone())),
-            ("factoryProjectId", Some(args.factory_project_id.clone())),
-        ]),
-    )?;
+    let connections = args
+        .ports
+        .call("sourceControl.connections.list", connection_args(args))?;
     let mut linked = Vec::new();
-    for connection in items(&connections, "connections")? {
-        if str_of(get(&connection, "integrationId")) != args.integration {
-            continue;
-        }
+    for connection in of_integration(filterable(&connections)?, args.integration)? {
         match list_connection(args, &connection) {
             Ok(found) => linked.extend(found),
             Err(error) if error.name == CONNECTION_NOT_FOUND => {}
@@ -225,9 +247,10 @@ fn resolve_work_item_repository(
 ) -> Result<Work, Failure> {
     let item = args.item;
     let work_item = get(item, "workItem");
-    let metadata = match get(work_item, "metadata") {
-        Value::Null => &Value::Object(Default::default()),
-        other => other,
+    let item_work_item = read(item.get("workItem"), "metadata")?;
+    let metadata = match item_work_item {
+        None | Some(Value::Null) => &Value::Object(Default::default()),
+        Some(other) => other,
     };
     let linked = list_linked_repositories(args)?;
     let signal = get(get(item, "metadata"), "repository")
@@ -235,11 +258,8 @@ fn resolve_work_item_repository(
         .unwrap_or("");
     let external = external_repository_id(args.integration, metadata);
     let linear_project = get(metadata, "linearProjectId").as_str().unwrap_or("");
-    let mapped = if linear_project.is_empty() {
-        &Value::Null
-    } else {
-        get(linear_repository_map, linear_project)
-    };
+    let (mapped, opaque) = mapped_repository(linear_repository_map, linear_project);
+    let mapped = &mapped;
     if let Some(external) = &external {
         let wanted = Value::String(external.clone());
         let matches: Vec<&Linked> = linked.iter().filter(|l| l.external_id == wanted).collect();
@@ -276,6 +296,7 @@ fn resolve_work_item_repository(
     if truthy(mapped) {
         let found = mapped
             .as_str()
+            .filter(|_| !opaque)
             .and_then(|slug| find_repository_by_slug(&linked, slug));
         return match found {
             Some(found) => Ok(resolved(found)),
@@ -286,6 +307,30 @@ fn resolve_work_item_repository(
         };
     }
     pick_only_repository(&linked)
+}
+
+/// `repositoryByLinearProject[linearProjectId]`: the own entry, else what an
+/// inherited `Object.prototype` member stringifies to (never a slug).
+fn mapped_repository(map: &Value, key: &str) -> (Value, bool) {
+    if key.is_empty() {
+        return (Value::Null, false);
+    }
+    let own = get(map, key);
+    if !nullish(own) || !map.is_object() {
+        return (own.clone(), false);
+    }
+    match key {
+        "__proto__" => (Value::String("[object Object]".to_string()), true),
+        "constructor" => (
+            Value::String("function Object() { [native code] }".to_string()),
+            true,
+        ),
+        _ if super::js::is_prototype_function(key) => (
+            Value::String(format!("function {key}() {{ [native code] }}")),
+            true,
+        ),
+        _ => (Value::Null, false),
+    }
 }
 
 fn pick_only_repository(linked: &[Linked]) -> Result<Work, Failure> {
@@ -311,25 +356,17 @@ fn link_order(a: &Value, b: &Value) -> std::cmp::Ordering {
 }
 
 fn resolve_environment_repositories(args: &RepositoryArgs) -> Result<Vec<Value>, Failure> {
-    let connections = items(
-        &args.ports.call(
-            "sourceControl.connections.list",
-            object(vec![
-                ("orgId", Some(args.org_id.clone())),
-                ("factoryProjectId", Some(args.factory_project_id.clone())),
-            ]),
-        )?,
-        "connections",
+    let connections = filterable(
+        &args
+            .ports
+            .call("sourceControl.connections.list", connection_args(args))?,
     )?;
-    let connections: Vec<Value> = connections
-        .into_iter()
-        .filter(|c| str_of(get(c, "integrationId")) == args.integration)
-        .collect();
+    let connections = of_integration(connections, args.integration)?;
     let listed = args.ports.call(
         "sourceControl.projectRepositories.listByProject",
         object(vec![
-            ("orgId", Some(args.org_id.clone())),
-            ("factoryProjectId", Some(args.factory_project_id.clone())),
+            ("orgId", args.org_id.cloned()),
+            ("factoryProjectId", args.factory_project_id.cloned()),
         ]),
     )?;
     let mut links: Vec<Value> = items(&listed, "links")?
@@ -359,8 +396,8 @@ fn resolve_environment_repositories(args: &RepositoryArgs) -> Result<Vec<Value>,
                 args.ports,
                 "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
                 object(vec![
-                    ("orgId", Some(args.org_id.clone())),
-                    ("factoryProjectId", Some(args.factory_project_id.clone())),
+                    ("orgId", args.org_id.cloned()),
+                    ("factoryProjectId", args.factory_project_id.cloned()),
                     ("projectRepositoryId", field(&link, "id")),
                     ("reason", Some(Value::String(reason.to_string()))),
                 ]),
@@ -395,7 +432,7 @@ fn bound_repository(
             &args.ports.call(
                 "sourceControl.projectRepositories.list",
                 object(vec![
-                    ("orgId", Some(args.org_id.clone())),
+                    ("orgId", args.org_id.cloned()),
                     ("connectionId", field(&link, "connectionId")),
                 ]),
             )?,
@@ -450,7 +487,7 @@ pub fn resolve_run_repository_from_intake(
         args.ports.call(
             "intake.getConfig",
             object(vec![
-                ("orgId", Some(args.org_id.clone())),
+                ("orgId", args.org_id.cloned()),
                 ("integrationIds", Some(serde_json::json!(["linear"]))),
             ]),
         )?
@@ -501,7 +538,7 @@ pub fn is_run_repository_instruction(instruction: &str) -> bool {
 /// `sessionRepositorySlug`: the slug of the repository a session is filed under.
 pub fn session_repository_slug(
     ports: &dyn StartPorts,
-    org_id: &Value,
+    org_id: Option<&Value>,
     project_repository_id: &Value,
 ) -> Result<String, Failure> {
     let link = ports.call(

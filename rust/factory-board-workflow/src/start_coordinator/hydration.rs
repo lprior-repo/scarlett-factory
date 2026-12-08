@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use super::credentials::TenantStore;
-use super::js::{get, nullish, object, str_of, truthy};
+use super::js::{get, nullish, object, str_of, strict_eq, truthy};
 use super::ports::{Failure, StartPorts, call_array, warn};
 
 /// The model scope and default model a run's session works under; `None` is
@@ -31,7 +31,7 @@ fn with_model(scope: &str, model_id: &Value) -> SessionModel {
 pub fn resolve_session_model(
     ports: &dyn StartPorts,
     request: &Value,
-    owner_user_id: &Value,
+    owner_user_id: Option<&Value>,
 ) -> Result<SessionModel, Failure> {
     let unavailable = || Failure::error("Factory model policy is unavailable.");
     let project_id = get(request, "factoryProjectId");
@@ -42,19 +42,19 @@ pub fn resolve_session_model(
         "projects.getById",
         object(vec![("id", Some(project_id.clone()))]),
     )?;
-    if !truthy(&project) || get(&project, "orgId") != get(request, "orgId") {
+    if !truthy(&project) || !strict_eq(project.get("orgId"), request.get("orgId")) {
         return Err(unavailable());
     }
     let scope = str_of(get(&project, "modelScope"));
     if scope == "factory" || scope == "hybrid" {
         return Ok(with_model("factory", get(&project, "defaultModelId")));
     }
-    let org_id = get(request, "orgId");
+    let org_id = request.get("orgId");
     let looked_up = ports.call(
         "modelDefaults.get",
         object(vec![
-            ("orgId", Some(org_id.clone())),
-            ("userId", Some(owner_user_id.clone())),
+            ("orgId", org_id.cloned()),
+            ("userId", owner_user_id.cloned()),
         ]),
     );
     match looked_up {
@@ -64,8 +64,8 @@ pub fn resolve_session_model(
                 ports,
                 "[Factory] Owner default model lookup failed; using the mode default model",
                 object(vec![
-                    ("orgId", Some(org_id.clone())),
-                    ("ownerUserId", Some(owner_user_id.clone())),
+                    ("orgId", org_id.cloned()),
+                    ("ownerUserId", owner_user_id.cloned()),
                     ("error", Some(Value::String(error.message))),
                 ]),
             )?;
@@ -129,8 +129,24 @@ fn seed_session_org(ports: &dyn StartPorts, org_id: &Value) -> Result<(), Failur
 pub struct HydrateArgs<'a> {
     pub org_id: &'a Value,
     pub model_scope: Option<Value>,
-    pub owner_user_id: &'a Value,
-    pub default_model_id: Option<Value>,
+    pub owner_user_id: Option<&'a Value>,
+    pub default_model_id: Option<ModelPick>,
+}
+
+/// A default model as the coordinator's value: `truthy` says whether it passes
+/// `if (model)`. A callable inherited from `Object.prototype` is truthy yet
+/// serializes as `null`.
+#[derive(Debug, Clone)]
+pub struct ModelPick {
+    pub value: Value,
+    pub truthy: bool,
+}
+
+impl ModelPick {
+    pub fn of(value: Value) -> Self {
+        let truthy = truthy(&value);
+        Self { value, truthy }
+    }
 }
 
 fn pick_default_model(ports: &dyn StartPorts, store: &TenantStore) -> Result<Value, Failure> {
@@ -151,9 +167,11 @@ fn pick_default_model(ports: &dyn StartPorts, store: &TenantStore) -> Result<Val
 }
 
 fn apply_subagent_models(ports: &dyn StartPorts, model_id: &Value) -> Result<(), Failure> {
+    // A callable model has no JSON form: it drops out of every record.
+    let model = (!model_id.is_null()).then(|| model_id.clone());
     for agent_type in ["explore", "plan", "execute"] {
         let args = object(vec![
-            ("modelId", Some(model_id.clone())),
+            ("modelId", model.clone()),
             ("agentType", Some(Value::String(agent_type.to_string()))),
         ]);
         if let Err(error) = ports.call("session.subagents.model.set", args) {
@@ -162,7 +180,7 @@ fn apply_subagent_models(ports: &dyn StartPorts, model_id: &Value) -> Result<(),
                 "[Factory Start] Failed to apply scoped default subagent model",
                 object(vec![
                     ("agentType", Some(Value::String(agent_type.to_string()))),
-                    ("modelId", Some(model_id.clone())),
+                    ("modelId", model.clone()),
                     ("error", Some(Value::String(error.message))),
                 ]),
             )?;
@@ -183,23 +201,26 @@ pub fn hydrate_factory_session(
         "session.state.set",
         object(vec![
             ("factoryModelScope", args.model_scope.clone()),
-            ("factoryOwnerUserId", Some(args.owner_user_id.clone())),
+            ("factoryOwnerUserId", args.owner_user_id.cloned()),
         ]),
     )?;
-    let chosen = args.default_model_id.filter(truthy);
+    let chosen = args.default_model_id.filter(|model| model.truthy);
     let selected = match chosen {
-        Some(model) => model,
-        None => pick_default_model(ports, store)?,
+        Some(model) => model.value,
+        None => {
+            let picked = pick_default_model(ports, store)?;
+            if !truthy(&picked) {
+                return Ok(());
+            }
+            picked
+        }
     };
-    if !truthy(&selected) {
-        return Ok(());
-    }
     if let Err(error) = ports.call("session.model.switch", selected.clone()) {
         warn(
             ports,
             "[Factory Start] Failed to apply scoped default model",
             object(vec![
-                ("modelId", Some(selected.clone())),
+                ("modelId", (!selected.is_null()).then(|| selected.clone())),
                 ("error", Some(Value::String(error.message))),
             ]),
         )?;

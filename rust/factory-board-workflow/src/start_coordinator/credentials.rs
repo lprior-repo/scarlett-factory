@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::js::{get, not_a_function, object, str_of, to_js_string};
+use super::js::{get, not_a_function, object, str_of, template, to_js_string, truthy};
 use super::ports::{Failure, StartConfig, StartPorts, call_array, warn};
 
 /// How long a hydrated snapshot is considered fresh.
@@ -63,11 +63,6 @@ struct Snapshot {
 pub struct TenantStores {
     snapshots: RefCell<HashMap<String, Snapshot>>,
     failed_init_at: Cell<Option<i64>>,
-}
-
-/// A template literal's text for a value that may be `undefined` (`None`).
-fn template(value: Option<&Value>) -> String {
-    value.map_or_else(|| "undefined".to_string(), to_js_string)
 }
 
 /// One tenant's view of the shared credential state during a call.
@@ -153,9 +148,14 @@ impl<'a> TenantStore<'a> {
                 self.user_id.clone().unwrap_or(Value::Null),
             ],
         )?;
-        let records = records
-            .as_array()
-            .ok_or_else(|| Failure::type_error(not_a_function(&records, "records", "filter")))?;
+        let records = records.as_array().ok_or_else(|| {
+            Failure::type_error(not_a_function(
+                &records,
+                "records",
+                "filter",
+                " or its return value is not iterable",
+            ))
+        })?;
         let wanted = stored_scope(&self.scope);
         let mut connected = HashMap::new();
         for record in records {
@@ -243,10 +243,13 @@ impl<'a> TenantStore<'a> {
             return Ok(None);
         }
         self.ensure_fresh(ports)?;
-        if let Some(model) = current.as_str().filter(|m| !m.is_empty())
-            && self.usable(model)
-        {
-            return Ok(None);
+        if truthy(current) {
+            let model = current.as_str().ok_or_else(|| {
+                Failure::type_error(not_a_function(current, "modelId", "split", ""))
+            })?;
+            if self.usable(model) {
+                return Ok(None);
+            }
         }
         let default = PROVIDER_DEFAULT_MODELS
             .iter()

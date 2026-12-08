@@ -15,8 +15,10 @@ use serde_json::Value;
 
 use credentials::TenantStore;
 pub use credentials::TenantStores;
-use hydration::{HydrateArgs, SessionModel, hydrate_factory_session, resolve_session_model};
-use js::{field, get, nullish, object, path, str_of, truthy};
+use hydration::{
+    HydrateArgs, ModelPick, SessionModel, hydrate_factory_session, resolve_session_model,
+};
+use js::{field, get, nullish, object, path, read, str_of, template, truthy};
 use repository::{
     RepositoryArgs, Resolution, Resolved, is_run_repository_instruction, repository_chosen_by_run,
     resolve_run_repository_from_intake, run_repository_instruction, session_repository_slug,
@@ -77,7 +79,11 @@ impl<'a> StartCoordinator<'a> {
         }
     }
 
-    fn session_model(&self, request: &Value, owner: &Value) -> Result<SessionModel, Failure> {
+    fn session_model(
+        &self,
+        request: &Value,
+        owner: Option<&Value>,
+    ) -> Result<SessionModel, Failure> {
         if self.config.has_projects && self.config.has_model_defaults {
             return resolve_session_model(self.ports, request, owner);
         }
@@ -88,13 +94,16 @@ impl<'a> StartCoordinator<'a> {
     }
 
     fn run_item(&self, request: &Value) -> Result<RunItem, Failure> {
-        let work_item = get(request, "workItem");
-        let stored = if truthy(get(work_item, "id")) {
+        let work_item = request.get("workItem");
+        let stored = if read(work_item, "id")?.is_some_and(truthy) {
             self.ports.call(
                 "storage.get",
                 object(vec![
                     ("orgId", field(request, "orgId")),
-                    ("id", field(work_item, "id")),
+                    (
+                        "id",
+                        field(request.get("workItem").unwrap_or(&Value::Null), "id"),
+                    ),
                 ]),
             )?
         } else {
@@ -106,7 +115,9 @@ impl<'a> StartCoordinator<'a> {
                 stored: Some(stored),
             });
         }
-        let metadata = get(get(work_item, "input"), "metadata").clone();
+        let metadata = read(read(work_item, "input")?, "metadata")?
+            .cloned()
+            .unwrap_or(Value::Null);
         let item = object(vec![
             ("metadata", Some(metadata.clone())),
             ("workItem", Some(object(vec![("metadata", Some(metadata))]))),
@@ -126,8 +137,8 @@ impl<'a> StartCoordinator<'a> {
         let args = RepositoryArgs {
             ports: self.ports,
             integration,
-            org_id: get(request, "orgId"),
-            factory_project_id: get(request, "factoryProjectId"),
+            org_id: request.get("orgId"),
+            factory_project_id: request.get("factoryProjectId"),
             item: &run.item,
             bound_project_repository_id: bound,
         };
@@ -150,9 +161,22 @@ impl<'a> StartCoordinator<'a> {
         let own_slug = if same {
             repository.slug.clone()
         } else {
-            session_repository_slug(self.ports, get(request, "orgId"), bound)?
+            session_repository_slug(self.ports, request.get("orgId"), bound)?
         };
         Ok((repository, own_slug))
+    }
+
+    /// `request.destinationStage ?? storedItem?.stages[0]`.
+    fn run_stage(request: &Value, stored: Option<&Value>) -> Result<Option<Value>, Failure> {
+        if let Some(destination) = request.get("destinationStage").filter(|d| !d.is_null()) {
+            return Ok(Some(destination.clone()));
+        }
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let stages = read(Some(stored), "stages")?;
+        read(stages, "0")?;
+        Ok(index_zero(stages))
     }
 
     /// Whether the run reviews a pull request attached to its card.
@@ -160,12 +184,13 @@ impl<'a> StartCoordinator<'a> {
         &self,
         request: &Value,
         stored: Option<&Value>,
+        stage: Option<&Value>,
     ) -> Result<bool, Failure> {
         let Some(stored) = stored else {
             return Ok(false);
         };
         if str_of(path(request, &["workItem", "role"])) != "review"
-            || !has_pull_request(get(stored, "workItem"))
+            || !has_pull_request(get(stored, "workItem"))?
         {
             return Ok(false);
         }
@@ -174,10 +199,6 @@ impl<'a> StartCoordinator<'a> {
         }
         let boards = self.ports.call("boards.load", request.clone())?;
         let board = get(&boards, str_of(&board_for_work_item(stored)));
-        let stage = match get(request, "destinationStage") {
-            Value::Null => get(stored, "stages").as_array().and_then(|s| s.first()),
-            other => Some(other),
-        };
         is_pull_request_review_phase(board, stage)
     }
 
@@ -196,22 +217,32 @@ impl<'a> StartCoordinator<'a> {
         }
     }
 
-    fn base_ref(request: &Value, source: &Value, stored: Option<&Value>) -> Option<Value> {
-        if truthy(get(source, "baseBranch")) {
-            return field(source, "baseBranch");
-        }
+    fn base_ref(
+        request: &Value,
+        source: &Value,
+        stored: Option<&Value>,
+    ) -> Result<Option<Value>, Failure> {
         let metadata = match stored {
-            Some(stored) => path(stored, &["workItem", "metadata", "baseBranch"]),
-            None => path(request, &["workItem", "input", "metadata", "baseBranch"]),
+            Some(stored) => read(stored.get("workItem"), "metadata")?,
+            None => read(read(request.get("workItem"), "input")?, "metadata")?,
         };
-        (metadata.is_string() && truthy(metadata)).then(|| metadata.clone())
+        let from_metadata = match metadata {
+            Some(metadata) if !metadata.is_null() => metadata.get("baseBranch"),
+            _ => None,
+        };
+        if truthy(get(source, "baseBranch")) {
+            return Ok(field(source, "baseBranch"));
+        }
+        Ok(from_metadata
+            .filter(|m| m.is_string() && truthy(m))
+            .cloned())
     }
 
     fn start_session(
         &self,
         request: &Value,
         source: &Value,
-        resource: &Value,
+        resource: &Option<Value>,
         context: Value,
         tags: &Value,
     ) -> Result<(), Failure> {
@@ -220,7 +251,7 @@ impl<'a> StartCoordinator<'a> {
             object(vec![
                 ("id", field(source, "sessionId")),
                 ("ownerId", field(request, "userId")),
-                ("resourceId", Some(resource.clone())),
+                ("resourceId", resource.clone()),
                 ("threadId", field(source, "sessionId")),
                 ("requestContext", Some(context)),
                 ("tags", Some(tags.clone())),
@@ -239,16 +270,19 @@ impl<'a> StartCoordinator<'a> {
             Value::Array(items) => items.clone(),
             _ => {
                 return Err(Failure::type_error(
-                    "existingPluginInstructions.filter is not a function",
+                    "existingPluginInstructions.filter is not a function or its return value is not iterable",
                 ));
             }
         };
         let mut kept = Vec::new();
         for item in current {
             let Some(text) = item.as_str() else {
-                return Err(Failure::type_error(
-                    "instruction.startsWith is not a function",
-                ));
+                return Err(Failure::type_error(js::not_a_function(
+                    &item,
+                    "instruction",
+                    "startsWith",
+                    "",
+                )));
             };
             if !is_run_repository_instruction(text) {
                 kept.push(item);
@@ -305,28 +339,26 @@ impl<'a> StartCoordinator<'a> {
         source: &Value,
         model: &SessionModel,
     ) -> Result<(), Failure> {
-        let owner = get(source, "userId");
+        let owner = source.get("userId");
         let store = TenantStore::new(
             self.stores,
             self.config,
             self.now_ms,
-            (request.get("orgId"), source.get("userId")),
+            (request.get("orgId"), owner),
             model.scope.clone(),
         );
         store.prime(self.ports)?;
-        let role = str_of(path(request, &["workItem", "role"]));
+        let role = template(request.get("workItem").and_then(|w| w.get("role")));
         let context_model = self
             .config
             .context_models
             .as_ref()
-            .and_then(|models| models.get(role))
-            .filter(|m| !nullish(m))
-            .cloned();
+            .and_then(|models| js::lookup(models, &role));
         let args = HydrateArgs {
             org_id: get(request, "orgId"),
             model_scope: model.scope.clone(),
             owner_user_id: owner,
-            default_model_id: context_model.or_else(|| model.model_id.clone()),
+            default_model_id: context_model.or_else(|| model.model_id.clone().map(ModelPick::of)),
         };
         hydrate_factory_session(self.ports, &store, args)
     }
@@ -335,13 +367,15 @@ impl<'a> StartCoordinator<'a> {
         &self,
         request: &Value,
         prepared: &Value,
+        item: &Value,
         destination: &Value,
     ) -> Result<Option<Value>, Failure> {
-        let item = get(prepared, "item");
-        let stages = get(item, "stages").as_array().ok_or_else(|| {
-            Failure::type_error("Cannot read properties of undefined (reading 'length')")
-        })?;
-        if stages.len() == 1 && stages.first() == Some(destination) {
+        let stages = read(Some(item), "stages")?;
+        let one = matches!(
+            js::length_of(stages)?,
+            Some(Value::Number(n)) if n.as_f64() == Some(1.0)
+        );
+        if one && js::strict_eq(index_zero(stages).as_ref(), Some(destination)) {
             return Ok(field(item, "revision"));
         }
         if !self.config.has_board_engine {
@@ -349,21 +383,23 @@ impl<'a> StartCoordinator<'a> {
         }
         let transition = self.ports.call(
             "boardEngine.requestMove",
-            move_request(request, item, destination),
+            move_request(request, item, destination)?,
         )?;
-        if str_of(get(&transition, "status")) == "rejected" {
+        if read(Some(&transition), "status")?.and_then(Value::as_str) == Some("rejected") {
             self.mark_pending(prepared, "failed")?;
-            return Err(Failure::named(
-                "FactoryStartTransitionError",
-                str_of(get(&transition, "reason")),
-            )
-            .with("result", transition));
+            let reason = transition.get("reason").map(js::to_js_string);
+            return Err(
+                Failure::named("FactoryStartTransitionError", reason.unwrap_or_default())
+                    .with("result", transition),
+            );
         }
         Ok(field(&transition, "revision"))
     }
 
     fn mark_pending(&self, prepared: &Value, status: &str) -> Result<(), Failure> {
-        let binding = path(prepared, &["binding", "id"]).clone();
+        let binding = read(read(Some(prepared), "binding")?, "id")?
+            .cloned()
+            .unwrap_or(Value::Null);
         call_array(
             self.ports,
             "storage.markPendingStart",
@@ -376,30 +412,37 @@ impl<'a> StartCoordinator<'a> {
         &self,
         request: &Value,
         source: &Value,
-        resource: &Value,
-        thread_id: &str,
+        resource: &Option<Value>,
+        thread_id: &Option<Value>,
     ) -> Result<Value, Failure> {
         let args = run_start_args(request, source, resource, thread_id);
         let prepared = self.ports.call("storage.prepareRunStart", args)?;
+        let item = read(Some(&prepared), "item")?;
         self.ports.call(
             "session.thread.setSetting",
             object(vec![
                 ("key", Some("factoryWorkItemId".into())),
-                ("value", field(get(&prepared, "item"), "id")),
+                ("value", read(item, "id")?.cloned()),
             ]),
         )?;
+        let item = item.unwrap_or(&Value::Null);
         let destination = get(request, "destinationStage");
         let revision = if truthy(destination) {
-            self.move_to_destination(request, &prepared, destination)?
+            self.move_to_destination(request, &prepared, item, destination)?
         } else {
-            field(get(&prepared, "item"), "revision")
+            field(item, "revision")
         };
         self.mark_pending(&prepared, "sent")?;
+        match prepared.get("pendingStart") {
+            None => return Err(set_status_error("undefined")),
+            Some(Value::Null) => return Err(set_status_error("null")),
+            Some(_) => {}
+        }
         Ok(object(vec![
-            ("workItemId", field(get(&prepared, "item"), "id")),
+            ("workItemId", field(item, "id")),
             ("bindingId", field(get(&prepared, "binding"), "id")),
-            ("threadId", Some(Value::String(thread_id.to_string()))),
-            ("resourceId", Some(resource.clone())),
+            ("threadId", thread_id.clone()),
+            ("resourceId", resource.clone()),
             ("sessionId", field(source, "sessionId")),
             ("branch", field(source, "branch")),
             ("revision", revision),
@@ -412,17 +455,21 @@ impl<'a> StartCoordinator<'a> {
     pub fn prepare(&self, request: &Value) -> Result<Value, Failure> {
         let integration = self.integration_id(request)?;
         let source = resolve_source_session(self.ports, request)?;
-        let model = self.session_model(request, get(&source, "userId"))?;
+        let model = self.session_model(request, source.get("userId"))?;
         let run = self.run_item(request)?;
         let (repository, own_slug) = self.run_repository(request, &integration, &source, &run)?;
         let context = request_context(request);
-        let attached = self.reviews_attached_pull_request(request, run.stored.as_ref())?;
+        let stage = Self::run_stage(request, run.stored.as_ref())?;
+        let attached =
+            self.reviews_attached_pull_request(request, run.stored.as_ref(), stage.as_ref())?;
+        let input = read(request.get("workItem"), "input")?;
+        read(input, "externalSource")?;
         let checkout = str_of(path(
             request,
             &["workItem", "input", "externalSource", "type"],
         )) == "pull-request"
             || attached;
-        let base_ref = Self::base_ref(request, &source, run.stored.as_ref());
+        let base_ref = Self::base_ref(request, &source, run.stored.as_ref())?;
         let untrusted = self.untrusted_trust(request, &run, checkout);
         let resource = memory_resource(self.ports, request, &source, untrusted)?;
         let tags = object(vec![
@@ -454,36 +501,52 @@ fn js_state_get(ports: &dyn StartPorts) -> Result<Value, Failure> {
     call_array(ports, "session.state.get", Vec::new())
 }
 
-/// `request.startedBy`, else the user: a Factory principal starts as the system.
-fn start_actor(request: &Value) -> Value {
-    let user_id = get(request, "userId");
-    let kind = |kind: &str| {
-        object(vec![
-            ("type", Some(kind.into())),
-            ("id", Some(user_id.clone())),
-        ])
-    };
-    match get(request, "startedBy") {
-        Value::Null if str_of(user_id).starts_with("factory-project:") => kind("system"),
-        Value::Null => kind("human"),
-        started_by => started_by.clone(),
+fn set_status_error(on: &str) -> Failure {
+    Failure::type_error(format!("Cannot set properties of {on} (setting 'status')"))
+}
+
+/// `value[0]` of an array, a string (its first UTF-16 unit), or an object.
+fn index_zero(value: Option<&Value>) -> Option<Value> {
+    match value? {
+        Value::Array(items) => items.first().cloned(),
+        Value::String(text) => {
+            let mut units = text.encode_utf16();
+            let first = units.next()?;
+            String::from_utf16(&[first]).ok().map(Value::String)
+        }
+        Value::Object(map) => map.get("0").cloned(),
+        _ => None,
     }
 }
 
+/// `request.startedBy`, else the user: a Factory principal starts as the system.
+fn start_actor(request: &Value) -> Result<Value, Failure> {
+    let user_id = request.get("userId");
+    let kind = |kind: &str| object(vec![("type", Some(kind.into())), ("id", user_id.cloned())]);
+    if let Some(started_by) = request.get("startedBy").filter(|s| !s.is_null()) {
+        return Ok(started_by.clone());
+    }
+    let principal = match user_id {
+        None | Some(Value::Null) => false,
+        Some(Value::String(id)) => id.starts_with("factory-project:"),
+        Some(_) => {
+            return Err(Failure::type_error("userId?.startsWith is not a function"));
+        }
+    };
+    Ok(kind(if principal { "system" } else { "human" }))
+}
+
 /// The request for the board engine to move a prepared card to its destination.
-fn move_request(request: &Value, item: &Value, destination: &Value) -> Value {
-    let identity = format!(
-        "start:{}:transition",
-        js::to_js_string(get(request, "kickoffKey"))
-    );
-    object(vec![
+fn move_request(request: &Value, item: &Value, destination: &Value) -> Result<Value, Failure> {
+    let identity = format!("start:{}:transition", template(request.get("kickoffKey")));
+    Ok(object(vec![
         ("orgId", field(request, "orgId")),
         ("factoryProjectId", field(request, "factoryProjectId")),
         ("workItemId", field(item, "id")),
         ("board", Some(board_for_work_item(item))),
         ("stage", Some(destination.clone())),
         ("expectedRevision", field(item, "revision")),
-        ("actor", Some(start_actor(request))),
+        ("actor", Some(start_actor(request)?)),
         (
             "ingress",
             Some(object(vec![
@@ -492,11 +555,16 @@ fn move_request(request: &Value, item: &Value, destination: &Value) -> Value {
             ])),
         ),
         ("cause", Some("run_start".into())),
-    ])
+    ]))
 }
 
 /// What the run storage is asked to prepare.
-fn run_start_args(request: &Value, source: &Value, resource: &Value, thread_id: &str) -> Value {
+fn run_start_args(
+    request: &Value,
+    source: &Value,
+    resource: &Option<Value>,
+    thread_id: &Option<Value>,
+) -> Value {
     let work_item = get(request, "workItem");
     object(vec![
         ("orgId", field(request, "orgId")),
@@ -516,10 +584,10 @@ fn run_start_args(request: &Value, source: &Value, resource: &Value, thread_id: 
             Some(object(vec![
                 ("sessionId", field(source, "sessionId")),
                 ("branch", field(source, "branch")),
-                ("threadId", Some(Value::String(thread_id.to_string()))),
+                ("threadId", thread_id.clone()),
             ])),
         ),
-        ("resourceId", Some(resource.clone())),
+        ("resourceId", resource.clone()),
         ("kickoffKey", field(request, "kickoffKey")),
         ("kickoffMessage", Some(Value::Null)),
     ])

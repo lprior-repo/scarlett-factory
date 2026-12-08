@@ -24,6 +24,9 @@ const { SourceControlConnectionNotFoundError } = await import(
 );
 const { createBoardRegistry } = await import(`${DIST}/boards/registry.js`);
 const { toBoardSource } = await import(`${DIST}/boards/project-boards.js`);
+const { boardRegistryOf } = await import(`${DIST}/boards/registry.js`);
+const { compileBoardDefinition } = await import(`${DIST}/boards/define-board.js`);
+const { workBoard } = await import(`${DIST}/boards/work.js`);
 const { RequestContext } = await import(req.resolve("@mastra/core/request-context"));
 const version = JSON.parse(readFileSync(`${PKG}/package.json`, "utf8")).version;
 
@@ -541,6 +544,239 @@ const KEY = "credentials.ensureReady";
 const CRED = (provider, scope = "user") => ({ provider, scope, credential: { type: "api_key", key: "k" } });
 const noDefault = ({ i }) => { i.defaultModelId = null; };
 const tenant = (org, user) => ({ w, i }) => { i.orgId = org; i.userId = user; w.session.orgId = org; w.session.userId = user; w.project = { ...w.project, orgId: org }; };
+const dest = ({ i }) => { i.destinationStage = "review"; };
+const untrustedPr = ({ i }) => { i.workItem.input.externalSource = { type: "pull-request", integrationId: "github" }; };
+const review = (ctx, extra = {}) => { withStored(ctx, storedItem({ stages: ["pr-review"], workItem: { metadata: {}, sources: [{ sourceType: "pull-request", metadata: {} }] }, ...extra })); ctx.i.workItem.role = "review"; };
+const dropStored = (ctx, key) => { const it = storedItem({}); delete it[key]; withStored(ctx, it); };
+const boardsOf = (phases) => new Map([["work", { id: "work", phases }]]);
+const wk = (extra = {}) => ({ kind: "working", runner: { context: "review" }, tools: ["factory_review_source"], ...extra });
+const ABSENT = [
+  ["absent_session_org_null_request_org_absent", ({ i, w }) => { w.session.orgId = null; delete i.orgId; }],
+  ["absent_session_org_absent_request_org_null", ({ i, w }) => { delete w.session.orgId; i.orgId = null; }],
+  ["absent_both_org_absent", ({ i, w }) => { delete w.session.orgId; delete i.orgId; }],
+  ["absent_both_org_null", ({ i, w }) => { w.session.orgId = null; i.orgId = null; }],
+  ["absent_session_user_null_request_user_absent", ({ i, w }) => { w.session.userId = null; delete i.userId; }],
+  ["absent_session_user_absent_request_user_null", ({ i, w }) => { delete w.session.userId; i.userId = null; }],
+  ["absent_both_user_absent", ({ i, w }) => { delete w.session.userId; delete i.userId; }],
+  ["absent_both_user_null", ({ i, w }) => { w.session.userId = null; i.userId = null; }],
+  ["absent_both_org_and_user_null", ({ i, w }) => { w.session.userId = null; i.userId = null; w.session.orgId = null; i.orgId = null; }],
+  ["absent_both_user_absent_with_policy", ({ i, w, c }) => { c.hasProjects = true; c.hasModelDefaults = true; w.project = { ...w.project, modelScope: "user" }; delete w.session.userId; delete i.userId; }],
+  ["absent_project_factory_id_both_absent", ({ i, w }) => { delete i.factoryProjectId; delete w.connections["conn-1"].factoryProjectId; }],
+  ["absent_project_factory_id_request_null_connection_absent", ({ i, w }) => { i.factoryProjectId = null; delete w.connections["conn-1"].factoryProjectId; }],
+  ["absent_project_factory_id_request_absent_connection_null", ({ i, w }) => { delete i.factoryProjectId; w.connections["conn-1"].factoryProjectId = null; }],
+  ["absent_project_factory_id_both_null", ({ i, w }) => { i.factoryProjectId = null; w.connections["conn-1"].factoryProjectId = null; }],
+  ["absent_project_factory_id_ambiguous_environment", (ctx) => { tenRepoWorld(ctx.w); delete ctx.i.factoryProjectId; delete ctx.w.connections["conn-1"].factoryProjectId; }],
+  ["absent_kickoff_key_identity", (ctx) => { dest(ctx); delete ctx.i.kickoffKey; }],
+  ["absent_kickoff_key_null_identity", (ctx) => { dest(ctx); ctx.i.kickoffKey = null; }],
+  ["absent_session_id_with_existing_thread", ({ i, w }) => { delete i.sessionId; delete w.session.sessionId; w.thread = { resourceId: "shared" }; }],
+  ["absent_session_id_no_thread", ({ i, w }) => { delete i.sessionId; delete w.session.sessionId; }],
+  ["absent_session_id_untrusted_no_thread", (ctx) => { untrustedPr(ctx); delete ctx.i.sessionId; delete ctx.w.session.sessionId; }],
+  ["absent_session_id_untrusted_existing_thread", (ctx) => { untrustedPr(ctx); delete ctx.i.sessionId; delete ctx.w.session.sessionId; ctx.w.thread = { resourceId: "shared" }; }],
+  ["absent_session_id_null_no_thread", ({ w }) => { w.session.sessionId = null; }],
+  ["absent_session_id_null_thread_resource_null", ({ w }) => { w.session.sessionId = null; w.thread = { resourceId: null }; }],
+  ["absent_empty_session_id_untrusted_thread_empty_resource", (ctx) => { untrustedPr(ctx); ctx.w.session.sessionId = ""; ctx.w.thread = { resourceId: "" }; }],
+  ["absent_empty_session_id_trusted_thread_empty_resource", ({ w }) => { w.session.sessionId = ""; w.thread = { resourceId: "" }; }],
+  ["absent_thread_resource_absent_factory_project_absent", ({ i, w }) => { delete i.factoryProjectId; delete w.connections["conn-1"].factoryProjectId; w.thread = { other: 1 }; }],
+  ["absent_thread_resource_equal_session_id", ({ w }) => { w.thread = { resourceId: "session-test" }; }],
+  ["absent_thread_resource_null_falls_to_project", ({ w }) => { w.thread = { resourceId: null }; }],
+  ["absent_thread_resource_empty_trusted", ({ w }) => { w.thread = { resourceId: "" }; }],
+  ["absent_thread_resource_number", ({ w }) => { w.thread = { resourceId: 7 }; }],
+  ["absent_credential_without_credential_field", noDefault_(({ w }) => { w.credentials = [{ provider: "anthropic", scope: "user" }]; })],
+  ["absent_credential_null_credential_connected", noDefault_(({ w }) => { w.credentials = [{ provider: "anthropic", scope: "user", credential: null }]; })],
+  ["absent_credential_later_record_without_credential_wins", noDefault_(({ w }) => { w.credentials = [CRED("anthropic"), { provider: "anthropic", scope: "user" }]; })],
+  ["absent_credential_record_null", ({ w }) => { w.credentials = [null]; }],
+  ["absent_credentials_null", ({ w }) => { w.credentials = null; }],
+  ["absent_credentials_object", ({ w }) => { w.credentials = {}; }],
+  ["absent_credentials_string", ({ w }) => { w.credentials = "abc"; }],
+  ["absent_org_null_user_listcredentials", ({ i, w }) => { i.orgId = null; w.session.orgId = null; }],
+];
+const THROWS = [
+  ["throws_no_input_new_item", ({ i }) => { delete i.workItem.input; }],
+  ["throws_no_input_stored_item", (ctx) => { withStored(ctx, storedItem()); delete ctx.i.workItem.input; }],
+  ["throws_input_null_new_item", ({ i }) => { i.workItem.input = null; }],
+  ["throws_no_work_item_in_request", ({ i }) => { delete i.workItem; }],
+  ["throws_stored_item_without_work_item", (ctx) => dropStored(ctx, "workItem")],
+  ["throws_stored_item_work_item_null", (ctx) => { withStored(ctx, storedItem({ workItem: null })); }],
+  ["throws_stored_item_without_stages", (ctx) => dropStored(ctx, "stages")],
+  ["throws_stored_item_stages_null", (ctx) => { withStored(ctx, storedItem({ stages: null })); }],
+  ["throws_stored_item_stages_string_first_char", (ctx) => { withStored(ctx, storedItem({ stages: "execute" })); }],
+  ["throws_stored_item_without_stages_destination_given", (ctx) => { dropStored(ctx, "stages"); ctx.i.destinationStage = "review"; }],
+  ["throws_stored_item_stages_empty_with_review_role", (ctx) => { review(ctx, { stages: [] }); ctx.c.hasBoards = true; }],
+  ["throws_prepared_item_absent", ({ w }) => { delete w.prepared.item; }],
+  ["throws_prepared_item_null", ({ w }) => { w.prepared.item = null; }],
+  ["throws_prepared_item_absent_with_destination", ({ w, i }) => { delete w.prepared.item; i.destinationStage = "review"; }],
+  ["throws_prepared_binding_absent", ({ w }) => { delete w.prepared.binding; }],
+  ["throws_prepared_binding_absent_rejected", ({ w, i }) => { delete w.prepared.binding; i.destinationStage = "review"; w.transition = { status: "rejected", reason: "no" }; }],
+  ["throws_prepared_binding_id_absent", ({ w }) => { w.prepared.binding = {}; }],
+  ["throws_prepared_pending_start_absent", ({ w }) => { delete w.prepared.pendingStart; }],
+  ["throws_prepared_null", ({ w }) => { w.prepared = null; }],
+  ["throws_prepared_item_id_absent", ({ w }) => { delete w.prepared.item.id; }],
+  ["throws_prepared_replayed_absent", ({ w }) => { delete w.prepared.replayed; }],
+  ["throws_transition_null", ({ w, i }) => { i.destinationStage = "review"; w.transition = null; }],
+  ["throws_transition_accepted_without_revision", ({ w, i }) => { i.destinationStage = "review"; w.transition = { status: "accepted" }; }],
+  ["throws_transition_non_object", ({ w, i }) => { i.destinationStage = "review"; w.transition = 5; }],
+  ["throws_transition_rejected_reason_number", ({ w, i }) => { i.destinationStage = "review"; w.transition = { status: "rejected", reason: 42 }; }],
+  ["throws_transition_rejected_reason_null", ({ w, i }) => { i.destinationStage = "review"; w.transition = { status: "rejected", reason: null }; }],
+  ["throws_transition_rejected_reason_absent", ({ w, i }) => { i.destinationStage = "review"; w.transition = { status: "rejected" }; }],
+  ["throws_transition_rejected_reason_object", ({ w, i }) => { i.destinationStage = "review"; w.transition = { status: "rejected", reason: { a: 1 } }; }],
+  ["throws_transition_rejected_reason_array", ({ w, i }) => { i.destinationStage = "review"; w.transition = { status: "rejected", reason: [1, null, "x"] }; }],
+  ["throws_transition_rejected_reason_true", ({ w, i }) => { i.destinationStage = "review"; w.transition = { status: "rejected", reason: true }; }],
+  ["throws_numeric_user_id_with_destination", ({ w, i }) => { i.destinationStage = "review"; i.userId = 5; w.session.userId = 5; }],
+  ["throws_numeric_user_id_with_started_by", ({ w, i }) => { i.destinationStage = "review"; i.userId = 5; w.session.userId = 5; i.startedBy = { type: "agent", id: "bot" }; }],
+  ["throws_object_user_id_with_destination", ({ w, i }) => { i.destinationStage = "review"; i.userId = { a: 1 }; w.session.userId = { a: 1 }; }],
+  ["throws_null_user_id_with_destination", ({ w, i }) => { i.destinationStage = "review"; i.userId = null; w.session.userId = null; }],
+  ["throws_stages_string_equals_destination", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = "b"; }],
+  ["throws_stages_string_two_chars_destination", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = "bb"; }],
+  ["throws_stages_string_other_char_destination", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = "c"; }],
+  ["throws_stages_string_astral_destination", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = "😀"; }],
+  ["throws_stages_object_length_one", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = { length: 1, 0: "b" }; }],
+  ["throws_stages_object_length_two", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = { length: 2, 0: "b" }; }],
+  ["throws_stages_number", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = 5; }],
+  ["throws_stages_null", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = null; }],
+  ["throws_stages_absent", ({ w, i }) => { i.destinationStage = "b"; delete w.prepared.item.stages; }],
+  ["throws_stages_array_equal_destination", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = ["b"]; }],
+  ["throws_stages_array_two_with_destination", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = ["b", "c"]; }],
+  ["throws_stages_array_other", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = ["c"]; }],
+  ["throws_stages_array_number_destination", ({ w, i }) => { i.destinationStage = 7; w.prepared.item.stages = [7]; }],
+  ["throws_stages_empty_array", ({ w, i }) => { i.destinationStage = "b"; w.prepared.item.stages = []; }],
+  ["throws_sources_null_element", (ctx) => review(ctx, { workItem: { metadata: {}, sources: [null] } })],
+  ["throws_sources_string", (ctx) => review(ctx, { workItem: { metadata: {}, sources: "x" } })],
+  ["throws_sources_object", (ctx) => review(ctx, { workItem: { metadata: {}, sources: { a: 1 } } })],
+  ["throws_sources_number", (ctx) => review(ctx, { workItem: { metadata: {}, sources: 5 } })],
+  ["throws_sources_null_ok", (ctx) => review(ctx, { workItem: { metadata: {}, sources: null } })],
+  ["throws_sources_absent_ok", (ctx) => review(ctx, { workItem: { metadata: {} } })],
+  ["throws_sources_primitive_element", (ctx) => review(ctx, { workItem: { metadata: {}, sources: [5, { sourceType: "pull-request" }] } })],
+  ["throws_sources_second_element_null_after_match", (ctx) => review(ctx, { workItem: { metadata: {}, sources: [{ sourceType: "pull-request" }, null] } })],
+  ["throws_plugin_instructions_null_entry", ({ w }) => { w.state = { pluginInstructions: [null] }; }],
+  ["throws_plugin_instructions_number_entry", ({ w }) => { w.state = { pluginInstructions: [5] }; }],
+  ["throws_plugin_instructions_object_entry", ({ w }) => { w.state = { pluginInstructions: [{}] }; }],
+  ["throws_plugin_instructions_string", ({ w }) => { w.state = { pluginInstructions: "x" }; }],
+  ["throws_plugin_instructions_number", ({ w }) => { w.state = { pluginInstructions: 5 }; }],
+  ["throws_plugin_instructions_object", ({ w }) => { w.state = { pluginInstructions: {} }; }],
+  ["throws_plugin_instructions_true", ({ w }) => { w.state = { pluginInstructions: true }; }],
+  ["throws_plugin_instructions_second_entry_bad", ({ w }) => { w.state = { pluginInstructions: ["keep", null] }; }],
+  ["throws_plugin_instructions_kept_and_dropped", ({ w }) => { w.state = { pluginInstructions: ["Target repository: x", "keep", "This card names no repository.x"] }; }],
+  ["throws_connection_list_null", (ctx) => { ctx.w.connectionList = null; }],
+  ["throws_connection_list_object", (ctx) => { ctx.w.connectionList = { a: 1 }; }],
+  ["throws_connection_list_number", (ctx) => { ctx.w.connectionList = 5; }],
+  ["throws_connection_list_string", (ctx) => { ctx.w.connectionList = "ab"; }],
+  ["throws_connection_list_null_element", (ctx) => { ctx.w.connectionList = [null]; }],
+];
+function noDefault_(f) { return (ctx) => { ctx.i.defaultModelId = null; f(ctx); }; }
+const mapped = (id, map = {}) => (ctx) => { ctx.w.intakeConfig = { linear: { repositoryByLinearProject: map } }; withStored(ctx, storedItem({ workItem: { metadata: { linearProjectId: id }, sources: [] } })); };
+const PROTO = [
+  ...["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__lookupSetter__"]
+    .map((k) => [`proto_linear_project_${k}`, mapped(k)]),
+  ["proto_linear_project_own_constructor_key", mapped("constructor", { constructor: "acme/app" })],
+  ["proto_linear_project_own_constructor_unlinked", mapped("constructor", { constructor: "acme/gone" })],
+  ["proto_linear_project_missing_map", (ctx) => { ctx.w.intakeConfig = { linear: {} }; withStored(ctx, storedItem({ workItem: { metadata: { linearProjectId: "constructor" }, sources: [] } })); }],
+  ["proto_linear_project_no_intake_config", (ctx) => { ctx.w.intakeConfig = undefined; withStored(ctx, storedItem({ workItem: { metadata: { linearProjectId: "constructor" }, sources: [] } })); }],
+  ["proto_linear_project_mapped_number_value", mapped("lp", { lp: 5 })],
+  ["proto_linear_project_mapped_true_value", mapped("lp", { lp: true })],
+  ["proto_linear_project_mapped_object_value", mapped("lp", { lp: { a: 1 } })],
+  ["proto_linear_project_mapped_array_value", mapped("lp", { lp: ["a", null, 2] })],
+  ["proto_linear_project_mapped_zero_value", mapped("lp", { lp: 0 })],
+  ["proto_linear_project_mapped_empty_value", mapped("lp", { lp: "" })],
+  ["proto_linear_project_mapped_float_value", mapped("lp", { lp: 0.000001 })],
+  ["proto_linear_project_mapped_big_value", mapped("lp", { lp: 2e19 })],
+  ["proto_linear_project_mapped_huge_value", mapped("lp", { lp: 1e21 })],
+  ["proto_linear_project_mapped_tiny_value", mapped("lp", { lp: 1.5e-10 })],
+  ["proto_linear_project_mapped_negative_value", mapped("lp", { lp: -123456.789 })],
+  ["proto_linear_project_mapped_fraction_value", mapped("lp", { lp: 123.456 })],
+  ["proto_linear_project_mapped_null_array_value", mapped("lp", { lp: [null] })],
+  ["proto_linear_project_mapped_nested_array_value", mapped("lp", { lp: [[1, 2], [3]] })],
+  ["proto_linear_project_mapped_bool_array_value", mapped("lp", { lp: [true, false] })],
+  ["proto_linear_project_mapped_empty_array_value", mapped("lp", { lp: [] })],
+];
+const KEYS = [0.000001, 2e19, 1e21, 1.5e-10, 123.456, -1.5, 100, 0, true, false, "", [], [1, null, "a"], {}, [[1, 2], 3], 1e-7, 123456789012345680000, 0.1, 1e300, 5e-324]
+  .map((k, n) => [`key_kickoff_${n}`, (ctx) => { dest(ctx); ctx.i.kickoffKey = k; }]);
+const mode = (value, extra = {}) => ({ w, i }) => { i.defaultModelId = null; w.modeDefault = value; Object.assign(w, extra); };
+const MODEL = [
+  ["model_mode_default_number", mode(5)],
+  ["model_mode_default_true", mode(true)],
+  ["model_mode_default_object", mode({ a: 1 })],
+  ["model_mode_default_array", mode(["a"])],
+  ["model_mode_default_zero", mode(0)],
+  ["model_mode_default_empty", mode("")],
+  ["model_mode_default_null", mode(null)],
+  ["model_mode_default_absent", mode(undefined)],
+  ["model_mode_default_number_with_credentials", mode(5, { credentials: [CRED("anthropic")] })],
+  ["model_mode_default_unregistered_number", (ctx) => { mode(5)(ctx); ctx.c.credentials.registered = false; }],
+  ["model_mode_default_slash_only", mode("/")],
+  ["model_context_models_role_to_string", (ctx) => { ctx.c.contextModels = { develop: "ctx-model" }; ctx.i.workItem.role = "toString"; }],
+  ["model_context_models_role_constructor", (ctx) => { ctx.c.contextModels = { develop: "ctx-model" }; ctx.i.workItem.role = "constructor"; }],
+  ["model_context_models_role_proto", (ctx) => { ctx.c.contextModels = { develop: "ctx-model" }; ctx.i.workItem.role = "__proto__"; }],
+  ["model_context_models_role_has_own_property", (ctx) => { ctx.c.contextModels = { develop: "ctx-model" }; ctx.i.workItem.role = "hasOwnProperty"; }],
+  ["model_context_models_role_value_of_own", (ctx) => { ctx.c.contextModels = { valueOf: "own-model" }; ctx.i.workItem.role = "valueOf"; }],
+  ["model_context_models_role_absent", (ctx) => { ctx.c.contextModels = { undefined: "undef-model" }; delete ctx.i.workItem.role; }],
+  ["model_context_models_role_null", (ctx) => { ctx.c.contextModels = { null: "null-model" }; ctx.i.workItem.role = null; }],
+  ["model_context_models_role_number", (ctx) => { ctx.c.contextModels = { 5: "five-model" }; ctx.i.workItem.role = 5; }],
+  ["model_context_models_role_array", (ctx) => { ctx.c.contextModels = { "a,b": "arr-model" }; ctx.i.workItem.role = ["a", "b"]; }],
+  ["model_context_models_value_number", (ctx) => { ctx.c.contextModels = { develop: 7 }; }],
+  ["model_context_models_value_empty_falls_to_default", (ctx) => { ctx.c.contextModels = { develop: "" }; ctx.i.defaultModelId = null; }],
+  ["model_context_models_value_null_uses_session_model", (ctx) => { ctx.c.contextModels = { develop: null }; }],
+  ["model_context_models_value_object", (ctx) => { ctx.c.contextModels = { develop: { a: 1 } }; }],
+  ["model_context_models_value_zero", (ctx) => { ctx.c.contextModels = { develop: 0 }; ctx.i.defaultModelId = null; }],
+  ["model_session_policy_org_absent_both", (ctx) => { withPolicy(ctx.c); delete ctx.i.orgId; delete ctx.w.session.orgId; delete ctx.w.project.orgId; }],
+  ["model_session_policy_project_org_null_request_absent", (ctx) => { withPolicy(ctx.c); delete ctx.i.orgId; delete ctx.w.session.orgId; ctx.w.project.orgId = null; }],
+  ["model_session_policy_project_id_absent", (ctx) => { withPolicy(ctx.c); delete ctx.i.factoryProjectId; delete ctx.w.connections["conn-1"].factoryProjectId; }],
+  ["model_session_policy_user_absent_default_lookup", (ctx) => { withPolicy(ctx.c); delete ctx.i.userId; delete ctx.w.session.userId; }],
+  ["model_session_policy_user_absent_lookup_fails", (ctx) => { withPolicy(ctx.c); delete ctx.i.userId; delete ctx.w.session.userId; failOn(ctx.w, "modelDefaults.get", "lookup down"); }],
+  ["model_session_policy_org_absent_lookup_fails", (ctx) => { withPolicy(ctx.c); delete ctx.i.orgId; delete ctx.w.session.orgId; delete ctx.w.project.orgId; failOn(ctx.w, "modelDefaults.get", "lookup down"); }],
+];
+const gs = (name, extra = {}) => ({ name, kind: "working", runner: { skill: "s", context: "review" }, tools: ["factory_review_source"], nextPhases: ["done"], ...extra });
+const resting = { name: "A", kind: "resting", nextPhases: ["z", "m", "done"] };
+const done = { name: "D", kind: "terminal" };
+const customBoard = (phases) => {
+  const targets = Object.keys(phases).filter((k) => k !== "a");
+  return compileBoardDefinition({ id: "custom", name: "Custom", initialPhase: "a", phases: { ...phases, a: { ...phases.a, nextPhases: targets } } });
+};
+const onBoard = (phases, stage, extra = {}) => (ctx) => {
+  ctx.w.boards = boardRegistryOf([workBoard, customBoard(phases)]);
+  withStored(ctx, storedItem({ board: "custom", stages: [stage], workItem: { metadata: {}, sources: [{ sourceType: "pull-request" }] } }));
+  ctx.i.workItem.role = "review";
+  ctx.c.hasBoards = true;
+  Object.assign(ctx.i, extra);
+};
+const BOARDS = [
+  ["boards_first_review_phase_wins_first", onBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, "z")],
+  ["boards_first_review_phase_wins_second", onBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, "m")],
+  ["boards_second_review_phase_listed_first", onBoard({ a: resting, m: gs("M"), z: gs("Z"), done }, "m")],
+  ["boards_integer_keys_iterate_first", onBoard({ a: resting, z: gs("Z"), 7: gs("S"), done }, "7")],
+  ["boards_integer_keys_iterate_first_other", onBoard({ a: resting, z: gs("Z"), 7: gs("S"), done }, "z")],
+  ["boards_work_context_phase_does_not_grant", onBoard({ a: resting, z: gs("Z", { runner: { skill: "s", context: "work" } }), m: gs("M"), done }, "z")],
+  ["boards_work_context_phase_skipped_next_review", onBoard({ a: resting, z: gs("Z", { runner: { skill: "s", context: "work" } }), m: gs("M"), done }, "m")],
+  ["boards_phase_without_tool_skipped", onBoard({ a: resting, z: gs("Z", { tools: ["factory_record_review_verdict"] }), m: gs("M"), done }, "m")],
+  ["boards_phase_without_tool_not_review", onBoard({ a: resting, z: gs("Z", { tools: ["factory_record_review_verdict"] }), m: gs("M"), done }, "z")],
+  ["boards_phase_without_tools_field", onBoard({ a: resting, z: gs("Z", { tools: undefined }), m: gs("M"), done }, "m")],
+  ["boards_tool_listed_among_others", onBoard({ a: resting, z: gs("Z", { tools: ["factory_record_review_verdict", "factory_review_source"] }), done }, "z")],
+  ["boards_no_review_phase", onBoard({ a: resting, z: gs("Z", { tools: ["factory_record_review_verdict"] }), done }, "z")],
+  ["boards_stage_destination_overrides", onBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, "m", { destinationStage: "z" })],
+  ["boards_stage_destination_empty_string_means_none", onBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, "z", { destinationStage: "" })],
+  ["boards_stage_destination_number", onBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, "z", { destinationStage: 7 })],
+  ["boards_load_returns_registry_without_board", (ctx) => { review(ctx); ctx.c.hasBoards = true; ctx.w.boards = boardRegistryOf([]); }],
+];
+const brokenBoard = (phases, tweak, stage) => (ctx) => {
+  onBoard(phases, stage)(ctx);
+  const real = ctx.w.boards.get("custom");
+  const ph = Object.fromEntries(Object.entries(real.phases).map(([k, v]) => [k, { ...v }]));
+  tweak(ph);
+  const patched = Object.create(real, { phases: { value: ph } });
+  const reg = ctx.w.boards;
+  const lookup = Object.create(reg);
+  Object.defineProperty(lookup, "get", { value: (key) => (key === "custom" ? patched : reg.get(key)) });
+  Object.defineProperty(lookup, "values", { value: () => [...reg.values()].map((b) => (b.id === "custom" ? patched : b))[Symbol.iterator]() });
+  ctx.w.boards = lookup;
+};
+const BROKEN = [
+  ["boards_broken_runner_null_before_review_throws", brokenBoard({ a: resting, y: gs("Y"), z: gs("Z"), done }, (p) => { p.y.runner = null; }, "z")],
+  ["boards_broken_runner_absent_before_review_throws", brokenBoard({ a: resting, y: gs("Y"), z: gs("Z"), done }, (p) => { delete p.y.runner; }, "z")],
+  ["boards_broken_runner_null_first_phase_throws", brokenBoard({ a: resting, z: gs("Z"), done }, (p) => { p.z.runner = null; }, "z")],
+  ["boards_broken_runner_null_after_review_not_reached", brokenBoard({ a: resting, z: gs("Z"), y: gs("Y"), done }, (p) => { p.y.runner = null; }, "z")],
+  ["boards_broken_runner_null_on_resting_phase_ignored", brokenBoard({ a: resting, z: gs("Z"), done }, (p) => { p.a.runner = null; }, "z")],
+  ["boards_broken_runner_null_on_terminal_phase_ignored", brokenBoard({ a: resting, y: gs("Y"), z: gs("Z"), done }, (p) => { p.y.kind = "terminal"; p.y.runner = null; }, "z")],
+  ["boards_broken_runner_context_absent_not_review", brokenBoard({ a: resting, y: gs("Y"), z: gs("Z"), done }, (p) => { p.y.runner = {}; }, "z")],
+];
 const MULTI = [
   ["multi_second_prepare_within_ttl", () => {}, [{}, { at: 5_000 }]],
   ["multi_third_prepare_within_ttl_of_first", () => {}, [{}, { at: 5_000 }, { at: 14_999 }]],
@@ -568,6 +804,7 @@ const MULTI = [
 const results = [];
 for (const [name, mutate] of SCENARIOS) results.push(await runScenario(name, mutate));
 for (const [name, mutate, sequence] of MULTI) results.push(await runScenario(name, mutate, sequence));
+for (const [name, mutate] of [...ABSENT, ...THROWS, ...PROTO, ...KEYS, ...MODEL, ...BOARDS, ...BROKEN]) results.push(await runScenario(name, mutate));
 
 const out = process.argv[2] ?? new URL("./fixtures/start_coordinator_capture.json", import.meta.url).pathname;
 writeFileSync(
