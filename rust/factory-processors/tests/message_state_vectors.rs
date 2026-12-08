@@ -165,3 +165,34 @@ fn distinct_objects_with_one_id_are_tracked_separately_like_dist() -> Result<(),
     );
     Ok(())
 }
+
+#[test]
+fn deserialize_source_tracking_matches_dist_case_b() -> Result<(), String> {
+    let vectors = vectors()?;
+    let case_b = &vectors["caseB"];
+    let serialized = case_b["serialized"].as_object().ok_or("serialized")?;
+    let mut messages = Vec::new();
+    for (index, message) in serialized["messages"]
+        .as_array()
+        .ok_or("messages")?
+        .iter()
+        .enumerate()
+    {
+        let id = message["id"].as_str().ok_or("message id")?;
+        messages.push(tracked(index as u64, id));
+    }
+    let mut state = MessageStateManager::default();
+    state.deserialize_source_tracking(serialized, &messages)?;
+    assert_eq!(
+        Value::Object(state.serialize_source_tracking()),
+        case_b["restoredTracking"],
+    );
+    assert_eq!(
+        state
+            .source_checker()
+            .source_of("m1")
+            .map(MessageSource::wire),
+        case_b["restoredChecker"].as_str(),
+    );
+    Ok(())
+}

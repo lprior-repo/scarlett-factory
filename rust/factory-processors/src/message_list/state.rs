@@ -226,4 +226,45 @@ impl MessageStateManager {
             })
             .collect()
     }
+
+    /// `deserializeSourceTracking`: rebuilds the eight sets from id arrays. An id resolves to the
+    /// first message with that id, ids with no match are dropped, and each object is kept once.
+    pub fn deserialize_source_tracking(
+        &mut self,
+        state: &Map<String, Value>,
+        messages: &[TrackedMessage],
+    ) -> Result<(), String> {
+        let restore = |name: &str| restore_set(state, name, messages);
+        self.memory = restore("memoryMessages")?;
+        self.new_user = restore("newUserMessages")?;
+        self.new_response = restore("newResponseMessages")?;
+        self.user_context = restore("userContextMessages")?;
+        self.memory_persisted = restore("memoryMessagesPersisted")?;
+        self.new_user_persisted = restore("newUserMessagesPersisted")?;
+        self.new_response_persisted = restore("newResponseMessagesPersisted")?;
+        self.user_context_persisted = restore("userContextMessagesPersisted")?;
+        Ok(())
+    }
+}
+
+/// One dist `deserializeSet`: `messages.find` per id, then `filter(Boolean)`.
+fn restore_set(
+    state: &Map<String, Value>,
+    name: &str,
+    messages: &[TrackedMessage],
+) -> Result<ObjectSet, String> {
+    let ids = state
+        .get(name)
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{name} is not an array"))?;
+    let mut set = ObjectSet::default();
+    for id in ids {
+        let found = id
+            .as_str()
+            .and_then(|id| messages.iter().find(|message| message.id == id));
+        if let Some(message) = found {
+            set.insert(message);
+        }
+    }
+    Ok(set)
 }
