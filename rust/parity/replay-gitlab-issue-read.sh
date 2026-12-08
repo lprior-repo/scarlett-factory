@@ -25,6 +25,7 @@ fixture=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 rust_anything=${RECORDER:-$(command -v rust-anything)} || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
 rust_anything=$(realpath -e -- "$rust_anything")
+rust_anything_node=$(command -v node) || { printf 'Missing node for the rust-anything CLI.\n' >&2; exit 2; }
 for tool in curl jq psql realpath ss tail; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
@@ -108,7 +109,7 @@ staged=$work/app-replay
 mkdir -p -- "$staged"
 cp -a -- "$recording/rust" "$staged/"
 report=$work/replay.json
-if ! "${app_env[@]}" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
+if ! "${app_env[@]}" "$rust_anything_node" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
     cat "$report" >&2
     exit 1
 fi

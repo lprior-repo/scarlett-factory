@@ -24,6 +24,7 @@ fixture=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 rust_anything=$(command -v rust-anything) || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
 rust_anything=$(realpath -e -- "$rust_anything")
+rust_anything_node=$(command -v node) || { printf 'Missing node for the rust-anything CLI.\n' >&2; exit 2; }
 for tool in curl jq realpath ss tail; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
@@ -152,7 +153,7 @@ for profile in "${profiles[@]}"; do
         FACTORY_STATE_SECRET=gitlab-projects-native-replay SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes \
         GITLAB_ACCESS_TOKEN=synthetic-gitlab-token GITLAB_ACCESS_TOKEN_TYPE=personal "GITLAB_BASE_URL=$base_url")
     report=$work/$name.replay.json
-    if ! "${clean[@]}" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
+    if ! "${clean[@]}" "$rust_anything_node" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
         cat "$report" >&2
         exit 1
     fi
