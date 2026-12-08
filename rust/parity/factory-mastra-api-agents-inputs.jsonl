@@ -88,3 +88,22 @@
 {"name":"tool-execute-malformed-json","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":"}
 {"name":"enhance-instructions-nonlocal-post","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
 {"name":"tool-execute-nonlocal-post","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-task-write-valid","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[{\"content\":\"Fix bug\",\"status\":\"in_progress\",\"activeForm\":\"Fixing bug\"},{\"id\":\"task_ship\",\"content\":\"Ship\",\"status\":\"pending\",\"activeForm\":\"Shipping\"}]}}"}
+{"name":"tool-execute-task-write-empty-list","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[]}}"}
+{"name":"tool-execute-task-write-bad-status","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[{\"content\":\"Fix bug\",\"status\":\"done\",\"activeForm\":\"Fixing bug\"}]}}"}
+{"name":"tool-execute-task-write-missing-data","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"tool-execute-task-update-valid","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\",\"status\":\"completed\"}}"}
+{"name":"tool-execute-task-update-no-fields","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\"}}"}
+{"name":"tool-execute-task-complete-valid","method":"POST","path":"/api/tools/task_complete/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\"}}"}
+{"name":"tool-execute-task-complete-empty-id","method":"POST","path":"/api/tools/task_complete/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"\"}}"}
+{"name":"tool-execute-task-check-valid","method":"POST","path":"/api/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-task-check-array","method":"POST","path":"/api/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":[]}"}
+{"name":"tool-execute-task-write-null-id","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[{\"id\":null,\"content\":\"Ship\",\"status\":\"pending\",\"activeForm\":\"Shipping\"}]}}"}
+{"name":"tool-execute-task-write-tasks-string","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":\"[]\"}}"}
+{"name":"tool-execute-task-write-null-element","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[null]}}"}
+{"name":"tool-execute-task-write-root-null","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
+{"name":"tool-execute-task-write-root-array","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":[]}"}
+{"name":"tool-execute-task-write-int-like-key","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[{\"content\":\"A\",\"status\":\"pending\",\"activeForm\":\"A\",\"1\":\"x\"}]}}"}
+{"name":"tool-execute-task-update-null-id","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":null,\"status\":\"completed\"}}"}
+{"name":"tool-execute-task-update-null-content","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\",\"content\":null}}"}
+{"name":"tool-execute-task-complete-null-id","method":"POST","path":"/api/tools/task_complete/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":null}}"}
