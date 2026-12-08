@@ -179,6 +179,8 @@ mod factory_mastra_api_agent_controller;
 mod factory_mastra_api_agent_generate;
 #[path = "factory-mastra-api-agents.rs"]
 mod factory_mastra_api_agents;
+#[path = "factory-mastra-api-agents-view.rs"]
+mod factory_mastra_api_agents_view;
 #[path = "factory-mastra-api-background-tasks.rs"]
 mod factory_mastra_api_background_tasks;
 #[path = "factory-mastra-api-builder.rs"]

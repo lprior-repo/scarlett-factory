@@ -1037,6 +1037,11 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
+    if tool_id == "view" {
+        if let Some(response) = super::factory_mastra_api_agents_view::execute(data, request.headers()) {
+            return response;
+        }
+    }
     if tool_id != "list-available-agents" {
         return original::proxy(State(original), request).await;
     }
