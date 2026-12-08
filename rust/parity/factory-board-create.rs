@@ -92,9 +92,6 @@ pub(super) async fn handle(
             Request::from_parts(parts, Body::from(bytes)),
         )
     };
-    if input["key"] == "review" {
-        return fallback(parts, bytes).await;
-    }
     match factory_board_shape_issues::check(&input) {
         Shape::Clean => {}
         Shape::Refused(message) => {
@@ -145,10 +142,26 @@ pub(super) async fn handle(
         Ok(true) => return fallback(parts, bytes).await,
         Err(error) => return internal(error, headers),
     }
-    match registry_snapshot(pool, LOCAL, &project).await {
-        Ok(snapshot) if snapshot.prepared => {}
+    let snapshot = match registry_snapshot(pool, LOCAL, &project).await {
+        Ok(snapshot) if snapshot.prepared => snapshot,
         Ok(_) => return fallback(parts, bytes).await,
         Err(error) => return internal(error, headers),
+    };
+    if board.key == "review" {
+        // takeReviewKey runs only when no board of the project's own is stored under `review`
+        // (board-writes.js:240-242); a stored own board is refused as board_exists instead.
+        if snapshot
+            .stored
+            .iter()
+            .any(|stored| stored.key == "review" && !stored.untouched_review())
+        {
+            return fallback(parts, bytes).await;
+        }
+        return match open_review_cards(pool, LOCAL, &project).await {
+            Ok(0) => fallback(parts, bytes).await,
+            Ok(cards) => review_in_use(cards, headers),
+            Err(error) => internal(error, headers),
+        };
     }
     // After this point, a storage failure may have occurred after the COMMIT reached Postgres.
     match create_custom_board(pool, LOCAL, &project, LOCAL, &board).await {
@@ -203,6 +216,41 @@ fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal server error"}),
+        headers,
+    )
+}
+
+const OPEN_REVIEW_CARDS_SQL: &str = "SELECT count(*) FROM factory_board_items b \
+     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = 'review' \
+     AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
+                 WHERE s.stage NOT IN ('done', 'canceled') OR s.stage IS NULL)";
+
+/// Open cards left on the retired Review board: the vendor counts placements whose stage is
+/// not Done or Canceled, a null stage included (legacy-review.js:21-23, :83).
+async fn open_review_cards(
+    pool: &sqlx::PgPool,
+    org: &str,
+    project: &str,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(OPEN_REVIEW_CARDS_SQL)
+        .bind(org)
+        .bind(project)
+        .fetch_one(pool)
+        .await
+}
+
+fn review_in_use(cards: i64, headers: &HeaderMap) -> Response {
+    let (count, verb) = if cards == 1 {
+        ("card", "it")
+    } else {
+        ("cards", "them")
+    };
+    let message = format!(
+        "The retired Review board still has {cards} open {count}; move or finish {verb} before a board takes the key \"review\"."
+    );
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":"board_in_use","message":message,"cards":cards}),
         headers,
     )
 }

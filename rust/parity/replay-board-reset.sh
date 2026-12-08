@@ -213,6 +213,21 @@ SQL
     jq -e '.error=="not_code_board"' "$dir/custom-reset.body" >/dev/null
     dump_state "$dir/after-custom-reset.tsv"
     diff -u "$dir/before-custom-reset.tsv" "$dir/after-custom-reset.tsv"
+    pg <<SQL
+INSERT INTO factory_work_items (id,org_id,factory_project_id,title,created_at,updated_at)
+VALUES ('71000000-0000-4000-8000-0000000001e1','$org','$project','Open review card',now(),now());
+INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,created_by,created_at,updated_at)
+VALUES ('72000000-0000-4000-8000-0000000001e1','$org','$project','71000000-0000-4000-8000-0000000001e1','review','["planning"]','[]','{}','local',now(),now());
+SQL
+    dump_state "$dir/before-review-create.tsv"
+    status=$(curl -sS --max-time 15 -o "$dir/review-create.body" -w '%{http_code}' \
+        -H 'Accept: application/json' -H 'Content-Type: application/json' \
+        --data '{"key":"review","name":"Review","description":null,"phases":[{"key":"todo","name":"Todo","kind":"resting"}]}' \
+        "$base$project_path/boards")
+    [[ $status == 409 ]]
+    [[ $(pg -c "SELECT board FROM factory_board_items WHERE id='72000000-0000-4000-8000-0000000001e1'") == review ]]
+    dump_state "$dir/after-review-create.tsv"
+    diff -u "$dir/before-review-create.tsv" "$dir/after-review-create.tsv"
     stop_server
 }
 [[ -z $(pg -c "SELECT id FROM factory_projects WHERE id='$project'") ]] || {
@@ -224,7 +239,7 @@ original_command="env HOME=$(printf '%q' "$ORIGINAL_HOME") MASTRA_AUTO_REFRESH_P
 native_command=$(printf '%q' "$wrapper")
 exercise_edges original-edges "$original_command"
 exercise_edges native-edges "$native_command"
-for artifact in identity.body after-identity.tsv before-rollback.tsv after-rollback.tsv before-occupied.tsv after-occupied.tsv rollback.body occupied.body modern.body missing-reset.body custom-reset.body; do
+for artifact in identity.body after-identity.tsv before-rollback.tsv after-rollback.tsv before-occupied.tsv after-occupied.tsv rollback.body occupied.body modern.body missing-reset.body custom-reset.body review-create.body; do
     cmp "$root/original-edges/$artifact" "$root/native-edges/$artifact"
 done
 cold_reset original-cold "$original_command"

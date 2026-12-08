@@ -72,7 +72,7 @@ impl StoredBoard {
         &self.id
     }
 
-    fn untouched_review(&self) -> bool {
+    pub(super) fn untouched_review(&self) -> bool {
         self.key == REVIEW
             && self.revision == 1
             && self.created_by == FACTORY
