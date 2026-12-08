@@ -945,3 +945,22 @@ fn suspension_resume_after_close_is_rejected() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn response_after_close_is_rejected_even_with_a_gate_parked() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    hub.with_state(|state| state.arm("call-1", TOOL, THREAD, "run-1", &json!({})))?;
+    hub.close()?;
+    let answer = hub.respond_to_approval(Response {
+        decision: Some("approve"),
+        call: Some("call-1"),
+        ..Response::default()
+    })?;
+    if answer != json!({ "accepted": false, "reason": "not_pending" }) {
+        return Err(format!("late response answered {answer}").into());
+    }
+    if hub.with_state(|state| state.decision_for("call-1", THREAD, "run-1").is_some())? {
+        return Err("a late response queued a decision".into());
+    }
+    Ok(())
+}
