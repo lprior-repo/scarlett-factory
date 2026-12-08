@@ -1,18 +1,52 @@
+// Local-only capture of the shipped GitLab SDK's request targets and redirect behavior.
+// Binds loopback listeners only. Logs token presence, never the token value.
+// Usage: SDK=<path to @mastra/factory dist/integrations/gitlab/api.js> node gitlab-sdk-local-capture.mjs
 import http from "node:http";
 import { pathToFileURL } from "node:url";
+
 const sdk = await import(pathToFileURL(process.env.SDK).href);
-const seen = [];
-const server = http.createServer((req, res) => {
-  seen.push(req.url + (req.headers["private-token"] ? " [private-token sent: " + req.headers["private-token"] + "]" : " [no private-token]"));
-  if (req.url.startsWith("/redir-same")) { res.writeHead(302, { location: "/api/v4/user" }); return res.end(); }
-  if (req.url.startsWith("/redir-cross")) { res.writeHead(302, { location: "http://127.0.0.2:" + server.address().port + "/api/v4/user" }); return res.end(); }
-  if (req.url.startsWith("/redir-bad")) { res.writeHead(302, { location: "http://[bad" }); return res.end(); }
-  if (req.url.startsWith("/loop")) { res.writeHead(302, { location: "/loop" + "x" }); return res.end(); }
-  res.writeHead(200, { "content-type": "application/json" }); res.end("{}");
+const TOKEN = "fixture-token";
+const seenSame = [];
+const seenCross = [];
+
+function describe(req) {
+  const presence = req.headers["private-token"] ? "private-token present" : "private-token absent";
+  return `${req.url} [${presence}]`;
+}
+
+const cross = http.createServer((req, res) => {
+  seenCross.push(describe(req));
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end("{}");
 });
-await new Promise(r => server.listen(0, "0.0.0.0", r));
-const port = server.address().port;
-const bases = [
+await new Promise((resolve) => cross.listen(0, "127.0.0.2", resolve));
+const crossOrigin = `http://127.0.0.2:${cross.address().port}`;
+
+const same = http.createServer((req, res) => {
+  seenSame.push(describe(req));
+  if (req.url.startsWith("/redir-same")) {
+    res.writeHead(302, { location: "/api/v4/user" });
+    return res.end();
+  }
+  if (req.url.startsWith("/redir-cross")) {
+    res.writeHead(302, { location: `${crossOrigin}/api/v4/user` });
+    return res.end();
+  }
+  if (req.url.startsWith("/redir-bad")) {
+    res.writeHead(302, { location: "http://[bad" });
+    return res.end();
+  }
+  if (req.url.startsWith("/loop")) {
+    res.writeHead(302, { location: "/loopx" });
+    return res.end();
+  }
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end("{}");
+});
+await new Promise((resolve) => same.listen(0, "127.0.0.1", resolve));
+const port = same.address().port;
+
+const cases = [
   ["plain", `http://127.0.0.1:${port}`],
   ["trailing-slash", `http://127.0.0.1:${port}/`],
   ["base-prefix", `http://127.0.0.1:${port}/gl/`],
@@ -24,23 +58,34 @@ const bases = [
   ["redirect-bad", `http://127.0.0.1:${port}/redir-bad`],
   ["redirect-loop", `http://127.0.0.1:${port}/loop`],
 ];
+
 const out = {};
-const http2 = http;
-for (const [name, baseUrl] of bases) {
-  seen.length = 0;
+for (const [name, baseUrl] of cases) {
+  seenSame.length = 0;
+  seenCross.length = 0;
   let result;
   try {
-    const c = new sdk.GitLabApiClient({ baseUrl, accessToken: "tok" });
-    const v = await c.getCurrentUser();
-    result = { ok: true, value: v };
-  } catch (e) { result = { ok: false, message: e.message, status: e.status ?? null }; }
+    const client = new sdk.GitLabApiClient({ baseUrl, accessToken: TOKEN });
+    result = { ok: true, value: await client.getCurrentUser() };
+  } catch (error) {
+    result = { ok: false, message: error.message, status: error.status ?? null };
+  }
   let projects;
   try {
-    const c2 = new sdk.GitLabApiClient({ baseUrl, accessToken: "tok" });
-    await c2.listProjects({ page: 2 });
+    const client = new sdk.GitLabApiClient({ baseUrl, accessToken: TOKEN });
+    await client.listProjects({ page: 2 });
     projects = { ok: true };
-  } catch (e) { projects = { ok: false, message: e.message }; }
-  out[name] = { requestTargets: name === "redirect-loop" ? [seen.length, seen.at(-1), seen[0]] : [...seen], result, projects };
+  } catch (error) {
+    projects = { ok: false, message: error.message };
+  }
+  out[name] = {
+    requestTargets: [...seenSame],
+    crossOriginTargets: [...seenCross],
+    result,
+    projects,
+  };
 }
-server.close();
+
+same.close();
+cross.close();
 console.log(JSON.stringify(out, null, 2));

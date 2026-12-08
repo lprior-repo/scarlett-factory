@@ -1,9 +1,10 @@
 {
   "plain": {
     "requestTargets": [
-      "/api/v4/user [private-token sent: tok]",
-      "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+      "/api/v4/user [private-token present]",
+      "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": true,
       "value": {}
@@ -14,9 +15,10 @@
   },
   "trailing-slash": {
     "requestTargets": [
-      "/api/v4/user [private-token sent: tok]",
-      "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+      "/api/v4/user [private-token present]",
+      "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": true,
       "value": {}
@@ -27,9 +29,10 @@
   },
   "base-prefix": {
     "requestTargets": [
-      "/gl/api/v4/user [private-token sent: tok]",
-      "/gl/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+      "/gl/api/v4/user [private-token present]",
+      "/gl/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": true,
       "value": {}
@@ -40,9 +43,10 @@
   },
   "empty-query": {
     "requestTargets": [
-      "/?/api/v4/user [private-token sent: tok]",
-      "/?/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+      "/?/api/v4/user [private-token present]",
+      "/?/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": true,
       "value": {}
@@ -53,9 +57,10 @@
   },
   "empty-fragment": {
     "requestTargets": [
-      "/ [private-token sent: tok]",
-      "/ [private-token sent: tok]"
+      "/ [private-token present]",
+      "/ [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": true,
       "value": {}
@@ -66,9 +71,10 @@
   },
   "triple-slash-space": {
     "requestTargets": [
-      "/base///%20/api/v4/user [private-token sent: tok]",
-      "/base///%20/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+      "/base///%20/api/v4/user [private-token present]",
+      "/base///%20/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": true,
       "value": {}
@@ -79,11 +85,12 @@
   },
   "redirect-same": {
     "requestTargets": [
-      "/redir-same/api/v4/user [private-token sent: tok]",
-      "/api/v4/user [private-token sent: tok]",
-      "/redir-same/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]",
-      "/api/v4/user [private-token sent: tok]"
+      "/redir-same/api/v4/user [private-token present]",
+      "/api/v4/user [private-token present]",
+      "/redir-same/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]",
+      "/api/v4/user [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": true,
       "value": {}
@@ -94,10 +101,12 @@
   },
   "redirect-cross": {
     "requestTargets": [
-      "/redir-cross/api/v4/user [private-token sent: tok]",
-      "/api/v4/user [private-token sent: tok]",
-      "/redir-cross/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]",
-      "/api/v4/user [private-token sent: tok]"
+      "/redir-cross/api/v4/user [private-token present]",
+      "/redir-cross/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]"
+    ],
+    "crossOriginTargets": [
+      "/api/v4/user [private-token present]",
+      "/api/v4/user [private-token present]"
     ],
     "result": {
       "ok": true,
@@ -109,9 +118,10 @@
   },
   "redirect-bad": {
     "requestTargets": [
-      "/redir-bad/api/v4/user [private-token sent: tok]",
-      "/redir-bad/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token sent: tok]"
+      "/redir-bad/api/v4/user [private-token present]",
+      "/redir-bad/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": false,
       "message": "fetch failed",
@@ -124,10 +134,50 @@
   },
   "redirect-loop": {
     "requestTargets": [
-      42,
-      "/loopx [private-token sent: tok]",
-      "/loop/api/v4/user [private-token sent: tok]"
+      "/loop/api/v4/user [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loop/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100 [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]",
+      "/loopx [private-token present]"
     ],
+    "crossOriginTargets": [],
     "result": {
       "ok": false,
       "message": "fetch failed",
