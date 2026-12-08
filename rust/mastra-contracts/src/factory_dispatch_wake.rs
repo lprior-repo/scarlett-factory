@@ -55,6 +55,11 @@ impl DispatchLoop {
         self.started = false;
     }
 
+    /// Start of a cycle (`#runLoop` clears `#wakeRequested` before `#cycle`): the start wake is consumed.
+    pub fn begin_cycle(&mut self) {
+        self.wake_requested = false;
+    }
+
     /// `wake()`: a wake during a running cycle makes the loop run once more rather than start a second.
     pub fn wake(&mut self) -> WakeAction {
         if !self.started || self.stopping {

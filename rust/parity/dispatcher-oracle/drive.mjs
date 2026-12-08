@@ -124,6 +124,11 @@ const SEEDS = {
     });
     return { clock: [0, DAY_MS + SWEEP_MS] };
   },
+  // Boot through start(): one decision waits before start, and a second commit lands while the boot cycle runs.
+  "start-boot-wake": async () => {
+    await commitDecision({ type: "invokeSkill", idempotencyKey: "k-boot", role: "r", skillName: "s", arguments: "x" });
+    return { clock: [0], drive: "start" };
+  },
 };
 
 // Rows the lease, settle and sweep steps write, read back after each cycle. Generated ids are dropped
@@ -148,16 +153,27 @@ async function dumpRows(pool) {
 const seed = SEEDS[scenario];
 if (!seed) throw new Error(`unknown scenario ${scenario}`);
 emit({ scenario, event: "begin", now: plain(clock.now()) });
-const { clock: steps } = await seed();
-for (const [cycle, advanceMs] of steps.entries()) {
-  clock.advance(advanceMs);
-  emit({ scenario, event: "cycle", cycle, now: plain(clock.now()) });
-  await dispatcher.runOnce(clock.now());
-  // Let fire-and-forget dispatches settle before the trace closes this cycle.
-  for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
-  s.recorder.drain((call) => emit({ scenario, ...call }));
-  emit({ scenario, event: "rows", cycle, rows: await dumpRows(rowsPool) });
-}
+  const { clock: steps, drive = "runOnce" } = await seed();
+  if (drive === "start") {
+    // The dist's own boot path: start() subscribes to claimable work and runs the first cycle.
+    dispatcher.start();
+    // This commit fires onClaimableWork, so the loop runs again after the cycle in flight.
+    await commitDecision({ type: "transition", idempotencyKey: "k-wake", board: "work", stage: "planning" });
+    await dispatcher.stop();
+    for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    s.recorder.drain((call) => emit({ scenario, ...call }));
+    emit({ scenario, event: "rows", cycle: "stop", rows: await dumpRows(rowsPool) });
+  } else {
+    for (const [cycle, advanceMs] of steps.entries()) {
+      clock.advance(advanceMs);
+      emit({ scenario, event: "cycle", cycle, now: plain(clock.now()) });
+      await dispatcher.runOnce(clock.now());
+      // Let fire-and-forget dispatches settle before the trace closes this cycle.
+      for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      s.recorder.drain((call) => emit({ scenario, ...call }));
+      emit({ scenario, event: "rows", cycle, rows: await dumpRows(rowsPool) });
+    }
+  }
 emit({ scenario, event: "end", scope });
 await rowsPool.end();
 await s.close();

@@ -2,6 +2,8 @@ use std::{error::Error, io};
 
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
+#[allow(dead_code)]
+pub mod factory_schema;
 pub mod fixtures;
 
 const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";

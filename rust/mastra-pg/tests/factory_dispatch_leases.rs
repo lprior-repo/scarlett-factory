@@ -21,11 +21,14 @@ use mastra_pg::factory_dispatch_leases::{
 use mastra_pg::factory_dispatch_settle::{
     Admission, DecisionEffects, DispatchAttempt, Outcome, PgDecisionStore, dispatch_decision,
 };
+#[allow(dead_code)]
+mod support;
+
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
+use support::factory_schema::{drop_factory_schema, fresh_factory_pool};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -33,95 +36,6 @@ const T0: i64 = 1_800_000_000_000;
 const LEASE: i64 = 30_000;
 const ORG: &str = "org-1";
 const PROJECT: &str = "proj-1";
-
-const DDL: &str = "
-CREATE TABLE factory_deferred_decisions (
-    id uuid NOT NULL PRIMARY KEY,
-    org_id text NOT NULL,
-    factory_project_id text NOT NULL,
-    evaluation_id text NOT NULL,
-    work_item_id text,
-    source_key text,
-    idempotency_key text NOT NULL,
-    causal_chain jsonb NOT NULL,
-    actor jsonb,
-    decision jsonb NOT NULL,
-    status text NOT NULL,
-    attempts integer NOT NULL,
-    delivery_generation integer DEFAULT 0 NOT NULL,
-    failure_occurrence integer DEFAULT 0 NOT NULL,
-    available_at timestamp with time zone NOT NULL,
-    lease_owner text,
-    lease_expires_at timestamp with time zone,
-    last_error text,
-    failure_code text,
-    approved_at timestamp with time zone,
-    approved_by text,
-    completed_at timestamp with time zone,
-    created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL
-);
-CREATE TABLE factory_pending_starts (
-    id uuid NOT NULL PRIMARY KEY,
-    org_id text NOT NULL,
-    factory_project_id text NOT NULL,
-    binding_id text NOT NULL,
-    kickoff_key text NOT NULL,
-    message text,
-    status text NOT NULL,
-    attempts integer NOT NULL,
-    available_at timestamp with time zone NOT NULL,
-    lease_owner text,
-    lease_expires_at timestamp with time zone,
-    created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL
-);
-";
-
-/// Connects to the test server in a fresh schema, or returns `None` with the skip reason.
-async fn fresh_pool(label: &str) -> Result<Option<(PgPool, String)>, Box<dyn Error>> {
-    let Ok(url) = std::env::var("SCARLETT_PG_TEST_URL") else {
-        eprintln!("skipping {label}: SCARLETT_PG_TEST_URL is not set");
-        return Ok(None);
-    };
-    let schema = format!("dispatch_{}", label.replace('-', "_"));
-    let admin = PgPool::connect(&url).await?;
-    sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
-        .execute(&admin)
-        .await?;
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
-        .execute(&admin)
-        .await?;
-    admin.close().await;
-
-    let search_path = schema.clone();
-    let pool = PgPoolOptions::new()
-        .max_connections(2)
-        .after_connect(move |conn, _meta| {
-            let search_path = search_path.clone();
-            Box::pin(async move {
-                sqlx::query(&format!("SET search_path TO {search_path}"))
-                    .execute(&mut *conn)
-                    .await?;
-                Ok(())
-            })
-        })
-        .connect(&url)
-        .await?;
-    sqlx::raw_sql(DDL).execute(&pool).await?;
-    Ok(Some((pool, schema)))
-}
-
-async fn drop_schema(pool: PgPool, schema: &str) -> TestResult {
-    pool.close().await;
-    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
-    let admin = PgPool::connect(&url).await?;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-        .execute(&admin)
-        .await?;
-    admin.close().await;
-    Ok(())
-}
 
 fn uuid(n: u64) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
@@ -190,7 +104,7 @@ fn root_actor() -> Value {
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn two_owners_never_claim_the_same_decision() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("two-owners").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("two-owners").await? else {
         return Ok(());
     };
     for n in 1..=3 {
@@ -231,13 +145,13 @@ async fn two_owners_never_claim_the_same_decision() -> TestResult {
     assert!(first.iter().all(|row| row.attempts == 1));
     assert_eq!(first[0].lease_owner.as_deref(), Some("owner-a"));
     assert_eq!(first[0].lease_expires_at_ms, Some(T0 + LEASE));
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn expired_lease_is_reclaimed_and_old_owner_is_fenced() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("expired-lease").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("expired-lease").await? else {
         return Ok(());
     };
     seed_decision(
@@ -292,13 +206,13 @@ async fn expired_lease_is_reclaimed_and_old_owner_is_fenced() -> TestResult {
             .await?
             .is_none()
     );
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn retryable_failure_waits_for_available_at_and_advances_generation() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("retry-wait").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("retry-wait").await? else {
         return Ok(());
     };
     seed_decision(
@@ -393,13 +307,13 @@ async fn retryable_failure_waits_for_available_at_and_advances_generation() -> T
     );
     assert_eq!(terminal.failure_occurrence, 1);
     assert_eq!(terminal.completed_at_ms, Some(retry_at + 1));
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn postpone_hands_back_without_counting_an_attempt() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("postpone").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("postpone").await? else {
         return Ok(());
     };
     seed_decision(
@@ -432,7 +346,7 @@ async fn postpone_hands_back_without_counting_an_attempt() -> TestResult {
     assert_eq!(postponed.lease_owner, None);
     assert_eq!(postponed.available_at_ms, T0 + POSTPONE_MS);
     assert_eq!(postponed.last_error, None);
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 /// Lane cases captured by executing the original `dispatcher.js` predicates; see
@@ -476,7 +390,7 @@ fn captured_provenance(actor: Option<&Value>, causal: &Value) -> DecisionProvena
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn lane_predicates_agree_with_captured_original_lanes() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("lanes").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("lanes").await? else {
         return Ok(());
     };
     let cases = captured_lane_cases()?;
@@ -539,13 +453,13 @@ async fn lane_predicates_agree_with_captured_original_lanes() -> TestResult {
                 .ok_or("owner-a holds each claimed row")?;
         }
     }
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn wrong_owner_cannot_renew_or_settle_and_completion_is_recorded() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("fencing").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("fencing").await? else {
         return Ok(());
     };
     seed_decision(
@@ -597,13 +511,13 @@ async fn wrong_owner_cannot_renew_or_settle_and_completion_is_recorded() -> Test
         .await?
         .is_empty()
     );
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn proposed_decision_waits_for_approval_and_is_never_claimed() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("propose").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("propose").await? else {
         return Ok(());
     };
     seed_decision(
@@ -644,13 +558,13 @@ async fn proposed_decision_waits_for_approval_and_is_never_claimed() -> TestResu
         .is_empty()
     );
     assert_eq!(next_claimable_at_ms(&pool).await?, None);
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn pending_start_claims_retry_and_complete() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("pending-start").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("pending-start").await? else {
         return Ok(());
     };
     sqlx::query(
@@ -706,7 +620,7 @@ async fn pending_start_claims_retry_and_complete() -> TestResult {
             .await?
             .is_empty()
     );
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 async fn seed_pending_start(pool: &PgPool, n: u64, available_ms: i64) -> TestResult {
@@ -747,7 +661,7 @@ fn slotted(decisions: &[ClaimedDecision]) -> Vec<(Slot, String)> {
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn cycle_claims_each_lane_in_contract_order() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("cycle-order").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("cycle-order").await? else {
         return Ok(());
     };
     seed_pending_start(&pool, 1, T0).await?;
@@ -813,13 +727,13 @@ async fn cycle_claims_each_lane_in_contract_order() -> TestResult {
         }
     );
     assert!(claims.busy);
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn interactive_reserve_is_taken_before_run_slots() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("cycle-reserve").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("cycle-reserve").await? else {
         return Ok(());
     };
     for n in 1..=3 {
@@ -855,13 +769,13 @@ async fn interactive_reserve_is_taken_before_run_slots() -> TestResult {
             bookkeeping: 0,
         }
     );
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn run_capacity_holds_across_cycles_without_double_claims() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("cycle-capacity").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("cycle-capacity").await? else {
         return Ok(());
     };
     for n in 1..=12 {
@@ -904,13 +818,13 @@ async fn run_capacity_holds_across_cycles_without_double_claims() -> TestResult 
     let mut rest_ids: Vec<String> = rest.decisions.iter().map(|c| c.row.id.clone()).collect();
     rest_ids.sort();
     assert_eq!(rest_ids, vec![uuid(11), uuid(12)]);
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("cycle-delay").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("cycle-delay").await? else {
         return Ok(());
     };
     assert_eq!(cycle_delay_ms(&pool, T0, true, None).await?, POLL_MS);
@@ -938,7 +852,7 @@ async fn cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle() -> TestR
     )
     .await?;
     assert_eq!(cycle_delay_ms(&pool, T0, false, None).await?, 5_000);
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 fn wall_clock_ms() -> i64 {
@@ -951,7 +865,7 @@ fn wall_clock_ms() -> i64 {
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("with-lease-renews").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("with-lease-renews").await? else {
         return Ok(());
     };
     // `with_lease` reads the wall clock itself, so this test runs on real time.
@@ -1006,7 +920,7 @@ async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResul
         .await?
         .is_some();
     assert!(done, "owner must still hold the lease after renewals");
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }
 
 /// Every seed in this file has no work item, so the dist's approval gate asks for approval and never executes.
@@ -1034,7 +948,7 @@ impl DecisionEffects for NoWorkItemEffects {
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn oracle_expired_lease_cycle_proposes_row_without_executing() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("oracle-expired-lease").await? else {
+    let Some((pool, schema)) = fresh_factory_pool("oracle-expired-lease").await? else {
         return Ok(());
     };
     seed_decision(
@@ -1122,5 +1036,5 @@ async fn oracle_expired_lease_cycle_proposes_row_without_executing() -> TestResu
     assert_eq!(owner, None);
     assert!(lease_cleared);
     assert_eq!(code, None);
-    drop_schema(pool, &schema).await
+    drop_factory_schema(pool, &schema).await
 }

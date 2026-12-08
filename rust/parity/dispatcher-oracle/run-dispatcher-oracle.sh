@@ -4,7 +4,7 @@
 # migrated by the dist's own storage init. Usage: run-dispatcher-oracle.sh SHIPPED_SCARLETT_APP [SCENARIO...]
 set -euo pipefail
 
-SCENARIOS=(lanes-one-each expired-lease stale-binding)
+SCENARIOS=(lanes-one-each expired-lease stale-binding start-boot-wake)
 
 run_inner() {
   local port=54339
