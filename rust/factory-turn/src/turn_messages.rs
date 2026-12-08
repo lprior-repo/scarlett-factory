@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 pub enum ToolOutput {
     Json(Value),
     ErrorText(String),
+    /// The call was refused before it ran; the reason is what the model sees.
+    Denied(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,5 +108,6 @@ fn outcome_output(output: &ToolOutput) -> Value {
     match output {
         ToolOutput::Json(value) => json!({"type": "json", "value": value}),
         ToolOutput::ErrorText(text) => json!({"type": "error-text", "value": text}),
+        ToolOutput::Denied(reason) => json!({"type": "execution-denied", "reason": reason}),
     }
 }
