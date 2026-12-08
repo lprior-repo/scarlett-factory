@@ -268,7 +268,9 @@ pub(super) async fn get_filter_options(
     read(pool, cache, org_id, project_id, Ok(Filter::Options), &[]).await
 }
 
-async fn begin_read(pool: &PgPool) -> Result<sqlx::Transaction<'_, Postgres>, sqlx::Error> {
+pub(super) async fn begin_read(
+    pool: &PgPool,
+) -> Result<sqlx::Transaction<'_, Postgres>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
