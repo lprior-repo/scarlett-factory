@@ -354,6 +354,55 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.send_replace(true);
     };
     tokio::pin!(signal);
+    // The original's `loadRegistry` reads the first candidate registry file that parses, and its `startAutoRefresh`
+    // rewrites the dist copy while the process runs. Written passes reload the snapshot the model catalog serves.
+    let package_dir = dev::provider_registry_sync::package_root(&generated_original::root());
+    let dist_json = package_dir.join("dist/provider-registry.json");
+    let registry_candidates =
+        dev::provider_registry_sync::load::candidate_paths(&package_dir, &std::env::current_dir()?);
+    units::reload_bundled_registry(
+        dev::provider_registry_sync::load::load_registry(&registry_candidates).as_ref(),
+    );
+    if let Some(home) = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|_| {
+            dev::provider_registry_sync::auto_refresh_enabled(
+                launch_environment::var("MASTRA_OFFLINE").as_deref(),
+                launch_environment::var("MASTRA_AUTO_REFRESH_PROVIDERS").as_deref(),
+                launch_environment::var("MASTRA_DEV").as_deref(),
+            )
+        })
+    {
+        let cache = home.join(".cache/mastra");
+        let targets = dev::provider_registry_sync::Targets {
+            global_json: cache.join("provider-registry.json"),
+            global_types: cache.join("provider-types.generated.d.ts"),
+            dist_json,
+            dist_types: package_dir.join("dist/llm/model/provider-types.generated.d.ts"),
+            refresh_time: cache.join("gateway-refresh-time"),
+            registry_candidates: registry_candidates.clone(),
+        };
+        let upstreams = dev::provider_registry_sync::Upstreams::from_env();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .retry(reqwest::retry::never())
+            .build()?;
+        tokio::spawn(async move {
+            dev::provider_registry_sync::run_auto_refresh(
+                &client,
+                &upstreams,
+                &targets,
+                dev::provider_registry_sync::REFRESH_INTERVAL,
+                move || {
+                    units::reload_bundled_registry(
+                        dev::provider_registry_sync::load::load_registry(&registry_candidates)
+                            .as_ref(),
+                    )
+                },
+            )
+            .await
+        });
+    }
     let dispatch_enabled = native_only
         && native_features
         && launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Some("dry-run");

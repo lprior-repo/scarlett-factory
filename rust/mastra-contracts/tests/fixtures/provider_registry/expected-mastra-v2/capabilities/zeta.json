@@ -1,0 +1,31 @@
+{
+  "attachment": [
+    "z-model-b"
+  ],
+  "temperature": [
+    "z-model-a",
+    "z-model-b"
+  ],
+  "structuredOutput": [
+    "z-model-b"
+  ],
+  "reasoning": {
+    "z-model-b": [
+      {
+        "type": "toggle"
+      },
+      {
+        "type": "effort",
+        "values": [
+          "low",
+          "high"
+        ]
+      },
+      {
+        "type": "budget_tokens",
+        "min": 1024,
+        "max": 8192
+      }
+    ]
+  }
+}

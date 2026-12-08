@@ -61,6 +61,7 @@ mod factory_catalog_custom_reads;
 mod factory_catalog_routes;
 #[path = "factory-controller-catalog-runtime.rs"]
 mod factory_controller_catalog_runtime;
+pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]

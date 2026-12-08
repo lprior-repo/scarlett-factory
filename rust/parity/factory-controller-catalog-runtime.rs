@@ -8,6 +8,7 @@
 //! `factory_model_projection::ProjectionInput`.
 
 use std::collections::HashMap;
+use std::sync::{Arc, PoisonError, RwLock};
 
 #[cfg(test)]
 use mastra_contracts::gateway_catalog::decode_v2_catalog_response;
@@ -278,18 +279,44 @@ fn tenant_fallback_v2_models(status: u16, body: &str) -> Result<Vec<SourceModel>
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct OpenRouterRegistrySnapshot {
     models: Vec<String>,
     #[serde(rename = "modelReleaseDates")]
     model_release_dates: HashMap<String, String>,
 }
 
+/// The `providers.openrouter` snapshot the original takes from `loadRegistry` (provider-registry-B9YvVrng.js:24808).
+/// Loaded at boot and reloaded after each written refresh, the point where the original clears `registryData`. A
+/// registry that did not load leaves the compiled-in snapshot, as the original falls back to its static registry.
+static LIVE_SNAPSHOT: RwLock<Option<Arc<OpenRouterRegistrySnapshot>>> = RwLock::new(None);
+
+pub fn reload_bundled_registry(registry: Option<&Value>) {
+    let loaded = registry
+        .and_then(|value| value.pointer("/providers/openrouter").cloned())
+        .and_then(|entry| serde_json::from_value::<OpenRouterRegistrySnapshot>(entry).ok())
+        .map(Arc::new);
+    *LIVE_SNAPSHOT
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = loaded;
+}
+
 fn bundled_mastra_models() -> Result<Vec<SourceModel>, RuntimeError> {
-    let registry: OpenRouterRegistrySnapshot =
-        serde_json::from_str(include_str!("factory-openrouter-provider-registry.json"))
-            .map_err(|error| RuntimeError::BundledRegistry(error.to_string()))?;
-    Ok(mastra_models(registry.models, registry.model_release_dates))
+    let live = LIVE_SNAPSHOT
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let registry = match live {
+        Some(registry) => registry,
+        None => Arc::new(
+            serde_json::from_str(include_str!("factory-openrouter-provider-registry.json"))
+                .map_err(|error| RuntimeError::BundledRegistry(error.to_string()))?,
+        ),
+    };
+    Ok(mastra_models(
+        registry.models.clone(),
+        registry.model_release_dates.clone(),
+    ))
 }
 
 fn mastra_models(names: Vec<String>, release_dates: HashMap<String, String>) -> Vec<SourceModel> {
@@ -456,5 +483,34 @@ mod tests {
             scope,
             kind: TenantCredentialKind::ApiKey,
         }
+    }
+
+    fn model_ids(models: &[super::SourceModel]) -> Vec<String> {
+        models.iter().filter_map(|model| model.id.clone()).collect()
+    }
+
+    #[test]
+    fn bundled_snapshot_follows_each_loaded_registry() {
+        let registry = |model: &str| {
+            json!({"providers": {"openrouter": {
+                "models": [model],
+                "modelReleaseDates": {model: "2026-01-01"}
+            }}})
+        };
+
+        super::reload_bundled_registry(Some(&registry("vendor/before")));
+        let before = super::bundled_mastra_models().map(|models| model_ids(&models));
+        assert!(before.is_ok_and(|ids| ids.iter().any(|id| id.ends_with("vendor/before"))));
+
+        super::reload_bundled_registry(Some(&registry("vendor/after")));
+        let after = super::bundled_mastra_models().map(|models| model_ids(&models));
+        assert!(after.is_ok_and(|ids| {
+            ids.iter().any(|id| id.ends_with("vendor/after"))
+                && !ids.iter().any(|id| id.ends_with("vendor/before"))
+        }));
+
+        super::reload_bundled_registry(None);
+        let fallback = super::bundled_mastra_models().map(|models| model_ids(&models));
+        assert!(fallback.is_ok_and(|ids| ids.iter().any(|id| id.ends_with("aion-labs/aion-2.0"))));
     }
 }
