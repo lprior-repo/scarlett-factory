@@ -4,8 +4,10 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, StatusCode, request::Parts};
 use axum::response::Response;
+use chrono::{SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 
+use super::factory_metrics_storage::split_migration_pending_on;
 use super::github_collaborator::GithubAppAuth;
 use super::{Original, ProjectReads, native_json, original};
 use factory_github::classify::{Notification, classify};
@@ -23,16 +25,36 @@ use mastra_contracts::gitlab_webhook_request::{
     GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
 };
 use sqlx::PgPool;
+use sqlx::types::Json;
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
-const LINKED_REPOSITORY_SQL: &str = r#"SELECT EXISTS (SELECT 1 FROM source_control_installations i
+/// Triage-marked comments are the factory's own routing output; the original ignores them.
+const FACTORY_TRIAGE_COMMENT_MARKER: &str = "<!-- mastra-factory-triage -->";
+const LINKED_PROJECTS_SQL: &str = r#"SELECT DISTINCT p.org_id, p.id::text
+    FROM source_control_installations i
     JOIN source_control_repositories r ON r.installation_id = i.id::text AND r.external_id = $3
     JOIN factory_project_repositories pr ON pr.repository_id = r.id::text
     JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id
       AND c.integration_id = i.integration_id AND c.installation_id = i.id::text
     JOIN factory_projects p ON p.id::text = c.factory_project_id AND p.org_id = i.org_id
-    WHERE i.integration_id = $1 AND i.external_id = $2)"#;
+    WHERE i.integration_id = $1 AND i.external_id = $2"#;
+const BOARDS_EXIST_SQL: &str =
+    "SELECT EXISTS (SELECT 1 FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2)";
+const PROVENANCE_SUBSCRIBED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM integration_subscriptions \
+    WHERE integration_id = 'github' AND target_key = $1 AND status = 'active')";
+const WORK_ITEM_MENTIONED_SQL: &str = r#"SELECT EXISTS (SELECT 1 FROM factory_work_items w
+    WHERE w.org_id = $1 AND w.factory_project_id = $2
+      AND EXISTS (SELECT 1 FROM unnest($3::text[]) AS n(needle) WHERE position(n.needle IN w::text) > 0))
+    OR EXISTS (SELECT 1 FROM factory_work_item_sources s
+    WHERE s.org_id = $1 AND s.factory_project_id = $2
+      AND EXISTS (SELECT 1 FROM unnest($3::text[]) AS n(needle) WHERE position(n.needle IN s::text) > 0))"#;
+const RULE_INGRESS_SQL: &str = "INSERT INTO factory_rule_ingress \
+    (id, org_id, factory_project_id, identity, result, created_at) \
+    VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) \
+    ON CONFLICT (org_id, factory_project_id, identity) DO NOTHING RETURNING id::text";
+const RULE_EVALUATION_SQL: &str = "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) \
+    VALUES (gen_random_uuid(), $1, $2)";
 const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, thread_id
     FROM integration_subscriptions
     WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
@@ -90,9 +112,11 @@ pub(super) async fn github(
     }
 }
 
-/// Settles the deliveries that need no side effects natively. Pushes, project-linked
-/// repositories, and subscriptions bound to a live thread stay with the original, which
-/// owns those effects. Author-gated kinds are settled here by the sender gate.
+/// Settles the deliveries that need no side effects natively. Pushes stay with the original,
+/// which owns their orchestration. A delivery for a project-linked repository is recorded
+/// natively only when no board, provenance subscription, or work item can route it; subscriptions
+/// bound to a live thread stay with the original, which owns those effects. Author-gated kinds
+/// are settled here by the sender gate.
 async fn github_ingress(
     pool: &PgPool,
     app: Option<&GithubAppAuth>,
@@ -102,19 +126,42 @@ async fn github_ingress(
         return Ok(GithubIngress::Proxy);
     }
     let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
-    if let (Some(installation_id), Some(repository_id)) =
+    let (Some(installation_id), Some(repository_id)) =
         (metadata.installation_id, metadata.repository_id)
-    {
-        let linked: bool = sqlx::query_scalar(LINKED_REPOSITORY_SQL)
-            .bind("github")
-            .bind(js_number_string(installation_id))
-            .bind(js_number_string(repository_id))
-            .fetch_one(pool)
-            .await?;
-        if linked {
-            return Ok(GithubIngress::Proxy);
-        }
+    else {
+        return dispatch(pool, app, parsed).await;
+    };
+    let installation_id = js_number_string(installation_id);
+    let repository_id = js_number_string(repository_id);
+    let linked: Vec<(String, String)> = sqlx::query_as(LINKED_PROJECTS_SQL)
+        .bind("github")
+        .bind(&installation_id)
+        .bind(&repository_id)
+        .fetch_all(pool)
+        .await?;
+    if linked.is_empty() {
+        return dispatch(pool, app, parsed).await;
     }
+    let Some(ingest) = linked_ingest(parsed, &installation_id, &repository_id) else {
+        return Ok(GithubIngress::Proxy);
+    };
+    let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await? else {
+        return Ok(GithubIngress::Proxy);
+    };
+    if record_linked(pool, &linked, &ingest).await? {
+        Ok(GithubIngress::Acknowledged(ignored))
+    } else {
+        Ok(GithubIngress::Proxy)
+    }
+}
+
+/// The sender and subscription gates. A subscription bound to a live thread is the original's
+/// dispatch, so it proxies.
+async fn dispatch(
+    pool: &PgPool,
+    app: Option<&GithubAppAuth>,
+    parsed: &ParsedWebhook,
+) -> Result<GithubIngress, sqlx::Error> {
     let Some(notification) = classify(parsed) else {
         return Ok(GithubIngress::Acknowledged(true));
     };
@@ -154,6 +201,134 @@ async fn github_ingress(
         }
     }
     Ok(GithubIngress::Acknowledged(false))
+}
+
+/// The ingress identity, provenance target, and mention needles of a delivery the original's
+/// ingest records. `None` when the delivery is not one of the ingested kinds, or when its body
+/// could carry a factory mention or triage marker that the original routes.
+fn linked_ingest(
+    parsed: &ParsedWebhook,
+    installation_id: &str,
+    repository_id: &str,
+) -> Option<LinkedIngest> {
+    let payload = &parsed.payload;
+    let action = payload.get("action")?.as_str()?;
+    if text(field_object(payload, "repository")?, "full_name").is_none()
+        || text(field_object(payload, "sender")?, "login").is_none()
+    {
+        return None;
+    }
+    let (number, pull_request) = match (parsed.event.as_str(), action) {
+        ("issue_comment", "created") => {
+            let body = field_object(payload, "comment")?.get("body")?.as_str()?;
+            if body.contains('@') || body.contains(FACTORY_TRIAGE_COMMENT_MARKER) {
+                return None;
+            }
+            (
+                field_object(payload, "issue")?.get("number")?.as_u64()?,
+                None,
+            )
+        }
+        ("pull_request", "closed" | "synchronize" | "reopened") => {
+            let pull_request = field_object(payload, "pull_request")?;
+            (pull_request.get("number")?.as_u64()?, Some(pull_request))
+        }
+        _ => return None,
+    };
+    let head_ref = pull_request
+        .and_then(|pull_request| field_object(pull_request, "head"))
+        .and_then(|head| text(head, "ref"));
+    let mut needles = vec![
+        format!("github-issue:{number}"),
+        format!("github:{repository_id}:issue:{number}"),
+        format!("github-pr:{number}"),
+        format!("github:{repository_id}:pull-request:{number}"),
+    ];
+    needles.extend(head_ref.map(str::to_owned));
+    Some(LinkedIngest {
+        identity: format!("{installation_id}:{}", parsed.delivery_id),
+        provenance_target: format!("factory-pr-provenance:{repository_id}:{number}"),
+        needles,
+    })
+}
+
+/// Writes the ingress and evaluation rows the original's ingest commits for a linked delivery.
+/// Any board, provenance subscription, split migration, or work item that could route the
+/// delivery returns `false` before a write, so the original settles it.
+async fn record_linked(
+    pool: &PgPool,
+    linked: &[(String, String)],
+    ingest: &LinkedIngest,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let provenance: bool = sqlx::query_scalar(PROVENANCE_SUBSCRIBED_SQL)
+        .bind(&ingest.provenance_target)
+        .fetch_one(&mut *tx)
+        .await?;
+    if provenance {
+        return Ok(false);
+    }
+    for (org, project) in linked {
+        let boards: bool = sqlx::query_scalar(BOARDS_EXIST_SQL)
+            .bind(org)
+            .bind(project)
+            .fetch_one(&mut *tx)
+            .await?;
+        if boards || split_migration_pending_on(&mut tx, org, project).await? {
+            return Ok(false);
+        }
+        let mentioned: bool = sqlx::query_scalar(WORK_ITEM_MENTIONED_SQL)
+            .bind(org)
+            .bind(project)
+            .bind(&ingest.needles)
+            .fetch_one(&mut *tx)
+            .await?;
+        if mentioned {
+            return Ok(false);
+        }
+    }
+    let now = Utc::now().trunc_subsecs(3);
+    let result = json!({
+        "status": "accepted",
+        "itemId": null,
+        "revision": null,
+        "code": null,
+        "reason": null,
+        "decisions": []
+    });
+    for (org, project) in linked {
+        let ingress_id: Option<String> = sqlx::query_scalar(RULE_INGRESS_SQL)
+            .bind(org)
+            .bind(project)
+            .bind(&ingest.identity)
+            .bind(Json(&result))
+            .bind(now)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some(ingress_id) = ingress_id {
+            sqlx::query(RULE_EVALUATION_SQL)
+                .bind(ingress_id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+struct LinkedIngest {
+    identity: String,
+    provenance_target: String,
+    needles: Vec<String>,
+}
+
+fn field_object<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a Map<String, Value>> {
+    object.get(key)?.as_object()
+}
+
+fn text<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    object.get(key)?.as_str().filter(|value| !value.is_empty())
 }
 
 /// Whether the author gate lets `notification` through. Factory's own App and bots on the

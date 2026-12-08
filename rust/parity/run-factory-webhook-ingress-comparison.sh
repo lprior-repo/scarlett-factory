@@ -22,8 +22,20 @@ run_inner() {
   snapshot() {
     local t
     for t in $(psql_q "select tablename from pg_tables where schemaname='public' order by 1"); do
-      psql_q "select row_to_json(x)::text from $t x" | sort | sed "s/^/$t|/"
+      psql_q "select row_to_json(x)::text from $t x" | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/UUID/g; s/"([a-zA-Z_]*(_at|At))":"[^"]*"/"\1":"TS"/g' | sort | sed "s/^/$t|/"
     done
+  }
+  link_seed() {
+    if [[ $1 == 1 ]]; then
+      psql_q "insert into factory_projects (id, org_id, created_by, name, created_at, updated_at) values ('a7000000-0000-4000-8000-000000000001', 'org_oracle', 'user_oracle', 'Oracle linked', now(), now()) on conflict do nothing" >/dev/null
+      psql_q "insert into source_control_installations (id, integration_id, org_id, connected_by_user_id, external_id, provider_metadata, created_at) values ('b7000000-0000-4000-8000-000000000001', 'github', 'org_oracle', 'user_oracle', '42', '{}', now()) on conflict do nothing" >/dev/null
+      psql_q "insert into source_control_repositories (id, installation_id, external_id, slug, default_branch, provider_metadata, created_at, updated_at) values ('c7000000-0000-4000-8000-000000000001', 'b7000000-0000-4000-8000-000000000001', '99', 'octo/repo', 'main', '{}', now(), now()) on conflict do nothing" >/dev/null
+      psql_q "insert into factory_project_source_control_connections (id, factory_project_id, integration_id, installation_id, created_by_user_id, created_at) values ('d7000000-0000-4000-8000-000000000001', 'a7000000-0000-4000-8000-000000000001', 'github', 'b7000000-0000-4000-8000-000000000001', 'user_oracle', now()) on conflict do nothing" >/dev/null
+      psql_q "insert into factory_project_repositories (id, connection_id, repository_id, in_environment, position, created_at, updated_at) values ('e7000000-0000-4000-8000-000000000001', 'd7000000-0000-4000-8000-000000000001', 'c7000000-0000-4000-8000-000000000001', true, 0, now(), now()) on conflict do nothing" >/dev/null
+    else
+      psql_q "delete from factory_project_repositories where id = 'e7000000-0000-4000-8000-000000000001'" >/dev/null
+      psql_q "delete from factory_project_source_control_connections where id = 'd7000000-0000-4000-8000-000000000001'" >/dev/null
+    fi
   }
   start_fixture() {
     python3 "$FIXTURE" "$LAB/leaf.pem" "$LAB/leaf-key.pem" 443 >"$LAB/fixture.log" 2>&1 &
@@ -64,9 +76,10 @@ run_inner() {
       '{\"installationExternalId\":\"42\",\"repositoryExternalId\":\"99\",\"changeRequestId\":\"7\",\"source\":\"manual\"}', now(), now())" >/dev/null
     local name event action body sig status before after
     : >"$LAB/$kind.out"
-    while IFS='|' read -r name event action; do
+    while IFS='|' read -r name event action linked; do
       body=$(jq -nc --arg action "$action" '{action:$action,installation:{id:42},repository:{id:99,full_name:"octo/repo"},sender:{login:"octocat",type:"User"},issue:{number:7,pull_request:{url:"x"}},pull_request:{number:7,html_url:"https://github.com/octo/repo/pull/7",merged:true},comment:{body:"please look",html_url:"https://github.com/octo/repo/pull/7#c"}}')
       sig="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $NF}')"
+      link_seed "${linked:-0}"
       before=$LAB/$kind.$name.before; after=$LAB/$kind.$name.after
       snapshot >"$before"
       status=$(curl -sS --max-time 10 -X POST -o "$LAB/$kind.$name.body" -w '%{http_code}' -H "content-type: application/json" -H "x-github-event: $event" -H "x-github-delivery: delivery-$name" -H "x-hub-signature-256: $sig" --data-binary "$body" http://127.0.0.1:4127/web/github/webhook 2>/dev/null || true)
