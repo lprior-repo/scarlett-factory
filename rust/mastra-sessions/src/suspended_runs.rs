@@ -335,6 +335,22 @@ mod tests {
     }
 
     #[test]
+    fn approval_calls_follow_the_snapshot_step_insertion_order() {
+        let snapshot: Value = serde_json::from_str(
+            r#"{"context":{
+                "zeta":{"status":"suspended","suspendPayload":{"requireToolApproval":{"toolCallId":"call_z"}}},
+                "alpha":{"status":"suspended","suspendPayload":{"requireToolApproval":{"toolCallId":"call_a"}}}
+            }}"#,
+        )
+        .expect("valid snapshot json");
+        let ids: Vec<String> = approval_calls(&snapshot)
+            .into_iter()
+            .map(|call| call.tool_call_id)
+            .collect();
+        assert_eq!(ids, vec!["call_z".to_owned(), "call_a".to_owned()]);
+    }
+
+    #[test]
     fn approval_calls_skip_steps_that_are_not_suspended_and_plain_suspensions() {
         let snapshot = json!({
             "context": {

@@ -123,6 +123,7 @@ run_inner() {
       < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
     args+=(--data-binary "$body")
     if [[ $step_kind == dbdown ]]; then pg_ctl -D "$LAB/pgdata" -t 10 -m fast stop >/dev/null 2>&1 || true; fi
+    if [[ $step_kind == dbup ]]; then pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; fi
     provider_before=$(wc -l <"$LAB/original.provider.jsonl")
     status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
     provider_after=$(wc -l <"$LAB/original.provider.jsonl")
