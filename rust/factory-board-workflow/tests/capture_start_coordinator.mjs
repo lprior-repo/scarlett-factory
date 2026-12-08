@@ -32,7 +32,7 @@ Date.now = () => NOW_MS;
 
 const errorView = (e) => ({ name: e.name, message: e.message });
 const snap = (x) =>
-  x === undefined
+  x === undefined || typeof x === "function"
     ? undefined
     : JSON.parse(JSON.stringify(x, (_k, v) => (v instanceof Error ? errorView(v) : v)));
 const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
@@ -124,17 +124,16 @@ function baseInput() {
 
 // --------------------------------------------------------------- runner ----
 
-function makeFakes(world, config, journal) {
-  const counts = new Map();
+function makeFakes(world, config, cur) {
   function shape(args) {
     return args.length === 1 ? snap(args[0]) : snap(args);
   }
   function port(name, impl, view = (a) => a, retView = (r) => r) {
     return (...args) => {
       const entry = { name, args: shape(view(args)) };
-      journal.push(entry);
-      const n = (counts.get(name) ?? 0) + 1;
-      counts.set(name, n);
+      cur.journal.push(entry);
+      const n = (cur.counts.get(name) ?? 0) + 1;
+      cur.counts.set(name, n);
       const spec = world.fail[name];
       try {
         if (spec && (spec.on === undefined || spec.on.includes(n))) {
@@ -244,39 +243,15 @@ function makeFakes(world, config, journal) {
   return { sourceControl, sourceControlArg, controller, storage, intake, boardEngine, boards, projects, modelDefaults, credentials };
 }
 
-async function runScenario(name, mutate) {
-  const world = baseWorld();
-  const config = baseConfig();
-  const input = baseInput();
-  mutate({ w: world, c: config, i: input });
-
+async function runCall(coordinator, cur, input, nowMs) {
   const journal = [];
+  cur.journal = journal;
+  cur.counts = new Map();
+  Date.now = () => nowMs;
   const realWarn = console.warn;
   const realError = console.error;
   console.warn = (...a) => journal.push({ name: "console.warn", args: snap(a) });
   console.error = (...a) => journal.push({ name: "console.error", args: snap(a) });
-  resetTenantCredentialResolverForTests();
-  const f = makeFakes(world, config, journal);
-  if (config.credentials.registered) {
-    registerTenantCredentialResolver(f.credentials, new Set(config.credentials.deploymentProviders));
-  }
-
-  // The real class takes the source-control handle (or a factory of it), a board registry
-  // or source, and the session-model policy; the fakes above journal each use.
-    const coordinator = new FactoryStartCoordinator(
-    f.controller,
-    f.storage,
-    f.boardEngine,
-    config.sourceControl.kind === "factory" ? f.sourceControlArg : f.sourceControl,
-    f.intake,
-    {
-      projects: f.projects,
-      modelDefaults: f.modelDefaults,
-      contextModels: config.contextModels ?? undefined,
-    },
-    f.boards,
-  );
-
   const recorded = clone(input);
   const request = clone(input);
   request.requestContext = input.requestContext ? new RequestContext(Object.entries(input.requestContext)) : input.requestContext;
@@ -291,7 +266,44 @@ async function runScenario(name, mutate) {
     console.warn = realWarn;
     console.error = realError;
   }
-  return { name, config, nowMs: NOW_MS, input: recorded, journal, outcome };
+  return { nowMs, input: recorded, journal, outcome };
+}
+
+// A scenario is its world/config/input mutation plus an optional sequence of calls. Each call may
+// change the world or the input before it runs and moves the clock to `at` (ms since the first
+// call's clock). The credential stores, the coordinator and the fakes live across the whole
+// sequence, as the module-level stores of the real code do; every scenario starts a fresh set.
+async function runScenario(name, mutate, sequence = [{}]) {
+  const world = baseWorld();
+  const config = baseConfig();
+  const input = baseInput();
+  mutate({ w: world, c: config, i: input });
+
+  const cur = { journal: [], counts: new Map() };
+  resetTenantCredentialResolverForTests();
+  const f = makeFakes(world, config, cur);
+  if (config.credentials.registered) {
+    registerTenantCredentialResolver(f.credentials, new Set(config.credentials.deploymentProviders));
+  }
+  const coordinator = new FactoryStartCoordinator(
+    f.controller,
+    f.storage,
+    f.boardEngine,
+    config.sourceControl.kind === "factory" ? f.sourceControlArg : f.sourceControl,
+    f.intake,
+    {
+      projects: f.projects,
+      modelDefaults: f.modelDefaults,
+      contextModels: config.contextModels ?? undefined,
+    },
+    f.boards,
+  );
+  const calls = [];
+  for (const step of sequence) {
+    if (step.change) step.change({ w: world, c: config, i: input });
+    calls.push(await runCall(coordinator, cur, input, NOW_MS + (step.at ?? 0)));
+  }
+  return { name, config, calls };
 }
 
 // ------------------------------------------------------------ scenarios ----
@@ -525,8 +537,37 @@ const SCENARIOS = [
   ["boards_load_fails", (ctx) => { withStored(ctx, storedItem({ stages: ["pr-review"], workItem: { metadata: {}, sources: [{ sourceType: "pull-request" }] } })); ctx.i.workItem.role = "review"; ctx.c.hasBoards = true; failOn(ctx.w, "boards.load", "boards down"); }],
 ];
 
+const KEY = "credentials.ensureReady";
+const CRED = (provider, scope = "user") => ({ provider, scope, credential: { type: "api_key", key: "k" } });
+const noDefault = ({ i }) => { i.defaultModelId = null; };
+const tenant = (org, user) => ({ w, i }) => { i.orgId = org; i.userId = user; w.session.orgId = org; w.session.userId = user; w.project = { ...w.project, orgId: org }; };
+const MULTI = [
+  ["multi_second_prepare_within_ttl", () => {}, [{}, { at: 5_000 }]],
+  ["multi_third_prepare_within_ttl_of_first", () => {}, [{}, { at: 5_000 }, { at: 14_999 }]],
+  ["multi_ttl_boundary_refetches", () => {}, [{}, { at: 15_000 }]],
+  ["multi_ttl_just_inside_reuses", () => {}, [{}, { at: 14_999 }]],
+  ["multi_refetch_restarts_ttl", () => {}, [{}, { at: 15_000 }, { at: 29_999 }, { at: 30_000 }]],
+  ["multi_failed_init_within_backoff_skips_ensure_ready", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 5_000 }]],
+  ["multi_failed_init_backoff_boundary_retries", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 15_000 }]],
+  ["multi_failed_init_just_inside_skips", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 14_999 }]],
+  ["multi_failed_init_every_attempt", ({ w }) => failOn(w, KEY, "db down"), [{}, { at: 15_000 }, { at: 20_000 }, { at: 30_000 }]],
+  ["multi_failed_init_then_recovers_then_ttl", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 15_000 }, { at: 20_000 }, { at: 30_000 }]],
+  ["multi_failed_init_blocks_other_tenant", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 1_000, change: tenant("org-2", "user-2") }]],
+  ["multi_failed_init_other_tenant_after_backoff", ({ w }) => failOn(w, KEY, "db down", [1]), [{}, { at: 16_000, change: tenant("org-2", "user-2") }]],
+  ["multi_list_credentials_fails_then_retried", ({ w }) => failOn(w, "credentials.listCredentials", "scan failed", [1]), [{}, { at: 1_000 }]],
+  ["multi_different_org_own_snapshot", () => {}, [{}, { at: 1_000, change: tenant("org-2", "user-1") }]],
+  ["multi_different_user_own_snapshot", () => {}, [{}, { at: 1_000, change: tenant("org-1", "user-2") }]],
+  ["multi_different_scope_own_snapshot", () => {}, [{}, { at: 1_000, change: ({ i }) => { i.modelScope = "factory"; } }]],
+  ["multi_same_tenant_returns_after_other", () => {}, [{}, { at: 1_000, change: tenant("org-2", "user-2") }, { at: 2_000, change: tenant("org-1", "user-1") }]],
+  ["multi_stale_snapshot_keeps_old_provider_default", noDefault, [{ change: ({ w }) => { w.credentials = [CRED("anthropic")]; } }, { at: 5_000, change: ({ w }) => { w.credentials = [CRED("xai")]; } }]],
+  ["multi_expired_snapshot_picks_up_new_provider", noDefault, [{ change: ({ w }) => { w.credentials = [CRED("anthropic")]; } }, { at: 15_000, change: ({ w }) => { w.credentials = [CRED("xai")]; } }]],
+  ["multi_failed_init_keeps_previous_snapshot", noDefault, [{ change: ({ w }) => { w.credentials = [CRED("anthropic")]; } }, { at: 20_000, change: ({ w }) => { failOn(w, KEY, "db down", [1]); w.credentials = [CRED("xai")]; } }, { at: 21_000 }]],
+  ["multi_unregistered_resolver_never_touches_credentials", ({ c }) => { c.credentials.registered = false; }, [{}, { at: 20_000 }]],
+];
+
 const results = [];
 for (const [name, mutate] of SCENARIOS) results.push(await runScenario(name, mutate));
+for (const [name, mutate, sequence] of MULTI) results.push(await runScenario(name, mutate, sequence));
 
 const out = process.argv[2] ?? new URL("./fixtures/start_coordinator_capture.json", import.meta.url).pathname;
 writeFileSync(

@@ -9,12 +9,12 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use factory_board_workflow::{
-    Failure, SourceControlHandle, StartConfig, StartCoordinator, StartPorts,
+    Failure, SourceControlHandle, StartConfig, StartCoordinator, StartPorts, TenantStores,
 };
 use serde_json::{Map, Value};
 
 const FIXTURE: &str = include_str!("fixtures/start_coordinator_capture.json");
-const CAPTURED_SCENARIOS: usize = 193;
+const CAPTURED_SCENARIOS: usize = 214;
 
 struct Scripted {
     journal: RefCell<VecDeque<Value>>,
@@ -101,10 +101,6 @@ fn parse_config(scenario: &Value) -> Result<StartConfig, String> {
             .cloned(),
         credentials_registered: flag(credentials, "registered")?,
         deployment_providers: providers,
-        now_ms: scenario
-            .get("nowMs")
-            .and_then(Value::as_i64)
-            .ok_or("nowMs missing")?,
     })
 }
 
@@ -117,10 +113,13 @@ fn outcome_of(result: Result<Value, Failure>) -> Value {
     Value::Object(map)
 }
 
-fn replay(scenario: &Value) -> Result<(), String> {
-    let config = parse_config(scenario)?;
-    let request = scenario.get("input").ok_or("input missing")?;
-    let journal = scenario
+fn replay_call(config: &StartConfig, stores: &TenantStores, call: &Value) -> Result<(), String> {
+    let now_ms = call
+        .get("nowMs")
+        .and_then(Value::as_i64)
+        .ok_or("nowMs missing")?;
+    let request = call.get("input").ok_or("input missing")?;
+    let journal = call
         .get("journal")
         .and_then(Value::as_array)
         .ok_or("journal missing")?;
@@ -128,7 +127,8 @@ fn replay(scenario: &Value) -> Result<(), String> {
         journal: RefCell::new(journal.iter().cloned().collect()),
         faults: RefCell::new(Vec::new()),
     };
-    let outcome = outcome_of(StartCoordinator::new(&ports, &config).prepare(request));
+    let outcome =
+        outcome_of(StartCoordinator::new(&ports, config, stores, now_ms).prepare(request));
     if let Some(first) = ports.faults.borrow().first() {
         return Err(first.clone());
     }
@@ -136,9 +136,23 @@ fn replay(scenario: &Value) -> Result<(), String> {
     if left != 0 {
         return Err(format!("{left} recorded calls never made"));
     }
-    let recorded = scenario.get("outcome").ok_or("outcome missing")?;
+    let recorded = call.get("outcome").ok_or("outcome missing")?;
     if &outcome != recorded {
         return Err(format!("outcome {outcome} != recorded {recorded}"));
+    }
+    Ok(())
+}
+
+/// One scenario is a sequence of `prepare` calls sharing the credential state.
+fn replay(scenario: &Value) -> Result<(), String> {
+    let config = parse_config(scenario)?;
+    let calls = scenario
+        .get("calls")
+        .and_then(Value::as_array)
+        .ok_or("calls missing")?;
+    let stores = TenantStores::default();
+    for (index, call) in calls.iter().enumerate() {
+        replay_call(&config, &stores, call).map_err(|why| format!("call {index}: {why}"))?;
     }
     Ok(())
 }

@@ -3,9 +3,12 @@
 //! snapshot of the stored credentials, refreshed at most every
 //! [`SNAPSHOT_TTL_MS`], and the provider default model read off it.
 
-use serde_json::{Map, Value};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
-use super::js::{get, object, str_of};
+use serde_json::Value;
+
+use super::js::{get, not_a_function, object, str_of, to_js_string};
 use super::ports::{Failure, StartConfig, StartPorts, call_array, warn};
 
 /// How long a hydrated snapshot is considered fresh.
@@ -44,53 +47,87 @@ fn stored_scope(run_scope: &Option<Value>) -> &'static str {
     }
 }
 
-/// One tenant's credential snapshot, as the coordinator's run sees it.
-pub struct TenantStore {
-    registered: bool,
-    deployment_providers: Vec<String>,
-    now_ms: i64,
-    org_id: Value,
-    user_id: Value,
-    scope: Option<Value>,
-    snapshot: Map<String, Value>,
+/// What the module-level state of the original holds for one tenant: the
+/// providers the stored records connect (`credential !== undefined`) and when
+/// the snapshot was taken.
+#[derive(Default)]
+struct Snapshot {
+    connected: HashMap<String, bool>,
     fetched_at: i64,
-    failed_init_at: Option<i64>,
 }
 
-impl TenantStore {
+/// The credential state that outlives one `prepare` call, as the module-level
+/// `tenantStores` map and `failedInit` weak map of the original do: tenant
+/// snapshots keyed by `(org, user, scope)` and the time storage init last failed.
+#[derive(Default)]
+pub struct TenantStores {
+    snapshots: RefCell<HashMap<String, Snapshot>>,
+    failed_init_at: Cell<Option<i64>>,
+}
+
+/// A template literal's text for a value that may be `undefined` (`None`).
+fn template(value: Option<&Value>) -> String {
+    value.map_or_else(|| "undefined".to_string(), to_js_string)
+}
+
+/// One tenant's view of the shared credential state during a call.
+pub struct TenantStore<'a> {
+    stores: &'a TenantStores,
+    registered: bool,
+    deployment_providers: &'a [String],
+    now_ms: i64,
+    org_id: Value,
+    user_id: Option<Value>,
+    scope: Option<Value>,
+    key: String,
+}
+
+impl<'a> TenantStore<'a> {
     pub fn new(
-        config: &StartConfig,
-        org_id: &Value,
-        user_id: &Value,
+        stores: &'a TenantStores,
+        config: &'a StartConfig,
+        now_ms: i64,
+        tenant: (Option<&Value>, Option<&Value>),
         scope: Option<Value>,
     ) -> Self {
+        let (org, user) = tenant;
+        // tenantOrgId: the org, else the per-user rung `user:<id>`.
+        let org_id = match org {
+            Some(org) if !org.is_null() => org.clone(),
+            _ => Value::String(format!("user:{}", template(user))),
+        };
+        let key = format!(
+            "{}\0{}\0{}",
+            to_js_string(&org_id),
+            template(user),
+            template(scope.as_ref())
+        );
         Self {
+            stores,
             registered: config.credentials_registered,
-            deployment_providers: config.deployment_providers.clone(),
-            now_ms: config.now_ms,
-            org_id: org_id.clone(),
-            user_id: user_id.clone(),
+            deployment_providers: &config.deployment_providers,
+            now_ms,
+            org_id,
+            user_id: user.cloned(),
             scope,
-            snapshot: Map::new(),
-            fetched_at: 0,
-            failed_init_at: None,
+            key,
         }
     }
 
     /// `getTenantCredentialsStorage`: whether the credential storage is ready.
-    fn storage_ready(&mut self, ports: &dyn StartPorts) -> Result<bool, Failure> {
-        if let Some(at) = self.failed_init_at
+    fn storage_ready(&self, ports: &dyn StartPorts) -> Result<bool, Failure> {
+        if let Some(at) = self.stores.failed_init_at.get()
             && self.now_ms - at < INIT_RETRY_MS
         {
             return Ok(false);
         }
         match call_array(ports, "credentials.ensureReady", Vec::new()) {
             Ok(_) => {
-                self.failed_init_at = None;
+                self.stores.failed_init_at.set(None);
                 Ok(true)
             }
             Err(error) => {
-                self.failed_init_at = Some(self.now_ms);
+                self.stores.failed_init_at.set(Some(self.now_ms));
                 call_array(
                     ports,
                     "console.error",
@@ -104,41 +141,73 @@ impl TenantStore {
         }
     }
 
-    fn hydrate(&mut self, ports: &dyn StartPorts) -> Result<(), Failure> {
+    fn hydrate(&self, ports: &dyn StartPorts) -> Result<(), Failure> {
         if !self.storage_ready(ports)? {
             return Ok(());
         }
         let records = call_array(
             ports,
             "credentials.listCredentials",
-            vec![self.org_id.clone(), self.user_id.clone()],
+            vec![
+                self.org_id.clone(),
+                self.user_id.clone().unwrap_or(Value::Null),
+            ],
         )?;
         let records = records
             .as_array()
-            .ok_or_else(|| Failure::type_error("records.filter is not a function"))?;
+            .ok_or_else(|| Failure::type_error(not_a_function(&records, "records", "filter")))?;
         let wanted = stored_scope(&self.scope);
-        let mut next = Map::new();
-        for record in records.iter().filter(|r| str_of(get(r, "scope")) == wanted) {
-            next.insert(
-                str_of(get(record, "provider")).to_string(),
-                get(record, "credential").clone(),
-            );
+        let mut connected = HashMap::new();
+        for record in records {
+            if record.is_null() {
+                return Err(Failure::type_error(
+                    "Cannot read properties of null (reading 'scope')",
+                ));
+            }
+            if str_of(get(record, "scope")) == wanted {
+                connected.insert(
+                    str_of(get(record, "provider")).to_string(),
+                    record.get("credential").is_some(),
+                );
+            }
         }
-        self.snapshot = next;
-        self.fetched_at = self.now_ms;
+        self.stores.snapshots.borrow_mut().insert(
+            self.key.clone(),
+            Snapshot {
+                connected,
+                fetched_at: self.now_ms,
+            },
+        );
         Ok(())
     }
 
+    fn fetched_at(&self) -> i64 {
+        self.stores
+            .snapshots
+            .borrow()
+            .get(&self.key)
+            .map_or(0, |s| s.fetched_at)
+    }
+
+    fn has(&self, provider: &str) -> bool {
+        self.stores
+            .snapshots
+            .borrow()
+            .get(&self.key)
+            .and_then(|s| s.connected.get(provider).copied())
+            .unwrap_or(false)
+    }
+
     /// Hydrate the snapshot when stale.
-    fn ensure_fresh(&mut self, ports: &dyn StartPorts) -> Result<(), Failure> {
-        if self.now_ms - self.fetched_at < SNAPSHOT_TTL_MS {
+    fn ensure_fresh(&self, ports: &dyn StartPorts) -> Result<(), Failure> {
+        if self.now_ms - self.fetched_at() < SNAPSHOT_TTL_MS {
             return Ok(());
         }
         self.hydrate(ports)
     }
 
     /// `primeTenantCredentialsForTenant`: best effort, no-op before registration.
-    pub fn prime(&mut self, ports: &dyn StartPorts) -> Result<(), Failure> {
+    pub fn prime(&self, ports: &dyn StartPorts) -> Result<(), Failure> {
         if !self.registered {
             return Ok(());
         }
@@ -149,7 +218,7 @@ impl TenantStore {
                 "[factory] Failed to prime scoped tenant model credentials",
                 object(vec![
                     ("orgId", Some(self.org_id.clone())),
-                    ("userId", Some(self.user_id.clone())),
+                    ("userId", self.user_id.clone()),
                     ("credentialScope", self.scope.clone()),
                     ("error", Some(error.to_logged())),
                 ]),
@@ -159,14 +228,14 @@ impl TenantStore {
 
     fn usable(&self, model_id: &str) -> bool {
         let provider = model_id.split('/').next().unwrap_or("");
-        self.snapshot.contains_key(auth_provider_id(provider))
+        self.has(auth_provider_id(provider))
             || self.deployment_providers.iter().any(|p| p == provider)
     }
 
     /// `resolveTenantProviderDefaultModel`: the model a session falls back to
     /// when its scope has no chosen default, `None` when `current` is usable.
     pub fn provider_default_model(
-        &mut self,
+        &self,
         ports: &dyn StartPorts,
         current: &Value,
     ) -> Result<Option<String>, Failure> {
@@ -181,11 +250,10 @@ impl TenantStore {
         }
         let default = PROVIDER_DEFAULT_MODELS
             .iter()
-            .find(|(provider, _)| self.snapshot.contains_key(*provider))
+            .find(|(provider, _)| self.has(provider))
             .map(|(_, model)| (*model).to_string());
         Ok(default.or_else(|| {
-            self.snapshot
-                .contains_key(MASTRA_GATEWAY_PROVIDER)
+            self.has(MASTRA_GATEWAY_PROVIDER)
                 .then(|| MASTRA_GATEWAY_DEFAULT_MODEL.to_string())
         }))
     }

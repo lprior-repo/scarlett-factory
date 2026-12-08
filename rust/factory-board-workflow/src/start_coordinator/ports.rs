@@ -87,8 +87,6 @@ pub struct StartConfig {
     pub credentials_registered: bool,
     /// Providers allowed to run on the server's own credentials.
     pub deployment_providers: Vec<String>,
-    /// The clock, in epoch milliseconds, for credential snapshot freshness.
-    pub now_ms: i64,
 }
 
 pub fn call_array(ports: &dyn StartPorts, port: &str, args: Vec<Value>) -> Result<Value, Failure> {

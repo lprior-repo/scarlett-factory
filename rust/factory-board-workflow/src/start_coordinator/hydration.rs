@@ -133,7 +133,7 @@ pub struct HydrateArgs<'a> {
     pub default_model_id: Option<Value>,
 }
 
-fn pick_default_model(ports: &dyn StartPorts, store: &mut TenantStore) -> Result<Value, Failure> {
+fn pick_default_model(ports: &dyn StartPorts, store: &TenantStore) -> Result<Value, Failure> {
     let mode = call_array(ports, "session.mode.resolve", Vec::new())?;
     let mode_model = get(&mode, "defaultModelId").clone();
     match store.provider_default_model(ports, &mode_model) {
@@ -175,7 +175,7 @@ fn apply_subagent_models(ports: &dyn StartPorts, model_id: &Value) -> Result<(),
 /// session. The model switch is best effort.
 pub fn hydrate_factory_session(
     ports: &dyn StartPorts,
-    store: &mut TenantStore,
+    store: &TenantStore,
     args: HydrateArgs,
 ) -> Result<(), Failure> {
     seed_session_org(ports, args.org_id)?;

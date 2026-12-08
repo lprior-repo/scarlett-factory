@@ -17,5 +17,6 @@ pub use ports::{
     WorkItems,
 };
 pub use start_coordinator::{
-    Failure, SourceControlHandle, StartConfig, StartCoordinator, StartPorts, call_array,
+    Failure, SourceControlHandle, StartConfig, StartCoordinator, StartPorts, TenantStores,
+    call_array,
 };

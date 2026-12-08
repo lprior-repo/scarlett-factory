@@ -14,6 +14,7 @@ mod session;
 use serde_json::Value;
 
 use credentials::TenantStore;
+pub use credentials::TenantStores;
 use hydration::{HydrateArgs, SessionModel, hydrate_factory_session, resolve_session_model};
 use js::{field, get, nullish, object, path, str_of, truthy};
 use repository::{
@@ -35,6 +36,8 @@ fn repository_error(code: &str, message: String) -> Failure {
 pub struct StartCoordinator<'a> {
     ports: &'a dyn StartPorts,
     config: &'a StartConfig,
+    stores: &'a TenantStores,
+    now_ms: i64,
 }
 
 /// The card a run is prepared for: the stored one, or the one the request describes.
@@ -44,8 +47,19 @@ struct RunItem {
 }
 
 impl<'a> StartCoordinator<'a> {
-    pub fn new(ports: &'a dyn StartPorts, config: &'a StartConfig) -> Self {
-        Self { ports, config }
+    /// `stores` is the credential state that outlives a call; `now_ms` is the clock.
+    pub fn new(
+        ports: &'a dyn StartPorts,
+        config: &'a StartConfig,
+        stores: &'a TenantStores,
+        now_ms: i64,
+    ) -> Self {
+        Self {
+            ports,
+            config,
+            stores,
+            now_ms,
+        }
     }
 
     fn integration_id(&self, request: &Value) -> Result<String, Failure> {
@@ -292,10 +306,11 @@ impl<'a> StartCoordinator<'a> {
         model: &SessionModel,
     ) -> Result<(), Failure> {
         let owner = get(source, "userId");
-        let mut store = TenantStore::new(
+        let store = TenantStore::new(
+            self.stores,
             self.config,
-            get(request, "orgId"),
-            owner,
+            self.now_ms,
+            (request.get("orgId"), source.get("userId")),
             model.scope.clone(),
         );
         store.prime(self.ports)?;
@@ -313,7 +328,7 @@ impl<'a> StartCoordinator<'a> {
             owner_user_id: owner,
             default_model_id: context_model.or_else(|| model.model_id.clone()),
         };
-        hydrate_factory_session(self.ports, &mut store, args)
+        hydrate_factory_session(self.ports, &store, args)
     }
 
     fn move_to_destination(

@@ -10,7 +10,7 @@ pub fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()),
+        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
         Value::String(s) => !s.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     }
@@ -70,6 +70,48 @@ pub fn to_js_string(value: &Value) -> String {
             .collect::<Vec<_>>()
             .join(","),
         Value::Object(_) => "[object Object]".to_string(),
+        Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), number_string),
         other => other.to_string(),
+    }
+}
+
+/// JavaScript `Number::toString` for a finite number.
+fn number_string(x: f64) -> String {
+    if x == 0.0 {
+        return "0".to_string();
+    }
+    let sign = if x < 0.0 { "-" } else { "" };
+    let sci = format!("{:e}", x.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = i32::try_from(digits.len()).unwrap_or(0);
+    let n = exp.parse::<i32>().unwrap_or(0) + 1;
+    let body = if k <= n && n <= 21 {
+        format!(
+            "{digits}{}",
+            "0".repeat(usize::try_from(n - k).unwrap_or(0))
+        )
+    } else if 0 < n && n <= 21 {
+        let at = usize::try_from(n).unwrap_or(0);
+        let (whole, fraction) = digits.split_at_checked(at).unwrap_or((&digits, ""));
+        format!("{whole}.{fraction}")
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{digits}", "0".repeat(usize::try_from(-n).unwrap_or(0)))
+    } else {
+        let e = n - 1;
+        let sign_e = if e < 0 { "-" } else { "+" };
+        let (head, tail) = digits.split_at_checked(1).unwrap_or((&digits, ""));
+        let dot = if tail.is_empty() { "" } else { "." };
+        format!("{head}{dot}{tail}e{sign_e}{}", e.abs())
+    };
+    format!("{sign}{body}")
+}
+
+/// V8's message for calling `method` on `value` (named `expr` in the source).
+pub fn not_a_function(value: &Value, expr: &str, method: &str) -> String {
+    if value.is_null() {
+        format!("Cannot read properties of null (reading '{method}')")
+    } else {
+        format!("{expr}.{method} is not a function")
     }
 }
