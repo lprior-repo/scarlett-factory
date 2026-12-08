@@ -1,4 +1,4 @@
-//! Replays reads captured by executing the installed Factory `OpenRunsStorage`
+//! Replays reads and writes captured by executing the installed Factory `OpenRunsStorage`
 //! against synthetic low-level storage rows, then checks them against PostgreSQL.
 //!
 //! Tests require a disposable database over a private Unix socket. Set
@@ -14,10 +14,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use mastra_pg::factory_open_runs::{get, known, list_by_thread, list_running};
+use mastra_pg::factory_open_runs::{
+    FactoryOpenRun, FactoryOpenRunsError, close, end, get, heartbeat, known, list_by_thread,
+    list_running, open,
+};
 use serde_json::{Value, json};
 use sqlx::{
-    PgPool,
+    PgPool, Row,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
@@ -26,6 +29,7 @@ const DATABASE: &str = "factory_open_runs_disposable";
 static NEXT_SCHEMA_ID: AtomicU64 = AtomicU64::new(0);
 const DDL: &str = include_str!("fixtures/factory_open_runs_ddl.sql");
 const CORPUS: &str = include_str!("fixtures/factory_open_runs_reads.json");
+const WRITE_CORPUS: &str = include_str!("fixtures/factory_open_runs_writes.json");
 
 struct PgFixture {
     pool: PgPool,
@@ -103,8 +107,26 @@ async fn scenario_list_running_matches_captured_filter_and_order() -> TestResult
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
+async fn scenario_run_writes_match_factory_storage_mutations() -> TestResult {
+    // Given: duplicate, owner-guard, first-end, retention-boundary, and failed-prune states are seeded.
+    let fixture = prepare_fixture_from(WRITE_CORPUS).await?;
+    // When: the PostgreSQL write functions replay the captured storage operations.
+    let replay = replay_writes(&fixture.pool, &fixture.corpus).await;
+    // Then: results, final rows, and close's prior autocommit survive a prune failure.
+    let cleanup = fixture.destroy().await;
+    replay?;
+    cleanup?;
+    Ok(())
+}
+
 async fn prepare_fixture() -> Result<PgFixture, Box<dyn Error>> {
-    let corpus = serde_json::from_str(CORPUS)?;
+    prepare_fixture_from(CORPUS).await
+}
+
+async fn prepare_fixture_from(source: &str) -> Result<PgFixture, Box<dyn Error>> {
+    let corpus = serde_json::from_str(source)?;
     let (pool, schema) = fresh_pool().await?;
     sqlx::raw_sql(DDL).execute(&pool).await?;
     seed_rows(&pool, &corpus).await?;
@@ -291,6 +313,190 @@ async fn replay_list_running(pool: &PgPool, corpus: &Value) -> TestResult {
     Ok(())
 }
 
+async fn replay_writes(pool: &PgPool, corpus: &Value) -> TestResult {
+    replay_open(pool, corpus).await?;
+    replay_heartbeat(pool, corpus).await?;
+    replay_end(pool, corpus).await?;
+    replay_close(pool, corpus).await?;
+    replay_close_failure(pool, corpus).await?;
+    Ok(())
+}
+
+async fn replay_open(pool: &PgPool, corpus: &Value) -> TestResult {
+    let scenario = scenario_named(corpus, "open_duplicate_changed_input_and_new_row")?;
+    let args = &scenario["args"];
+    let duplicate_run = run_from_value(&args["duplicateRun"])?;
+    let new_run = run_from_value(&args["newRun"])?;
+    let open_created_at_ms = integer_field(args, "createdAtMs")?;
+    let duplicate = open(pool, &duplicate_run, open_created_at_ms).await?;
+    let created = open(pool, &new_run, open_created_at_ms).await?;
+    let views = database_views(pool, &["k-duplicate".into(), "k-new".into()]).await?;
+    let duplicate_created_at_ms = created_at_ms(pool, &duplicate_run.kickoff_id).await?;
+    let new_created_at_ms = created_at_ms(pool, &new_run.kickoff_id).await?;
+    let actual = json!({
+        "duplicate": duplicate,
+        "created": created,
+        "views": views,
+        "duplicateCreatedAtMs": duplicate_created_at_ms,
+        "createdAtMs": new_created_at_ms
+    });
+    assert_eq!(
+        actual, scenario["outcome"]["result"],
+        "{}",
+        scenario["name"]
+    );
+
+    let failure = scenario_named(corpus, "open_propagates_non_unique_failure")?;
+    assert_eq!(failure["outcome"]["error"]["name"], "Error");
+    sqlx::query(
+        "ALTER TABLE \"factory_open_runs\" ADD CONSTRAINT \"reject_open_role\" \
+         CHECK (\"role\" <> 'reject-open')",
+    )
+    .execute(pool)
+    .await?;
+    let args = &failure["args"];
+    let run = run_from_value(&args["run"])?;
+    let created_at_ms = integer_field(args, "createdAtMs")?;
+    match open(pool, &run, created_at_ms).await {
+        Err(FactoryOpenRunsError::Database(sqlx::Error::Database(error)))
+            if error.code().as_deref() == Some("23514") => {}
+        Err(error) => return Err(format!("unexpected propagated open error: {error}").into()),
+        Ok(_) => return Err("non-unique PostgreSQL failure was not propagated".into()),
+    }
+    Ok(())
+}
+
+async fn replay_heartbeat(pool: &PgPool, corpus: &Value) -> TestResult {
+    let scenario = scenario_named(corpus, "heartbeat_owner_end_and_closed_guards")?;
+    let operations = scenario["args"]["operations"]
+        .as_array()
+        .ok_or("heartbeat operations")?;
+    let mut results = Vec::with_capacity(operations.len());
+    for operation in operations {
+        results.push(
+            heartbeat(
+                pool,
+                string_field(operation, "kickoffId")?,
+                string_field(operation, "ownerId")?,
+                integer_field(operation, "at")?,
+            )
+            .await?,
+        );
+    }
+    let inspect = string_array(&scenario["args"]["inspect"])?;
+    let actual = json!({
+        "results": results,
+        "views": database_views(pool, &inspect).await?
+    });
+    assert_eq!(
+        actual, scenario["outcome"]["result"],
+        "{}",
+        scenario["name"]
+    );
+    Ok(())
+}
+
+async fn replay_end(pool: &PgPool, corpus: &Value) -> TestResult {
+    let scenario = scenario_named(corpus, "end_first_wins_and_only_unended_unclosed")?;
+    let operations = scenario["args"]["operations"]
+        .as_array()
+        .ok_or("end operations")?;
+    let mut results = Vec::with_capacity(operations.len());
+    for operation in operations {
+        results.push(
+            end(
+                pool,
+                string_field(operation, "kickoffId")?,
+                string_field(operation, "reason")?,
+                integer_field(operation, "endedAt")?,
+            )
+            .await?,
+        );
+    }
+    let inspect = string_array(&scenario["args"]["inspect"])?;
+    let actual = json!({
+        "results": results,
+        "views": database_views(pool, &inspect).await?
+    });
+    assert_eq!(
+        actual, scenario["outcome"]["result"],
+        "{}",
+        scenario["name"]
+    );
+    Ok(())
+}
+
+async fn replay_close(pool: &PgPool, corpus: &Value) -> TestResult {
+    let scenario = scenario_named(
+        corpus,
+        "close_retry_prunes_only_expired_closed_rows_in_thread",
+    )?;
+    let run = run_from_value(&scenario["args"]["run"])?;
+    let at = integer_field(&scenario["args"], "at")?;
+    let retry_at = integer_field(&scenario["args"], "retryAt")?;
+    let inspect = string_array(&scenario["args"]["inspect"])?;
+
+    close(pool, &run, at).await?;
+    let first_closed_at = closed_at_ms(pool, &run.kickoff_id).await?;
+    let first_views = database_views(pool, &inspect).await?;
+    close(pool, &run, retry_at).await?;
+    let retry_closed_at = closed_at_ms(pool, &run.kickoff_id).await?;
+    let retry_views = database_views(pool, &inspect).await?;
+    let actual = json!({
+        "first": {"$undefined": true},
+        "firstClosedAt": first_closed_at,
+        "firstViews": first_views,
+        "retry": {"$undefined": true},
+        "retryClosedAt": retry_closed_at,
+        "retryViews": retry_views
+    });
+    assert_eq!(
+        actual, scenario["outcome"]["result"],
+        "{}",
+        scenario["name"]
+    );
+    Ok(())
+}
+
+async fn replay_close_failure(pool: &PgPool, corpus: &Value) -> TestResult {
+    let scenario = scenario_named(corpus, "close_update_survives_prune_failure")?;
+    let run = run_from_value(&scenario["args"]["run"])?;
+    let at = integer_field(&scenario["args"], "at")?;
+    let inspect = string_array(&scenario["args"]["inspect"])?;
+
+    sqlx::raw_sql(
+        "CREATE TABLE \"factory_open_runs_delete_guard\" ( \
+             \"kickoff_id\" TEXT NOT NULL REFERENCES \"factory_open_runs\" (\"kickoff_id\") \
+         ); \
+         INSERT INTO \"factory_open_runs_delete_guard\" (\"kickoff_id\") \
+         VALUES ('k-close-prune-failure');",
+    )
+    .execute(pool)
+    .await?;
+
+    match close(pool, &run, at).await {
+        Err(FactoryOpenRunsError::Database(sqlx::Error::Database(error)))
+            if error.code().as_deref() == Some("23503") => {}
+        Err(error) => return Err(format!("unexpected propagated close error: {error}").into()),
+        Ok(()) => return Err("foreign-key prune failure was not propagated".into()),
+    }
+
+    let actual = json!({
+        "targetClosedAt": closed_at_ms(pool, &run.kickoff_id).await?,
+        "views": database_views(pool, &inspect).await?
+    });
+    assert_eq!(
+        actual["targetClosedAt"], scenario["outcome"]["result"]["targetClosedAt"],
+        "{}",
+        scenario["name"]
+    );
+    assert_eq!(
+        actual["views"], scenario["outcome"]["result"]["views"],
+        "{}",
+        scenario["name"]
+    );
+    Ok(())
+}
 fn scenarios_for<'a>(corpus: &'a Value, op: &str) -> Result<Vec<&'a Value>, Box<dyn Error>> {
     Ok(corpus["scenarios"]
         .as_array()
@@ -298,6 +504,47 @@ fn scenarios_for<'a>(corpus: &'a Value, op: &str) -> Result<Vec<&'a Value>, Box<
         .iter()
         .filter(|scenario| scenario["op"].as_str() == Some(op))
         .collect())
+}
+
+fn scenario_named<'a>(corpus: &'a Value, name: &str) -> Result<&'a Value, Box<dyn Error>> {
+    corpus["scenarios"]
+        .as_array()
+        .ok_or("fixture scenarios")?
+        .iter()
+        .find(|scenario| scenario["name"].as_str() == Some(name))
+        .ok_or_else(|| format!("missing fixture scenario {name}").into())
+}
+
+async fn database_views(pool: &PgPool, kickoff_ids: &[String]) -> Result<Value, Box<dyn Error>> {
+    let mut views = serde_json::Map::new();
+    for kickoff_id in kickoff_ids {
+        let view = match get(pool, kickoff_id).await? {
+            Some(view) => serde_json::to_value(view)?,
+            None => json!({"$undefined":true}),
+        };
+        views.insert(kickoff_id.clone(), view);
+    }
+    Ok(Value::Object(views))
+}
+
+async fn created_at_ms(pool: &PgPool, kickoff_id: &str) -> Result<i64, Box<dyn Error>> {
+    let row = sqlx::query(
+        "SELECT FLOOR(EXTRACT(EPOCH FROM \"created_at\") * 1000)::bigint AS created_at_ms \
+         FROM \"factory_open_runs\" WHERE \"kickoff_id\" = $1",
+    )
+    .bind(kickoff_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(row.try_get("created_at_ms")?)
+}
+
+async fn closed_at_ms(pool: &PgPool, kickoff_id: &str) -> Result<Option<i64>, Box<dyn Error>> {
+    let row =
+        sqlx::query("SELECT \"closed_at\" FROM \"factory_open_runs\" WHERE \"kickoff_id\" = $1")
+            .bind(kickoff_id)
+            .fetch_one(pool)
+            .await?;
+    Ok(row.try_get("closed_at")?)
 }
 
 fn captured_known_ids(scenario: &Value) -> Result<HashSet<String>, Box<dyn Error>> {
@@ -323,6 +570,31 @@ fn string_field<'a>(row: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>
     row.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("fixture field {key} is not a string").into())
+}
+
+fn integer_field(row: &Value, key: &str) -> Result<i64, Box<dyn Error>> {
+    row.get(key)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("fixture field {key} is not an i64").into())
+}
+
+fn run_from_value(row: &Value) -> Result<FactoryOpenRun, Box<dyn Error>> {
+    Ok(FactoryOpenRun {
+        kickoff_id: string_field(row, "kickoffId")?.to_owned(),
+        binding_id: string_field(row, "bindingId")?.to_owned(),
+        role: string_field(row, "role")?.to_owned(),
+        started_by: string_field(row, "startedBy")?.to_owned(),
+        org_id: string_field(row, "orgId")?.to_owned(),
+        factory_project_id: string_field(row, "factoryProjectId")?.to_owned(),
+        work_item_id: string_field(row, "workItemId")?.to_owned(),
+        work_item_name: optional_string_field(row, "workItemName")?.map(str::to_owned),
+        session_id: string_field(row, "sessionId")?.to_owned(),
+        thread_id: string_field(row, "threadId")?.to_owned(),
+        branch: string_field(row, "branch")?.to_owned(),
+        owner_id: optional_string_field(row, "ownerId")?.map(str::to_owned),
+        heartbeat_at: optional_integer_field(row, "heartbeatAt")?,
+        started_at: optional_integer_field(row, "startedAt")?,
+    })
 }
 
 fn optional_string_field<'a>(row: &'a Value, key: &str) -> Result<Option<&'a str>, Box<dyn Error>> {

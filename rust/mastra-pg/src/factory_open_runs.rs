@@ -1,4 +1,4 @@
-//! PostgreSQL reads for the Factory open-run ledger.
+//! PostgreSQL reads and writes for the Factory open-run ledger.
 //!
 //! The storage contract is ported from `storage/domains/open-runs/base.js`:
 //! imported kickoff ids count as known, closed rows remain addressable by `get`,
@@ -14,6 +14,8 @@ pub enum FactoryOpenRunsError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
+
+const FACTORY_RUN_END_RETENTION_MS: i64 = 86_400_000;
 
 /// Public run fields returned by the original `toRun` row adapter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -143,6 +145,129 @@ pub async fn list_running(
         .iter()
         .map(run_from_row)
         .collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Inserts a run using `created_at_ms` as the JavaScript `new Date()` epoch-ms timestamp.
+/// Returns `false` only when the kickoff id already exists.
+pub async fn open(
+    pool: &PgPool,
+    run: &FactoryOpenRun,
+    created_at_ms: i64,
+) -> Result<bool, FactoryOpenRunsError> {
+    let result = sqlx::query(
+        "INSERT INTO \"factory_open_runs\" \
+         (\"kickoff_id\", \"binding_id\", \"role\", \"started_by\", \"org_id\", \
+          \"factory_project_id\", \"work_item_id\", \"work_item_name\", \"session_id\", \
+          \"thread_id\", \"branch\", \"owner_id\", \"heartbeat_at\", \"started_at\", \
+          \"end_reason\", \"ended_at\", \"closed_at\", \"created_at\") \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
+                 NULL, NULL, NULL, to_timestamp($15::float8 / 1000::float8))",
+    )
+    .bind(&run.kickoff_id)
+    .bind(&run.binding_id)
+    .bind(&run.role)
+    .bind(&run.started_by)
+    .bind(&run.org_id)
+    .bind(&run.factory_project_id)
+    .bind(&run.work_item_id)
+    .bind(run.work_item_name.as_deref())
+    .bind(&run.session_id)
+    .bind(&run.thread_id)
+    .bind(&run.branch)
+    .bind(run.owner_id.as_deref())
+    .bind(run.heartbeat_at)
+    .bind(run.started_at)
+    .bind(created_at_ms as f64)
+    .execute(pool)
+    .await;
+
+    match result {
+        Ok(_) => Ok(true),
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("23505") => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Renews the matching owner only while the run has no recorded end.
+pub async fn heartbeat(
+    pool: &PgPool,
+    kickoff_id: &str,
+    owner_id: &str,
+    at: i64,
+) -> Result<bool, FactoryOpenRunsError> {
+    let result = sqlx::query(
+        "UPDATE \"factory_open_runs\" SET \"heartbeat_at\" = $3 \
+         WHERE \"kickoff_id\" = $1 AND \"owner_id\" = $2 AND \"ended_at\" IS NULL",
+    )
+    .bind(kickoff_id)
+    .bind(owner_id)
+    .bind(at)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Records the first end, only while the row is not ended or closed.
+pub async fn end(
+    pool: &PgPool,
+    kickoff_id: &str,
+    reason: &str,
+    ended_at: i64,
+) -> Result<bool, FactoryOpenRunsError> {
+    let result = sqlx::query(
+        "UPDATE \"factory_open_runs\" SET \"end_reason\" = $2, \"ended_at\" = $3 \
+         WHERE \"kickoff_id\" = $1 AND \"ended_at\" IS NULL AND \"closed_at\" IS NULL",
+    )
+    .bind(kickoff_id)
+    .bind(reason)
+    .bind(ended_at)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Closes one row, then separately prunes its thread's closed rows at the strict retention cutoff.
+///
+/// These statements intentionally use the pool without an explicit transaction, matching the
+/// storage domain's update, thread read, and per-row deletes as separate operations.
+pub async fn close(
+    pool: &PgPool,
+    run: &FactoryOpenRun,
+    at: i64,
+) -> Result<(), FactoryOpenRunsError> {
+    sqlx::query(
+        "UPDATE \"factory_open_runs\" SET \"closed_at\" = $2 \
+         WHERE \"kickoff_id\" = $1 AND \"closed_at\" IS NULL",
+    )
+    .bind(&run.kickoff_id)
+    .bind(at)
+    .execute(pool)
+    .await?;
+
+    let rows = sqlx::query(
+        "SELECT \"kickoff_id\", \"closed_at\" FROM \"factory_open_runs\" WHERE \"thread_id\" = $1",
+    )
+    .bind(&run.thread_id)
+    .fetch_all(pool)
+    .await?;
+    for row in &rows {
+        let closed_at = row.try_get::<Option<i64>, _>("closed_at")?;
+        let Some(closed_at) = closed_at else {
+            continue;
+        };
+        if i128::from(at) - i128::from(closed_at) < i128::from(FACTORY_RUN_END_RETENTION_MS) {
+            continue;
+        }
+        let kickoff_id: String = row.try_get("kickoff_id")?;
+        sqlx::query(
+            "DELETE FROM \"factory_open_runs\" WHERE \"kickoff_id\" = $1 AND \"closed_at\" = $2",
+        )
+        .bind(kickoff_id)
+        .bind(closed_at)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
 }
 
 fn view_from_row(row: &PgRow) -> Result<FactoryOpenRunView, sqlx::Error> {
