@@ -21,6 +21,12 @@ recorder="$recorder_dir/${recorder_path##*/}"
 candidate=$(realpath -e -- "$3")
 public_dir=$(realpath -e -- "$4")
 [[ -d $lab_source && -f $lab_source/package.json ]] || { printf 'Invalid shipped lab: %s\n' "$lab_source" >&2; exit 2; }
+for env_file in "$lab_source"/.env*; do
+  if [[ ( -e $env_file || -L $env_file ) && ${env_file##*/} != .env.example ]]; then
+    printf 'Refusing runtime env file: %s\n' "$env_file" >&2
+    exit 2
+  fi
+done
 [[ -x $recorder ]] || { printf 'Rust Anything CLI is not executable: %s\n' "$recorder" >&2; exit 2; }
 [[ -x $candidate ]] || { printf 'Candidate is not executable: %s\n' "$candidate" >&2; exit 2; }
 [[ -f $public_dir/index.html ]] || { printf 'Dioxus public index.html is missing: %s\n' "$public_dir" >&2; exit 2; }
@@ -50,6 +56,43 @@ host_tmp="$HOME/.cache/tmp"
 mkdir -p -- "$host_tmp"
 export TMPDIR="$host_tmp"
 replay_only=${SCARLETT_REPLAY_ONLY:-}
+mapfile -d '' -t tracked_scripts < <(git -C "$repo" ls-files -z -- \
+  'rust/parity/replay-*.sh' 'rust/parity/run-*-http-oracle.sh' 'rust/parity/run-rust-anything-app-replay.sh')
+scripts=()
+declare -A selected
+for rel in "${tracked_scripts[@]}"; do
+  base=${rel##*/}
+  if [[ -z $replay_only || ",$replay_only," == *,"$base",* ]]; then
+    scripts+=("$rel")
+    selected[$base]=1
+  fi
+done
+if ((${#scripts[@]} == 0)); then
+  printf 'No checked-in replay or oracle scripts match SCARLETT_REPLAY_ONLY=%s\n' "$replay_only" >&2
+  exit 2
+fi
+includes_replay() {
+  local name
+  for name do
+    [[ ${selected[$name]:-} ]] && return 0
+  done
+  return 1
+}
+
+template_required=no
+lifecycle_required=no
+if [[ -z $replay_only ]] || includes_replay run-rust-anything-app-replay.sh; then
+  lifecycle_required=yes
+  template_required=yes
+else
+  for rel in "${scripts[@]}"; do
+    if [[ ${rel##*/} == replay-*.sh ]]; then
+      template_required=yes
+      break
+    fi
+  done
+fi
+
 # One database per run: concurrent runs never share a name, and the run's Postgres dies with its namespace.
 export SCARLETT_PARITY_DB="scarlett_rust_parity_${$}_${RANDOM}"
 # Ports are picked per run so concurrent agents never bind the same listener.
@@ -67,6 +110,14 @@ export SCARLETT_PARITY_WARMUP_PORT=$(free_port "$SCARLETT_PARITY_PG_PORT")
 # Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
 run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
 chmod 700 "$run_root"
+cleanup() {
+  if [[ ${SCARLETT_REPLAY_KEEP_TMP:-no} == yes ]]; then
+    printf 'Replay workspace retained: %s\n' "$run_root" >&2
+  else
+    rm -rf -- "$run_root"
+  fi
+}
+trap cleanup EXIT
 # Per-invocation logs outlive the run workspace; the sandbox sees only this directory.
 replay_logs_dir="$host_tmp/replay-logs/${run_root##*/}"
 mkdir -p -- "$replay_logs_dir"
@@ -78,18 +129,43 @@ mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_ro
 cargo_env=(--overlay-src "$cargo_home" --tmp-overlay "$cargo_home" --setenv CARGO_HOME "$cargo_home" --setenv RUSTUP_HOME "$rustup_home"
   --setenv CARGO_NET_OFFLINE true --setenv RUSTC_WRAPPER '' --setenv CARGO_TARGET_DIR "$run_root/cargo-target")
 if [[ -n ${RUSTUP_TOOLCHAIN:-} ]]; then cargo_env+=(--setenv RUSTUP_TOOLCHAIN "$RUSTUP_TOOLCHAIN"); fi
-rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
-rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
-rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
-rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
-rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
-cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks --bin generate-factory-request-gate-routes
-feed_checks_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks"
-route_generator="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/generate-factory-request-gate-routes"
-units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("bin"))) | .executable' | sed -n '1p')
-[[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
-om_lifecycle_test=$(cargo test --no-run --manifest-path "$repo/rust/mastra-pg/Cargo.toml" --test om_lifecycle --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("test"))) | .executable' | sed -n '1p')
-[[ -x $om_lifecycle_test ]] || { printf 'Could not build the om_lifecycle test binary.\n' >&2; exit 2; }
+build_fixture() {
+  local fixture=$1
+  shift
+  if includes_replay "$@"; then
+    rustc --edition=2024 "$repo/rust/parity/$fixture.rs" -o "$run_root/output/$fixture"
+  fi
+}
+build_fixture provider-check-fixture replay-factory-provider-checks.sh
+build_fixture gitlab-projects-fixture replay-gitlab-projects.sh replay-gitlab-project-identities.sh
+build_fixture gitlab-status-fixture replay-gitlab-status.sh
+build_fixture gitlab-issue-read-fixture replay-gitlab-issue-read.sh
+build_fixture gitlab-merge-request-read-fixture replay-gitlab-merge-request-read.sh
+harness_targets=()
+harness_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug"
+feed_checks_bin=
+route_generator=
+units_test=
+if includes_replay replay-factory-work-item-patch.sh; then
+  harness_targets+=(--bin factory-feed-checks)
+  feed_checks_bin="$harness_bin/factory-feed-checks"
+fi
+if includes_replay run-factory-request-gate-http-oracle.sh; then
+  harness_targets+=(--bin generate-factory-request-gate-routes)
+  route_generator="$harness_bin/generate-factory-request-gate-routes"
+fi
+if ((${#harness_targets[@]})); then
+  cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" "${harness_targets[@]}"
+fi
+if includes_replay run-factory-models-http-oracle.sh; then
+  units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("bin"))) | .executable' | sed -n '1p')
+  [[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
+fi
+om_lifecycle_test=
+if [[ $lifecycle_required == yes ]]; then
+  om_lifecycle_test=$(cargo test --no-run --manifest-path "$repo/rust/mastra-pg/Cargo.toml" --test om_lifecycle --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("test"))) | .executable' | sed -n '1p')
+  [[ -x $om_lifecycle_test ]] || { printf 'Could not build the om_lifecycle test binary.\n' >&2; exit 2; }
+fi
 lab="$run_root/lab/original"
 mkdir "$lab"
 # A private reflink copy of the shipped lab: the run never writes into the shared copy, and its trap removes it.
@@ -105,20 +181,12 @@ if [[ -d $lab/node_modules/.cache || -L $lab/node_modules/.cache ]]; then
   rm -rf -- "$lab/node_modules/.cache"
 fi
 mkdir -p "$lab/node_modules/.cache"
-# The board-paths replay runs the candidate's original fallback from the private lab, so that candidate is built with the lab as its compiled-in root.
-board_candidate="$run_root/cargo-target-board/debug/dev"
-RUST_ANYTHING_REPO="$lab" CARGO_TARGET_DIR="$run_root/cargo-target-board" "$cargo_path" build -q --manifest-path "$repo/rust/app/Cargo.toml" --bin dev
-
-# One trap owns the per-run workspace and servers; the database and Postgres are dropped inside the sandbox.
-cleanup() {
-  if [[ -n ${server_pid:-} ]]; then kill -TERM -- "-$server_pid" 2>/dev/null || true; fi
-  if [[ ${SCARLETT_REPLAY_KEEP_TMP:-no} == yes ]]; then
-    printf "Replay workspace retained: %s\n" "$run_root" >&2
-  else
-    rm -rf -- "$run_root"
-  fi
-}
-trap cleanup EXIT
+# The board-paths replay needs the original fallback compiled against the private lab.
+board_candidate=
+if includes_replay replay-board-paths.sh; then
+  board_candidate="$run_root/cargo-target-board/debug/dev"
+  RUST_ANYTHING_REPO="$lab" CARGO_TARGET_DIR="$run_root/cargo-target-board" "$cargo_path" build -q --manifest-path "$repo/rust/app/Cargo.toml" --bin dev
+fi
 
 tmp_mount_args=(--bind "$run_root/tmp" /tmp)
 if [[ $lab_source == /tmp/* ]]; then
@@ -133,9 +201,10 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv FACTORY_FEED_CHECKS "$feed_checks_bin" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" --setenv BOARD_CANDIDATE "$board_candidate" \
-  --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
+  --setenv REPLAY_LOGS "$replay_logs_dir" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" --setenv OM_LIFECYCLE_TEST "$om_lifecycle_test" \
+  --setenv TEMPLATE_REQUIRED "$template_required" --setenv LIFECYCLE_REQUIRED "$lifecycle_required" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_HTTP_PORT "$SCARLETT_PARITY_HTTP_PORT" --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_WARMUP_PORT "$SCARLETT_PARITY_WARMUP_PORT" --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv SCARLETT_PARITY_DB "$SCARLETT_PARITY_DB" --setenv DATABASE_URL "postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/$SCARLETT_PARITY_DB" \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
@@ -144,19 +213,26 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv FACTORY_STATE_SECRET scarlett-isolated-replay \
   --setenv MASTRA_TELEMETRY_DISABLED 1 --setenv MASTRA_OFFLINE true \
   --setenv MASTRA_AUTO_REFRESH_PROVIDERS false \
-  /bin/bash -s <<'INNER'
+  /bin/bash -s -- "${scripts[@]}" <<'INNER'
 set -uo pipefail
 
 pgdata="$RUN_ROOT/pgdata"
-# The per-run database and Postgres live in the sandbox's network and PID namespaces, so only this shell can drop and stop them.
-trap 'dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force "$SCARLETT_PARITY_DB" >/dev/null 2>&1; pg_ctl -D "$pgdata" -w stop -m fast >/dev/null 2>&1' EXIT
+# The per-run database, Postgres and app live in private network and PID namespaces.
+cleanup_inner() {
+  stop_server
+  if [[ $TEMPLATE_REQUIRED == yes ]]; then
+    dropdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory --if-exists --force "$SCARLETT_PARITY_DB" >/dev/null 2>&1
+    pg_ctl -D "$pgdata" -w stop -m fast >/dev/null 2>&1
+  fi
+}
+trap cleanup_inner EXIT
 template_db=scarlett_rust_parity_template
 template_url="postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/$template_db"
 server_pid=
 passed=0
 failed=0
 invocations=0
-REPLAY_ONLY=${REPLAY_ONLY:-}
+scripts=("$@")
 summary="$RUN_ROOT/summary.tsv"
 : > "$summary"
 
@@ -168,12 +244,12 @@ stop_server() {
   fi
 }
 start_server() {
-  local port=$1 log=$2
+  local port=$1 log=$2 deadline=$((SECONDS + 60))
   shift 2
   stop_server
   setsid env PORT="$port" "$@" </dev/null >"$log" 2>&1 &
   server_pid=$!
-  for ((attempt=0; attempt<150; attempt++)); do
+  while ((SECONDS < deadline)); do
     if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
       return 0
     fi
@@ -384,7 +460,7 @@ run_invocation() {
     fi
   fi
   # HTTP oracles start their own Postgres on the shared port, so the template server must not hold it.
-  if [[ ${script##*/} == run-*-http-oracle.sh ]]; then
+  if [[ ${script##*/} == run-*-http-oracle.sh && $TEMPLATE_REQUIRED == yes ]]; then
     pg_ctl -D "$pgdata" -w stop -m fast >/dev/null 2>&1 || true
     run_case "$script" "$label" "$@" >"$run_log" 2>&1 || run_rc=$?
     stop_server
@@ -409,41 +485,21 @@ run_invocation() {
   fi
 }
 
-prepare_template || {
-  printf 'FATAL: could not prepare the shipped application schema/fixture template.\n' >&2
-  tail -n 80 "$RUN_ROOT/schema-warmup.log" "$RUN_ROOT/postgres.log" 2>/dev/null >&2 || true
-  exit 1
-}
+if [[ $TEMPLATE_REQUIRED == yes ]]; then
+  prepare_template || {
+    printf 'FATAL: could not prepare the shipped application schema/fixture template.\n' >&2
+    tail -n 80 "$RUN_ROOT/schema-warmup.log" "$RUN_ROOT/postgres.log" 2>/dev/null >&2 || true
+    exit 1
+  }
+fi
 
-if [[ -n ${OM_LIFECYCLE_TEST:-} ]]; then
+if [[ $LIFECYCLE_REQUIRED == yes ]]; then
+  [[ -x $OM_LIFECYCLE_TEST ]] || { printf 'FATAL: om_lifecycle binary is unavailable.\n' >&2; exit 1; }
   "$OM_LIFECYCLE_TEST" --test-threads=1 || { printf 'FATAL: om_lifecycle failed under the schema template.\n' >&2; exit 1; }
-else
-  printf 'FATAL: OM_LIFECYCLE_TEST is not set; the om_lifecycle gate cannot be skipped.\n' >&2
-  exit 1
 fi
 
-mapfile -d '' -t scripts < <(git -C "$REPO" ls-files -z -- \
-  'rust/parity/replay-*.sh' 'rust/parity/run-*-http-oracle.sh' 'rust/parity/run-rust-anything-app-replay.sh')
-if ((${#scripts[@]} == 0)); then
-  printf 'No checked-in replay or HTTP oracle scripts found.\n' >&2
-  exit 2
-fi
-selected_count=0
 for rel in "${scripts[@]}"; do
   base=${rel##*/}
-  if [[ -z $REPLAY_ONLY || ",$REPLAY_ONLY," == *,"$base",* ]]; then
-    selected_count=$((selected_count + 1))
-  fi
-done
-if ((selected_count == 0)); then
-  printf 'No checked-in replay or oracle scripts match SCARLETT_REPLAY_ONLY=%s\n' "$REPLAY_ONLY" >&2
-  exit 2
-fi
-for rel in "${scripts[@]}"; do
-  base=${rel##*/}
-  if [[ -n $REPLAY_ONLY && ",$REPLAY_ONLY," != *,"$base",* ]]; then
-    continue
-  fi
   script="$REPO/$rel"
   case $base in
     run-factory-models-http-oracle.sh)
@@ -466,7 +522,7 @@ for rel in "${scripts[@]}"; do
   esac
 done
 
-printf '\nSummary: %d checked-in replay and oracle scripts, %d invocations, %d passed, %d failed.\n' \
+printf '\nSummary: %d selected replay and oracle scripts, %d invocations, %d passed, %d failed.\n' \
   "${#scripts[@]}" "$invocations" "$passed" "$failed"
 printf 'Detailed summary: %s\n' "$summary"
 ((failed == 0))
