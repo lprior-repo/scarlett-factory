@@ -30,10 +30,10 @@ Reachability: `Wire::encode` is public and returns the encoded request. `complet
 
 ## Streaming (SSE)
 
-- Rig: `providers/anthropic/streaming.rs` `MessagesDecoder` with `Framing::Sse` (`http_client/framing`), and the generic `streaming/` event types.
-- Scarlett: `factory-turn` has no streaming path. The oracle captures unary replies only.
-- The streamed provider-check replay lives in `rust/parity/factory-custom-provider-check-stream.rs`, outside this crate.
-- Status: **Not adopted here.** Nothing in the current oracle exercises it.
+- Rig: `Framing::Sse.split` (`rig_core::wire`) yields the event data; `MessagesDecoder` (Anthropic) and `ResponsesDecoder` (OpenAI) classify each frame. Wrapped in `rust/factory-turn/src/rig_boundary.rs` as `decode_anthropic_sse` and `decode_responses_sse`.
+- Oracle: none. `original.provider.jsonl` holds 7 streamed request bodies and no stream replies, so `tests/replay_rig_sse.rs` decodes hand-authored replies in each provider's documented event sequence. Those tests pin rig's classification, not the original's bytes.
+- Status: **Adopted for decode.** The custom-provider stream check stays hand-rolled (see below).
+
 
 ## Custom provider checks (`rust/parity/factory-custom-provider-check-client.rs`)
 
@@ -46,6 +46,18 @@ Reachability: `Wire::encode` is public and returns the encoded request. `complet
 - Rig: `tool/` plus `ToolDefinition`. `ToolSet::wire_definitions` (the hand-rolled wire form) was removed in `7b4ca4d`. `ToolSet::iter` remains for the host loop.
 - Permissions, Mastra storage, and output shaping stay host-side.
 - Status: definitions migrated as raw JSON (see the Completion table). Rig's agent loop (`AgentRun`) is a candidate for the generic loop but is not adopted: `run_turn` keeps Mastra's step and outcome shape.
+
+## OpenAI Responses body (`rust/factory-turn/src/rig_boundary.rs`)
+
+| Hand-rolled | Rig 0.47.1 | Status | Evidence |
+|---|---|---|---|
+| `input` items, `model`, system and user turns | `providers/openai/responses_api/wire::Responses` via `OpenAIConfig::with_system_instructions_as_messages()` | Migrated. | `rig_boundary::responses_body` |
+| System and assistant `content` as a plain string | Rig sends a list of typed parts | **Deviation, restored after encoding.** `restore_responses_items` flattens those items to `{role, content:"str"}`. | `rig_boundary.rs` |
+| Item keys `type`, `id`, `status` | Rig adds all three | **Deviation, stripped.** The oracle has none of them. | `rig_boundary.rs` |
+| No `max_output_tokens` | Unset | Migrated. | `replay_rig_boundary` |
+
+Replay: `tests/replay_rig_boundary.rs` rebuilds all 19 captured requests in `tests/fixtures/rig_boundary_oracle.jsonl` (13 Responses, 6 Messages) and compares them with the captured bodies by `Value` equality. The capture stores each object's keys alphabetized, so it does not pin wire key order; byte order is pinned by `turn_loop.json`.
+
 
 ## Embeddings
 
