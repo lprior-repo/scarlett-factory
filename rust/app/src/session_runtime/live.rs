@@ -203,7 +203,7 @@ impl factory_live_sessions::live_sessions::LiveSession for LiveSession {
         self.current_thread()
     }
 
-    fn project_id(&self) -> Option<String> {
+    pub fn project_id(&self) -> Option<String> {
         self.project_id.clone()
     }
 
