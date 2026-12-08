@@ -593,6 +593,7 @@ dependencies = [
  "chrono-tz",
  "cron",
  "factory-github",
+ "factory-run-start",
  "factory-turn",
  "flate2",
  "form_urlencoded",
@@ -743,6 +744,16 @@ dependencies = [
  "ryu-js",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "factory-run-start"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "mastra-contracts",
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

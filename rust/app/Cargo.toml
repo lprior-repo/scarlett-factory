@@ -50,5 +50,6 @@ tracing = { version = "0.1", features = ["attributes"] }
 
 [dev-dependencies]
 tempfile = "3"
+factory-run-start = { path = "../factory-run-start" }
 
 [workspace]
