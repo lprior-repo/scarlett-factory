@@ -10,6 +10,7 @@ pub mod flow;
 mod notices;
 pub mod phase;
 mod rules;
+pub mod semantics;
 pub mod stored_board;
 mod work_seed;
 
