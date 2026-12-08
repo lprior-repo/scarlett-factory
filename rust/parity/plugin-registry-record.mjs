@@ -19,13 +19,23 @@ for (const testCase of cases) {
     fs.writeFileSync(target, typeof content === "string" ? content : `${JSON.stringify(content, null, 2)}\n`);
   }
   const plugins = await loadPlugins({ homeDir: path.join(root, "home"), projectRoot: path.join(root, "project") });
-  const rows = plugins.map((p) => ({
-    id: p.id,
-    scope: p.scope,
-    status: p.status,
-    error: p.error === undefined ? null : p.error.split(root).join("<ROOT>"),
-  }));
-  lines.push(JSON.stringify({ name: testCase.name, plugins: rows }));
+  const rows = plugins.map((p) => {
+    const row = {
+      id: p.id,
+      scope: p.scope,
+      status: p.status,
+      error: p.error === undefined ? null : p.error,
+    };
+    if (p.status === "active") {
+      row.instructions = p.instructions ?? null;
+      row.skillPaths = p.skillPaths ?? [];
+      row.commandPaths = p.commandPaths ?? [];
+      row.toolNames = p.toolNames ?? [];
+    }
+    return row;
+  });
+  const json = JSON.stringify({ name: testCase.name, plugins: rows });
+  lines.push(json.split(root).join("<ROOT>"));
   fs.rmSync(root, { recursive: true, force: true });
 }
 fs.writeFileSync(outPath, `${lines.join("\n")}\n`);

@@ -9,10 +9,6 @@ use mastra_settings::plugin_entry::{PluginStatus, plugin_status};
 use mastra_settings::plugin_registry::{Scope, load_registry_text, merge_registries};
 use serde_json::Value;
 
-/// Node reports `active` for a readable `.ts` entry because it imports it. Native code does not
-/// evaluate modules, so these ids are the documented `Unevaluated` divergence.
-const NATIVE_UNEVALUATED_ACTIVE: &[&str] = &["g-ts-exists"];
-
 fn parity_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../parity")
 }
@@ -43,8 +39,7 @@ fn materialize(root: &Path, files: &serde_json::Map<String, Value>) -> Result<()
     Ok(())
 }
 
-/// `(id, scope, status, error)` as the recorder prints it, with the native status spelled the
-/// same way except for the `Unevaluated` divergence.
+/// `(id, scope, status, error)` as the recorder prints it.
 type Row = (String, String, String, Option<String>);
 
 fn run_case(
@@ -60,7 +55,8 @@ fn run_case(
     }
     materialize(&root, files)?;
     let global_root = root.join("home/.mastracode/plugins");
-    let project_root = root.join("project/.mastracode/plugins");
+    let project_dir = root.join("project");
+    let project_root = project_dir.join(".mastracode/plugins");
     let global_text = fs::read_to_string(global_root.join("plugins.json")).ok();
     let project_text = fs::read_to_string(project_root.join("plugins.json")).ok();
     let global = load_registry_text(global_text.as_deref());
@@ -73,14 +69,14 @@ fn run_case(
                 Scope::Global => &global_root,
                 Scope::Project => &project_root,
             };
-            let (status, error) = match plugin_status(plugin, scope_root) {
+            let (status, error) = match plugin_status(plugin, scope_root, &project_dir) {
                 PluginStatus::Blocked => ("blocked".to_owned(), None),
                 PluginStatus::Inactive => ("inactive".to_owned(), None),
                 PluginStatus::LoadFailed { error } => (
                     "load failed".to_owned(),
                     Some(error.replace(&root.display().to_string(), "<ROOT>")),
                 ),
-                PluginStatus::Unevaluated => ("unevaluated".to_owned(), None),
+                PluginStatus::Active { .. } => ("active".to_owned(), None),
             };
             (
                 plugin.id.clone(),
@@ -94,7 +90,7 @@ fn run_case(
     Ok(rows)
 }
 
-/// The recorder's row for the same case, with Node's `active` mapped to the native status.
+/// The recorder's row for the same case.
 fn expected_rows(case: &Value) -> Result<Vec<Row>, String> {
     let plugins = case
         .get("plugins")
@@ -105,14 +101,9 @@ fn expected_rows(case: &Value) -> Result<Vec<Row>, String> {
         .map(|row| {
             let id = row["id"].as_str().unwrap_or_default().to_owned();
             let scope = row["scope"].as_str().unwrap_or_default().to_owned();
-            let status = row["status"].as_str().unwrap_or_default();
+            let status = row["status"].as_str().unwrap_or_default().to_owned();
             let error = row["error"].as_str().map(str::to_owned);
-            let status = match status {
-                "active" if NATIVE_UNEVALUATED_ACTIVE.contains(&id.as_str()) => "unevaluated",
-                "active" => return Err(format!("unexpected active record {id}")),
-                other => other,
-            };
-            Ok((id, scope, status.to_owned(), error))
+            Ok((id, scope, status, error))
         })
         .collect()
 }

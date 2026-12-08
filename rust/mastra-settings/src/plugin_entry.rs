@@ -1,13 +1,15 @@
 //! Plugin root and entry resolution, and the per-record status from `loader.js`
 //! (`resolvePluginRoot`, `resolvePluginEntryPath`, `importPluginModule`, `loadPluginRecord`).
 //!
-//! Native code never evaluates plugin modules. A record that passes every check the SDK makes
-//! before `import()` reports `Unevaluated`, where the SDK would report `active`.
+//! Entry checks run natively; the module is evaluated by `plugin_modules::load_plugin`.
 
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
+use serde_json::{Value, json};
+
+use super::plugin_modules::load_plugin;
 use super::plugin_registry::{MergedPlugin, Source};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,9 +20,13 @@ pub enum PluginStatus {
     LoadFailed {
         error: String,
     },
-    /// Every check before `import()` passed and the `.ts` entry is readable, but native code does
-    /// not evaluate it. Divergence from the SDK's `active`.
-    Unevaluated,
+    /// `status: "active"`: the entry evaluated and its exports validated.
+    Active {
+        instructions: Option<String>,
+        tool_names: Vec<String>,
+        skill_paths: Vec<String>,
+        command_paths: Vec<String>,
+    },
 }
 
 /// Lexical `path.resolve` for absolute paths: drops `.`, pops `..` without leaving the root.
@@ -135,19 +141,80 @@ fn check_entry_readable(entry: &Path) -> Result<(), String> {
         .map_err(|err| fs_error(&err, "read", None))
 }
 
-/// The loader's per-record status, computed without executing any plugin code.
-/// Order follows `loadPlugins`: blocked, inactive, then path checks, extension, and read.
-pub fn plugin_status(plugin: &MergedPlugin, scope_root: &Path) -> PluginStatus {
+/// The loader's per-record status. Order follows `loadPlugins`: blocked, inactive, then the
+/// `loadPluginRecord` steps. `project_root` is `options.projectRoot`, the context's `cwd`.
+pub fn plugin_status(
+    plugin: &MergedPlugin,
+    scope_root: &Path,
+    project_root: &Path,
+) -> PluginStatus {
     if plugin.blocked {
         return PluginStatus::Blocked;
     }
     if !plugin.record.enabled {
         return PluginStatus::Inactive;
     }
-    let checked =
-        resolve_entry_path(plugin, scope_root).and_then(|entry| check_entry_readable(&entry));
-    match checked {
-        Ok(()) => PluginStatus::Unevaluated,
-        Err(error) => PluginStatus::LoadFailed { error },
+    evaluate(plugin, scope_root, project_root)
+        .unwrap_or_else(|error| PluginStatus::LoadFailed { error })
+}
+
+/// The `loadPluginRecord` steps from entry resolution through the loader's result.
+fn evaluate(
+    plugin: &MergedPlugin,
+    scope_root: &Path,
+    project_root: &Path,
+) -> Result<PluginStatus, String> {
+    let entry = resolve_entry_path(plugin, scope_root)?;
+    check_entry_readable(&entry)?;
+    let plugin_root = resolve_plugin_root(plugin, scope_root)?;
+    let input = json!({
+        "record": {
+            "id": plugin.id,
+            "scope": plugin.scope.as_str(),
+            "config": plugin.record.config,
+        },
+        "entryPath": path_text(&entry),
+        "pluginDir": entry.parent().map(path_text).unwrap_or_default(),
+        "projectRoot": path_text(project_root),
+        "skillPaths": existing_asset_dirs(&plugin_root, "skills"),
+        "commandPaths": existing_asset_dirs(&plugin_root, "commands"),
+    });
+    let outcome: Value =
+        serde_json::from_str(&load_plugin(&input.to_string())?).map_err(|err| err.to_string())?;
+    match outcome["status"].as_str() {
+        Some("active") => Ok(PluginStatus::Active {
+            instructions: outcome["instructions"].as_str().map(str::to_owned),
+            tool_names: strings(&outcome["toolNames"]),
+            skill_paths: strings(&outcome["skillPaths"]),
+            command_paths: strings(&outcome["commandPaths"]),
+        }),
+        Some("load failed") => Ok(PluginStatus::LoadFailed {
+            error: outcome["error"].as_str().unwrap_or_default().to_owned(),
+        }),
+        other => Err(format!("unexpected loader status {other:?}")),
     }
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// `resolveExistingAssetDirs`: the directory when it exists, otherwise nothing.
+fn existing_asset_dirs(plugin_root: &Path, dirname: &str) -> Vec<String> {
+    let dir = plugin_root.join(dirname);
+    if dir.is_dir() {
+        vec![path_text(&dir)]
+    } else {
+        Vec::new()
+    }
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
 }

@@ -1,6 +1,6 @@
 //! Behavior checks for the plugin registry and loader status, transcribed from
 //! `plugins/registry.js` (`validatePluginRegistry`, `mergePluginRegistries`) and `plugins/loader.js`.
-//! Divergence: a readable `.ts` entry reports `Unevaluated`, because native code never imports it.
+//! Readable `.ts` entries are evaluated as ES modules and their plugin export is validated.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,7 +57,11 @@ fn merged(global: &Value, project: &Value) -> Result<Vec<MergedPlugin>, String> 
 }
 
 fn status_of(plugin: &MergedPlugin, fixture: &Fixture) -> PluginStatus {
-    plugin_status(plugin, &fixture.scope_root(plugin.scope))
+    plugin_status(
+        plugin,
+        &fixture.scope_root(plugin.scope),
+        &fixture.root.join("project"),
+    )
 }
 
 #[test]
@@ -172,7 +176,14 @@ fn local_path_outside_scope_root_is_not_contained() -> Result<(), String> {
         "out": { "enabled": true, "source": "local", "specifier": "s", "path": "../../../elsewhere", "entry": "index.ts" }
     }});
     let merged = merged(&json!({}), &project)?;
-    assert_eq!(status_of(&merged[0], &fixture), PluginStatus::Unevaluated);
+    assert_eq!(
+        status_of(&merged[0], &fixture),
+        PluginStatus::LoadFailed {
+            error:
+                "Plugin module must export a plugin object as default or named \"plugin\" export"
+                    .to_owned()
+        }
+    );
     Ok(())
 }
 
@@ -210,14 +221,25 @@ fn non_ts_entry_fails_with_loader_extension_message() -> Result<(), String> {
 }
 
 #[test]
-fn readable_ts_entry_is_unevaluated() -> Result<(), String> {
+fn readable_ts_entry_is_evaluated_and_active() -> Result<(), String> {
     let fixture = Fixture::new("ts-readable");
-    fixture.write("project/.mastracode/plugins/pkg/index.ts", "export {};\n");
+    fixture.write(
+        "project/.mastracode/plugins/pkg/index.ts",
+        "export const plugin = { id: \"t\" };\n",
+    );
     let project = json!({ "plugins": {
         "t": { "enabled": true, "source": "local", "specifier": "s", "path": "pkg", "entry": "index.ts" }
     }});
     let merged = merged(&json!({}), &project)?;
-    assert_eq!(status_of(&merged[0], &fixture), PluginStatus::Unevaluated);
+    assert_eq!(
+        status_of(&merged[0], &fixture),
+        PluginStatus::Active {
+            instructions: None,
+            tool_names: vec![],
+            skill_paths: vec![],
+            command_paths: vec![],
+        }
+    );
     Ok(())
 }
 
@@ -268,7 +290,7 @@ fn path_outside_root_is_reported_as_relative_to_scope_directory() -> Result<(), 
     }});
     let merged = merged(&global, &json!({}))?;
     assert_eq!(
-        plugin_status(&merged[0], scope),
+        plugin_status(&merged[0], scope, &fixture.root.join("project")),
         PluginStatus::LoadFailed {
             error: format!(
                 "ENOENT: no such file or directory, open '{}'",

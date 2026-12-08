@@ -8,6 +8,14 @@ license = "Apache-2.0"
 [dependencies]
 icu_collator = "2.4.0"
 icu_provider = "2.4.0"
+oxc_allocator = "0.158"
+oxc_ast = "0.158"
+oxc_parser = "0.158"
+oxc_span = "0.158"
+oxc_codegen = "0.158"
+oxc_semantic = "0.158"
+oxc_transformer = "0.158"
+rquickjs = { version = "0.14", features = ["loader"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
