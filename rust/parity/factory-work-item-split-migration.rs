@@ -372,9 +372,16 @@ fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceR
         .unwrap_or_default();
     let url = optional_text(source, "url");
     let provider = integration_id.clone();
-    let key = provider_key(&provider, &source_type, url.as_deref(), metadata);
-    let state = provider_state(&provider, metadata);
-    let author = provider_author(&provider, metadata);
+    // workItemProviderAdapter (providers/index.js:27-30) picks the Slack adapter for every
+    // slack-thread source, whatever its integration; `provider` stays the integration id.
+    let adapter = if source_type == "slack-thread" {
+        "slack"
+    } else {
+        provider.as_str()
+    };
+    let key = provider_key(adapter, &source_type, url.as_deref(), metadata);
+    let state = provider_state(adapter, metadata);
+    let author = provider_author(adapter, metadata);
     let provider_external_id = format!("{source_type}:{workspace_prefix}{raw_external_id}");
     let source_key = format!("{integration_id}:{source_type}:{workspace_prefix}{raw_external_id}");
     Some(Some(SourceRow {
@@ -826,4 +833,29 @@ fn unique_violation(error: &sqlx::Error) -> bool {
         .and_then(|database| database.code())
         .as_deref()
         == Some("23505")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::source_row;
+
+    #[test]
+    fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
+        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
+        // adapter, which returns null key and state (providers/slack.js:7-12).
+        let source = json!({
+            "integrationId": "slack-conn-1",
+            "type": "slack-thread",
+            "externalId": "1712345.0001"
+        });
+        let metadata = json!({"identifier": "ENG-42", "state": "open"});
+        let row = source_row(Some(&source), &metadata)
+            .flatten()
+            .expect("slack-thread source is a row");
+        assert_eq!(row.provider, "slack-conn-1");
+        assert_eq!(row.key, None);
+        assert_eq!(row.state, None);
+    }
 }
