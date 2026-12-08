@@ -1,12 +1,13 @@
-//! Replays the `swap` cases of `parity/om/swap.json`, captured from `swapBufferedToActive` in the
-//! pinned `@mastra/pg` dist by `parity/om/gen_om_swap.mjs` against a real Postgres, against
-//! `mastra_memory::om::buffering::{parse_buffered_chunks, activate, merge_active_observations}`.
+//! Replays `parity/om/swap.json`, captured from `swapBufferedToActive` and
+//! `appendBufferedObservations` in the pinned `@mastra/pg` dist by `parity/om/gen_om_swap.mjs`
+//! against a real Postgres, against `mastra_memory::om::buffering`.
 //! Each case's `before` row is the stored chunk list the Rust side parses; its `after` row is what
 //! the dist wrote back. The clock is the injected `now_ms`, frozen to the fixture's `FIXED_NOW`.
 use std::error::Error;
 
 use mastra_memory::om::buffering::{
-    ActivationPolicy, activate, merge_active_observations, parse_buffered_chunks,
+    ActivationPolicy, NewChunk, activate, merge_active_observations, parse_buffered_chunks,
+    should_append_buffered_chunk, stored_chunk_json,
 };
 use serde_json::Value;
 
@@ -73,9 +74,13 @@ fn array_len(value: &Value) -> usize {
     value.as_array().map_or(0, Vec::len)
 }
 
+fn cases() -> Result<Vec<Value>, Box<dyn Error>> {
+    Ok(serde_json::from_str(CASES)?)
+}
+
 #[test]
 fn swap_matches_dist_on_real_postgres() -> Result<(), Box<dyn Error>> {
-    let cases: Vec<Value> = serde_json::from_str(CASES)?;
+    let cases = cases()?;
     let swaps: Vec<&Value> = cases
         .iter()
         .filter(|c| c["kind"].as_str() == Some("swap"))
@@ -179,6 +184,87 @@ fn swap_matches_dist_on_real_postgres() -> Result<(), Box<dyn Error>> {
             "remaining buffered chunks",
             array_len(&before["bufferedObservationChunks"]).checked_sub(act.chunks_activated),
             Some(array_len(&after["bufferedObservationChunks"])),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn append_matches_dist_on_real_postgres() -> Result<(), Box<dyn Error>> {
+    let cases = cases()?;
+    let appends: Vec<&Value> = cases
+        .iter()
+        .filter(|c| c["kind"].as_str() == Some("append"))
+        .collect();
+    if appends.is_empty() {
+        return Err("no append cases captured".into());
+    }
+
+    for case in appends {
+        let name = case["name"].as_str().ok_or("case needs a name")?;
+        let input = &case["input"]["chunk"];
+        let before = &case["before"];
+        let after = &case["after"];
+        let want_persisted = case["result"]["appended"]["persisted"]
+            .as_bool()
+            .ok_or("persisted must be a bool")?;
+
+        let existing = parse_buffered_chunks(&before["bufferedObservationChunks"], iso_ms)
+            .map_err(|e| format!("{name}: chunk {} field {}", e.index, e.field))?;
+        let cycle_id = input["cycleId"].as_str();
+        let last_ms =
+            optional_ms(&input["lastObservedAt"])?.ok_or("append needs lastObservedAt")?;
+        let persist = should_append_buffered_chunk(
+            &existing,
+            cycle_id,
+            last_ms,
+            optional_ms(&before["lastObservedAt"])?,
+        );
+        ensure(name, "persisted", persist, want_persisted)?;
+
+        let stored_after = after["bufferedObservationChunks"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if persist {
+            let stored = stored_after
+                .last()
+                .ok_or("persisted append leaves no stored chunk")?;
+            let message_ids: Vec<String> = input["messageIds"]
+                .as_array()
+                .ok_or("messageIds must be an array")?
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            // The id and createdAt come from the dist's clock and random id; the rest is the input.
+            let new_chunk = NewChunk {
+                id: stored["id"].as_str().ok_or("stored chunk needs an id")?,
+                cycle_id,
+                observations: input["observations"].as_str().unwrap_or(""),
+                token_count: number(&input["tokenCount"])?,
+                message_ids: &message_ids,
+                message_tokens: input["messageTokens"].as_f64(),
+                last_observed_at_iso: input["lastObservedAt"].as_str().unwrap_or(""),
+                created_at_iso: stored["createdAt"]
+                    .as_str()
+                    .ok_or("stored chunk needs createdAt")?,
+                suggested_continuation: input["suggestedContinuation"].as_str(),
+                current_task: input["currentTask"].as_str(),
+                thread_title: None,
+            };
+            // Value equality, not debug text: PG jsonb reorders object keys.
+            let rust_stored = stored_chunk_json(&new_chunk);
+            if rust_stored != *stored {
+                return Err(
+                    format!("{name}: stored chunk: rust={rust_stored} dist={stored}").into(),
+                );
+            }
+        }
+        ensure(
+            name,
+            "buffered chunks after",
+            stored_after.len(),
+            array_len(&before["bufferedObservationChunks"]) + usize::from(persist),
         )?;
     }
     Ok(())

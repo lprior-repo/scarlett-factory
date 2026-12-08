@@ -346,6 +346,16 @@ pub struct NewChunk<'a> {
     pub thread_title: Option<&'a str>,
 }
 
+/// A rounded token count as `JSON.stringify` writes it: an integral value is an integer, with no
+/// `.0`, so the stored bytes and the `jsonb` readback match the dist.
+fn js_json_number(value: f64) -> Value {
+    if value.is_finite() && value.fract() == 0.0 && value.abs() < 9.0e15 {
+        Value::from(value as i64)
+    } else {
+        Value::from(value)
+    }
+}
+
 /// The JSON object the PG adapter appends to `bufferedObservationChunks` (`@mastra/pg` `dist/index.js:15934-15946`).
 /// Token counts are rounded at write time, `messageTokens` defaults to 0, and absent optional
 /// fields are omitted, as `JSON.stringify` drops `undefined`.
@@ -358,12 +368,12 @@ pub fn stored_chunk_json(chunk: &NewChunk<'_>) -> Value {
     obj.insert("observations".to_owned(), Value::from(chunk.observations));
     obj.insert(
         "tokenCount".to_owned(),
-        Value::from(js_round(chunk.token_count)),
+        js_json_number(js_round(chunk.token_count)),
     );
     obj.insert("messageIds".to_owned(), Value::from(chunk.message_ids));
     obj.insert(
         "messageTokens".to_owned(),
-        Value::from(js_round(chunk.message_tokens.unwrap_or(0.0))),
+        js_json_number(js_round(chunk.message_tokens.unwrap_or(0.0))),
     );
     obj.insert(
         "lastObservedAt".to_owned(),
@@ -645,9 +655,9 @@ mod tests {
             json!({
                 "id": "ombuf-1",
                 "observations": "o",
-                "tokenCount": 11.0,
+                "tokenCount": 11,
                 "messageIds": ["m1"],
-                "messageTokens": 0.0,
+                "messageTokens": 0,
                 "lastObservedAt": "2026-12-07T00:00:00.000Z",
                 "createdAt": "2026-12-07T00:00:01.000Z",
                 "currentTask": "t"
