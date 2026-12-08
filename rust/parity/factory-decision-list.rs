@@ -13,8 +13,9 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 
 use super::factory_board_reads::review_board_in_use;
 use super::factory_decision_query::{DecisionQuery, MILLIS_PER_DAY, date_millis, encode_cursor};
-use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
+use super::factory_metrics_storage::{MetricsStorageError, SplitWindow, require_seeded_work};
 use super::factory_projects::is_uuid;
+use super::factory_work_item_split_migration::copy_legacy_cards_owned;
 
 pub(super) const DECISION_COLUMNS: &str = "id::text, evaluation_id, work_item_id, decision, status, attempts, \
     COALESCE(failure_occurrence, 0) AS failure_occurrence, failure_code, last_error, created_at, updated_at, completed_at";
@@ -136,6 +137,7 @@ impl Serialize for WireText<'_> {
 
 pub(super) async fn read(
     pool: &PgPool,
+    window: &SplitWindow,
     org: &str,
     project: &str,
     pairs: &[(Cow<'_, str>, Cow<'_, str>)],
@@ -190,27 +192,18 @@ pub(super) async fn read(
             evaluations.insert(row.evaluation_id.as_str());
         }
     }
+    tx.commit().await?;
     let (cards, siblings) = if card_ids.is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        let cards = sqlx::query_as::<_, Card>(CARDS)
-            .bind(org)
-            .bind(project)
-            .bind(card_ids.into_iter().collect::<Vec<_>>())
-            .fetch_all(&mut *tx)
-            .await?;
-        if cards.iter().any(|row| !row.has_work) {
-            return Ok(Read::NeedsMigration);
+        let card_ids: Vec<&str> = card_ids.into_iter().collect();
+        copy_legacy_cards_owned(pool, window, org, project, &card_ids).await?;
+        let evaluations: Vec<&str> = evaluations.into_iter().collect();
+        match card_rows(pool, org, project, &card_ids, &evaluations).await? {
+            Some(found) => found,
+            None => return Ok(Read::NeedsMigration),
         }
-        let siblings = sqlx::query_as::<_, (String, String)>(TRANSITIONS)
-            .bind(org)
-            .bind(project)
-            .bind(evaluations.into_iter().collect::<Vec<_>>())
-            .fetch_all(&mut *tx)
-            .await?;
-        (cards, siblings)
     };
-    tx.commit().await?;
     let cards: HashMap<_, _> = cards.iter().map(|card| (card.id.as_str(), card)).collect();
     let mut transitions: HashMap<&str, HashSet<&str>> = HashMap::new();
     for (evaluation, stage) in &siblings {
@@ -237,6 +230,38 @@ pub(super) async fn read(
         decisions,
         next_cursor,
     })?))
+}
+
+/// Reads the cards and sibling transitions in a fresh snapshot taken after the legacy copy.
+/// `None` when a card still lacks its work row, which keeps the page on the migration refusal.
+async fn card_rows(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    card_ids: &[&str],
+    evaluations: &[&str],
+) -> Result<Option<(Vec<Card>, Vec<(String, String)>)>, ReadError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let cards = sqlx::query_as::<_, Card>(CARDS)
+        .bind(org)
+        .bind(project)
+        .bind(card_ids)
+        .fetch_all(&mut *tx)
+        .await?;
+    if cards.iter().any(|row| !row.has_work) {
+        return Ok(None);
+    }
+    let siblings = sqlx::query_as::<_, (String, String)>(TRANSITIONS)
+        .bind(org)
+        .bind(project)
+        .bind(evaluations)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some((cards, siblings)))
 }
 
 pub(super) async fn stored_projection_ready(
