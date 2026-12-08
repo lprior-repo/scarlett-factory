@@ -5,18 +5,21 @@
 //! no Platform credentials or no `MASTRA_PROJECT_ID`, the 404 `connect_tools_off` body is native.
 //! For a configured Factory both routes ask the Platform for the project's connections and the
 //! integration catalog concurrently, as the original does, and map Platform failures to the
-//! original's error bodies. Native answers cover the zero-connection case, where the original's
-//! output does not depend on tool resolution. Listed connections, redirects, and answers whose
-//! shape the original rejects with a JavaScript TypeError still go to the original.
+//! original's error bodies. The connect-tools listing is answered natively from both answers, and the
+//! tools route natively for Platform failures and for a project with no connections. Redirects, empty
+//! bodies, and answers whose shape the original rejects with a TypeError still go to the original.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
-use reqwest::Client;
+use icu_collator::{Collator, CollatorBorrowed};
+use icu_locale::locale;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue};
+use reqwest::{Client, RequestBuilder};
 use serde_json::{Map, Value, json};
 
 use super::factory_js_text;
@@ -131,11 +134,8 @@ impl PlatformConfig {
         let base_url = trimmed_env("MASTRA_INTEGRATIONS_API_URL")
             .unwrap_or_else(|| region_integrations_url().to_owned());
         let project_id = trimmed_env("MASTRA_PROJECT_ID")?;
-        // `encodeURIComponent` leaves exactly these characters alone; anything else goes to the original.
-        if !project_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte))
-        {
+        // Segments `encodeURIComponent` leaves unchanged; anything else goes to the original.
+        if !is_plain_segment(&project_id) {
             return None;
         }
         Some(Self {
@@ -147,8 +147,23 @@ impl PlatformConfig {
         })
     }
 
+    fn endpoint(&self, path: &str) -> String {
+        format!("{}{path}", self.base_url)
+    }
+
     fn connections_path(&self) -> String {
         format!("/v2/projects/{}/connections", self.project_id)
+    }
+
+    /// The Platform credentials and project headers every call carries.
+    fn with_auth(&self, builder: RequestBuilder) -> RequestBuilder {
+        let builder = builder
+            .header(AUTHORIZATION, self.authorization.clone())
+            .header("x-mastra-project-id", self.project_id.as_str());
+        match self.organization_id.as_deref() {
+            Some(organization_id) => builder.header("x-organization-id", organization_id),
+            None => builder,
+        }
     }
 }
 
@@ -162,6 +177,22 @@ fn region_integrations_url() -> &'static str {
         Some("eu") => "https://integrations.eu.mastra.ai",
         _ => "https://integrations.mastra.ai",
     }
+}
+
+/// A path segment `encodeURIComponent` leaves unchanged, other than the `.` and `..` segments that URL
+/// parsing collapses.
+fn is_plain_segment(segment: &str) -> bool {
+    !matches!(segment, "" | "." | "..")
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte))
+}
+
+/// en-US collation, the order JS `localeCompare` gives.
+fn collation() -> Option<&'static CollatorBorrowed<'static>> {
+    static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> =
+        LazyLock::new(|| Collator::try_new(locale!("en-US").into(), Default::default()).ok());
+    COLLATOR.as_ref()
 }
 
 /// A failed Platform call, as the original's `MastraConnectError` (or raw transport error) reads.
@@ -194,14 +225,11 @@ async fn platform_get(
     path: &str,
     context: &str,
 ) -> Fetched {
-    let mut builder = client
-        .get(format!("{}{path}", config.base_url))
-        .header(ACCEPT, "application/json")
-        .header(AUTHORIZATION, config.authorization.clone())
-        .header("x-mastra-project-id", config.project_id.as_str());
-    if let Some(organization_id) = config.organization_id.as_deref() {
-        builder = builder.header("x-organization-id", organization_id);
-    }
+    let builder = config.with_auth(
+        client
+            .get(config.endpoint(path))
+            .header(ACCEPT, "application/json"),
+    );
     let response = match builder.send().await {
         Ok(response) => response,
         Err(error) => return Fetched::Failed(transport_error(&error, path)),
@@ -428,9 +456,78 @@ async fn fetch_listing_and_catalog(
     ))
 }
 
-/// `GET /web/integrations/platform/connect-tools` (`routes.js:60-96`). Native for Platform failures
-/// and for a project with zero connections; `toolsSource` is `"default"` because `src/mastra/index.ts`
-/// sets no `tools` option (`factory.js:1121`). A listed connection goes to the original.
+/// The connection rows of the listing (`routes.js:76-88`), sorted by provider name. `None` where the
+/// original throws or the answer has no plain shape: a connection without a string `integrationId`,
+/// `id` or `status`, a non-string display name, or a listing without a `connections` array.
+fn connection_rows(
+    listed: &Value,
+    entries: &HashMap<&str, &Map<String, Value>>,
+) -> Option<Vec<Value>> {
+    let collator = collation()?;
+    let mut rows: Vec<(String, Value)> = Vec::new();
+    for connection in listed.get("connections")?.as_array()? {
+        let connection = connection.as_object()?;
+        let integration_id = connection.get("integrationId")?.as_str()?;
+        if matches!(integration_id, "github" | "gitlab" | "gitlab-self-hosted") {
+            continue;
+        }
+        let entry = entries.get(integration_id).copied();
+        let provider_name = match entry.and_then(|entry| entry.get("displayName")) {
+            None | Some(Value::Null) => integration_id.to_owned(),
+            Some(Value::String(name)) => name.clone(),
+            Some(_) => return None,
+        };
+        let logo_url = entry
+            .and_then(|entry| entry.get("logoUrl"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let account_label = connection
+            .get("accountLabel")
+            .cloned()
+            .unwrap_or(Value::Null);
+        rows.push((
+            provider_name.clone(),
+            json!({
+                "id": connection.get("id")?,
+                "integrationId": integration_id,
+                "providerName": provider_name,
+                "logoUrl": logo_url,
+                "accountLabel": account_label,
+                "status": connection.get("status")?,
+            }),
+        ));
+    }
+    rows.sort_by(|left, right| collator.compare(&left.0, &right.0));
+    Some(rows.into_iter().map(|(_, row)| row).collect())
+}
+
+/// The provider entries of the catalog, keyed by id as `routes.js:71` maps them. A failed catalog is
+/// empty (`routes.js:65`). `None` where the original throws: no `integrations` array, or a `null` entry.
+fn catalog_entries(catalog: &Fetched) -> Option<HashMap<&str, &Map<String, Value>>> {
+    match catalog {
+        Fetched::Failed(_) => Some(HashMap::new()),
+        Fetched::Delegate => None,
+        Fetched::Json(value) => {
+            let mut entries = HashMap::new();
+            for entry in value.get("integrations")?.as_array()? {
+                match entry {
+                    Value::Null => return None,
+                    Value::Object(object) => {
+                        if let Some(id) = object.get("id").and_then(Value::as_str) {
+                            entries.insert(id, object);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some(entries)
+        }
+    }
+}
+
+/// `GET /web/integrations/platform/connect-tools` (`routes.js:60-96`). Native for Platform failures and
+/// for any listing whose connections the original reads without a TypeError. `toolsSource` is `"default"`
+/// because `src/mastra/index.ts` sets no `tools` option (`factory.js:1121`).
 async fn native_connect_tools(request_headers: &HeaderMap) -> Option<Response> {
     let config = PlatformConfig::from_env()?;
     let context = format!("calling GET {}", config.connections_path());
@@ -443,16 +540,14 @@ async fn native_connect_tools(request_headers: &HeaderMap) -> Option<Response> {
         Fetched::Delegate => return None,
         Fetched::Json(value) => value,
     };
-    if !catalog_is_usable(&catalog) || listed_connection_count(&listed) != Some(0) {
-        return None;
-    }
+    let connections = connection_rows(&listed, &catalog_entries(&catalog)?)?;
     warn_catalog_failure_for_connect_tools(&catalog);
     Some(native_json(
         StatusCode::OK,
         json!({
             "projectId": config.project_id,
             "toolsSource": "default",
-            "connections": [],
+            "connections": connections,
         }),
         request_headers,
     ))

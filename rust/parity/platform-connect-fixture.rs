@@ -9,6 +9,8 @@
 //!   error status with the body that each mapping reads (`token expired`, a token-bearing detail to redact).
 //! - `platform-fixture-bad-json`: a 200 with a non-JSON body. `-close`: the socket drops with no answer.
 //! - `-hang`: connections answer only after 20s, past the Factory's 15s Platform timeout.
+//! - `platform-fixture-mcp`: one active `fixturemcp` connection served by `/v2/connections/conn-mcp-1/mcp`, a
+//!   JSON-RPC streamable-HTTP endpoint that needs its `mcp-session-id`; the catalog lists `fixturemcp` with `capabilities.mcp`.
 //! GET /health is readiness-only and omitted from the JSONL request log. The log holds only method,
 //! path (no query), and whether the expected synthetic bearer token was sent; no header values or bodies.
 
@@ -24,6 +26,13 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const PROJECT_HEADER: &str = "x-mastra-project-id";
 const HANG: std::time::Duration = std::time::Duration::from_secs(20);
 
+const MCP_PATH: &str = "/v2/connections/conn-mcp-1/mcp";
+const MCP_SESSION: &str = "synthetic-mcp-session";
+const MAX_BODY_BYTES: usize = 64 * 1024;
+const MCP_CONNECTIONS: &[u8] = br#"{"connections":[{"id":"conn-mcp-1","integrationId":"fixturemcp","status":"active","accountLabel":"Fixture account"}]}"#;
+const MCP_CATALOG: &[u8] = br#"{"integrations":[{"id":"fixturemcp","displayName":"Fixture MCP","capabilities":{"mcp":true}}]}"#;
+const MCP_TOOLS: &str = r#"[{"name":"lookup_item","description":"  Look up an item by id.  ","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},{"name":"delete_item","description":"Delete an item permanently.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}}}},{"name":"app_only_helper","description":"Used by the app UI only.","inputSchema":{"type":"object"},"_meta":{"ui":{"visibility":["app"]}}}]"#;
+
 struct Fixture {
     log: Mutex<std::fs::File>,
 }
@@ -33,6 +42,8 @@ struct Request {
     target: String,
     authorization_matches: bool,
     project: String,
+    session: String,
+    body: String,
 }
 
 fn read_request(stream: &mut TcpStream) -> std::io::Result<Request> {
@@ -57,7 +68,7 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Request> {
             break index + 4;
         }
     };
-    let header = String::from_utf8_lossy(&bytes[..boundary - 4]);
+    let header = String::from_utf8_lossy(&bytes[..boundary - 4]).into_owned();
     let mut lines = header.split("\r\n");
     let mut request_line = lines.next().unwrap_or("").split_whitespace();
     let method = request_line.next().unwrap_or("").to_owned();
@@ -79,11 +90,39 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Request> {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(PROJECT_HEADER))
         .map_or_else(String::new, |(_, value)| (*value).to_owned());
+    let session = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("mcp-session-id"))
+        .map_or_else(String::new, |(_, value)| (*value).to_owned());
+    let content_length = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if content_length > MAX_BODY_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "request body too large",
+        ));
+    }
+    while bytes.len() < boundary + content_length {
+        let count = stream.read(&mut chunk)?;
+        if count == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "request ended before body",
+            ));
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    let body = String::from_utf8_lossy(&bytes[boundary..boundary + content_length]).into_owned();
     Ok(Request {
         method,
         target,
         authorization_matches,
         project,
+        session,
+        body,
     })
 }
 
@@ -94,6 +133,67 @@ fn json_response(stream: &mut TcpStream, status: &str, body: &[u8]) -> std::io::
         body.len()
     )?;
     stream.write_all(body)
+}
+
+fn rpc_response(stream: &mut TcpStream, session: Option<&str>, body: &[u8]) -> std::io::Result<()> {
+    let session_header = session.map_or_else(String::new, |session| {
+        format!("mcp-session-id: {session}\r\n")
+    });
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{session_header}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(body)
+}
+
+/// The JSON-RPC `id` of a request body, copied as written (the client sends numbers).
+fn rpc_id(body: &str) -> &str {
+    body.split_once(r#""id":"#)
+        .and_then(|(_, rest)| rest.split([',', '}']).next())
+        .map_or("0", str::trim)
+}
+
+fn mcp_answer(stream: &mut TcpStream, request: &Request) -> std::io::Result<()> {
+    if request.method != "POST" {
+        return json_response(
+            stream,
+            "405 Method Not Allowed",
+            br#"{"error":"POST only"}"#,
+        );
+    }
+    let id = rpc_id(&request.body);
+    if request.body.contains(r#""method":"initialize""#) {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"fixture-mcp","version":"1.0.0"}}}}}}"#
+        );
+        return rpc_response(stream, Some(MCP_SESSION), body.as_bytes());
+    }
+    if request
+        .body
+        .contains(r#""method":"notifications/initialized""#)
+    {
+        return write!(
+            stream,
+            "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+    if request.body.contains(r#""method":"tools/list""#) {
+        if request.session != MCP_SESSION {
+            return json_response(
+                stream,
+                "400 Bad Request",
+                br#"{"error":"missing mcp-session-id"}"#,
+            );
+        }
+        let body = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":{MCP_TOOLS}}}}}"#);
+        return rpc_response(stream, None, body.as_bytes());
+    }
+    json_response(
+        stream,
+        "404 Not Found",
+        br#"{"error":"unknown MCP method"}"#,
+    )
 }
 
 fn log_request(log: &Mutex<std::fs::File>, request: &Request, path: &str) -> std::io::Result<()> {
@@ -112,6 +212,9 @@ fn route(stream: &mut TcpStream, request: Request, fixture: &Fixture) -> std::io
     }
     let path = request.target.split('?').next().unwrap_or("");
     log_request(&fixture.log, &request, path)?;
+    if path == MCP_PATH {
+        return mcp_answer(stream, &request);
+    }
     if request.method != "GET" {
         return json_response(stream, "405 Method Not Allowed", br#"{"error":"GET only"}"#);
     }
@@ -126,7 +229,11 @@ fn route(stream: &mut TcpStream, request: Request, fixture: &Fixture) -> std::io
         if project == "platform-fixture-catalog-fail" {
             json_response(stream, "500 Internal Server Error", b"{}")
         } else {
-            json_response(stream, "200 OK", br#"{"integrations":[]}"#)
+            if project == "platform-fixture-mcp" {
+                json_response(stream, "200 OK", MCP_CATALOG)
+            } else {
+                json_response(stream, "200 OK", br#"{"integrations":[]}"#)
+            }
         }
     } else {
         json_response(
@@ -174,6 +281,7 @@ fn connections_answer(stream: &mut TcpStream, project: &str) -> std::io::Result<
             thread::sleep(HANG);
             json_response(stream, "200 OK", br#"{"connections":[]}"#)
         }
+        "platform-fixture-mcp" => json_response(stream, "200 OK", MCP_CONNECTIONS),
         _ => json_response(stream, "200 OK", br#"{"connections":[]}"#),
     }
 }
