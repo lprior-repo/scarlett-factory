@@ -4,9 +4,11 @@
 //! `parse` accepts the ECMAScript date-time string format, plus the forms V8 also takes:
 //! `±YYYYYY` extended years, `±HHMM` offsets without a colon, day 31 in short months (which
 //! overflows into the next month, as `MakeDay` does), and `24:00` as the end of the day.
-//! Time-of-day strings with no offset are rejected: V8 reads them as host-local time, and the
-//! dist always writes `Z`, so no stored message carries one. Other non-ISO legacy layouts are
+//! Time-of-day strings with no offset are read as host-local time, as V8 reads them; the dist
+//! always writes `Z`, so such a value round-trips as UTC. Other non-ISO legacy layouts are
 //! rejected too.
+
+use chrono::{DateTime, Local, LocalResult, Offset, TimeZone};
 
 const MS_PER_HOUR: i64 = 3_600_000;
 const MS_PER_MINUTE: i64 = 60_000;
@@ -144,12 +146,17 @@ fn parse_iso(cursor: &mut Cursor<'_>) -> Option<i64> {
     if hour > 24 || minute > 59 || second > 59 || (hour == 24 && (minute | second | millis) != 0) {
         return None;
     }
-    let offset_minutes = parse_zone(cursor)?;
-    if !cursor.at_end() {
-        return None;
-    }
     let time_ms = hour * MS_PER_HOUR + minute * MS_PER_MINUTE + second * 1000 + millis;
-    Some(date_ms + time_ms - offset_minutes * MS_PER_MINUTE)
+    let offset_ms = if cursor.at_end() {
+        local_offset_ms(date_ms + time_ms)?
+    } else {
+        let offset_minutes = parse_zone(cursor)?;
+        if !cursor.at_end() {
+            return None;
+        }
+        offset_minutes * MS_PER_MINUTE
+    };
+    Some(date_ms + time_ms - offset_ms)
 }
 
 /// One or more fraction digits; only the first three count, as milliseconds.
@@ -190,6 +197,22 @@ fn parse_zone(cursor: &mut Cursor<'_>) -> Option<i64> {
         return None;
     }
     Some(sign * (hours * 60 + minutes))
+}
+
+/// Host-local offset in milliseconds east of UTC for the wall-clock time `wall_ms` (epoch ms read
+/// as if UTC). Ambiguous times take the earlier instant, as ECMAScript does; skipped times take
+/// the offset in force a day before, which is the offset before the transition.
+fn local_offset_ms(wall_ms: i64) -> Option<i64> {
+    let wall = DateTime::from_timestamp_millis(wall_ms)?.naive_utc();
+    let offset = match Local.offset_from_local_datetime(&wall) {
+        LocalResult::Single(offset) => offset,
+        LocalResult::Ambiguous(earliest, _) => earliest,
+        LocalResult::None => {
+            let day_before = DateTime::from_timestamp_millis(wall_ms - 86_400_000)?.naive_utc();
+            Local.offset_from_utc_datetime(&day_before)
+        }
+    };
+    Some(i64::from(offset.fix().local_minus_utc()) * 1000)
 }
 
 /// Days from 1970-01-01 to the first of `month` in `year` (proleptic Gregorian).
