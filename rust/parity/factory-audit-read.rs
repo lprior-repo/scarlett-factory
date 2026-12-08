@@ -131,14 +131,11 @@ pub(super) async fn get<'a>(
         Err(code) => return Ok(reply(StatusCode::BAD_REQUEST, json!({"error": code}))),
     };
     let limit = page_limit(params.limit);
-    let Some(before) = decode_before(params.before) else {
-        return Ok(Read::UseOriginal);
-    };
-    let (cursor_at, cursor_id) = match before {
+    let (cursor_at, cursor_id) = match decode_before(params.before) {
         Some((at, id)) => (Some(at), Some(id)),
         None => (None, None),
     };
-    let mut rows: Vec<AuditRow> = sqlx::query_as::<_, AuditRow>(EVENTS_SQL)
+    let fetched = sqlx::query_as::<_, AuditRow>(EVENTS_SQL)
         .bind(org_id)
         .bind(project_id)
         .bind(actions)
@@ -147,7 +144,19 @@ pub(super) async fn get<'a>(
         .bind(cursor_id)
         .bind((limit + 1) as i64)
         .fetch_all(pool)
-        .await?;
+        .await;
+    // Postgres parses the cursor id as a uuid, exactly as Factory's storage does; its error is the
+    // 500 body that `handleServerError` returns for a rejected storage query.
+    let mut rows: Vec<AuditRow> = match fetched {
+        Ok(rows) => rows,
+        Err(sqlx::Error::Database(error)) => {
+            return Ok(reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.message()}),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     let has_more = rows.len() as u64 > limit;
     rows.truncate(limit as usize);
 
@@ -377,27 +386,17 @@ fn wire_event(row: AuditRow) -> Value {
 }
 
 /// The `before` cursor, as `decodeAuditCursor` reads it: the text before the last `_` parses as a
-/// JS `Date` (an invalid one ignores the cursor), then the id follows. Outer `None` means use the
-/// original, for a non-UUID id the original sends to Postgres unchecked.
-fn decode_before(raw: Option<&str>) -> Option<Option<(DateTime<Utc>, &str)>> {
-    let Some(raw) = raw else {
-        return Some(None);
-    };
-    let Some(separator) = raw.rfind('_').filter(|&index| index > 0) else {
-        return Some(None);
-    };
+/// JS `Date` (an invalid one ignores the cursor), then the id follows. The id is not checked here:
+/// Factory sends it to Postgres unchecked, so a non-UUID id fails in the `$6::uuid` comparison.
+fn decode_before(raw: Option<&str>) -> Option<(DateTime<Utc>, &str)> {
+    let raw = raw?;
+    let separator = raw.rfind('_').filter(|&index| index > 0)?;
     let (instant, id) = (&raw[..separator], &raw[separator + 1..]);
     if id.is_empty() {
-        return Some(None);
-    }
-    let Some(millis) = parse_js_date(instant) else {
-        return Some(None);
-    };
-    let at = DateTime::from_timestamp_millis(millis)?;
-    if !is_uuid(id) {
         return None;
     }
-    Some(Some((at, id)))
+    let millis = parse_js_date(instant)?;
+    Some((DateTime::from_timestamp_millis(millis)?, id))
 }
 
 async fn project_exists(
