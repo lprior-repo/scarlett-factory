@@ -1,3 +1,4 @@
+pub mod connect_events;
 pub mod error;
 pub mod graphql;
 pub mod intake;

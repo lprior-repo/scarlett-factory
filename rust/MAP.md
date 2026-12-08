@@ -571,6 +571,8 @@ OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/l
 - Open: single-flight deduplication of concurrent refreshes is not ported; the JS coordinates via the store. The HTTP client (timeouts 10 s token, 15 s GraphQL) belongs to the caller, behind `LinearHttp`.
 - Open: the scope fixture for tab-separated scopes is not captured, so that case is not covered by replay.
 
+Platform Connect Issue deliveries (`src/connect_events.rs`) use workspace and organization scoping, match only existing eligible cards, and remember successful deliveries in a bounded FIFO window. The installed-JavaScript replay checks ordered project calls, warnings, retry behavior, and eviction. This is the delivery handler, not live event polling.
+
 Not ported (open): the intake integration (`integration.js`, fixture `intake_list_sources`).
 
 ## factory-slack: Slack channel and session integration (slice 15)
@@ -640,7 +642,7 @@ Divergences from the JS (behavior-equivalent, representation-only):
 
 New installed-JS replays: `factory-reconcile` covers GitHub issue intake (32 cases), stale review evaluation (43 cases, without live dismissal I/O), GitHub acceptance-label reconciliation (30 cases), and the three `platform-connect.js` error helpers (34 cases). Acceptance-label replay checks the order and scope of source-control lookups, the exact label removal request, and handling of provider errors. It does not wire the best-effort label cleanup into the native acceptance route. `mastra-sandbox` covers the four `github/sandbox-release.js` exports (24 cases), testing eviction order and detached stop/destroy against a synthetic provider, not live lifecycle wiring. The closing-reference replay also covers captured separator and whitespace cases.
 
-Remaining shared integration helpers include `slack/chat-tools.js`, `github/intake-lookup.js`, the transport/bootstrap exports of `platform/platform-connect.js`, `github/review-status.js`, `github/review-status-reporter.js`, `platform/linear/connect-events.js`, `slack/voice-clips.js`, `github/review-status-comment.js`, `gitlab/merge-request-reconciler.js`, `github/session-subscriptions.js`, `platform/foundation/connect-event-poller.js`, `platform/foundation/connect-binding.js`, and `gitlab/version-control.js`. The GitLab session subscription workflow already exists in `factory-gitlab`.
+Remaining shared integration helpers include `slack/chat-tools.js`, `github/intake-lookup.js`, the transport/bootstrap exports of `platform/platform-connect.js`, `github/review-status.js`, `github/review-status-reporter.js`, `slack/voice-clips.js`, `github/review-status-comment.js`, `gitlab/merge-request-reconciler.js`, the remaining `github/session-subscriptions.js` workflows, `platform/foundation/connect-event-poller.js`, `platform/foundation/connect-binding.js`, and `gitlab/version-control.js`. The GitLab session subscription workflow already exists in `factory-gitlab`.
 
 Ported from `integrations/platform/foundation/connect-events.js`: `is_platform_connect_event_source` in `src/connect_events.rs`. The JS duck-type check takes any value; the Rust input is an `EventSourceValue` (not an object, or an object with its `connectEventRoute` member absent, other, or a function). Oracle: `tests/fixtures/connect_events_capture.jsonl`, 11 shape rows captured under Node 20 by a throwaway script in `/tmp/vi-capture` (not committed), each input described in JSON and built as the matching JS value. Replay: `tests/connect_events_replay.rs`.
 
@@ -666,7 +668,7 @@ Intake single-issue operations (`src/issue_ops.rs`, replay `tests/intake_ops_rep
 - Caller-owned: the JS fetches a fresh access token first; the host supplies the authorized `Client` (see the OAuth section).
 
 Integration notes (checked against the installed JS, not guessed):
-- Webhooks: `integrations/linear` has no Linear webhook handler. `issue-reconciler.js` only polls, so there is no webhook normalization to port for slice 5. Provider webhooks stay out of this crate.
+- Webhooks: the direct `integrations/linear` integration still polls via `issue-reconciler.js`; Platform Connect Issue deliveries have a separate handler above.
 - Subscription sessions: `subscription-session.js` is consumed by the GitHub, GitLab and Slack integrations, not by Linear. Linear has no subscription-session dependency; the pure session logic (`hasResolvedOrg`, `seedSessionOrg`, `prepareSessionRunContext` outcomes `session-not-found`, `organization-unresolved`, `organization-mismatch`, `prepared`, and the `subscriptionRunContext` fallback) belongs to the slice that owns those integrations and is not ported here.
 
 Not ported: `intake` routes that depend on the host's persistence (connection row load and update), and the single-flight refresh noted above.
