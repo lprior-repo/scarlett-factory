@@ -6,7 +6,7 @@
 //! The vectors in `tests/data/responses_continuation_vectors.jsonl` were
 //! generated from the shipped converter itself.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
@@ -35,11 +35,12 @@ pub fn convert_prompt(
     prompt: &[Value],
     options: ConversionOptions,
 ) -> Result<Converted, FactoryError> {
-    let mut converted = Converted::default();
+    let mut state = State::new(prompt, options);
     for message in prompt {
         match message["role"].as_str() {
-            Some("user") => converted.input.push(user_message(message)?),
-            Some("assistant") => assistant_message(message, options, &mut converted)?,
+            Some("user") => state.out.input.push(user_message(message)?),
+            Some("assistant") => state.assistant_message(message)?,
+            Some("tool") => state.tool_message(message)?,
             Some(role) => {
                 return Err(FactoryError::new(format!(
                     "unsupported prompt role for responses continuation: {role}"
@@ -48,7 +49,7 @@ pub fn convert_prompt(
             None => return Err(FactoryError::new("prompt message has no role")),
         }
     }
-    Ok(converted)
+    Ok(state.out)
 }
 
 /// Appends converted items to the request's `input` array.
@@ -60,6 +61,332 @@ pub fn append_input(request: &mut WireRequest, items: Vec<Value>) -> Result<(), 
         .ok_or_else(|| FactoryError::new("responses request has no input array"))?;
     input.extend(items);
     Ok(())
+}
+
+/// Conversion state shared across the prompt.
+struct State<'a> {
+    options: ConversionOptions,
+    /// Complete parallel groups by tool-call id; only collected with a previous response id.
+    groups: HashMap<String, ParallelGroup<'a>>,
+    emitted_calls: HashSet<String>,
+    emitted_results: HashSet<String>,
+    out: Converted,
+}
+
+/// A complete parallel tool group: its shared metadata and results in index order.
+struct ParallelGroup<'a> {
+    meta: ParallelMeta,
+    results: Vec<&'a Value>,
+}
+
+/// The `openai.parallelToolCall` metadata a call or result carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ParallelMeta {
+    item_id: String,
+    tool_call_id: String,
+    tool_name: String,
+    input: String,
+    index: u64,
+    count: u64,
+}
+
+impl ParallelMeta {
+    fn from_part(part: &Value) -> Option<Self> {
+        let meta = &part["providerOptions"]["openai"]["parallelToolCall"];
+        let text = |key: &str| meta[key].as_str().map(str::to_owned);
+        let index = meta["index"].as_u64()?;
+        let count = meta["count"].as_u64()?;
+        if count <= index {
+            return None;
+        }
+        Some(Self {
+            item_id: text("itemId")?,
+            tool_call_id: text("toolCallId")?,
+            tool_name: text("toolName")?,
+            input: text("input")?,
+            index,
+            count,
+        })
+    }
+
+    /// Same group, ignoring the member index.
+    fn same_group(&self, other: &Self) -> bool {
+        self.item_id == other.item_id
+            && self.tool_call_id == other.tool_call_id
+            && self.tool_name == other.tool_name
+            && self.input == other.input
+            && self.count == other.count
+    }
+}
+
+impl<'a> State<'a> {
+    fn new(prompt: &'a [Value], options: ConversionOptions) -> Self {
+        let groups = if options.has_previous_response_id {
+            complete_parallel_groups(prompt)
+        } else {
+            HashMap::new()
+        };
+        Self {
+            options,
+            groups,
+            emitted_calls: HashSet::new(),
+            emitted_results: HashSet::new(),
+            out: Converted::default(),
+        }
+    }
+
+    fn assistant_message(&mut self, message: &Value) -> Result<(), FactoryError> {
+        let mut has_preceding_reasoning = false;
+        let mut referenced_reasoning = HashSet::new();
+        for part in parts_of(message)? {
+            match part["type"].as_str() {
+                Some("text") => {
+                    let openai = &part["providerOptions"]["openai"];
+                    let item_id = openai["itemId"].as_str();
+                    let can_reference = item_id.is_some()
+                        && (!self.options.is_reasoning_model || has_preceding_reasoning);
+                    if let (true, Some(id)) = (can_reference, item_id) {
+                        self.out
+                            .input
+                            .push(json!({ "type": "item_reference", "id": id }));
+                        continue;
+                    }
+                    let mut item = Map::new();
+                    item.insert("role".to_owned(), json!("assistant"));
+                    item.insert(
+                        "content".to_owned(),
+                        json!([{ "type": "output_text", "text": part["text"] }]),
+                    );
+                    if let Some(phase) = openai.get("phase").filter(|phase| !phase.is_null()) {
+                        item.insert("phase".to_owned(), phase.clone());
+                    }
+                    self.out.input.push(Value::Object(item));
+                }
+                Some("reasoning") => {
+                    has_preceding_reasoning = true;
+                    self.reasoning_part(part, &mut referenced_reasoning);
+                }
+                Some("tool-call") => self.tool_call(part)?,
+                _ => return Err(unsupported_part("assistant", part)),
+            }
+        }
+        Ok(())
+    }
+
+    fn reasoning_part(&mut self, part: &Value, referenced: &mut HashSet<String>) {
+        let openai = &part["providerOptions"]["openai"];
+        if let Some(id) = openai["itemId"].as_str() {
+            if !self.options.has_previous_response_id && referenced.insert(id.to_owned()) {
+                self.out
+                    .input
+                    .push(json!({ "type": "item_reference", "id": id }));
+            }
+            return;
+        }
+        match openai["reasoningEncryptedContent"].as_str() {
+            Some(encrypted) => {
+                let text = part["text"].as_str().unwrap_or_default();
+                let summary = if text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![json!({ "type": "summary_text", "text": text })]
+                };
+                self.out.input.push(json!({
+                    "type": "reasoning",
+                    "encrypted_content": encrypted,
+                    "summary": summary,
+                }));
+            }
+            None => self.out.warnings.push(format!(
+                "Non-OpenAI reasoning parts are not supported. Skipping reasoning part: {part}."
+            )),
+        }
+    }
+
+    fn tool_call(&mut self, part: &Value) -> Result<(), FactoryError> {
+        if let Some(group) = matching_group(&self.groups, part) {
+            if self.emitted_calls.insert(group.meta.tool_call_id.clone()) {
+                self.out.input.push(json!({
+                    "type": "function_call",
+                    "call_id": group.meta.tool_call_id,
+                    "name": group.meta.tool_name,
+                    "arguments": group.meta.input,
+                }));
+            }
+            return Ok(());
+        }
+        if part["providerExecuted"].as_bool() == Some(true) {
+            return Err(FactoryError::new(format!(
+                "provider-executed tool call is not supported: {}",
+                part["toolName"]
+            )));
+        }
+        let openai = &part["providerOptions"]["openai"];
+        let mut item = Map::new();
+        item.insert("type".to_owned(), json!("function_call"));
+        item.insert("call_id".to_owned(), part["toolCallId"].clone());
+        item.insert("name".to_owned(), part["toolName"].clone());
+        let arguments = part
+            .get("input")
+            .map_or_else(|| "{}".to_owned(), Value::to_string);
+        item.insert("arguments".to_owned(), json!(arguments));
+        for key in ["async", "namespace"] {
+            if !openai[key].is_null() {
+                item.insert(key.to_owned(), openai[key].clone());
+            }
+        }
+        self.out.input.push(Value::Object(item));
+        Ok(())
+    }
+
+    fn tool_message(&mut self, message: &Value) -> Result<(), FactoryError> {
+        for part in parts_of(message)? {
+            if part["type"].as_str() != Some("tool-result") {
+                return Err(unsupported_part("tool", part));
+            }
+            if let Some(group) = matching_group(&self.groups, part) {
+                if self.emitted_results.insert(group.meta.tool_call_id.clone()) {
+                    let item = group_output(&group.results, &group.meta.tool_call_id)?;
+                    self.out.input.push(item);
+                }
+                continue;
+            }
+            let output = &part["output"];
+            let approval_id = &output["providerOptions"]["openai"]["approvalId"];
+            if output["type"].as_str() == Some("execution-denied") && !approval_id.is_null() {
+                continue;
+            }
+            let breakpoint = scalar_breakpoint(output, &part["providerOptions"]);
+            self.out.input.push(json!({
+                "type": "function_call_output",
+                "call_id": part["toolCallId"],
+                "output": function_output(output, breakpoint)?,
+            }));
+        }
+        Ok(())
+    }
+}
+
+/// The complete group a call or result belongs to, if its metadata matches it.
+fn matching_group<'g, 'a>(
+    groups: &'g HashMap<String, ParallelGroup<'a>>,
+    part: &Value,
+) -> Option<&'g ParallelGroup<'a>> {
+    let meta = ParallelMeta::from_part(part)?;
+    groups
+        .get(&meta.tool_call_id)
+        .filter(|group| meta.same_group(&group.meta))
+}
+
+/// Groups whose every member result is present and well-formed, keyed by tool-call id.
+/// A duplicate index or a mismatched member marks the group invalid.
+fn complete_parallel_groups(prompt: &[Value]) -> HashMap<String, ParallelGroup<'_>> {
+    let mut pending: HashMap<String, (ParallelMeta, HashMap<u64, &Value>, bool)> = HashMap::new();
+    for message in prompt.iter().filter(|m| m["role"].as_str() == Some("tool")) {
+        let Some(parts) = message["content"].as_array() else {
+            continue;
+        };
+        for part in parts
+            .iter()
+            .filter(|p| p["type"].as_str() == Some("tool-result"))
+        {
+            let Some(meta) = ParallelMeta::from_part(part) else {
+                continue;
+            };
+            match pending.get_mut(&meta.tool_call_id) {
+                None => {
+                    let index = meta.index;
+                    let id = meta.tool_call_id.clone();
+                    pending.insert(id, (meta, HashMap::from([(index, part)]), false));
+                }
+                Some((first, results, invalid)) => {
+                    if !first.same_group(&meta) || results.contains_key(&meta.index) {
+                        *invalid = true;
+                    } else {
+                        results.insert(meta.index, part);
+                    }
+                }
+            }
+        }
+    }
+    pending
+        .into_iter()
+        .filter_map(|(id, (meta, mut results, invalid))| {
+            if invalid || u64::try_from(results.len()).ok() != Some(meta.count) {
+                return None;
+            }
+            let ordered = (0..meta.count)
+                .map(|index| results.remove(&index))
+                .collect::<Option<Vec<_>>>()?;
+            Some((
+                id,
+                ParallelGroup {
+                    meta,
+                    results: ordered,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// One `function_call_output` for a whole parallel group: each member's output
+/// as the original serializes it, joined with newlines, or as per-member input
+/// text items when any member carries a cache breakpoint.
+fn group_output(results: &[&Value], call_id: &str) -> Result<Value, FactoryError> {
+    let mut texts = Vec::with_capacity(results.len());
+    let mut breakpoints = Vec::with_capacity(results.len());
+    for result in results {
+        let output = &result["output"];
+        let breakpoint = scalar_breakpoint(output, &result["providerOptions"]).cloned();
+        let raw = match output["type"].as_str() {
+            Some("text" | "error-text") => output["value"]
+                .as_str()
+                .ok_or_else(|| FactoryError::new("text tool output has no string value"))?
+                .to_owned(),
+            Some("execution-denied") => output["reason"]
+                .as_str()
+                .unwrap_or("Tool call execution denied.")
+                .to_owned(),
+            Some("json" | "error-json") => output["value"].to_string(),
+            Some("content") => content_parts(output)?.to_string(),
+            other => {
+                return Err(FactoryError::new(format!(
+                    "unsupported tool output type for responses continuation: {}",
+                    other.unwrap_or("untyped")
+                )));
+            }
+        };
+        texts.push(raw);
+        breakpoints.push(breakpoint);
+    }
+    let output = if breakpoints.iter().any(Option::is_some) {
+        Value::Array(
+            texts
+                .into_iter()
+                .zip(breakpoints)
+                .enumerate()
+                .map(|(index, (text, breakpoint))| {
+                    let text = if index == 0 {
+                        text
+                    } else {
+                        format!("\n{text}")
+                    };
+                    let mut item = Map::new();
+                    item.insert("type".to_owned(), json!("input_text"));
+                    item.insert("text".to_owned(), json!(text));
+                    insert_breakpoint(&mut item, breakpoint.as_ref());
+                    Value::Object(item)
+                })
+                .collect(),
+        )
+    } else {
+        json!(texts.join("\n"))
+    };
+    Ok(json!({
+        "type": "function_call_output",
+        "call_id": call_id,
+        "output": output,
+    }))
 }
 
 fn user_message(message: &Value) -> Result<Value, FactoryError> {
@@ -77,82 +404,6 @@ fn user_message(message: &Value) -> Result<Value, FactoryError> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({ "role": "user", "content": parts }))
-}
-
-fn assistant_message(
-    message: &Value,
-    options: ConversionOptions,
-    converted: &mut Converted,
-) -> Result<(), FactoryError> {
-    let mut has_preceding_reasoning = false;
-    let mut referenced_reasoning = HashSet::new();
-    for part in parts_of(message)? {
-        match part["type"].as_str() {
-            Some("text") => {
-                let openai = &part["providerOptions"]["openai"];
-                let item_id = openai["itemId"].as_str();
-                let can_reference =
-                    item_id.is_some() && (!options.is_reasoning_model || has_preceding_reasoning);
-                if let (true, Some(id)) = (can_reference, item_id) {
-                    converted
-                        .input
-                        .push(json!({ "type": "item_reference", "id": id }));
-                    continue;
-                }
-                let mut item = Map::new();
-                item.insert("role".to_owned(), json!("assistant"));
-                item.insert(
-                    "content".to_owned(),
-                    json!([{ "type": "output_text", "text": part["text"] }]),
-                );
-                if let Some(phase) = openai.get("phase").filter(|phase| !phase.is_null()) {
-                    item.insert("phase".to_owned(), phase.clone());
-                }
-                converted.input.push(Value::Object(item));
-            }
-            Some("reasoning") => {
-                has_preceding_reasoning = true;
-                reasoning_part(part, options, &mut referenced_reasoning, converted);
-            }
-            _ => return Err(unsupported_part("assistant", part)),
-        }
-    }
-    Ok(())
-}
-
-fn reasoning_part(
-    part: &Value,
-    options: ConversionOptions,
-    referenced: &mut HashSet<String>,
-    converted: &mut Converted,
-) {
-    let openai = &part["providerOptions"]["openai"];
-    if let Some(id) = openai["itemId"].as_str() {
-        if !options.has_previous_response_id && referenced.insert(id.to_owned()) {
-            converted
-                .input
-                .push(json!({ "type": "item_reference", "id": id }));
-        }
-        return;
-    }
-    match openai["reasoningEncryptedContent"].as_str() {
-        Some(encrypted) => {
-            let text = part["text"].as_str().unwrap_or_default();
-            let summary = if text.is_empty() {
-                Vec::new()
-            } else {
-                vec![json!({ "type": "summary_text", "text": text })]
-            };
-            converted.input.push(json!({
-                "type": "reasoning",
-                "encrypted_content": encrypted,
-                "summary": summary,
-            }));
-        }
-        None => converted.warnings.push(format!(
-            "Non-OpenAI reasoning parts are not supported. Skipping reasoning part: {part}."
-        )),
-    }
 }
 
 fn parts_of(message: &Value) -> Result<&[Value], FactoryError> {
@@ -179,6 +430,69 @@ fn insert_breakpoint(item: &mut Map<String, Value>, breakpoint: Option<&Value>) 
     if let Some(breakpoint) = breakpoint {
         item.insert("prompt_cache_breakpoint".to_owned(), breakpoint.clone());
     }
+}
+
+/// A scalar output's cache breakpoint: the output's own, else the result's.
+/// Content outputs carry breakpoints per part instead.
+fn scalar_breakpoint<'a>(output: &'a Value, result_options: &'a Value) -> Option<&'a Value> {
+    if output["type"].as_str() == Some("content") {
+        return None;
+    }
+    breakpoint(&output["providerOptions"]).or_else(|| breakpoint(result_options))
+}
+
+/// The `output` of a `function_call_output`: a string for scalar outputs (an
+/// array with the breakpoint when one applies), or the content parts.
+fn function_output(output: &Value, breakpoint: Option<&Value>) -> Result<Value, FactoryError> {
+    let text = match output["type"].as_str() {
+        Some("text" | "error-text") => output["value"]
+            .as_str()
+            .ok_or_else(|| FactoryError::new("text tool output has no string value"))?
+            .to_owned(),
+        Some("execution-denied") => output["reason"]
+            .as_str()
+            .unwrap_or("Tool call execution denied.")
+            .to_owned(),
+        Some("json" | "error-json") => output["value"].to_string(),
+        Some("content") => return content_parts(output),
+        other => {
+            return Err(FactoryError::new(format!(
+                "unsupported tool output type for responses continuation: {}",
+                other.unwrap_or("untyped")
+            )));
+        }
+    };
+    Ok(match breakpoint {
+        None => Value::String(text),
+        Some(breakpoint) => json!([{
+            "type": "input_text",
+            "text": text,
+            "prompt_cache_breakpoint": breakpoint,
+        }]),
+    })
+}
+
+fn content_parts(output: &Value) -> Result<Value, FactoryError> {
+    let items = output["value"]
+        .as_array()
+        .ok_or_else(|| FactoryError::new("content tool output has no array value"))?;
+    let parts = items
+        .iter()
+        .map(|item| {
+            if item["type"].as_str() != Some("text") {
+                return Err(FactoryError::new(format!(
+                    "unsupported tool content part: {}",
+                    item["type"].as_str().unwrap_or("untyped")
+                )));
+            }
+            let mut part = Map::new();
+            part.insert("type".to_owned(), json!("input_text"));
+            part.insert("text".to_owned(), item["text"].clone());
+            insert_breakpoint(&mut part, breakpoint(&item["providerOptions"]));
+            Ok(Value::Object(part))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::Array(parts))
 }
 
 /// Sets the request's tools to `tools`, each built by [`function_tool`], with
@@ -213,6 +527,42 @@ pub fn function_tool(name: &str, description: &str, parameters: &Value) -> Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each row of the shipped converter's vectors: the prompt in, the items and
+    /// warnings out. Pinned to `mastra` 1.87.0's `convertToOpenAIResponsesInput`.
+    #[test]
+    fn prompt_conversion_matches_shipped_vectors() -> Result<(), FactoryError> {
+        for line in include_str!("../tests/data/responses_continuation_vectors.jsonl").lines() {
+            let row: Value =
+                serde_json::from_str(line).map_err(|error| FactoryError::new(error.to_string()))?;
+            let name = row["name"].as_str().unwrap_or_default();
+            let options = ConversionOptions {
+                is_reasoning_model: row["options"]["isReasoningModel"].as_bool() == Some(true),
+                has_previous_response_id: row["options"]["hasPreviousResponseId"].as_bool()
+                    == Some(true),
+            };
+            let prompt = row["prompt"]
+                .as_array()
+                .ok_or_else(|| FactoryError::new(format!("{name}: no prompt")))?;
+            let converted = convert_prompt(prompt, options)?;
+            assert_eq!(
+                converted.input,
+                row["input"].as_array().cloned().unwrap_or_default(),
+                "{name}: input"
+            );
+            let warnings: Vec<String> = row["warnings"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|w| w.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(converted.warnings, warnings, "{name}: warnings");
+        }
+        Ok(())
+    }
 
     fn request() -> WireRequest {
         WireRequest {
