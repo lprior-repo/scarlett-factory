@@ -28,7 +28,13 @@ use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::PgPool;
 
+use super::factory_mastra_api_agent_controller_send::{
+    dispatch_message, register_created_response, session_model_id,
+};
 use super::factory_request_auth::resolve_request_auth;
+use factory_live_sessions::live_runs::LiveRunRegistry;
+use std::sync::Arc;
+
 use super::{
     Original, ProjectReads, factory_session_reads, local_mutation_request, native_json, original,
     plain_loopback_request,
@@ -489,6 +495,7 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
 pub(super) async fn handle(
     State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(runs): Extension<Arc<LiveRunRegistry>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
@@ -661,10 +668,48 @@ pub(super) async fn handle(
         )
         .await
         {
+            if let (StatusCode::OK, Ok(auth)) = (status, &viewer) {
+                let registered = register_created_response(
+                    &storage.sessions,
+                    &auth.user_id,
+                    &auth.org_id,
+                    &response,
+                    resource_id.is_some(),
+                );
+                if registered.is_err() {
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"error creating controller session"}),
+                        &parts.headers,
+                    );
+                }
+            }
             return native_json(status, response, &parts.headers);
         }
         let body = raw_body.map_or_else(Body::empty, Body::from);
         return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
+    }
+    if parts.method == Method::POST && path.ends_with("/messages") {
+        let live = segments.get(5).and_then(|id| storage.sessions.get_session(id));
+        if let (Some(session), Ok(auth)) = (live, &viewer) {
+            if session.owner_id() == auth.user_id.as_str() {
+                let Some(model_id) = session_model_id() else {
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"agent controller has no build model"}),
+                        &parts.headers,
+                    );
+                };
+                let message = parsed_body
+                    .as_ref()
+                    .and_then(|body| body.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                dispatch_message(session, runs, model_id, message);
+                return native_json(StatusCode::OK, json!({"ok":true}), &parts.headers);
+            }
+        }
     }
     let session_id = segments.get(5).copied().map_or("", |value| value);
     let (status, error) = if path.ends_with("/owner") {
