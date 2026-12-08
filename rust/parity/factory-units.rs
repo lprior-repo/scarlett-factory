@@ -219,6 +219,8 @@ mod factory_mastra_model_dispatch;
 mod factory_mastra_task_ids;
 #[path = "factory-mastra-task-list.rs"]
 mod factory_mastra_task_list;
+#[path = "factory-mastra-task-state.rs"]
+mod factory_mastra_task_state;
 #[path = "factory-mastra-task-store.rs"]
 mod factory_mastra_task_store;
 #[path = "factory-mastra-task-tools.rs"]

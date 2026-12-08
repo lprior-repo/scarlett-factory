@@ -663,7 +663,7 @@ fn processor_message_list(messages: Value, system_messages: Vec<Value>) -> Value
 // Matches `TaskStateProcessor.processInput`; the phase switch invokes it for `input` runs.
 // See state-processor-B9kxpM53.js:708-715 and run-registry-CCh16a_c.js:7875-7893.
 fn task_state_input_success(input: Value, run_id: &str) -> Value {
-    const TASK_STATE_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
+    use super::factory_mastra_task_state::INPUT_NOTICE;
 
     let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
     let mut system_messages = input
@@ -671,7 +671,7 @@ fn task_state_input_success(input: Value, run_id: &str) -> Value {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    system_messages.push(json!({"role":"system","content":TASK_STATE_NOTICE}));
+    system_messages.push(json!({"role":"system","content":INPUT_NOTICE}));
     let message_list = processor_message_list(messages.clone(), system_messages.clone());
     let output = json!({
         "messageList": message_list,
