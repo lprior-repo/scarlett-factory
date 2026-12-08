@@ -82,6 +82,7 @@ impl Provider for FakeProvider {
 /// Records each turn's `agent_end(suspended)` flag.
 struct Lifecycle {
     ends: Arc<Mutex<Vec<bool>>>,
+    begun: Arc<Mutex<Vec<String>>>,
 }
 
 struct Guard {
@@ -91,7 +92,11 @@ struct Guard {
 impl RunLifecycle for Lifecycle {
     type Guard = Guard;
 
-    fn begin_run(&self, _thread: &str, _run_id: &str) -> Guard {
+    fn begin_run(&self, _thread: &str, run_id: &str) -> Guard {
+        self.begun
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(run_id.to_owned());
         Guard {
             ends: Arc::clone(&self.ends),
         }
@@ -163,6 +168,7 @@ fn normalize(value: &Value, ids: &mut Vec<String>) -> Value {
 fn runtime(
     exchanges: &[Value],
     ends: &Arc<Mutex<Vec<bool>>>,
+    begun: &Arc<Mutex<Vec<String>>>,
 ) -> Runtime<FakeProvider, FakeEnv, Lifecycle> {
     Runtime {
         provider: FakeProvider {
@@ -172,6 +178,7 @@ fn runtime(
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {
             ends: Arc::clone(ends),
+            begun: Arc::clone(begun),
         },
     }
 }
@@ -196,7 +203,8 @@ fn run_case(case: &Value) -> TestResult {
     let prompt = case["prompt"].as_str().ok_or("prompt")?;
 
     let ends = Arc::new(Mutex::new(Vec::new()));
-    let runtime = runtime(exchanges, &ends);
+    let begun = Arc::new(Mutex::new(Vec::new()));
+    let runtime = runtime(exchanges, &ends, &begun);
     let turn = runtime.run_turn(THREAD, "r1", prompt)?;
     check_turn(name, case, &turn)?;
 
@@ -220,9 +228,20 @@ fn run_case_through_kickoff(case: &Value) -> TestResult {
     let prompt = case["prompt"].as_str().ok_or("prompt")?;
 
     let ends = Arc::new(Mutex::new(Vec::new()));
-    let started =
-        runtime(exchanges, &ends).start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned());
+    let begun = Arc::new(Mutex::new(Vec::new()));
+    let started = runtime(exchanges, &ends, &begun).start_turn(
+        THREAD.to_owned(),
+        "r1".to_owned(),
+        prompt.to_owned(),
+    )?;
     assert!(is_uuid(started.run_id()), "{name}: run id");
+    let registered = begun.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(
+        *registered,
+        vec![started.run_id().to_owned()],
+        "{name}: registered before kickoff returns"
+    );
+    drop(registered);
     let turn = started.finish()?;
     check_turn(name, case, &turn)?;
 
@@ -332,10 +351,11 @@ fn run_case_over_rig(case: &Value) -> TestResult {
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {
             ends: Arc::clone(&ends),
+            begun: Arc::new(Mutex::new(Vec::new())),
         },
     };
     let turn = runtime
-        .start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned())
+        .start_turn(THREAD.to_owned(), "r1".to_owned(), prompt.to_owned())?
         .finish()?;
     check_turn(name, case, &turn)?;
 

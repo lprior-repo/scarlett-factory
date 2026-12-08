@@ -217,18 +217,21 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         prompt: &str,
     ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
-        self.run_turn_as(&run_id, thread, resource, prompt)
+        self.run_turn_as(&run_id, thread, resource, prompt, || {})
     }
 
-    /// Runs the turn under `run_id`, which the caller minted.
+    /// Runs the turn under `run_id`, which the caller minted. `registered` runs once the
+    /// lifecycle has the run.
     pub(crate) fn run_turn_as(
         &self,
         run_id: &str,
         thread: &str,
         resource: &str,
         prompt: &str,
+        registered: impl FnOnce(),
     ) -> Result<Turn, FactoryError> {
         let mut guard = self.lifecycle.begin_run(thread, run_id);
+        registered();
         let mut events = vec![json!({"type": "agent_start"})];
         let mut messages = Vec::new();
 
