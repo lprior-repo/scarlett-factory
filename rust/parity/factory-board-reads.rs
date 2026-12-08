@@ -401,9 +401,6 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     if !is_uuid(project) || !project_exists(pool, org, project).await? {
         return Ok(BoardRead::ProjectNotFound);
     }
-    if split_requires_original() {
-        return Ok(delegate(DelegateReason::SplitMigrationPending));
-    }
     let snapshot = registry_snapshot(pool, org, project).await?;
     if !snapshot.prepared {
         return Ok(delegate(DelegateReason::RegistryNotReady));

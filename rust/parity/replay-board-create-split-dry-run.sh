@@ -56,7 +56,8 @@ inputs=$root/inputs.jsonl
 jq -cn --arg path "$path" --arg body "$custom" '
     {name:"split-dry-run-create-custom", method:"POST", path:$path, headers:{"content-type":"application/json"}, body:$body},
     {name:"split-dry-run-create-duplicate", method:"POST", path:$path, headers:{"content-type":"application/json"}, body:$body},
-    {name:"split-dry-run-get-custom", method:"GET", path:($path + "/split-dry-run-board"), headers:{"accept":"application/json"}}
+    {name:"split-dry-run-get-custom", method:"GET", path:($path + "/split-dry-run-board"), headers:{"accept":"application/json"}},
+    {name:"split-dry-run-catalog", method:"GET", path:$path, headers:{"accept":"application/json"}}
 ' > "$inputs"
 
 reset
@@ -69,7 +70,7 @@ reset
     cat "$root/replay.json" >&2
     exit 1
 }
-jq -e '.total == 3 and .passed == .total and .fallback.names == []' "$root/replay.json" >/dev/null
+jq -e '.total == 4 and .passed == .total and .fallback.names == []' "$root/replay.json" >/dev/null
 dump_state "$root/native-state.tsv"
 cmp "$root/original-state.tsv" "$root/native-state.tsv"
 printf 'PASS split dry-run board create: original and native agree under dry-run; native ran without Node\n'
