@@ -2,10 +2,11 @@
 //! shape executeAgent reads. The OpenAI Responses leg is not here yet; its
 //! wire lives in `responses_tool_loop` and needs a public constructor.
 
+use rig_core::completion::Usage;
 use serde_json::Value;
 
 use crate::provider::AsyncProvider;
-use crate::turn_loop::{RunLifecycle, ToolAuthorizer, TurnFailure, drive_turn};
+use crate::turn_loop::{RunLifecycle, StepRecord, ToolAuthorizer, TurnFailure, drive_turn};
 use crate::turn_registry::TurnTools;
 use crate::turn_wire::ModelConfig;
 
@@ -23,6 +24,10 @@ pub struct GenerateOutput {
     pub text: String,
     pub finish_reason: &'static str,
     pub steps: usize,
+    /// The turn's usage summed over its steps.
+    pub usage: Usage,
+    /// Usage and tool activity of each model step, in order.
+    pub step_records: Vec<StepRecord>,
     pub sources: Vec<Value>,
     pub files: Vec<Value>,
 }
@@ -48,10 +53,13 @@ where
         request.tools,
     )
     .await?;
+    let usage = output.usage();
     Ok(GenerateOutput {
         text: output.text,
         finish_reason: output.finish_reason,
         steps: output.steps,
+        usage,
+        step_records: output.step_records,
         sources: Vec::new(),
         files: Vec::new(),
     })
