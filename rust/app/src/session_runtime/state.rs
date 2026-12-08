@@ -11,6 +11,8 @@ pub struct LiveSessionState {
     policies: Mutex<Map<String, Value>>,
     /// `session.model`: the model the session runs on; `None` until one is switched in.
     model: Mutex<Option<String>>,
+    /// `session.model.setDefault`: the model `reset` restores; `None` until one is recorded.
+    default_model: Mutex<Option<String>>,
     /// `session.subagents.model`: the model set per agent type (`explore`, `plan`, `execute`).
     subagent_models: Mutex<Map<String, Value>>,
 }
@@ -26,6 +28,11 @@ impl LiveSessionState {
     fn lock(&self) -> MutexGuard<'_, Map<String, Value>> {
         // Every write is a single insert or extend, so a poisoned map is still whole.
         self.values.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `session.state.set(key, undefined)`: the key is removed from the state.
+    pub fn remove(&self, key: &str) {
+        self.lock().remove(key);
     }
 
     /// A copy of the whole state, as `session.state.get()` returns it.
@@ -66,6 +73,22 @@ impl LiveSessionState {
     /// `session.model.get()`: the model the session runs on, if one was switched in.
     pub fn model(&self) -> Option<String> {
         self.model
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// `session.model.setDefault({modelId})`.
+    pub fn set_default_model(&self, model_id: &str) {
+        *self
+            .default_model
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(model_id.to_owned());
+    }
+
+    /// The model `reset` restores, if one was recorded.
+    pub fn default_model(&self) -> Option<String> {
+        self.default_model
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
