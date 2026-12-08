@@ -8,12 +8,13 @@ use tokio::sync::{OnceCell, watch};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_feed_events::{Feed, bump_board_version};
-use super::factory_intake_order_routes::OrderError;
+use super::factory_intake_order_routes::{OrderError, split_pending};
 use super::factory_intake_route_again::{
     LOCAL, Resolution, Source, SourceOwnership, Wake, resolve, retains_jira_alias,
 };
 use super::factory_intake_route_again_arrival::normalize;
 use super::factory_intake_route_again_file::{Filing, file};
+use super::factory_intake_route_again_legacy as legacy;
 use super::factory_intake_route_again_queue::{self as queue, DISPATCHER, Receipt};
 use super::factory_route_dispatch_supervisor::{self, PumpOutcome};
 use super::factory_sandbox_env_read::project_exists;
@@ -67,10 +68,7 @@ async fn settle(
     let project = &receipt.project;
     let exists = project_exists(pool, LOCAL, project).await?;
     let resolution = if exists {
-        let Some(resolution) = resolve(pool, project, arrival).await? else {
-            return Ok(false);
-        };
-        Some(resolution)
+        Some(resolve(pool, project, arrival).await?)
     } else {
         None
     };
@@ -80,6 +78,9 @@ async fn settle(
                 .fetch_one(pool)
         })
         .await?;
+    if split_pending(pool, LOCAL, project).await? {
+        return legacy::settle(pool, feed, owner, receipt, &source, arrival, resolution).await;
+    }
     let mut tx = pool.begin().await?;
     // Claims and all card/history writes are database-only and share one transaction.
     // Serialize the source, including when no row exists yet.

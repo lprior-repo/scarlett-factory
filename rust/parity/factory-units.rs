@@ -141,6 +141,8 @@ mod factory_intake_route_again;
 mod factory_intake_route_again_arrival;
 #[path = "factory-intake-route-again-file.rs"]
 mod factory_intake_route_again_file;
+#[path = "factory-intake-route-again-legacy.rs"]
+mod factory_intake_route_again_legacy;
 #[path = "factory-intake-route-again-queue.rs"]
 mod factory_intake_route_again_queue;
 #[path = "factory-intake-route-again-worker.rs"]

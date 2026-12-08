@@ -17,7 +17,7 @@ use super::factory_intake_dry_sample::decision_facts;
 use super::factory_intake_order_compare::{
     PhaseKind, landing_phase, match_order, no_match_reason, order_for,
 };
-use super::factory_intake_order_routes::{OrderError, routes, split_pending};
+use super::factory_intake_order_routes::{OrderError, routes};
 use super::factory_intake_order_store::read_order;
 use super::factory_intake_registry::{RegisteredBoard, registry_snapshot};
 use super::factory_intake_route_again_file::{CanonicalJiraOrigin, source_type};
@@ -152,11 +152,8 @@ pub(super) async fn resolve(
     pool: &PgPool,
     project: &str,
     arrival: &Value,
-) -> Result<Option<Resolution>, OrderError> {
-    if split_pending(pool, LOCAL, project).await? {
-        return Ok(None);
-    }
-    Ok(Some(placement(pool, project, arrival).await?))
+) -> Result<Resolution, OrderError> {
+    placement(pool, project, arrival).await
 }
 
 /// Dry-run serves the same intake order and rules as the original; only filing differs.
@@ -236,8 +233,8 @@ pub(super) fn retains_jira_alias(arrival: &Value) -> bool {
 }
 
 pub(super) struct Source<'a> {
-    integration: &'static str,
-    kind: &'static str,
+    pub(super) integration: &'static str,
+    pub(super) kind: &'static str,
     pub(super) key: &'a str,
 }
 
