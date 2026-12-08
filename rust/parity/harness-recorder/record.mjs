@@ -57,18 +57,26 @@ async function waitForPort() {
 	throw new Error("fake provider did not start");
 }
 
-function settle(events, timeoutMs) {
+function settle(events, from, timeoutMs) {
 	const parked = (ev) => ev.type === "display_state_changed" && !ev.displayState.isRunning && Object.keys(ev.displayState.pendingSuspensions ?? {}).length > 0;
 	return new Promise((resolve) => {
 		const started = Date.now();
 		const tick = setInterval(() => {
-			const done = events.some((e) => e.type === "agent_end") || events.some(parked) || Date.now() - started > timeoutMs;
+			const fresh = events.slice(from);
+			const done = fresh.some((e) => e.type === "agent_end") || fresh.some(parked) || Date.now() - started > timeoutMs;
 			if (done) {
 				clearInterval(tick);
 				resolve();
 			}
 		}, 25);
 	});
+}
+
+// Workflow snapshot rows as the storage holds them: the suspended agentic loop and its execution.
+async function workflowRows(storage) {
+	const store = await storage.getStore("workflows");
+	const { runs } = await store.listWorkflowRuns({});
+	return runs.map((run) => ({ workflowName: run.workflowName, runId: run.runId, status: run.status, snapshot: run.snapshot }));
 }
 
 async function runScenario(scenario) {
@@ -98,7 +106,24 @@ async function runScenario(scenario) {
 			sendError = String(error?.message ?? error);
 		});
 		// A suspension (ask_user) never idles, so settle on agent_end or a parked suspension.
-		await settle(events, 15000);
+		await settle(events, 0, 15000);
+		// Rows as the first park left them, then after each resume step (approval, then answer).
+		const parkedRows = await workflowRows(storage);
+		const steps = [];
+		for (const step of scenario.resume ?? []) {
+			const from = events.length;
+			let stepError = null;
+			try {
+				if (step.action === "approve") {
+					const toolCallId = events.filter((e) => e.type === "tool_approval_required").at(-1)?.toolCallId;
+					await session.respondToPersistedToolApproval({ toolCallId, approved: true });
+				} else await session.respondToToolSuspension({ resumeData: step.resumeData });
+			} catch (error) {
+				stepError = String(error?.message ?? error);
+			}
+			await settle(events, from, 15000);
+			steps.push({ action: step.action, error: stepError, workflowRows: await workflowRows(storage) });
+		}
 		void send;
 		const threadId = session.thread.getId() ?? undefined;
 		const memory = await storage.getStore("memory");
@@ -112,6 +137,8 @@ async function runScenario(scenario) {
 			name: scenario.name,
 			prompt: scenario.prompt,
 			sendError,
+			parkedRows,
+			steps,
 			events: events.filter((e) => e.type !== "display_state_changed").map(scrub),
 			messages,
 			providerRequests: exchanges.map((r) => ({ method: r.method, path: r.path, model: r.body?.model, stream: r.body?.stream ?? false, input: r.body?.input, messages: r.body?.messages, tools: (r.body?.tools ?? []).map((t) => t.name) })),
