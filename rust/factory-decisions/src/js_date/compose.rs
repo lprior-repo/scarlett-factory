@@ -21,9 +21,6 @@ pub(super) fn is_second(x: i64) -> bool {
     (0..=59).contains(&x)
 }
 
-/// Largest offset V8 keeps, in seconds (a Smi).
-const MAX_OFFSET_SECONDS: i64 = (1 << 30) - 1;
-
 /// Everything one parse reads: the date, the time of day and the zone.
 #[derive(Default)]
 pub(super) struct Fields {
@@ -205,7 +202,10 @@ impl Zone {
         let Some(sign) = self.sign else {
             return Some(None);
         };
-        let seconds = self.hour.unwrap_or(0) * 3600 + self.minute.unwrap_or(0) * 60;
-        (seconds <= MAX_OFFSET_SECONDS).then_some(Some(sign * seconds))
+        // V8 adds in unsigned 32-bit arithmetic, reads the sum as int32, and rejects a negative sum.
+        let hours = (self.hour.unwrap_or(0) as u32).wrapping_mul(3600);
+        let minutes = (self.minute.unwrap_or(0) as u32).wrapping_mul(60);
+        let total = hours.wrapping_add(minutes) as i32;
+        (total >= 0).then(|| Some(sign * i64::from(total)))
     }
 }
