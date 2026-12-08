@@ -188,7 +188,7 @@ fn denied_call_never_runs_its_handler_and_the_model_sees_the_reason() -> TestRes
     assert_eq!(output.text, "done");
     assert_eq!(output.steps, 2);
     let tool_message = output
-        .messages
+        .transcript
         .iter()
         .find(|message| {
             message
