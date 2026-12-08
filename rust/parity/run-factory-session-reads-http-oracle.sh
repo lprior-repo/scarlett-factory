@@ -14,14 +14,16 @@ lab=$(mktemp -d "${TMPDIR:-/tmp}/factory-session-reads.XXXXXX")
 chmod 700 "$lab"
 mkdir -p "$lab/home" "$lab/mastra" "$lab/pgsock"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
+mkdir -p "$lab/tmp"
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$lab/tmp" \
   --ro-bind / / --bind "$lab" "$lab" --bind "$lab/mastra" "$app/.mastra" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" \
   --setenv APP "$app" --setenv PROBE "$probe" --setenv ROOT "$root" --setenv LAB "$lab" \
   /bin/bash -c '
 set -euo pipefail
 cd "$APP"
-pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
 encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 start_original() {

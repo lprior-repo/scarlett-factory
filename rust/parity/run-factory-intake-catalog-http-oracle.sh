@@ -8,7 +8,8 @@ run_inner() {
   local inputs="$LAB/intake-inputs.jsonl"
   local baseline="$LAB/intake-baseline.dump"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
@@ -244,7 +245,8 @@ else
   printf 'Oracle scratch: %s\n' "$LAB" >&2
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/home/gh"
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
+  mkdir -p "$LAB/tmp"
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" \
     --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
     --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv PROBE "$PROBE" --setenv LAB "$LAB" \

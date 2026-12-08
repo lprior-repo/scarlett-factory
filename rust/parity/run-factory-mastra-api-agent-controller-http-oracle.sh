@@ -16,12 +16,14 @@ chmod 700 "$lab"
 trap 'rm -rf -- "$lab"' EXIT
 mkdir -p "$lab/home" "$lab/pgsock" "$lab/mastra"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$lab" "$lab" \
+mkdir -p "$lab/tmp"
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$lab/tmp" --ro-bind / / --bind "$lab" "$lab" \
   --bind "$lab/mastra" "$app/.mastra" --proc /proc --dev /dev \
   --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$app" \
   --setenv BINARY "$binary" --setenv LAB "$lab" --setenv ROOT "$root" \
   /bin/bash -euo pipefail -c '
-    pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+    pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+    pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
     server=""
     cleanup() { [[ -z $server ]] || kill -TERM -- -"$server" 2>/dev/null || true; pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true; }
     trap cleanup EXIT
