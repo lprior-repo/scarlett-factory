@@ -12,13 +12,13 @@ use mastra_pg::mastra_memory::{self, Order};
 use mastra_pg::memory_threads;
 use super::factory_message_ui::to_aiv4_ui_messages;
 use super::factory_js_text::is_whitespace;
+use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::factory_session_title_generate::{
     TitleMessage, format_messages_for_title, generated_title, normalize_session_title,
 };
 use super::factory_session_title_threads::{Session, newest_namable_thread};
 use super::{Original, ProjectReads, native_json, original};
 
-const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 const TITLE_LIMIT: usize = 80;
 const TITLE_WINDOW: i64 = 20;
@@ -36,7 +36,7 @@ const OWNED_SESSION: &str = "SELECT s.factory_project_id, s.branch, s.origin_ses
     FROM source_control_sessions s \
     JOIN factory_project_repositories l ON l.id = s.project_repository_id::uuid \
     JOIN factory_project_source_control_connections c ON c.id = l.connection_id::uuid \
-    WHERE s.session_id = $1 AND c.integration_id = ANY($2) AND s.org_id = $3 AND s.user_id = $3 \
+    WHERE s.session_id = $1 AND c.integration_id = ANY($2) AND s.org_id = $3 AND s.user_id = $4 \
     FOR UPDATE OF s";
 
 // The PostgreSQL memory store merges object metadata and replaces other JSON types.
@@ -51,11 +51,11 @@ const PIN_THREAD: &str = r#"UPDATE mastra_threads SET title = $2,
 const RENAME_SESSION: &str = "UPDATE source_control_sessions SET title = $2, \
     updated_at = date_trunc('milliseconds', clock_timestamp()) WHERE session_id = $1";
 
-fn session_of<'a>(session_id: &'a str, row: &'a Ownership) -> Session<'a> {
+fn session_of<'a>(session_id: &'a str, row: &'a Ownership, scope: &'a RequestAuth) -> Session<'a> {
     Session {
         id: session_id,
-        org: LOCAL,
-        user: LOCAL,
+        org: scope.org_id.as_str(),
+        user: scope.user_id.as_str(),
         project: row.factory_project_id.as_deref(),
         branch: row.branch.as_deref(),
         origin_session: row.origin_session_id.as_deref(),
@@ -73,6 +73,7 @@ enum Generation {
 // transaction only exists for the row lock; dropping it rolls back.
 async fn generation_gate(
     pool: &PgPool,
+    scope: &RequestAuth,
     session_id: &str,
     integrations: &[&str],
 ) -> Result<Generation, sqlx::Error> {
@@ -80,13 +81,14 @@ async fn generation_gate(
     let Some(row) = sqlx::query_as::<_, Ownership>(OWNED_SESSION)
         .bind(session_id)
         .bind(integrations)
-        .bind(LOCAL)
+        .bind(scope.org_id.as_str())
+        .bind(scope.user_id.as_str())
         .fetch_optional(&mut *tx)
         .await?
     else {
         return Ok(Generation::NotOwned);
     };
-    let thread = newest_namable_thread(&mut tx, &session_of(session_id, &row)).await?;
+    let thread = newest_namable_thread(&mut tx, &session_of(session_id, &row, scope)).await?;
     Ok(if thread.is_some() {
         Generation::HasThread
     } else {
@@ -102,6 +104,7 @@ enum Rename {
 
 async fn rename(
     pool: &PgPool,
+    scope: &RequestAuth,
     session_id: &str,
     title: &str,
     integrations: &[&str],
@@ -111,13 +114,14 @@ async fn rename(
     let Some(row) = sqlx::query_as::<_, Ownership>(OWNED_SESSION)
         .bind(session_id)
         .bind(integrations)
-        .bind(LOCAL)
+        .bind(scope.org_id.as_str())
+        .bind(scope.user_id.as_str())
         .fetch_optional(&mut *tx)
         .await?
     else {
         return Ok(Rename::NotOwned);
     };
-    let session = session_of(session_id, &row);
+    let session = session_of(session_id, &row, scope);
     let Some(thread_id) = newest_namable_thread(&mut tx, &session).await? else {
         return Ok(Rename::NoConversation);
     };
@@ -182,7 +186,7 @@ fn read_title(bytes: &[u8]) -> Option<String> {
 const RENAME_UNAVAILABLE: &str = "Renaming sessions is not available on this server.";
 const SESSIONS_UNAVAILABLE: &str = "Sessions are not available on this server.";
 const OWNED_SESSION_EXISTS: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
-    WHERE session_id = $1 AND org_id = $2 AND user_id = $2)";
+    WHERE session_id = $1 AND org_id = $2 AND user_id = $3)";
 
 fn internal_error(error: &sqlx::Error, headers: &HeaderMap) -> Response {
     eprintln!("Native session title failed: {error}");
@@ -200,13 +204,15 @@ fn internal_error(error: &sqlx::Error, headers: &HeaderMap) -> Response {
 // foreign session is 404 whichever way the service is configured.
 async fn unavailable(
     pool: &PgPool,
+    scope: &RequestAuth,
     session_id: &str,
     headers: &HeaderMap,
     message: &str,
 ) -> Response {
     match sqlx::query_scalar::<_, bool>(OWNED_SESSION_EXISTS)
         .bind(session_id)
-        .bind(LOCAL)
+        .bind(scope.org_id.as_str())
+        .bind(scope.user_id.as_str())
         .fetch_one(pool)
         .await
     {
@@ -226,8 +232,8 @@ async fn unavailable(
 
 /// The last 20 messages of a thread, oldest first, as the title transcript formats them.
 /// `Err(NoUserMessage)` when the window holds no user message to name the session from.
-pub(super) async fn title_transcript(pool: &PgPool, thread_id: &str) -> Result<String, TitleError> {
-    let mut messages = mastra_memory::list_messages(pool, thread_id, LOCAL, 0, TITLE_WINDOW, Order::Desc)
+pub(super) async fn title_transcript(pool: &PgPool, thread_id: &str, resource_id: &str) -> Result<String, TitleError> {
+    let mut messages = mastra_memory::list_messages(pool, thread_id, resource_id, 0, TITLE_WINDOW, Order::Desc)
         .await
         .map_err(TitleError::Memory)?;
     messages.reverse();
@@ -298,6 +304,23 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    let scope = match resolve_request_auth(&request) {
+        Ok(scope) => scope,
+        Err(RequestAuthError::AuthRequired) => {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error": "unauthorized", "reason": "auth_required"}),
+                request.headers(),
+            );
+        }
+        Err(RequestAuthError::OrgRequired) => {
+            return native_json(
+                StatusCode::FORBIDDEN,
+                json!({"error": "organization_required", "message": "Source-control sessions require an organization."}),
+                request.headers(),
+            );
+        }
+    };
     let Ok(Path(id)) = path else {
         // source-control-sessions.js:697-700 returns this missing session as 404.
         return native_json(
@@ -311,9 +334,9 @@ pub(super) async fn handle(
         // source-control-sessions.js:730-761: an owned session without a controller is 503, a
         // missing conversation is 409, and an existing thread goes to the original generator.
         let Some(integrations) = storage.cold_session_integrations else {
-            return unavailable(&storage.pool, &id, &parts.headers, SESSIONS_UNAVAILABLE).await;
+            return unavailable(&storage.pool, &scope, &id, &parts.headers, SESSIONS_UNAVAILABLE).await;
         };
-        return match generation_gate(&storage.pool, &id, integrations).await {
+        return match generation_gate(&storage.pool, &scope, &id, integrations).await {
             Ok(Generation::NotOwned) => native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Session not found"}),
@@ -338,9 +361,9 @@ pub(super) async fn handle(
         return reply(StatusCode::BAD_REQUEST, "Enter a title for the session.");
     };
     let Some(integrations) = storage.cold_session_integrations else {
-        return unavailable(&storage.pool, &id, &parts.headers, RENAME_UNAVAILABLE).await;
+        return unavailable(&storage.pool, &scope, &id, &parts.headers, RENAME_UNAVAILABLE).await;
     };
-    match rename(&storage.pool, &id, &title, integrations).await {
+    match rename(&storage.pool, &scope, &id, &title, integrations).await {
         Ok(Rename::Done) => native_json(StatusCode::OK, json!({"title": title}), &parts.headers),
         Ok(Rename::NotOwned) => reply(StatusCode::NOT_FOUND, "Session not found"),
         Ok(Rename::NoConversation) => reply(
