@@ -118,6 +118,7 @@ async fn check_stream(
             turns: &[],
             headers: &HeaderMap::new(),
             retry: None,
+            memory: None,
         }),
     )
     .await?;
@@ -165,7 +166,13 @@ async fn openai_releases_text_before_eof() -> TestResult {
 
 #[tokio::test]
 async fn anthropic_releases_text_before_eof() -> TestResult {
-    check_stream(WireKind::Anthropic, ANTHROPIC_DELTA, ANTHROPIC_END, "0").await
+    check_stream(
+        WireKind::Anthropic,
+        ANTHROPIC_DELTA,
+        ANTHROPIC_END,
+        STABLE_UUID,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -181,6 +188,7 @@ async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
             turns: &[],
             headers: &HeaderMap::new(),
             retry: None,
+            memory: None,
         }),
     )
     .await?;
@@ -211,6 +219,7 @@ async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
             turns: &[],
             headers: &HeaderMap::new(),
             retry: None,
+            memory: None,
         }),
     )
     .await?;

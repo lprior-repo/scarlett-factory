@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::anthropic::{anthropic_stream_payload, anthropic_text};
 use super::completion::provider_headers;
+use super::memory::{StreamFinish, StreamOutcome, StreamTurn};
 use super::openai::{FailedEvent, failed_stream_payload, output_text, stream_payload};
 use super::request::{Turn, turn_messages};
 use super::usage::js_numbers;
@@ -35,13 +36,27 @@ pub(super) struct StreamContext {
     pub(super) timestamp: i64,
     pub(super) timestamp_string: String,
     pub(super) provider_headers: Value,
-    pub(super) input_messages: Vec<Value>,
+    input_messages: Vec<Value>,
+    history_messages: Vec<Value>,
+}
+
+impl StreamContext {
+    pub(super) fn messages(&self, non_user: &[Value]) -> Value {
+        let all = self
+            .history_messages
+            .iter()
+            .chain(&self.input_messages)
+            .chain(non_user)
+            .collect::<Vec<_>>();
+        json!({"all":all,"user":self.input_messages,"nonUser":non_user})
+    }
 }
 
 #[derive(Clone, Copy)]
 enum StreamFailure {
     Transport,
     Invalid,
+    Storage,
 }
 
 impl StreamFailure {
@@ -49,6 +64,7 @@ impl StreamFailure {
         match self {
             Self::Transport => "Model provider response failed",
             Self::Invalid => "Invalid streaming response from model provider",
+            Self::Storage => "Internal Server Error",
         }
     }
 }
@@ -60,6 +76,7 @@ struct Projection {
     started: bool,
     text_id: Option<String>,
     step_started: bool,
+    status: Option<Value>,
 }
 
 impl Projection {
@@ -73,6 +90,9 @@ impl Projection {
         }
         if self.step_started {
             return;
+        }
+        if let Some(status) = &self.status {
+            event_ref(out, status);
         }
         self.step_started = true;
         let provider = match self.provider {
@@ -101,7 +121,13 @@ impl Projection {
         );
     }
 
-    fn finish(&mut self, out: &mut String, mut response: Value, anthropic_text: &str) {
+    fn finish(
+        &mut self,
+        out: &mut String,
+        mut response: Value,
+        anthropic_text: &str,
+        memory: Option<StreamFinish<'_>>,
+    ) {
         self.start(out);
         js_numbers(&mut response);
         let step = match self.provider {
@@ -117,13 +143,13 @@ impl Projection {
             }
             WireKind::Anthropic => {
                 if self.text_id.is_none() && !anthropic_text.is_empty() {
-                    self.text(out, "0", anthropic_text);
+                    self.text(out, STABLE_UUID, anthropic_text);
                 }
                 anthropic_stream_payload(&self.ctx, &response, anthropic_text)
             }
         };
         self.end_text(out);
-        Self::finish_step(out, step);
+        Self::finish_step(out, step, memory);
     }
 
     fn end_text(&mut self, out: &mut String) {
@@ -138,13 +164,16 @@ impl Projection {
         }
     }
 
-    fn finish_step(out: &mut String, step: Value) {
+    fn finish_step(out: &mut String, step: Value, memory: Option<StreamFinish<'_>>) {
         event(
             out,
             json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":step}),
         );
         let mut finish = step;
         finish["stopCause"] = json!("model_finished");
+        if let Some(memory) = memory {
+            finish["response"] = memory.response(&finish["metadata"]);
+        }
         event(
             out,
             json!({"type":"finish","runId":STABLE_UUID,"from":"AGENT","payload":finish}),
@@ -166,8 +195,12 @@ impl Projection {
 }
 
 fn event(out: &mut String, data: Value) {
+    event_ref(out, &data);
+}
+
+fn event_ref(out: &mut String, data: &Value) {
     out.push_str("data: ");
-    write_js_value(&data, out);
+    write_js_value(data, out);
     out.push_str("\n\n");
 }
 
@@ -203,9 +236,41 @@ static ANTHROPIC_CLASSIFIER: LazyLock<MessagesDecoder> =
     LazyLock::new(|| MessagesDecoder::new(Quirks::anthropic()));
 
 enum End {
-    Complete,
+    Complete(Completion),
     OpenAiFailed(Option<FailedEvent>),
     Failure(StreamFailure),
+}
+
+enum Completion {
+    Responses(Value),
+    Messages { response: Value, text: String },
+    LegacyMessages,
+}
+
+impl Completion {
+    fn outcome(&self) -> StreamOutcome<'_> {
+        match self {
+            Self::Responses(response) => StreamOutcome::Reply {
+                response,
+                text: output_text(response).unwrap_or_default(),
+            },
+            Self::Messages { response, text } => StreamOutcome::Reply { response, text },
+            Self::LegacyMessages => StreamOutcome::NoReply,
+        }
+    }
+
+    fn project(
+        self,
+        projection: &mut Projection,
+        out: &mut String,
+        memory: Option<StreamFinish<'_>>,
+    ) {
+        match self {
+            Self::Responses(response) => projection.finish(out, response, "", memory),
+            Self::Messages { response, text } => projection.finish(out, response, &text, memory),
+            Self::LegacyMessages => projection.finish(out, json!({}), "", memory),
+        }
+    }
 }
 
 type Progress = ControlFlow<End>;
@@ -254,8 +319,9 @@ impl ResponsesState {
                     }
                 }
                 "response.completed" | "response.incomplete" if frame["response"].is_object() => {
-                    projection.finish(out, frame["response"].take(), "");
-                    return ControlFlow::Break(End::Complete);
+                    return ControlFlow::Break(End::Complete(Completion::Responses(
+                        frame["response"].take(),
+                    )));
                 }
                 "response.failed" => return Self::terminal(projection, out, frame),
                 "response.completed" | "response.incomplete" => {
@@ -303,7 +369,7 @@ impl AnthropicState {
                     .filter(|text| !text.is_empty())
                 {
                     self.text.push_str(text);
-                    projection.text(out, "0", text);
+                    projection.text(out, STABLE_UUID, text);
                 }
             }
             Some("message_delta") => self.update_usage(&mut event),
@@ -313,8 +379,10 @@ impl AnthropicState {
                 } else {
                     std::mem::take(&mut self.text)
                 };
-                projection.finish(out, self.message.take(), &text);
-                return ControlFlow::Break(End::Complete);
+                return ControlFlow::Break(End::Complete(Completion::Messages {
+                    response: self.message.take(),
+                    text,
+                }));
             }
             Some("message_stop" | "error") => return invalid(),
             _ => {}
@@ -370,6 +438,7 @@ struct Relay {
     // body on a stream request; a truncated genuine SSE response is not success.
     legacy_anthropic_json: bool,
     retry: Option<Retry>,
+    memory: Option<StreamTurn>,
 }
 
 impl Relay {
@@ -381,8 +450,7 @@ impl Relay {
         let progress = match self.upstream.next().await {
             Some(Ok(bytes)) => self.feed(&bytes, &mut out),
             None if self.legacy_anthropic_json => {
-                self.projection.finish(&mut out, json!({}), "");
-                ControlFlow::Break(End::Complete)
+                ControlFlow::Break(End::Complete(Completion::LegacyMessages))
             }
             None => invalid(),
             Some(Err(error)) => {
@@ -392,12 +460,21 @@ impl Relay {
         };
         match progress {
             ControlFlow::Continue(()) => (Ok(out), Some(self)),
-            ControlFlow::Break(End::Complete) => (Ok(out), None),
+            ControlFlow::Break(End::Complete(completion)) => {
+                let memory = match Self::persist(self.memory.as_ref(), completion.outcome()).await {
+                    Ok(memory) => memory,
+                    Err(error) => return (self.projection.failure(out, error), None),
+                };
+                completion.project(&mut self.projection, &mut out, memory);
+                (Ok(out), None)
+            }
             ControlFlow::Break(End::OpenAiFailed(failure)) => {
                 if self.schedule_retry(failure.as_ref()) {
                     return (Ok(out), Some(self));
                 }
-                self.finish_openai_failure(&mut out, failure);
+                if self.finish_openai_failure(&mut out, failure).await.is_err() {
+                    return (self.projection.failure(out, StreamFailure::Storage), None);
+                }
                 (Ok(out), None)
             }
             ControlFlow::Break(End::Failure(error)) => (self.projection.failure(out, error), None),
@@ -428,8 +505,12 @@ impl Relay {
     }
 
     fn schedule_retry(&mut self, failure: Option<&FailedEvent>) -> bool {
-        if failure.is_some_and(|failure| failure.retryable)
-            && let Some(retry) = self.retry.as_mut().filter(|retry| retry.remaining > 0)
+        // The stored run retries the failed model step once, even when the
+        // provider marks its error non-retryable at the transport level.
+        if failure.is_some_and(|failure| {
+            failure.retryable
+                || (self.memory.is_some() && failure.payload["error"]["statusCode"].is_number())
+        }) && let Some(retry) = self.retry.as_mut().filter(|retry| retry.remaining > 0)
         {
             retry.remaining -= 1;
             retry.pending = true;
@@ -438,19 +519,46 @@ impl Relay {
         false
     }
 
-    fn finish_openai_failure(&self, out: &mut String, failure: Option<FailedEvent>) {
-        if let Some(failure) = failure {
-            event(
-                out,
-                json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":failure.payload}),
-            );
-        }
+    async fn persist<'a>(
+        memory: Option<&'a StreamTurn>,
+        outcome: StreamOutcome<'_>,
+    ) -> Result<Option<StreamFinish<'a>>, StreamFailure> {
+        let Some(memory) = memory else {
+            return Ok(None);
+        };
+        memory.save(outcome).await.map(Some).map_err(|error| {
+            tracing::warn!(%error, "native agent stream memory save failed");
+            StreamFailure::Storage
+        })
+    }
+
+    async fn finish_openai_failure(
+        &mut self,
+        out: &mut String,
+        failure: Option<FailedEvent>,
+    ) -> Result<(), StreamFailure> {
         if let ProviderDecoder::Responses(state) = &self.decoder {
+            let outcome =
+                failure
+                    .as_ref()
+                    .map_or(StreamOutcome::NoReply, |failure| StreamOutcome::Failure {
+                        text: &state.text,
+                        error: &failure.payload["error"],
+                    });
+            let memory = Self::persist(self.memory.as_ref(), outcome).await?;
+            if let Some(failure) = failure {
+                event(
+                    out,
+                    json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":failure.payload}),
+                );
+            }
             Projection::finish_step(
                 out,
                 failed_stream_payload(&self.projection.ctx, &state.response_id, &state.text),
+                memory,
             );
         }
+        Ok(())
     }
 
     fn feed(&mut self, bytes: &[u8], out: &mut String) -> Progress {
@@ -473,6 +581,7 @@ pub(super) struct RelayInput<'a> {
     pub(super) turns: &'a [Turn<'a>],
     pub(super) headers: &'a HeaderMap,
     pub(super) retry: Option<(RigHttp, WireRequest)>,
+    pub(super) memory: Option<StreamTurn>,
 }
 
 fn start_relay(input: RelayInput<'_>) -> Relay {
@@ -483,20 +592,22 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         model_id,
         turns,
         retry,
+        mut memory,
         ..
     } = input;
-    let now = chrono::Utc::now();
+    let now = memory
+        .as_ref()
+        .map_or_else(chrono::Utc::now, StreamTurn::started_at);
+    let (history_messages, input_messages, status) = match &mut memory {
+        Some(memory) => memory.take_projection(),
+        None => (
+            Vec::new(),
+            turn_messages(turns, now.timestamp_millis()),
+            None,
+        ),
+    };
     let provider_headers = provider_headers(&headers);
-    let legacy_anthropic_json = matches!(provider, WireKind::Anthropic)
-        && headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(';')
-                    .next()
-                    .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
-            });
+    let legacy_anthropic_json = matches!(provider, WireKind::Anthropic) && is_json(&headers);
     let decoder = match provider {
         WireKind::OpenAi => ProviderDecoder::Responses(ResponsesState::default()),
         WireKind::Anthropic => ProviderDecoder::Messages(AnthropicState::default()),
@@ -511,22 +622,33 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
                 timestamp: now.timestamp_millis(),
                 timestamp_string: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 provider_headers,
-                input_messages: turn_messages(turns, now.timestamp_millis()),
+                input_messages,
+                history_messages,
             },
             agent_id: agent_id.to_owned(),
             provider,
             started: false,
             text_id: None,
             step_started: false,
+            status,
         },
         legacy_anthropic_json,
         retry: retry.map(|(http, wire)| Retry {
             http,
             wire,
-            remaining: 2,
+            remaining: if memory.is_some() { 1 } else { 2 },
             pending: false,
         }),
+        memory,
     }
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
 }
 
 pub(super) async fn relay(input: RelayInput<'_>) -> Response {
@@ -546,11 +668,11 @@ pub(super) async fn relay(input: RelayInput<'_>) -> Response {
     let first = match chunks.next().await.unwrap_or(Err(StreamFailure::Invalid)) {
         Ok(chunk) => chunk,
         Err(error) => {
-            return native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":error.message()}),
-                headers,
-            );
+            let status = match error {
+                StreamFailure::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+                StreamFailure::Transport | StreamFailure::Invalid => StatusCode::BAD_GATEWAY,
+            };
+            return native_json(status, json!({"error":error.message()}), headers);
         }
     };
     let body = Body::from_stream(stream::once(future::ready(Ok(first))).chain(chunks).map(

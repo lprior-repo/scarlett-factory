@@ -91,7 +91,7 @@ pub(super) enum Turns<'a> {
     Invalid,
     Failed(String),
     EmptyMessages,
-    Proxy,
+    Unsupported,
 }
 
 pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
@@ -153,16 +153,16 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
             },
             Some("image") => match part["image"].as_str() {
                 Some(image) => native.push(Part::Image(image)),
-                None => return Err(Turns::Proxy),
+                None => return Err(Turns::Unsupported),
             },
-            _ => return Err(Turns::Proxy),
+            _ => return Err(Turns::Unsupported),
         }
     }
     if role == "user" {
         return Ok(native);
     }
     if native.iter().any(|part| matches!(part, Part::Image(_))) {
-        return Err(Turns::Proxy);
+        return Err(Turns::Unsupported);
     }
     if native.is_empty() {
         return Ok(native);
@@ -181,7 +181,12 @@ pub(super) fn provider_request(
 ) -> Result<WireRequest, FactoryError> {
     let upstream: Vec<(Speaker, Vec<Cow<'_, str>>)> = turns
         .iter()
-        .map(|turn| (speaker(turn.role), turn.parts.iter().map(Part::upstream).collect()))
+        .map(|turn| {
+            (
+                speaker(turn.role),
+                turn.parts.iter().map(Part::upstream).collect(),
+            )
+        })
         .collect();
     let texts: Vec<Vec<&str>> = upstream
         .iter()

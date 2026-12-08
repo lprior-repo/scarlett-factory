@@ -7,6 +7,8 @@ use factory_turn::rig_http::{RawReply, RigHttp};
 use factory_turn::turn_wire::WireKind;
 use serde_json::Value;
 
+use super::super::factory_mastra_api_agents::models_dev_provider;
+
 const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
 
 // Use the replaced Node runtime's major without requiring Node on the native server.
@@ -22,9 +24,8 @@ pub(super) trait WireEndpoint {
     fn default_base(self) -> &'static str;
     fn user_agent(self) -> String;
     fn api_key(self) -> String;
-    fn configured_base(self) -> Option<String>;
+    fn configured_base(self) -> Result<String, FactoryError>;
     fn normalize_override(self, base: String) -> Option<String>;
-    fn reachable(self) -> bool;
 }
 
 impl WireEndpoint for WireKind {
@@ -62,27 +63,17 @@ impl WireEndpoint for WireKind {
         std::env::var(key_var).unwrap_or_default()
     }
 
-    fn configured_base(self) -> Option<String> {
-        match std::env::var(self.base_var()) {
+    fn configured_base(self) -> Result<String, FactoryError> {
+        let base = match std::env::var(self.base_var()) {
             Ok(base) => self.normalize_override(base),
-            Err(std::env::VarError::NotPresent) => Some(self.default_base().to_owned()),
+            Err(std::env::VarError::NotPresent) => return Ok(self.default_base().to_owned()),
             Err(std::env::VarError::NotUnicode(_)) => None,
-        }
+        };
+        base.ok_or_else(|| FactoryError::new(format!("Invalid or unsafe {}", self.base_var())))
     }
 
     fn normalize_override(self, mut base: String) -> Option<String> {
-        let url = reqwest::Url::parse(&base).ok()?;
-        if !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return None;
-        }
-        if url.scheme() != "https"
-            && !(url.scheme() == "http"
-                && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
-        {
+        if !is_safe_root(&base) {
             return None;
         }
         if base.ends_with('/') {
@@ -93,10 +84,34 @@ impl WireEndpoint for WireKind {
         }
         Some(base)
     }
+}
 
-    fn reachable(self) -> bool {
-        self.configured_base().is_some()
-    }
+fn is_safe_root(base: &str) -> bool {
+    reqwest::Url::parse(base).is_ok_and(|url| {
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && (url.scheme() == "https"
+                || (url.scheme() == "http"
+                    && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))))
+    })
+}
+
+/// Check overrides used by the full models.dev registry, including secondary
+/// models a tool can invoke. Report the configuration name, never its value.
+pub(super) fn unsafe_gateway_override() -> Option<&'static FactoryError> {
+    static ERROR: LazyLock<Option<FactoryError>> = LazyLock::new(|| {
+        std::env::vars_os().find_map(|(name, value)| {
+            let name = name.to_str()?;
+            let id = name.strip_suffix("_BASE_URL")?;
+            let provider = id.to_ascii_lowercase().replace('_', "-");
+            models_dev_provider(&provider)?;
+            (!value.is_empty() && !value.to_str().is_some_and(is_safe_root))
+                .then(|| FactoryError::new(format!("Invalid or unsafe {name}")))
+        })
+    });
+    ERROR.as_ref()
 }
 
 /// POSTs a Responses body built by the structured-output path, with OpenAI's auth headers.
@@ -126,11 +141,15 @@ pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
 }
 
 /// Makes the wire path relative to the SDK's API root and prepares the Rig HTTP client.
-/// Unusable deployment settings and missing model credentials remain on the original route.
+/// Missing credentials are distinct from unsafe deployment settings.
 pub(super) fn provider_http(
     provider: WireKind,
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {
+    let base = match provider.configured_base() {
+        Ok(base) => base,
+        Err(error) => return Some(Err(error)),
+    };
     let has_key = match provider {
         WireKind::OpenAi => wire
             .headers
@@ -145,7 +164,6 @@ pub(super) fn provider_http(
     if !has_key {
         return None;
     }
-    let base = provider.configured_base()?;
     wire.headers
         .insert("user-agent".to_owned(), provider.user_agent());
     // Rig paths carry `/v1`, which is already part of the default SDK roots.

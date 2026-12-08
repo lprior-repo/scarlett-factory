@@ -380,6 +380,24 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
     events.push_str(&format!("event: {name}\ndata: {data}\n\n"));
 }
 
+fn messages_stream(mut message: Value, text: &str) -> String {
+    message["content"] = json!([]);
+    message["stop_reason"] = Value::Null;
+    message["usage"]["output_tokens"] = json!(0);
+    let mut events = String::new();
+    for (name, value) in [
+        ("message_start", json!({"type":"message_start","message":message})),
+        ("content_block_start", json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}})),
+        ("content_block_delta", json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}})),
+        ("content_block_stop", json!({"type":"content_block_stop","index":0})),
+        ("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":2}})),
+        ("message_stop", json!({"type":"message_stop"})),
+    ] {
+        sse_event(&mut events, name, &value);
+    }
+    events
+}
+
 fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
     let mut full = response_object(request, request_id, text, call);
     let terminal = match text {
@@ -672,7 +690,16 @@ async fn respond(
     if path.ends_with(":generateContent") {
         json_response(StatusCode::OK, gemini_object(&text))
     } else if path.ends_with("/messages") {
-        json_response(StatusCode::OK, message_object(&body, &request_id, &text))
+        let latest = body["messages"].as_array()
+            .and_then(|messages| messages.iter().rev().find(|message| message["role"] == "user"))
+            .and_then(|message| message["content"].as_array())
+            .and_then(|parts| parts.iter().rev().find_map(|part| part["text"].as_str()));
+        if body["stream"] == true && let Some(prompt) = latest.filter(|text| text.contains("[anthropic-sse]")) {
+            let answer = format!("oracle:{prompt}");
+            sse_response(messages_stream(message_object(&body, &request_id, &answer), &answer))
+        } else {
+            json_response(StatusCode::OK, message_object(&body, &request_id, &text))
+        }
     } else if path.ends_with("/responses") {
         if body["stream"] == true {
             sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
