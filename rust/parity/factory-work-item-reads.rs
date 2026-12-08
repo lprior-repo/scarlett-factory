@@ -37,10 +37,6 @@ const ORPHAN_ACTIVITY_CARD: &str = "SELECT b.id::text, b.work_item_id \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL \
     ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
-const NON_ITERABLE_STAGES: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-      AND COALESCE(jsonb_typeof(b.stages::jsonb), 'null') NOT IN ('array', 'string'))";
-
 // The original joins the whole project before applying read filters, so the first board row
 // without its work row fails the read (`joinCard`, cards.js:57); a delta read joins only the rows
 // changed since the cursor (`#listDelta`). Board order picks which row the error names.
@@ -327,20 +323,12 @@ async fn read(
         let cold = match require_seeded_work(&mut *tx, org_id, project_id).await {
             Ok(()) => false,
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-            Err(_) => {
-                // The board migrations throw on a non-iterable `stages` after the seed step
-                // (project-boards.js:326-328), and the original's activity read then fails in
-                // its own code. Serve the read from the original.
-                let blocked: bool = sqlx::query_scalar(NON_ITERABLE_STAGES)
-                    .bind(org_id)
-                    .bind(project_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                if blocked {
-                    return Ok(WorkItemRead::Delegate);
-                }
-                true
-            }
+            // The board migrations throw on a non-iterable `stages` after the seed step
+            // (project-boards.js:326-328). The failed seed is logged and the stored rows still
+            // compile, so the cold path below serves the read; a card whose `stages` is not an
+            // array fails there on `stages.includes` where the original does
+            // (routes/work-item-activity.js:7).
+            Err(_) => true,
         };
         // A failed seed is logged and the rows still stored compile (project-boards.js:328-330,
         // `#refresh` continues to `#consistentSnapshot`). The Work board is then the stored row,

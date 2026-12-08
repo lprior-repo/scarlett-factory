@@ -73,7 +73,7 @@ report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || true
 # 83 = the 78 malformed shapes, the three cold-project activity reads (ed, ee, ef: no Work board pre-seed),
 # and two truthy non-string actors (f0, f1), which native throws as the original's TypeError.
-jq -e '.passed == .total and .total == 83 and (.fallback.names | length) == 0' "$report" >/dev/null || {
+jq -e '.passed == .total and .total == 86 and (.fallback.names | length) == 0' "$report" >/dev/null || {
     jq -c '.failures[:30][]' "$report" >&2
     exit 1
 }

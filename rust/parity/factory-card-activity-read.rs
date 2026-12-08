@@ -1,6 +1,6 @@
 //! Read-only Factory card activity over a shared board snapshot.
 
-use chrono::DateTime;
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use serde_json::{Value, json};
 
 use super::factory_js_fault::{JsFault, field, includes_done};
@@ -80,21 +80,42 @@ pub(super) fn body<'a>(
         let Some(done) = done_entry(card.get("stageHistory"))? else {
             continue;
         };
-        // `enteredAt` undefined or null is skipped: `Date.parse` of either is NaN
-        // (routes/work-item-activity.js:19). Other non-string values are not modelled here.
+        // `Date.parse(doneAt)` (routes/work-item-activity.js:19-20): null and booleans give NaN, so the
+        // entry never passes the cursor. Strings are parsed in the forms `js_date_parse` models.
         let date = match done.get("enteredAt") {
-            None | Some(Value::Null) => continue,
+            None | Some(Value::Null | Value::Bool(_)) => continue,
             Some(Value::String(date)) => date.as_str(),
             Some(_) => return Ok(None),
         };
-        let Ok(entered) = DateTime::parse_from_rfc3339(date) else {
+        let Some(entered) = js_date_parse(date) else {
             return Ok(None);
         };
-        if entered.timestamp_millis() >= since {
+        if entered >= since {
             done_at.push(date);
         }
     }
     Ok(Some(
         json!({"total": total, "createdAt": created_at, "doneAt": done_at}).to_string(),
     ))
+}
+
+/// `Date.parse` for the string forms modelled here: an offset date-time, a date-only (UTC), a
+/// date-time without offset (local time, as V8 reads it), and RFC 2822. Any other string is `None`
+/// so the original answers it.
+fn js_date_parse(raw: &str) -> Option<i64> {
+    if let Ok(at) = DateTime::parse_from_rfc3339(raw) {
+        return Some(at.timestamp_millis());
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
+    }
+    if let Ok(at) = NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f") {
+        return at
+            .and_local_timezone(Local)
+            .single()
+            .map(|at| at.timestamp_millis());
+    }
+    DateTime::parse_from_rfc2822(raw)
+        .ok()
+        .map(|at| at.timestamp_millis())
 }

@@ -79,5 +79,8 @@
 {"name":"malformed-ed-cold-activity","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ed/work-items/activity?since=2026-01-01T00:00:00Z"}
 {"name":"malformed-ee-cold-activity","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ee/work-items/activity?since=2026-01-01T00:00:00Z"}
 {"name":"malformed-ef-cold-activity","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ef/work-items/activity?since=2026-01-01T00:00:00Z"}
+{"name":"malformed-f2-cold-activity","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000f2/work-items/activity?since=2026-01-01T00:00:00Z"}
+{"name":"malformed-f3-cold-activity","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000f3/work-items/activity?since=2026-01-01T00:00:00Z"}
+{"name":"malformed-f4-cold-activity","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000f4/work-items/activity?since=2026-01-01T00:00:00Z"}
 {"name":"malformed-f0-actor-filter-options","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000f0/work-items/filter-options"}
 {"name":"malformed-f1-actor-filter-options","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000f1/work-items/filter-options"}

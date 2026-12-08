@@ -49,17 +49,18 @@ FROM (VALUES ('e0'), ('e1'), ('e2'), ('e3'), ('e4'), ('e5'), ('e6'), ('e7'), ('e
 ON CONFLICT (org_id, factory_project_id) DO NOTHING;
 
 -- Cold projects: no board version marker, so the first activity read seeds the Work board
--- (project-boards.js describe). `ed` has a done entry without enteredAt (factory-card-activity-read.rs).
+-- (project-boards.js describe). `ed` has a done entry without enteredAt; `f2`-`f4` have `enteredAt`
+-- values Date.parse reads as NaN, a date-only string and RFC 2822 (factory-card-activity-read.rs).
 INSERT INTO factory_projects (id, org_id, created_by, name, environment_backfilled_at, created_at, updated_at)
 SELECT ('a1000000-0000-4000-8000-0000000000' || p)::uuid, 'local', 'local', 'Malformed shape ' || p,
        '2026-02-01', '2026-02-01', '2026-02-01'
-FROM (VALUES ('ed'), ('ee'), ('ef')) AS cases(p)
+FROM (VALUES ('ed'), ('ee'), ('ef'), ('f2'), ('f3'), ('f4')) AS cases(p)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
 SELECT ('71600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-0000-4000-8000-0000000000' || p)::uuid,
        'Malformed shape ' || p, '2026-02-01', '2026-02-01'
-FROM (VALUES ('ed'), ('ee'), ('ef')) AS cases(p)
+FROM (VALUES ('ed'), ('ee'), ('ef'), ('f2'), ('f3'), ('f4')) AS cases(p)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
@@ -70,7 +71,10 @@ SELECT ('72600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-00
 FROM (VALUES
   ('ed', '["done"]', '[{"stage":"done"}]'),
   ('ee', '["done"]', '[{"stage":"done","enteredAt":"2026-02-02T00:00:00Z"}]'),
-  ('ef', '5', '[{"stage":"done","enteredAt":"2026-02-02T00:00:00Z"}]')
+  ('ef', '5', '[{"stage":"done","enteredAt":"2026-02-02T00:00:00Z"}]'),
+  ('f2', '["done"]', '[{"stage":"done","enteredAt":false}]'),
+  ('f3', '["done"]', '[{"stage":"done","enteredAt":"2026-02-02"}]'),
+  ('f4', '["done"]', '[{"stage":"done","enteredAt":"Mon, 02 Feb 2026 00:00:00 GMT"}]')
 ) AS cases(p, stages, history)
 ON CONFLICT (id) DO NOTHING;
 
