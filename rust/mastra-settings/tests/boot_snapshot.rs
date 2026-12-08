@@ -46,3 +46,40 @@ fn config_initial_overrides_the_boot_seed_and_config_dir_always_wins() {
     assert_eq!(state["yolo"], json!("config"));
     assert_eq!(state["configDir"], json!(".mastracode"));
 }
+
+#[test]
+fn a_new_session_starts_in_build_with_the_default_openai_build_model() {
+    let snapshot = BootSnapshot::new(&Settings::defaults(), &[], true);
+    let state = snapshot.initial_state(&project(), &[], None, ".mastracode");
+    assert_eq!(state["currentModeId"], json!("build"));
+    assert_eq!(state["currentModelId"], json!("openai/gpt-5.6-sol"));
+}
+
+#[test]
+fn the_active_builtin_pack_supplies_the_build_model() {
+    let mut settings = Settings::defaults();
+    settings.doc["models"]["activeModelPackId"] = json!("anthropic");
+    let snapshot = BootSnapshot::new(&settings, &[], true);
+    let state = snapshot.initial_state(&project(), &[], None, ".mastracode");
+    assert_eq!(state["currentModelId"], json!("anthropic/claude-fable-5"));
+}
+
+#[test]
+fn a_configured_build_mode_default_wins_over_the_pack() {
+    let mut settings = Settings::defaults();
+    settings.doc["models"]["activeModelPackId"] = json!("anthropic");
+    settings.doc["models"]["modeDefaults"] = json!({"build": "github-copilot/gpt-4.1"});
+    let snapshot = BootSnapshot::new(&settings, &[], true);
+    let state = snapshot.initial_state(&project(), &[], None, ".mastracode");
+    assert_eq!(state["currentModelId"], json!("github-copilot/gpt-4.1"));
+}
+
+#[test]
+fn an_empty_or_unknown_default_falls_back_rather_than_seeding_nothing() {
+    let mut settings = Settings::defaults();
+    settings.doc["models"]["modeDefaults"] = json!({"build": ""});
+    settings.doc["models"]["activeModelPackId"] = json!("no-such-pack");
+    let snapshot = BootSnapshot::new(&settings, &[], true);
+    let state = snapshot.initial_state(&project(), &[], None, ".mastracode");
+    assert_eq!(state["currentModelId"], json!("openai/gpt-5.6-sol"));
+}

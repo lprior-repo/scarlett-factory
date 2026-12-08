@@ -213,6 +213,7 @@ impl BootSnapshot {
             .cloned()
             .unwrap_or_default();
         let mut global_seed = om_global_seed(&models, packs, disable_settings_om_seed);
+        global_seed.extend(default_mode_seed(&models));
         let yolo = settings
             .doc
             .get("preferences")
@@ -254,4 +255,37 @@ impl BootSnapshot {
             config_dir,
         )
     }
+}
+
+/// The mode a new session starts in: the `build` mode the builtin packs define first.
+const DEFAULT_MODE_ID: &str = "build";
+
+/// The `currentModeId` and `currentModelId` a new session starts with. `modeDefaults.build` from
+/// settings wins when it is a non-empty string; otherwise the active builtin pack's build model,
+/// falling back to the `openai` pack that `packs.rs` names as the default for `modeDefaults.build`.
+fn default_mode_seed(models: &Obj) -> Obj {
+    let mut seed = Obj::new();
+    seed.insert(
+        "currentModeId".to_owned(),
+        Value::String(DEFAULT_MODE_ID.to_owned()),
+    );
+    let configured = string_value(
+        models
+            .get("modeDefaults")
+            .and_then(Value::as_object)
+            .and_then(|defaults| defaults.get(DEFAULT_MODE_ID)),
+    )
+    .filter(|model| !model.is_empty())
+    .map(str::to_owned);
+    let active_pack =
+        string_value(models.get("activeModelPackId")).and_then(crate::packs::get_builtin_mode_pack);
+    let model = configured.or_else(|| {
+        active_pack
+            .or_else(|| crate::packs::get_builtin_mode_pack("openai"))
+            .and_then(|(_, pack)| string_value(pack.models.get(DEFAULT_MODE_ID)).map(str::to_owned))
+    });
+    if let Some(model) = model {
+        seed.insert("currentModelId".to_owned(), Value::String(model));
+    }
+    seed
 }
