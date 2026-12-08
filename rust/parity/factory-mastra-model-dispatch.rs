@@ -55,7 +55,7 @@ pub(super) async fn structured_output_text(
                 "schema":openai_strict_schema(schema)
             }}
         });
-        let response = provider_json(post_responses(&body).await).await?;
+        let response = raw_provider_json(post_responses(body).await)?;
         return Ok(output_text(&response).map(str::to_owned));
     }
     if provider == "mastra" {
@@ -261,6 +261,29 @@ async fn provider_json(
     };
     let raw = response.bytes().await.map_err(|_| provider_failed())?;
     serde_json::from_slice(&raw).map_err(|_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "Invalid response from model provider".to_owned(),
+        )
+    })
+}
+
+/// Reads a Rig-transport reply as JSON; a missing base url, transport error, or non-2xx status
+/// maps to the same 502 responses the original gives.
+fn raw_provider_json(
+    sent: Option<Result<factory_turn::rig_http::RawReply, factory_turn::FactoryError>>,
+) -> Result<Value, DispatchError> {
+    let response = match sent {
+        Some(Ok(response)) if (200..300).contains(&response.status) => response,
+        Some(Ok(response)) => {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                format!("Model provider returned HTTP {}", response.status),
+            ));
+        }
+        None | Some(Err(_)) => return Err(provider_failed()),
+    };
+    serde_json::from_slice(&response.body).map_err(|_| {
         (
             StatusCode::BAD_GATEWAY,
             "Invalid response from model provider".to_owned(),
