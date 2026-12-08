@@ -6,6 +6,7 @@
 pub mod env;
 pub mod kickoff;
 pub mod messages;
+pub mod prompt;
 pub mod provider;
 pub mod request;
 pub mod resume;

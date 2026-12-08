@@ -80,6 +80,8 @@ pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub lifecycle: L,
     /// The model every turn calls.
     pub model: Model,
+    /// The agent's resolved instructions, sent as the system prompt of every turn.
+    pub system: String,
 }
 
 /// The request and response of a failed provider call, kept for the stored error.
@@ -103,6 +105,7 @@ impl ToolAuthorizer for ParkAll {
 /// The model's wire for one harness turn. The request carries the prompt and the transcript the
 /// turn has so far.
 struct HarnessWire<'p> {
+    system: &'p str,
     prompt: &'p str,
     model: Model,
 }
@@ -115,7 +118,7 @@ impl TurnWire for HarnessWire<'_> {
         transcript: &Vec<Message>,
         _tools: &ToolSet,
     ) -> Result<WireRequest, FactoryError> {
-        let body = turn_body(&self.model, self.prompt, transcript)?;
+        let body = turn_body(&self.model, self.system, self.prompt, transcript)?;
         Ok(WireRequest {
             path: self.model.wire.path().to_owned(),
             headers: BTreeMap::new(),
@@ -469,6 +472,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             &ParkAll,
             &Unrestricted,
             &HarnessWire {
+                system: &self.system,
                 prompt,
                 model: self.model.clone(),
             },

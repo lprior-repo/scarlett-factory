@@ -48,7 +48,6 @@ pub fn anthropic() -> Model {
     Model::new("claude-haiku-5-5", "anthropic", Wire::Anthropic)
 }
 
-pub const SYSTEM_PROMPT: &str = "Be helpful";
 /// Output cap of the Anthropic Messages request.
 const ANTHROPIC_MAX_TOKENS: u64 = 128_000;
 const BUILTIN_TOOLS: &str = include_str!("../data/builtin-tools.json");
@@ -58,6 +57,7 @@ const ANTHROPIC_TOOLS: &str = include_str!("../data/builtin-tools-anthropic.json
 /// has so far. An empty transcript is a turn with no prior history.
 pub fn turn_body(
     model: &Model,
+    system: &str,
     user_text: &str,
     history: &[Message],
 ) -> Result<Value, FactoryError> {
@@ -65,7 +65,7 @@ pub fn turn_body(
         Wire::Responses => {
             let tools = parse_tools(BUILTIN_TOOLS)?;
             let mut input = vec![
-                json!({ "content": SYSTEM_PROMPT, "role": "system" }),
+                json!({ "content": system, "role": "system" }),
                 json!({ "content": [{ "text": user_text, "type": "input_text" }], "role": "user" }),
             ];
             for message in history {
@@ -105,7 +105,7 @@ pub fn turn_body(
                 "messages": messages,
                 "model": model.id,
                 "stream": true,
-                "system": [{ "text": SYSTEM_PROMPT, "type": "text" }],
+                "system": [{ "text": system, "type": "text" }],
                 "tool_choice": { "type": "auto" },
                 "tools": tools,
             }))
