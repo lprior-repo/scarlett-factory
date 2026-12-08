@@ -213,7 +213,13 @@ pub(super) async fn handle(
                 return provider_transport_error(error, &headers);
             }
             if let Some(response) = missing_key_response(
-                provider, model, agent_id, model_id, action == "stream", &turns, &headers,
+                provider,
+                model,
+                agent_id,
+                model_id,
+                action == "stream",
+                &turns,
+                &headers,
             ) {
                 return response;
             }
@@ -320,7 +326,13 @@ pub(super) async fn handle(
     let http = match provider_http(provider, &mut wire) {
         None => {
             return missing_key_response(
-                provider_name, model, agent_id, model_id, is_stream, &turns, &headers,
+                provider_name,
+                model,
+                agent_id,
+                model_id,
+                is_stream,
+                &turns,
+                &headers,
             )
             .unwrap_or_else(|| unavailable(&headers));
         }
@@ -560,7 +572,9 @@ fn missing_key_response(
     let (status, error) =
         super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)?;
     Some(if is_stream {
-        stream_events::missing_key_stream_error(turns, agent_id, provider, model_id, &error, headers)
+        stream_events::missing_key_stream_error(
+            turns, agent_id, provider, model_id, &error, headers,
+        )
     } else {
         native_json(status, json!({"error":error}), headers)
     })
