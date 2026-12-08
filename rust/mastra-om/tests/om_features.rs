@@ -1,11 +1,12 @@
 //! Replays `@mastra/memory` dist outputs (`fixtures/om-features-dist-vectors.json`, extracted by
 //! `fixtures/dump-om-features-vectors.mjs`) against the observe-side ports: temporal-gap reminders,
-//! attachment filtering, `<thread-title>` parsing, and title resolution.
+//! attachment filtering, `<thread-title>` parsing, title resolution, and the observer system prompt.
 
 use mastra_om::observe::attachments::{
     AttachmentFilter, ObserverFilePart, PartKind, parse_observe_attachments,
     resolve_attachment_filter, resolve_mime_type, should_include_attachment,
 };
+use mastra_om::observe::prompt::{PromptExtractor, build_observer_system_prompt};
 use mastra_om::observe::temporal::{TemporalMessage, format_temporal_gap, plan_temporal_gap};
 use mastra_om::observe::thread_title::{
     ThreadState, parse_thread_block_title, parse_thread_title, resolve_thread_title_update,
@@ -257,6 +258,53 @@ fn temporal_gap_signals_match_dist() -> TestResult {
                 return Err(format!("{name}: got {got:?}, expected {expected:?}").into());
             }
         }
+    }
+    Ok(())
+}
+
+fn prompt_extractor(value: &Value) -> Result<PromptExtractor<'_>, &'static str> {
+    Ok(PromptExtractor {
+        slug: value.get("slug").and_then(Value::as_str).ok_or("slug")?,
+        inline: value.get("mode").and_then(Value::as_str) == Some("inline"),
+        instructions: value
+            .get("instructions")
+            .and_then(Value::as_str)
+            .ok_or("instructions")?,
+        required: value
+            .get("required")
+            .and_then(Value::as_bool)
+            .ok_or("required")?,
+    })
+}
+
+#[test]
+fn observer_system_prompt_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    let cases = array(&vectors, "observerPrompts")?;
+    assert!(!cases.is_empty());
+    for case in cases {
+        let multi = case.get("multiThread").and_then(Value::as_str) == Some("multi");
+        let instruction = case.get("instruction").and_then(Value::as_str);
+        let include_title = case
+            .get("includeThreadTitle")
+            .and_then(Value::as_bool)
+            .ok_or("includeThreadTitle")?;
+        let extractors = match case.get("extractors").and_then(Value::as_array) {
+            None => None,
+            Some(list) => Some(
+                list.iter()
+                    .map(prompt_extractor)
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+        };
+        let expected = case.get("prompt").and_then(Value::as_str).ok_or("prompt")?;
+        let actual =
+            build_observer_system_prompt(multi, instruction, include_title, extractors.as_deref());
+        let label = format!(
+            "{} instruction={} title={include_title} extractors={}",
+            case["multiThread"], case["instructionName"], case["extractorSet"]
+        );
+        assert!(actual == expected, "observer prompt differs: {label}");
     }
     Ok(())
 }
