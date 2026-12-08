@@ -777,6 +777,30 @@ const BROKEN = [
   ["boards_broken_runner_null_on_terminal_phase_ignored", brokenBoard({ a: resting, y: gs("Y"), z: gs("Z"), done }, (p) => { p.y.kind = "terminal"; p.y.runner = null; }, "z")],
   ["boards_broken_runner_context_absent_not_review", brokenBoard({ a: resting, y: gs("Y"), z: gs("Z"), done }, (p) => { p.y.runner = {}; }, "z")],
 ];
+const stagesOf = (stages) => (ctx) => { ctx.w.storedItem.stages = stages; };
+const user = (id) => ({ i, w }) => { i.destinationStage = "review"; i.userId = id; w.session.userId = id; };
+const EXTRA = [
+  ["integration_handle_absent_connection_empty", ({ c, w }) => { c.sourceControl.integrationId = undefined; w.connections["conn-1"].integrationId = ""; }],
+  ["integration_handle_absent_connection_absent", ({ c, w }) => { c.sourceControl.integrationId = undefined; delete w.connections["conn-1"].integrationId; }],
+  ["integration_handle_absent_connection_github", ({ c }) => { c.sourceControl.integrationId = undefined; }],
+  ["integration_handle_empty_connection_empty", ({ c, w }) => { c.sourceControl.integrationId = ""; w.connections["conn-1"].integrationId = ""; }],
+  ["integration_handle_empty_connection_absent", ({ c, w }) => { c.sourceControl.integrationId = ""; delete w.connections["conn-1"].integrationId; }],
+  ["board_empty_string_kept_on_move", ({ i, w }) => { i.destinationStage = "review"; w.prepared.item.board = ""; }],
+  ["board_zero_kept_on_move", ({ i, w }) => { i.destinationStage = "review"; w.prepared.item.board = 0; }],
+  ["board_null_defaults_on_move", ({ i, w }) => { i.destinationStage = "review"; w.prepared.item.board = null; }],
+  ["session_org_object_never_equal", ({ i, w }) => { i.orgId = { a: 1 }; w.session.orgId = { a: 1 }; }],
+  ["session_user_array_never_equal", ({ i, w }) => { i.userId = [1]; w.session.userId = [1]; }],
+  ["session_org_empty_strings_equal", ({ i, w }) => { i.orgId = ""; w.session.orgId = ""; w.project.orgId = ""; }],
+  ["boards_broken_runner_null_after_self_review_not_reached", brokenBoard({ a: resting, z: gs("Z"), s: gs("S", { tools: ["factory_record_review_verdict"] }), y: gs("Y"), done }, (p) => { p.y.runner = null; }, "z")],
+  ["boards_broken_runner_null_before_self_review_throws", brokenBoard({ a: resting, z: gs("Z"), y: gs("Y"), s: gs("S", { tools: ["factory_record_review_verdict"] }), done }, (p) => { p.y.runner = null; }, "z")],
+  ["boards_run_stage_is_first_of_stored_stages", (ctx) => { onBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, "z")(ctx); stagesOf(["z", "m"])(ctx); }],
+  ["boards_run_stage_second_stored_stage_ignored", (ctx) => { onBoard({ a: resting, z: gs("Z"), m: gs("M"), done }, "z")(ctx); stagesOf(["m", "z"])(ctx); }],
+  ["boards_run_stage_first_not_review_second_is", (ctx) => { onBoard({ a: resting, z: gs("Z"), done }, "a")(ctx); stagesOf(["a", "z"])(ctx); }],
+  ["destination_actor_prefix_without_colon", user("factory-project")],
+  ["destination_actor_prefix_not_at_start", user("x-factory-project:p")],
+  ["destination_actor_prefix_only_colon_part", user("project:p")],
+  ["destination_actor_empty_user_is_human", user("")],
+];
 const MULTI = [
   ["multi_second_prepare_within_ttl", () => {}, [{}, { at: 5_000 }]],
   ["multi_third_prepare_within_ttl_of_first", () => {}, [{}, { at: 5_000 }, { at: 14_999 }]],
@@ -804,7 +828,7 @@ const MULTI = [
 const results = [];
 for (const [name, mutate] of SCENARIOS) results.push(await runScenario(name, mutate));
 for (const [name, mutate, sequence] of MULTI) results.push(await runScenario(name, mutate, sequence));
-for (const [name, mutate] of [...ABSENT, ...THROWS, ...PROTO, ...KEYS, ...MODEL, ...BOARDS, ...BROKEN]) results.push(await runScenario(name, mutate));
+for (const [name, mutate] of [...ABSENT, ...THROWS, ...PROTO, ...KEYS, ...MODEL, ...BOARDS, ...BROKEN, ...EXTRA]) results.push(await runScenario(name, mutate));
 
 const out = process.argv[2] ?? new URL("./fixtures/start_coordinator_capture.json", import.meta.url).pathname;
 writeFileSync(

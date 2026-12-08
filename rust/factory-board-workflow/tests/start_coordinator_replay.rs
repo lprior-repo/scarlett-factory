@@ -14,7 +14,7 @@ use factory_board_workflow::{
 use serde_json::{Map, Value};
 
 const FIXTURE: &str = include_str!("fixtures/start_coordinator_capture.json");
-const CAPTURED_SCENARIOS: usize = 426;
+const CAPTURED_SCENARIOS: usize = 446;
 
 struct Scripted {
     journal: RefCell<VecDeque<Value>>,
@@ -68,14 +68,15 @@ fn parse_config(scenario: &Value) -> Result<StartConfig, String> {
         .get("kind")
         .and_then(Value::as_str)
         .ok_or("sourceControl.kind missing")?;
-    let integration_id = source
-        .get("integrationId")
-        .and_then(Value::as_str)
-        .ok_or("sourceControl.integrationId missing")?
-        .to_string();
     let source_control = match kind {
         "factory" => SourceControlHandle::Factory,
-        "handle" => SourceControlHandle::Handle { integration_id },
+        "handle" => SourceControlHandle::Handle {
+            integration_id: source
+                .get("integrationId")
+                .and_then(Value::as_str)
+                .ok_or("sourceControl.integrationId missing")?
+                .to_string(),
+        },
         other => return Err(format!("unknown sourceControl.kind {other}")),
     };
     let credentials = config

@@ -40,11 +40,6 @@ pub fn nullish(value: &Value) -> bool {
     value.is_null()
 }
 
-/// The string inside a string value, `""` for anything else.
-pub fn str_of(value: &Value) -> &str {
-    value.as_str().unwrap_or("")
-}
-
 /// An object literal: `None` entries are `undefined` and drop out, as they do in `JSON.stringify`.
 pub fn object(pairs: Vec<(&str, Option<Value>)>) -> Value {
     let mut map = Map::new();

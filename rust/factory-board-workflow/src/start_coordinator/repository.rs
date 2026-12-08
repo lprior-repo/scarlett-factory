@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use super::js::{field, get, nullish, object, read, str_of, to_js_string, truthy};
+use super::js::{field, get, nullish, object, read, strict_eq, template, to_js_string, truthy};
 use super::ports::{Failure, StartPorts, warn};
 
 const CONNECTION_NOT_FOUND: &str = "SourceControlConnectionNotFoundError";
@@ -44,7 +44,7 @@ enum Work {
 /// Everything `resolveRunRepository` is called with.
 pub struct RepositoryArgs<'a> {
     pub ports: &'a dyn StartPorts,
-    pub integration: &'a str,
+    pub integration: Option<&'a Value>,
     pub org_id: Option<&'a Value>,
     pub factory_project_id: Option<&'a Value>,
     pub item: &'a Value,
@@ -68,11 +68,14 @@ fn filterable(value: &Value) -> Result<Vec<Value>, Failure> {
 }
 
 /// The connections of this integration; `connection.integrationId` is read on each.
-fn of_integration(connections: Vec<Value>, integration: &str) -> Result<Vec<Value>, Failure> {
+fn of_integration(
+    connections: Vec<Value>,
+    integration: Option<&Value>,
+) -> Result<Vec<Value>, Failure> {
     let mut kept = Vec::new();
     for connection in connections {
         let id = read(Some(&connection), "integrationId")?;
-        if id.and_then(Value::as_str) == Some(integration) {
+        if strict_eq(id, integration) {
             kept.push(connection);
         }
     }
@@ -117,7 +120,7 @@ fn list_connection(args: &RepositoryArgs, connection: &Value) -> Result<Vec<Link
             linked.push(Linked {
                 project_repository_id: get(link, "id").clone(),
                 external_id: get(&repository, "externalId").clone(),
-                slug: str_of(get(&repository, "slug")).to_string(),
+                slug: template(repository.get("slug")),
                 in_environment: truthy(get(link, "inEnvironment")),
             });
         }
@@ -166,23 +169,23 @@ fn resolved(link: &Linked) -> Work {
     })
 }
 
-fn external_repository_id(integration: &str, metadata: &Value) -> Option<String> {
+fn external_repository_id(integration: Option<&str>, metadata: &Value) -> Option<String> {
     let key = match integration {
-        "github" => "githubRepositoryId",
-        "gitlab" => "gitlabProjectId",
+        Some("github") => "githubRepositoryId",
+        Some("gitlab") => "gitlabProjectId",
         _ => return None,
     };
     let id = get(metadata, key);
     (!nullish(id)).then(|| to_js_string(id))
 }
 
-fn other_provider_label(integration: &str, metadata: &Value) -> Option<&'static str> {
+fn other_provider_label(integration: Option<&str>, metadata: &Value) -> Option<&'static str> {
     [
         ("github", "githubRepositoryId", "GitHub"),
         ("gitlab", "gitlabProjectId", "GitLab"),
     ]
     .into_iter()
-    .find(|(id, key, _)| *id != integration && !nullish(get(metadata, key)))
+    .find(|(id, key, _)| Some(*id) != integration && !nullish(get(metadata, key)))
     .map(|(_, _, label)| label)
 }
 
@@ -256,7 +259,7 @@ fn resolve_work_item_repository(
     let signal = get(get(item, "metadata"), "repository")
         .as_str()
         .unwrap_or("");
-    let external = external_repository_id(args.integration, metadata);
+    let external = external_repository_id(args.integration.and_then(Value::as_str), metadata);
     let linear_project = get(metadata, "linearProjectId").as_str().unwrap_or("");
     let (mapped, opaque) = mapped_repository(linear_repository_map, linear_project);
     let mapped = &mapped;
@@ -268,7 +271,8 @@ fn resolve_work_item_repository(
         }
     }
     if external.is_none()
-        && let Some(label) = other_provider_label(args.integration, metadata)
+        && let Some(label) =
+            other_provider_label(args.integration.and_then(Value::as_str), metadata)
     {
         return unlinked(format!(
             "This card comes from {label}, and no {label} repository is linked to this Factory."
@@ -352,7 +356,10 @@ fn link_order(a: &Value, b: &Value) -> std::cmp::Ordering {
         (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
         _ => std::cmp::Ordering::Equal,
     };
-    by_position.then_with(|| str_of(get(a, "createdAt")).cmp(str_of(get(b, "createdAt"))))
+    by_position.then_with(|| {
+        let text = |v: &Value| get(v, "createdAt").as_str().unwrap_or_default().to_string();
+        text(a).cmp(&text(b))
+    })
 }
 
 fn resolve_environment_repositories(args: &RepositoryArgs) -> Result<Vec<Value>, Failure> {
@@ -441,7 +448,8 @@ fn bound_repository(
     } else {
         Vec::new()
     };
-    let slug = str_of(get(&linked, "slug"));
+    let slug = template(linked.get("slug"));
+    let slug = slug.as_str();
     if !truthy(&linked)
         || !candidates.iter().any(|c| c == slug)
         || !current_links.iter().any(|c| get(c, "id") == bound)
@@ -456,7 +464,7 @@ fn bound_repository(
         unnamed: Some(
             environment
                 .iter()
-                .map(|repository| str_of(get(repository, "slug")).to_string())
+                .map(|repository| template(repository.get("slug")))
                 .collect(),
         ),
     }))
@@ -503,8 +511,8 @@ pub fn repository_chosen_by_run(item: &Value, slug: &str) -> bool {
     let metadata = get(item, "metadata");
     let choice = get(metadata, "repositoryChoice");
     matches!(choice, Value::Object(_) | Value::Array(_))
-        && str_of(get(metadata, "repository")) == slug
-        && str_of(get(choice, "slug")) == slug
+        && get(metadata, "repository").as_str() == Some(slug)
+        && get(choice, "slug").as_str() == Some(slug)
 }
 
 /// `runRepositoryInstruction`: the plugin instruction naming where the run works.
@@ -556,5 +564,5 @@ pub fn session_repository_slug(
     if !truthy(&repository) {
         return Err(Failure::error("Factory session repository not found"));
     }
-    Ok(str_of(get(&repository, "slug")).to_string())
+    Ok(template(repository.get("slug")))
 }

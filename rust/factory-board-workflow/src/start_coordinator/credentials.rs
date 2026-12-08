@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::js::{get, not_a_function, object, str_of, template, to_js_string, truthy};
+use super::js::{not_a_function, object, template, to_js_string, truthy};
 use super::ports::{Failure, StartConfig, StartPorts, call_array, warn};
 
 /// How long a hydrated snapshot is considered fresh.
@@ -164,11 +164,10 @@ impl<'a> TenantStore<'a> {
                     "Cannot read properties of null (reading 'scope')",
                 ));
             }
-            if str_of(get(record, "scope")) == wanted {
-                connected.insert(
-                    str_of(get(record, "provider")).to_string(),
-                    record.get("credential").is_some(),
-                );
+            if record.get("scope").and_then(Value::as_str) == Some(wanted)
+                && let Some(provider) = record.get("provider").and_then(Value::as_str)
+            {
+                connected.insert(provider.to_string(), record.get("credential").is_some());
             }
         }
         self.stores.snapshots.borrow_mut().insert(

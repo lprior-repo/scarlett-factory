@@ -1,25 +1,25 @@
 credential-snapshot-never-fresh @@@ src/start_coordinator/credentials.rs @@@ const SNAPSHOT_TTL_MS: i64 = 15_000; @@@ const SNAPSHOT_TTL_MS: i64 = 0;
 credential-init-always-retried @@@ src/start_coordinator/credentials.rs @@@ const INIT_RETRY_MS: i64 = 15_000; @@@ const INIT_RETRY_MS: i64 = 0;
 credential-factory-scope-reads-user @@@ src/start_coordinator/credentials.rs @@@ == Some\("factory"\) @@@ == Some("never")
-credential-usable-check-dropped @@@ src/start_coordinator/credentials.rs @@@ && self\.usable\(model\) @@@ && false
-credential-gateway-default-dropped @@@ src/start_coordinator/credentials.rs @@@ \.contains_key\(MASTRA_GATEWAY_PROVIDER\) @@@ .contains_key("no-gateway")
+credential-usable-check-dropped @@@ src/start_coordinator/credentials.rs @@@ if self\.usable\(model\) \{ @@@ if false {
+credential-gateway-default-dropped @@@ src/start_coordinator/credentials.rs @@@ self\.has\(MASTRA_GATEWAY_PROVIDER\) @@@ self.has("no-gateway")
 credential-anthropic-default-changed @@@ src/start_coordinator/credentials.rs @@@ "anthropic/claude-fable-5" @@@ "anthropic/claude-other-5"
 credential-openai-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "openai" => "openai-codex", @@@ "openai" => "openai",
 credential-kimi-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "kimi-code-plan-cn" => "kimi-for-coding", @@@ "kimi-code-plan-cn" => "kimi-code-plan-cn",
 credential-mastra-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "mastra" => MASTRA_GATEWAY_PROVIDER, @@@ "mastra" => "mastra",
 credential-prime-warn-drops-scope @@@ src/start_coordinator/credentials.rs @@@ \s*\("credentialScope", self\.scope\.clone\(\)\), @@@ 
 credential-deployment-providers-ignored @@@ src/start_coordinator/credentials.rs @@@ \|\| self\.deployment_providers\.iter\(\)\.any\(\|p\| p == provider\) @@@ || false
-credential-failed-init-forgotten @@@ src/start_coordinator/credentials.rs @@@ self\.failed_init_at = Some\(self\.now_ms\); @@@ self.failed_init_at = None;
-credential-stored-before-failure-kept @@@ src/start_coordinator/credentials.rs @@@ self\.fetched_at = self\.now_ms; @@@ self.fetched_at = 0;
-hydration-hybrid-scope-is-user @@@ src/start_coordinator/hydration.rs @@@ scope == "factory" \|\| scope == "hybrid" @@@ scope == "factory"
+credential-failed-init-forgotten @@@ src/start_coordinator/credentials.rs @@@ failed_init_at\.set\(Some\(self\.now_ms\)\); @@@ failed_init_at.set(None);
+credential-stored-before-failure-kept @@@ src/start_coordinator/credentials.rs @@@ fetched_at: self\.now_ms, @@@ fetched_at: 0,
+hydration-hybrid-scope-is-user @@@ src/start_coordinator/hydration.rs @@@ Some\("factory" \| "hybrid"\) @@@ Some("factory")
 hydration-user-default-model-dropped @@@ src/start_coordinator/hydration.rs @@@ model_id: truthy\(model_id\)\.then\(\|\| model_id\.clone\(\)\), @@@ model_id: None,
 hydration-org-not-trimmed @@@ src/start_coordinator/hydration.rs @@@ org_id\.trim_matches\(is_js_whitespace\) @@@ org_id
 hydration-unresolved-org-never-marked @@@ src/start_coordinator/hydration.rs @@@ != &Value::Bool\(true\) \{ @@@ != &Value::Bool(true) && false {
 hydration-subagent-execute-skipped @@@ src/start_coordinator/hydration.rs @@@ \["explore", "plan", "execute"\] @@@ ["explore", "plan"]
-hydration-falsy-default-model-kept @@@ src/start_coordinator/hydration.rs @@@ args\.default_model_id\.filter\(truthy\) @@@ args.default_model_id
+hydration-falsy-default-model-kept @@@ src/start_coordinator/hydration.rs @@@ args\.default_model_id\.filter\(\|model\| model\.truthy\) @@@ args.default_model_id
 hydration-switch-warning-text @@@ src/start_coordinator/hydration.rs @@@ Failed to apply scoped default model @@@ Failed to apply default model
-semantics-pull-request-source-inverted @@@ src/start_coordinator/semantics.rs @@@ str_of\(get\(s, "sourceType"\)\) == "pull-request" @@@ str_of(get(s, "sourceType")) != "pull-request"
-semantics-review-seat-inverted @@@ src/start_coordinator/semantics.rs @@@ str_of\(get\(runner, "context"\)\) != "review" @@@ str_of(get(runner, "context")) == "review"
+semantics-pull-request-source-inverted @@@ src/start_coordinator/semantics.rs @@@ == Some\("pull-request"\) @@@ != Some("pull-request")
+semantics-review-seat-inverted @@@ src/start_coordinator/semantics.rs @@@ \.and_then\(Value::as_str\) != Some\("review"\) @@@ .and_then(Value::as_str) == Some("review")
 semantics-factory-authored-ignored @@@ src/start_coordinator/semantics.rs @@@ \|\| get\(metadata, "factoryAuthored"\) == &Value::Bool\(true\) @@@ || false
 semantics-default-board @@@ src/start_coordinator/semantics.rs @@@ Value::String\("work"\.to_string\(\)\) @@@ Value::String("main".to_string())
 repository-environment-duplicate-not-preferred @@@ src/start_coordinator/repository.rs @@@ \.filter\(\|m\| m\.in_environment\) @@@ .filter(|m| !m.in_environment)
@@ -30,16 +30,49 @@ repository-run-instruction-prefix @@@ src/start_coordinator/repository.rs @@@ in
 repository-unnamed-instruction-prefix @@@ src/start_coordinator/repository.rs @@@ \|\| instruction\.starts_with\(UNNAMED_REPOSITORY_INSTRUCTION\) @@@ || false
 repository-elsewhere-hint-dropped @@@ src/start_coordinator/repository.rs @@@ if repository\.slug == own_slug \{ @@@ if true {
 session-untrusted-existing-allowed @@@ src/start_coordinator/session.rs @@@ if truthy\(&existing\) \{\s*let message @@@ if false { let message
-session-trusted-resource-ignores-existing @@@ src/start_coordinator/session.rs @@@ if resource\.is_null\(\) \{ @@@ if true {
+session-trusted-resource-ignores-existing @@@ src/start_coordinator/session.rs @@@ Some\(resource\) if !resource\.is_null\(\) @@@ Some(resource) if false
 session-user-context-always-replaced @@@ src/start_coordinator/session.rs @@@ let has_user = matches!\(\s*entries\.get\("user"\),\s*Some\(Value::Object\(_\) \| Value::Array\(_\)\)\s*\); @@@ let has_user = false;
 coordinator-mismatch-always-refused @@@ src/start_coordinator.rs @@@ if !same && !repository_chosen_by_run\(&run\.item, &repository\.slug\) \{ @@@ if !same {
-coordinator-system-actor-dropped @@@ src/start_coordinator.rs @@@ Value::Null if str_of\(user_id\)\.starts_with\("factory-project:"\) => kind\("system"\), @@@ Value::Null if false => kind("system"),
-coordinator-rejection-status @@@ src/start_coordinator.rs @@@ == "rejected" @@@ == "denied"
-coordinator-non-review-role-reviews @@@ src/start_coordinator.rs @@@ != "review"\s*\|\| @@@ == "review" ||
+coordinator-system-actor-dropped @@@ src/start_coordinator.rs @@@ Some\(Value::String\(id\)\) => id\.starts_with\("factory-project:"\), @@@ Some(Value::String(_)) => false,
+coordinator-rejection-status @@@ src/start_coordinator.rs @@@ == Some\("rejected"\) @@@ == Some("denied")
+coordinator-non-review-role-reviews @@@ src/start_coordinator.rs @@@ \.as_str\(\) != Some\("review"\)\s*\|\| @@@ .as_str() == Some("review") ||
 coordinator-board-load-skipped @@@ src/start_coordinator.rs @@@ if !self\.config\.has_boards \{ @@@ if true {
-coordinator-base-ref-non-string @@@ src/start_coordinator.rs @@@ \(metadata\.is_string\(\) && truthy\(metadata\)\) @@@ truthy(metadata)
+coordinator-base-ref-non-string @@@ src/start_coordinator.rs @@@ \.filter\(\|m\| m\.is_string\(\) && truthy\(m\)\) @@@ .filter(|m| truthy(m))
 coordinator-stored-metadata-trust @@@ src/start_coordinator.rs @@@ externally_authored\(get\(stored, "externalSource"\), get\(stored, "metadata"\)\) @@@ false
-semantics-dependabot-is-issue @@@ src/start_coordinator/semantics.rs @@@ => "github-dependabot-alert" @@@ => "github-issue"
-semantics-linear-is-issue @@@ src/start_coordinator/semantics.rs @@@ "linear" => "linear-issue", @@@ "linear" => "github-issue",
-semantics-gitlab-issue-is-manual @@@ src/start_coordinator/semantics.rs @@@ "gitlab" => "gitlab-issue", @@@ "gitlab" => "manual",
-semantics-github-issue-is-manual @@@ src/start_coordinator/semantics.rs @@@ "github" => "github-issue", @@@ "github" => "manual",
+js-truthy-single-char-string @@@ src/start_coordinator/js.rs @@@ Value::String\(s\) => !s\.is_empty\(\), @@@ Value::String(s) => s.len() > 1,
+js-truthy-zero @@@ src/start_coordinator/js.rs @@@ n\.as_f64\(\)\.is_some_and\(\|x\| x != 0\.0\) @@@ n.as_f64().is_some()
+js-array-join-separator @@@ src/start_coordinator/js.rs @@@ \.join\(","\) @@@ .join(", ")
+js-array-null-element-text @@@ src/start_coordinator/js.rs @@@ item\.is_null\(\) \{\s*String::new\(\) @@@ item.is_null() { "null".to_string()
+js-object-text @@@ src/start_coordinator/js.rs @@@ "\[object Object\]"\.to_string\(\) @@@ "[object]".to_string()
+js-empty-string-nullish @@@ src/start_coordinator/js.rs @@@ pub fn nullish\(value: &Value\) -> bool \{\s*value\.is_null\(\) @@@ pub fn nullish(value: &Value) -> bool { value.is_null() || value.as_str() == Some("")
+js-undefined-template @@@ src/start_coordinator/js.rs @@@ \|\| "undefined"\.to_string\(\) @@@ || "null".to_string()
+js-read-null-wording @@@ src/start_coordinator/js.rs @@@ Cannot read properties of null \(reading '\{key\}'\) @@@ Cannot read property of null (reading '{key}')
+js-read-undefined-wording @@@ src/start_coordinator/js.rs @@@ Cannot read properties of undefined \(reading '\{key\}'\) @@@ Cannot read property of undefined (reading '{key}')
+js-strict-eq-objects-equal @@@ src/start_coordinator/js.rs @@@ \(Some\(Value::Object\(_\) \| Value::Array\(_\)\), _\)\s*\| \(_, Some\(Value::Object\(_\) \| Value::Array\(_\)\)\) => false, @@@ (Some(Value::Bool(_)), _) => false,
+js-number-fixed-limit @@@ src/start_coordinator/js.rs @@@ n <= 21 \{\s*format!\(\s*"\{digits\}\{\}" @@@ n <= 20 { format!("{digits}{}"
+js-prototype-constructor-dropped @@@ src/start_coordinator/js.rs @@@ "constructor", @@@ "constructor_",
+js-prototype-proto-object-dropped @@@ src/start_coordinator/js.rs @@@ None if role == "__proto__" @@@ None if role == "__proto_"
+semantics-grants-runner-null-tolerated @@@ src/start_coordinator/semantics.rs @@@ read\(runner, "context"\)\? @@@ read(runner, "context").unwrap_or(None)
+semantics-phases-iterate-reversed @@@ src/start_coordinator/semantics.rs @@@ for \(key, phase\) in phases \{\s*if grants @@@ for (key, phase) in phases.iter().rev() { if grants
+semantics-last-review-phase-wins @@@ src/start_coordinator/semantics.rs @@@ review = Some\(key\.as_str\(\)\);\s*break; @@@ review = Some(key.as_str());
+semantics-self-review-pass-dropped @@@ src/start_coordinator/semantics.rs @@@ && !grants\(phase, "factory_review_source"\)\? @@@ && false
+semantics-pull-request-plural @@@ src/start_coordinator/semantics.rs @@@ Some\("pull-request"\) @@@ Some("pull-requests")
+semantics-sources-filter-wording @@@ src/start_coordinator/semantics.rs @@@ \(intermediate value\) \?\? \[\]\)\.filter @@@ (intermediate value) ?? []).map
+semantics-gitlab-not-provider @@@ src/start_coordinator/semantics.rs @@@ Some\("gitlab"\) => true, @@@ Some("gitlab") => false,
+semantics-github-dependabot-provider @@@ src/start_coordinator/semantics.rs @@@ != Some\("dependabot-alert"\) @@@ == Some("dependabot-alert")
+semantics-github-not-provider @@@ src/start_coordinator/semantics.rs @@@ Some\("github"\) => get @@@ Some("github") => false && get
+coordinator-first-stage-is-last @@@ src/start_coordinator.rs @@@ items\.first\(\)\.cloned\(\) @@@ items.last().cloned()
+coordinator-principal-prefix-colon @@@ src/start_coordinator.rs @@@ starts_with\("factory-project:"\) @@@ starts_with("factory-project")
+coordinator-numeric-user-id-tolerated @@@ src/start_coordinator.rs @@@ Some\(_\) => \{\s*return Err\(Failure::type_error\("userId\?\.startsWith is not a function"\)\);\s*\} @@@ Some(_) => false,
+coordinator-kickoff-key-null @@@ src/start_coordinator.rs @@@ template\(request\.get\("kickoffKey"\)\) @@@ js::to_js_string(get(request, "kickoffKey"))
+coordinator-rejected-reason-dropped @@@ src/start_coordinator.rs @@@ transition\.get\("reason"\)\.map\(js::to_js_string\) @@@ None::<String>
+coordinator-model-split-tolerated @@@ src/start_coordinator/credentials.rs @@@ if truthy\(current\) \{ @@@ if current.is_string() {
+credential-ttl-boundary-inclusive @@@ src/start_coordinator/credentials.rs @@@ self\.now_ms - self\.fetched_at\(\) < SNAPSHOT_TTL_MS @@@ self.now_ms - self.fetched_at() <= SNAPSHOT_TTL_MS
+credential-backoff-boundary-inclusive @@@ src/start_coordinator/credentials.rs @@@ self\.now_ms - at < INIT_RETRY_MS @@@ self.now_ms - at <= INIT_RETRY_MS
+credential-record-without-credential-connected @@@ src/start_coordinator/credentials.rs @@@ record\.get\("credential"\)\.is_some\(\) @@@ true
+session-absent-org-equals-null @@@ src/start_coordinator/session.rs @@@ !strict_eq\(session\.get\("orgId"\), request\.get\("orgId"\)\) @@@ session.get("orgId").unwrap_or(&Value::Null) != request.get("orgId").unwrap_or(&Value::Null)
+session-resource-requires-truthy-session-id @@@ src/start_coordinator/session.rs @@@ if strict_eq\(resource, session_id\) \{ @@@ if strict_eq(resource, session_id) && session_id.is_some_and(truthy) {
+repository-prototype-key-resolved @@@ src/start_coordinator/repository.rs @@@ _ if super::js::is_prototype_function\(key\) @@@ _ if false
+repository-connections-wording @@@ src/start_coordinator/repository.rs @@@ connections\.filter is not a function or its return value is not iterable @@@ connections is not iterable
+repository-connection-null-element-tolerated @@@ src/start_coordinator/repository.rs @@@ read\(Some\(&connection\), "integrationId"\)\? @@@ read(Some(&connection), "integrationId").unwrap_or(None)
+repository-absent-project-id-sent-null @@@ src/start_coordinator/repository.rs @@@ fn connection_args\(args: &RepositoryArgs\) -> Value \{\s*object\(vec!\[\s*\("orgId", args\.org_id\.cloned\(\)\),\s*\("factoryProjectId", args\.factory_project_id\.cloned\(\)\) @@@ fn connection_args(args: &RepositoryArgs) -> Value { object(vec![("orgId", args.org_id.cloned()), ("factoryProjectId", Some(args.factory_project_id.cloned().unwrap_or(Value::Null)))

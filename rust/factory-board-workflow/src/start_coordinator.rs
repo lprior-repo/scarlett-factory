@@ -18,7 +18,7 @@ pub use credentials::TenantStores;
 use hydration::{
     HydrateArgs, ModelPick, SessionModel, hydrate_factory_session, resolve_session_model,
 };
-use js::{field, get, nullish, object, path, read, str_of, template, truthy};
+use js::{field, get, nullish, object, path, read, template, truthy};
 use repository::{
     RepositoryArgs, Resolution, Resolved, is_run_repository_instruction, repository_chosen_by_run,
     resolve_run_repository_from_intake, run_repository_instruction, session_repository_slug,
@@ -64,9 +64,11 @@ impl<'a> StartCoordinator<'a> {
         }
     }
 
-    fn integration_id(&self, request: &Value) -> Result<String, Failure> {
+    fn integration_id(&self, request: &Value) -> Result<Option<Value>, Failure> {
         match &self.config.source_control {
-            SourceControlHandle::Handle { integration_id } => Ok(integration_id.clone()),
+            SourceControlHandle::Handle { integration_id } => {
+                Ok(Some(Value::String(integration_id.clone())))
+            }
             SourceControlHandle::Factory => {
                 let handle = self.ports.call("sourceControl.for", request.clone())?;
                 if !truthy(&handle) {
@@ -74,7 +76,7 @@ impl<'a> StartCoordinator<'a> {
                         "Factory source control storage is unavailable",
                     ));
                 }
-                Ok(str_of(get(&handle, "integrationId")).to_string())
+                Ok(handle.get("integrationId").cloned())
             }
         }
     }
@@ -129,7 +131,7 @@ impl<'a> StartCoordinator<'a> {
     fn run_repository(
         &self,
         request: &Value,
-        integration: &str,
+        integration: Option<&Value>,
         source: &Value,
         run: &RunItem,
     ) -> Result<(Resolved, String), Failure> {
@@ -189,7 +191,7 @@ impl<'a> StartCoordinator<'a> {
         let Some(stored) = stored else {
             return Ok(false);
         };
-        if str_of(path(request, &["workItem", "role"])) != "review"
+        if path(request, &["workItem", "role"]).as_str() != Some("review")
             || !has_pull_request(get(stored, "workItem"))?
         {
             return Ok(false);
@@ -198,7 +200,9 @@ impl<'a> StartCoordinator<'a> {
             return Ok(true);
         }
         let boards = self.ports.call("boards.load", request.clone())?;
-        let board = get(&boards, str_of(&board_for_work_item(stored)));
+        let board = board_for_work_item(stored)
+            .as_str()
+            .map_or(&Value::Null, |key| get(&boards, key));
         is_pull_request_review_phase(board, stage)
     }
 
@@ -457,17 +461,16 @@ impl<'a> StartCoordinator<'a> {
         let source = resolve_source_session(self.ports, request)?;
         let model = self.session_model(request, source.get("userId"))?;
         let run = self.run_item(request)?;
-        let (repository, own_slug) = self.run_repository(request, &integration, &source, &run)?;
+        let (repository, own_slug) =
+            self.run_repository(request, integration.as_ref(), &source, &run)?;
         let context = request_context(request);
         let stage = Self::run_stage(request, run.stored.as_ref())?;
         let attached =
             self.reviews_attached_pull_request(request, run.stored.as_ref(), stage.as_ref())?;
         let input = read(request.get("workItem"), "input")?;
         read(input, "externalSource")?;
-        let checkout = str_of(path(
-            request,
-            &["workItem", "input", "externalSource", "type"],
-        )) == "pull-request"
+        let checkout = path(request, &["workItem", "input", "externalSource", "type"]).as_str()
+            == Some("pull-request")
             || attached;
         let base_ref = Self::base_ref(request, &source, run.stored.as_ref())?;
         let untrusted = self.untrusted_trust(request, &run, checkout);

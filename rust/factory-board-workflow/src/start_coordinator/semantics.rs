@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use super::js::{get, nullish, read, str_of, truthy};
+use super::js::{get, nullish, read};
 use super::ports::Failure;
 
 /// `item.board ?? "work"`.
@@ -38,11 +38,11 @@ pub fn has_pull_request(work_item: &Value) -> Result<bool, Failure> {
 }
 
 fn grants(phase: &Value, tool: &str) -> Result<bool, Failure> {
-    if str_of(get(phase, "kind")) != "working" {
+    if get(phase, "kind").as_str() != Some("working") {
         return Ok(false);
     }
     let runner = read(Some(phase), "runner")?;
-    if str_of(read(runner, "context")?.unwrap_or(&Value::Null)) != "review" {
+    if read(runner, "context")?.and_then(Value::as_str) != Some("review") {
         return Ok(false);
     }
     Ok(get(phase, "tools")
@@ -78,12 +78,9 @@ pub fn is_pull_request_review_phase(board: &Value, stage: Option<&Value>) -> Res
 /// Whether `workItemSource(externalSource)` is a GitHub or GitLab issue or pull
 /// request: the only sources whose author can be outside the write-access circle.
 fn from_provider(source: &Value) -> bool {
-    if !truthy(source) {
-        return false;
-    }
-    match str_of(get(source, "integrationId")) {
-        "gitlab" => true,
-        "github" => str_of(get(source, "type")) != "dependabot-alert",
+    match get(source, "integrationId").as_str() {
+        Some("gitlab") => true,
+        Some("github") => get(source, "type").as_str() != Some("dependabot-alert"),
         _ => false,
     }
 }

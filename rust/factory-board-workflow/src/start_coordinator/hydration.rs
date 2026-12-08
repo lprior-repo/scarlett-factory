@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use super::credentials::TenantStore;
-use super::js::{get, nullish, object, str_of, strict_eq, truthy};
+use super::js::{get, nullish, object, strict_eq, truthy};
 use super::ports::{Failure, StartPorts, call_array, warn};
 
 /// The model scope and default model a run's session works under; `None` is
@@ -45,8 +45,8 @@ pub fn resolve_session_model(
     if !truthy(&project) || !strict_eq(project.get("orgId"), request.get("orgId")) {
         return Err(unavailable());
     }
-    let scope = str_of(get(&project, "modelScope"));
-    if scope == "factory" || scope == "hybrid" {
+    let scope = get(&project, "modelScope").as_str();
+    if matches!(scope, Some("factory" | "hybrid")) {
         return Ok(with_model("factory", get(&project, "defaultModelId")));
     }
     let org_id = request.get("orgId");
