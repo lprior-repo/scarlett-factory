@@ -715,6 +715,21 @@ const OUTPUT_PROCESSOR_STEP_IDS: [&str; 2] = [
     "processor:factory-reply-credential",
 ];
 
+fn processor_phase_matches(workflow_id: &str, input: &Value) -> bool {
+    matches!(
+        (workflow_id, input.get("phase").and_then(Value::as_str)),
+        ("code-agent-input-processor", Some("input"))
+            | ("code-agent-output-processor", Some("outputStep"))
+    )
+}
+
+fn is_processor_workflow(workflow_id: &str) -> bool {
+    matches!(
+        workflow_id,
+        "code-agent-input-processor" | "code-agent-output-processor"
+    )
+}
+
 fn processor_message_list(messages: Value, system_messages: Vec<Value>) -> Value {
     json!({
         "messages": messages,
@@ -795,71 +810,85 @@ fn output_step_output(input: &Value) -> Value {
     })
 }
 
-fn processor_phase_matches(workflow_id: &str, input: &Value) -> bool {
-    matches!(
-        (workflow_id, input.get("phase").and_then(Value::as_str)),
-        ("code-agent-input-processor", Some("input"))
-            | ("code-agent-output-processor", Some("outputStep"))
-    )
-}
-
-// Inputs the processor workflows execute as steps; anything else takes the generic
-// success body. Branches mirror the runner's switch (run-registry-CCh16a_c.js:7875-8160).
-fn processor_accepts(workflow_id: &str, input: &Value) -> bool {
-    if !matches!(
-        workflow_id,
-        "code-agent-input-processor" | "code-agent-output-processor"
-    ) {
-        return false;
+// JS truthiness for a possibly-absent value.
+fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|value| value != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
     }
-    let phase_matches = processor_phase_matches(workflow_id, input);
-    let message_list_set = input.get("messageList").is_some_and(|list| !list.is_null());
-    let messages_array = input.get("messages").is_some_and(Value::is_array);
-    (message_list_set && phase_matches)
-        || input.as_object().is_some_and(Map::is_empty)
-        || (phase_matches && messages_array)
 }
 
-// The runner calls MessageList methods in both phases: `run-registry-CCh16a_c.js:7885-7888`
-// and `:8123-8132`. A missing input fails destructuring before any hook runs.
-pub(super) fn processor_output(workflow_id: &str, input: Option<&Value>) -> Result<Value, Value> {
+// Per-step hook output. A step whose phase does not match returns `{}`. A matching
+// phase with `messageList` falsy and `messages` an array returns the built list. Missing
+// both fails PROCESSOR_MISSING_MESSAGE_LIST (run-registry-CCh16a_c.js:7879-7884).
+// `messages.map` runs before `makeMessageSourceChecker` (:7885-7888, :8131-8132).
+// A missing input fails destructuring before any hook runs.
+pub(super) fn processor_output(
+    workflow_id: &str,
+    step_id: &str,
+    input: Option<&Value>,
+) -> Result<Value, Value> {
     let Some(input) = input else {
         return Err(json!({
             "message": "Cannot destructure property 'phase' of 'input' as it is undefined.",
             "name": "TypeError"
         }));
     };
-    let message_list_set = input.get("messageList").is_some_and(|list| !list.is_null());
-    if message_list_set && processor_phase_matches(workflow_id, input) {
+    if !processor_phase_matches(workflow_id, input) {
+        return Ok(json!({}));
+    }
+    let message_list = js_truthy(input.get("messageList"));
+    let messages = input.get("messages");
+    if !message_list && !js_truthy(messages) {
+        let processor = step_id.strip_prefix("processor:").unwrap_or(step_id);
+        let phase = if workflow_id == "code-agent-input-processor" {
+            "processInput"
+        } else {
+            "processOutputStep"
+        };
+        return Err(json!({
+            "message": format!("Processor {processor} requires messageList or messages for {phase} phase"),
+            "domain": "MASTRA_WORKFLOW",
+            "category": "USER",
+            "code": "PROCESSOR_MISSING_MESSAGE_LIST",
+            "details": {}
+        }));
+    }
+    let message = match messages {
+        Some(Value::Array(_)) => None,
+        None => Some("Cannot read properties of undefined (reading 'map')"),
+        Some(Value::Null) => Some("Cannot read properties of null (reading 'map')"),
+        Some(_) => Some("messages.map is not a function"),
+    };
+    if let Some(message) = message {
+        return Err(json!({"message": message, "name": "TypeError"}));
+    }
+    if message_list {
         return Err(json!({
             "message": "checkedMessageList.makeMessageSourceChecker is not a function",
             "name": "TypeError"
         }));
     }
-    let messages_array = input.get("messages").is_some_and(Value::is_array);
-    let phase = input.get("phase").and_then(Value::as_str);
-    Ok(match (workflow_id, phase) {
-        ("code-agent-input-processor", Some("input")) if messages_array => task_state_output(input),
-        ("code-agent-output-processor", Some("outputStep")) if messages_array => {
-            output_step_output(input)
-        }
-        _ => json!({}),
+    Ok(match workflow_id {
+        "code-agent-input-processor" => task_state_output(input),
+        _ => output_step_output(input),
     })
 }
 
-// Every step of a processor workflow shares one hook output, so it is computed once.
+// Each step runs its own hook, so a missing-messages failure names its processor.
 fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value {
     let step_ids: &[&str] = match workflow_id {
         "code-agent-input-processor" => &INPUT_PROCESSOR_STEP_IDS,
         "code-agent-output-processor" => &OUTPUT_PROCESSOR_STEP_IDS,
         _ => &["processor:task-state"],
     };
-    let outcome = processor_output(workflow_id, input.as_ref());
     let run = dev::workflow::engine::run_steps(
         step_ids,
         input,
         || Utc::now().timestamp_millis(),
-        |_, _| outcome.clone(),
+        |step_id, input| processor_output(workflow_id, step_id, input),
     );
     dev::workflow::engine::response(run_id, run)
 }
@@ -904,16 +933,13 @@ pub(super) async fn start_workflow_run(
     }
 
     let result = match input_data {
-        Some(input_data) if processor_accepts(workflow_id, &input_data) => {
-            processor_run(workflow_id, run_id, Some(input_data))
-        }
-        None => processor_run(workflow_id, run_id, None),
-        Some(input_data) => json!({
+        Some(input_data) if !is_processor_workflow(workflow_id) => json!({
             "runId": run_id,
             "status": "success",
             "result": {"output": input_data},
             "steps": {"input": input_data}
         }),
+        input_data => processor_run(workflow_id, run_id, input_data),
     };
     if !stored_run
         && !matches!(
@@ -1132,7 +1158,23 @@ pub(super) async fn handle(
                         );
                     }
                 };
-                let exists = run_exists(&storage.pool, workflow_id, run_id).await;
+                let mut exists = run_exists(&storage.pool, workflow_id, run_id).await;
+                // Original createRun({runId}) without a lookup for these routes
+                // (workflows-BgvRRJka.js:458-500, :546-574, :1103-1140).
+                if matches!(exists, Ok(false))
+                    && matches!(
+                        segments.get(1).copied(),
+                        Some("start-async" | "stream" | "stream-legacy")
+                    )
+                {
+                    exists = match ephemeral_runs().lock() {
+                        Ok(mut runs) => {
+                            runs.insert((String::from(*workflow_id), String::from(run_id)));
+                            Ok(true)
+                        }
+                        Err(_) => Err(sqlx::Error::PoolClosed),
+                    };
+                }
                 match exists {
                     Ok(true) => {
                         if segments.get(1) == Some(&"stream")

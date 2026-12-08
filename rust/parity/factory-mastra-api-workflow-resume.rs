@@ -95,7 +95,7 @@ fn resume_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
         &OTHER_STEPS,
         Some(replay.input.clone()),
         || replay.now,
-        |_, input| processor_output(replay.workflow_id, input),
+        |step_id, input| processor_output(replay.workflow_id, step_id, input),
     );
     if let Some(Value::Object(goal)) = run.steps.get_mut(GOAL_STATE) {
         goal.insert("payload".to_owned(), json!({}));
@@ -220,7 +220,15 @@ fn step_events(
         let stored = id == TASK_STATE;
         let resumed = resume && stored;
         let started_at = &record["startedAt"];
-        let start = step_record(replay, stored, resumed, "running", started_at, payload, vec![]);
+        let start = step_record(
+            replay,
+            stored,
+            resumed,
+            "running",
+            started_at,
+            payload,
+            vec![],
+        );
         let result = step_record(
             replay,
             stored,
