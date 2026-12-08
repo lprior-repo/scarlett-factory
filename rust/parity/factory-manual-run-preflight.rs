@@ -240,7 +240,7 @@ pub(super) async fn handle(
         input: &start.input,
     };
     match factory_manual_run_start::start(
-        &storage.pool,
+        &storage,
         &storage.split_window,
         &feed,
         &controller,

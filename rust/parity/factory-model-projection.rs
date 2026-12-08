@@ -79,7 +79,7 @@ pub(super) enum CredentialKind {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum CredentialScope {
+pub(crate) enum CredentialScope {
     User,
     Org,
 }

@@ -11,10 +11,12 @@ use dev::session_runtime::{SessionError, SessionRegistry};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 
+use super::ProjectReads;
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_metrics_storage::SplitWindow;
 use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
+use super::factory_tenant_credentials::prime_tenant_credentials_for_tenant;
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
 use super::factory_work_item_split_migration::{
@@ -275,7 +277,7 @@ pub(super) enum StartError {
 }
 
 pub(super) async fn start(
-    pool: &PgPool,
+    storage: &ProjectReads,
     window: &SplitWindow,
     feed: &Feed,
     controller: &impl RunStartController,
@@ -283,6 +285,7 @@ pub(super) async fn start(
     source: &SourceSession,
     accepted: &Accepted,
 ) -> Result<Started, StartError> {
+    let pool = &storage.pool;
     let (scope, session_model) = session_model(pool, request.project).await?;
     let stored = accepted.card.stored.as_ref();
     let item_metadata = match stored {
@@ -348,12 +351,7 @@ pub(super) async fn start(
         }
     }
     controller.set_state(request.session, state).await?;
-    controller
-        .call(
-            "primeTenantCredentialsForTenant",
-            vec![json!({"orgId": LOCAL, "userId": LOCAL, "credentialScope": scope})],
-        )
-        .await?;
+    prime_tenant_credentials_for_tenant(pool, &storage.sandbox_env_key, LOCAL, LOCAL, scope).await;
 
     let context_model = (request.role == "review").then_some(REVIEW_MODEL);
     let pinned = item_metadata
