@@ -35,7 +35,8 @@ CREATE TABLE factory_board_items (
     metadata jsonb,
     revision integer NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    changed_at timestamptz
 );
 CREATE TABLE factory_work_item_sources (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -51,6 +52,13 @@ CREATE TABLE factory_work_item_sources (
     metadata jsonb,
     role text,
     created_at timestamptz NOT NULL DEFAULT now(),
+    key text,
+    state text,
+    labels jsonb NOT NULL DEFAULT '[]',
+    author text,
+    revision integer NOT NULL DEFAULT 1,
+    synced_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (org_id, factory_project_id, provider, external_id)
 );
 ";
@@ -418,7 +426,7 @@ async fn provider_sync_writes_only_board_keys_that_change() -> Result<(), String
 }
 
 #[tokio::test]
-async fn provider_owned_key_fails_closed_without_writing() -> Result<(), String> {
+async fn provider_owned_key_writes_the_source_and_leaves_the_board() -> Result<(), String> {
     let fixture = Fixture::new().await?;
     let pool = &fixture.pool;
     insert_board(
@@ -445,19 +453,36 @@ async fn provider_owned_key_fails_closed_without_writing() -> Result<(), String>
     .await?;
     let store = PgWorkItemStore::new(pool.clone());
 
-    let result = store
+    store
         .sync_card(
             "org-a",
             "item",
             "user",
             patch(&[("draft", Some(json!(true)))]),
         )
-        .await;
-    assert!(result.is_err_and(|message| message.starts_with("gap:")));
+        .await?;
+
     assert_eq!(
         board_row(pool, "item").await?,
         (Some(json!({"note": "kept"})), 0)
     );
+    let row = sqlx::query(
+        "SELECT metadata, revision, synced_at IS NOT NULL AS synced, \
+                (SELECT changed_at IS NOT NULL FROM factory_board_items \
+                 WHERE work_item_id = 'item') AS changed \
+         FROM factory_work_item_sources WHERE work_item_id = 'item'",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(err)?;
+    let metadata: Option<Value> = row.try_get("metadata").map_err(err)?;
+    assert_eq!(
+        metadata.as_ref().and_then(|m| m.get("draft")),
+        Some(&json!(true))
+    );
+    assert_eq!(row.try_get::<i32, _>("revision").map_err(err)?, 2);
+    assert!(row.try_get::<bool, _>("synced").map_err(err)?);
+    assert!(row.try_get::<bool, _>("changed").map_err(err)?);
     fixture.close().await
 }
 

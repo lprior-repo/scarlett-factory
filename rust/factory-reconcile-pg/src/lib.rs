@@ -4,8 +4,8 @@
 //! [`factory_reconcile::issue_reconciler::WorkItemStore`].
 //!
 //! Tables are `factory_projects`, `factory_board_items` and `factory_work_item_sources`. A
-//! provider-owned key, a provider other than GitHub, or a legacy review board fails closed with a
-//! gap message; nothing is written in that case.
+//! provider other than GitHub, or a legacy review board, fails closed with a gap message; nothing
+//! is written in that case.
 
 mod mapping;
 
@@ -68,6 +68,7 @@ fn group_rows(rows: &[sqlx::postgres::PgRow]) -> Result<Vec<BoardRow>, String> {
 
 fn source_row(row: &sqlx::postgres::PgRow) -> Result<SourceRow, String> {
     Ok(SourceRow {
+        id: row.try_get("source_id").map_err(storage_error)?,
         integration_id: row.try_get("integration_id").map_err(storage_error)?,
         source_type: row.try_get("source_type").map_err(storage_error)?,
         workspace_id: row.try_get("workspace_id").map_err(storage_error)?,
@@ -170,7 +171,7 @@ impl WorkItemStore for PgWorkItemStore {
         let project_id: String = board.try_get("factory_project_id").map_err(storage_error)?;
         let current: Option<Value> = board.try_get("metadata").map_err(storage_error)?;
         let source_rows = sqlx::query(
-            "SELECT integration_id, source_type, workspace_id, external_id, url, \
+            "SELECT id::text AS source_id, integration_id, source_type, workspace_id, external_id, url, \
                     metadata AS source_metadata, role \
              FROM factory_work_item_sources \
              WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
@@ -186,7 +187,38 @@ impl WorkItemStore for PgWorkItemStore {
             .iter()
             .map(source_row)
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(next) = mapping::sync_plan(current.as_ref(), &sources, &metadata)? {
+        let plan = mapping::sync_plan(current.as_ref(), &sources, &metadata)?;
+        if let Some(write) = plan.source {
+            sqlx::query(
+                "UPDATE factory_work_item_sources \
+                 SET key = $3, url = $4, state = $5, labels = $6, author = $7, metadata = $8, \
+                     revision = revision + 1, synced_at = now(), updated_at = now() \
+                 WHERE org_id = $1 AND id::text = $2",
+            )
+            .bind(org_id)
+            .bind(&write.source_id)
+            .bind(write.key)
+            .bind(write.url)
+            .bind(write.state)
+            .bind(Value::Array(
+                write.labels.into_iter().map(Value::String).collect(),
+            ))
+            .bind(write.author)
+            .bind(Value::Object(write.metadata))
+            .execute(&mut *tx)
+            .await
+            .map_err(storage_error)?;
+            sqlx::query(
+                "UPDATE factory_board_items SET changed_at = now() \
+                 WHERE org_id = $1 AND work_item_id = $2",
+            )
+            .bind(org_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage_error)?;
+        }
+        if let Some(next) = plan.board {
             sqlx::query(
                 "UPDATE factory_board_items \
                  SET metadata = $3, revision = revision + 1, updated_at = now() \
