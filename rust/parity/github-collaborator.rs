@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use chrono::{DateTime, Utc};
 use factory_github::js::js_number_string;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
@@ -26,6 +27,8 @@ const JWT_LIFETIME_SECS: u64 = 600;
 /// The original's collaborator cache lifetime and size bound.
 const COLLABORATOR_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const COLLABORATOR_CACHE_MAX_ENTRIES: usize = 1000;
+/// Octokit's installation-token cache lifetime: one minute inside GitHub's one-hour token.
+const INSTALLATION_TOKEN_CACHE_TTL: Duration = Duration::from_secs(59 * 60);
 
 /// The GitHub App credentials the collaborator lookup signs with. Clones share one lookup cache.
 #[derive(Clone)]
@@ -43,6 +46,7 @@ pub(crate) struct GithubAppAuth {
 struct CollaboratorLookups {
     cache: Mutex<IndexMap<String, CachedPermission>>,
     in_flight: Mutex<HashMap<String, Shared<BoxFuture<'static, Option<String>>>>>,
+    tokens: Mutex<HashMap<String, CachedToken>>,
 }
 
 struct CachedPermission {
@@ -50,9 +54,15 @@ struct CachedPermission {
     expires_at: Instant,
 }
 
+struct CachedToken {
+    token: String,
+    expires_at: Instant,
+}
+
 #[derive(Deserialize)]
 struct InstallationToken {
     token: String,
+    expires_at: String,
 }
 
 #[derive(Deserialize)]
@@ -152,36 +162,71 @@ impl GithubAppAuth {
         async move { task.await.ok().flatten() }.boxed().shared()
     }
 
-    /// One uncached lookup: an installation token, then the collaborator's permission.
+    /// One uncached lookup: the installation's token (shared by every login on it), then the
+    /// collaborator's permission. A 401 drops the cached token so the next lookup mints one.
     async fn fetch_permission(
         &self,
         installation_id: f64,
         repository: &str,
         login: &str,
     ) -> Option<String> {
+        let token = self.installation_token(installation_id).await?;
+        let response = self
+            .client
+            .get(format!(
+                "{API_BASE}/repos/{repository}/collaborators/{login}/permission"
+            ))
+            .bearer_auth(&token)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header(reqwest::header::USER_AGENT, "scarlett-factory")
+            .send()
+            .await
+            .ok()?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            locked(&self.lookups.tokens).remove(&js_number_string(installation_id));
+            return None;
+        }
+        let body = response.error_for_status().ok()?.bytes().await.ok()?;
+        let permission: CollaboratorPermission = serde_json::from_slice(&body).ok()?;
+        Some(permission.permission)
+    }
+
+    /// The installation's access token. Octokit's auth-app reuses a minted token until its
+    /// 59-minute cache TTL lapses (`cache.js`), and this also stops at GitHub's `expires_at`.
+    async fn installation_token(&self, installation_id: f64) -> Option<String> {
+        let key = js_number_string(installation_id);
+        if let Some(cached) = locked(&self.lookups.tokens)
+            .get(&key)
+            .filter(|cached| cached.expires_at > Instant::now())
+        {
+            return Some(cached.token.clone());
+        }
         let jwt = self.app_jwt()?;
-        let token: InstallationToken = send_json(
+        let issued: InstallationToken = send_json(
             self.client
-                .post(format!(
-                    "{API_BASE}/app/installations/{}/access_tokens",
-                    js_number_string(installation_id)
-                ))
+                .post(format!("{API_BASE}/app/installations/{key}/access_tokens"))
                 .bearer_auth(jwt)
                 .header(reqwest::header::ACCEPT, "application/vnd.github+json")
                 .header(reqwest::header::USER_AGENT, "scarlett-factory"),
         )
         .await?;
-        let permission: CollaboratorPermission = send_json(
-            self.client
-                .get(format!(
-                    "{API_BASE}/repos/{repository}/collaborators/{login}/permission"
-                ))
-                .bearer_auth(token.token)
-                .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-                .header(reqwest::header::USER_AGENT, "scarlett-factory"),
-        )
-        .await?;
-        Some(permission.permission)
+        let ttl_end = Instant::now() + INSTALLATION_TOKEN_CACHE_TTL;
+        let expires_at = DateTime::parse_from_rfc3339(&issued.expires_at)
+            .ok()
+            .map_or(ttl_end, |github| {
+                let remaining = (github.with_timezone(&Utc) - Utc::now())
+                    .to_std()
+                    .unwrap_or_default();
+                (Instant::now() + remaining).min(ttl_end)
+            });
+        locked(&self.lookups.tokens).insert(
+            key,
+            CachedToken {
+                token: issued.token.clone(),
+                expires_at,
+            },
+        );
+        Some(issued.token)
     }
 
     /// An RS256 App JWT: `iss` is the App ID, valid from a minute ago for ten minutes.
