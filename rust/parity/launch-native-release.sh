@@ -11,9 +11,4 @@ cargo +1.97.1 build --release --locked --features native-only --bin dev --manife
 binary=${CARGO_TARGET_DIR:-$app/target}/release/dev
 
 [[ ${1:-} == --build-only ]] && { printf '%s\n' "$binary"; exit 0; }
-repo=$(cd "$app/../.." && pwd)
-if [[ -z ${DATABASE_URL:-} ]] && ! grep -qE '^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=.+' "$repo/.env" 2>/dev/null; then
-  echo "launch-native-release: DATABASE_URL must be set in the environment or $repo/.env" >&2
-  exit 1
-fi
 exec env PATH=/nonexistent "$binary"
