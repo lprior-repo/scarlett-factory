@@ -62,13 +62,17 @@ SQL
   }
   normalize_json() {
     # The only intentionally ignored values are generated workflow timestamps:
-    # startedAt, endedAt, and the run snapshot's timestamp (including per-step times).
+    # startedAt, endedAt, and the run snapshot's timestamp (including per-step times); stream records also carry a generated stepCallId.
     jq -cS '
       def norm:
         if type == "object" then
           with_entries(if (.key == "startedAt" or .key == "endedAt" or .key == "timestamp")
-            then .value = "<generated-timestamp>" else .value |= norm end)
-        elif type == "array" then map(norm) else . end;
+            then .value = "<generated-timestamp>"
+            elif .key == "stepCallId" then .value = "<generated-step-call-id>"
+            else .value |= norm end)
+        elif type == "array" then map(norm)
+        elif type == "string" and contains("\u001e") then split("\u001e") | map(fromjson | norm | tojson) | join("\u001e")
+        else . end;
       if type == "object" and has("body") then .body |= norm else norm end
     ' "$1"
   }
@@ -86,7 +90,7 @@ SQL
   }
 
   replay() {
-    local input=${1:-$ROOT/factory-mastra-api-workflows-inputs.jsonl}
+    local input=${1:-$ROOT/$INPUTS}
     while IFS= read -r line; do
       [[ -n $line ]] || continue
       name=$(jq -r '.name' <<<"$line")
@@ -136,10 +140,11 @@ SQL
 }
 
 if [[ ${1:-} == --inner ]]; then
-  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} SOCK=${SOCK:?} ROOT=${ROOT:?} run_inner
+  INPUTS=${INPUTS:?} APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} SOCK=${SOCK:?} ROOT=${ROOT:?} run_inner
 else
   app=${1:?usage: run-factory-mastra-api-workflows-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   binary=${2:?usage: run-factory-mastra-api-workflows-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
+  INPUTS=${INPUTS:-factory-mastra-api-workflows-inputs.jsonl}
   APP=$(realpath -e -- "$app")
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -159,7 +164,7 @@ else
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" --bind "$SOCK" "$SOCK" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
-    --setenv ORACLE_RECORD_ONLY "${ORACLE_RECORD_ONLY:-}" \
+    --setenv ORACLE_RECORD_ONLY "${ORACLE_RECORD_ONLY:-}" --setenv INPUTS "${INPUTS:-factory-mastra-api-workflows-inputs.jsonl}" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv SOCK "$SOCK" --setenv ROOT "$ROOT" \
     /bin/bash "$ROOT/run-factory-mastra-api-workflows-http-oracle.sh" --inner
 fi

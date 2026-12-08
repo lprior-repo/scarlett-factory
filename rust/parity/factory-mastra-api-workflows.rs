@@ -56,6 +56,7 @@ pub(crate) async fn run_exists(
     Ok(exists || ephemeral_run_exists(workflow_id, run_id))
 }
 
+use super::factory_mastra_api_workflow_stream;
 use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
     original,
@@ -1152,7 +1153,9 @@ pub(super) async fn handle(
                         {
                             return response;
                         }
-                        if segments.get(1) == Some(&"start-async") {
+                        if let Some("start-async" | "stream" | "stream-legacy") =
+                            segments.get(1).copied()
+                        {
                             let bytes = match to_bytes(request.into_body(), 1_048_576).await {
                                 Ok(bytes) => bytes,
                                 Err(_) => {
@@ -1177,13 +1180,33 @@ pub(super) async fn handle(
                             )
                             .await
                             {
-                                Ok(body) => native_json(StatusCode::OK, body, headers),
+                                Ok(body) => match segments.get(1).copied() {
+                                    Some("stream" | "stream-legacy") => {
+                                        factory_mastra_api_workflow_stream::record_run(
+                                            workflow_id,
+                                            run_id,
+                                            &body,
+                                            segments.get(1) == Some(&"stream-legacy"),
+                                            headers,
+                                        )
+                                    }
+                                    _ => native_json(StatusCode::OK, body, headers),
+                                },
                                 Err(_) => error(
                                     StatusCode::INTERNAL_SERVER_ERROR,
                                     "Error starting workflow run",
                                     headers,
                                 ),
                             };
+                        }
+                        if let Some("observe" | "observe-stream-legacy") = segments.get(1).copied()
+                        {
+                            return factory_mastra_api_workflow_stream::observe(
+                                workflow_id,
+                                run_id,
+                                segments.get(1) == Some(&"observe-stream-legacy"),
+                                headers,
+                            );
                         }
                     }
                     Ok(false) => {
