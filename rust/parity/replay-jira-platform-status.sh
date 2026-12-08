@@ -102,7 +102,7 @@ for profile in "${cases[@]}"; do
     start_line=$(wc -l <"$fixture_log")
     clean=(env -i "PATH=$work/bin" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC
         HOST=127.0.0.1 PORT=4208 "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
-        PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
+        MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
         MASTRA_AUTO_REFRESH_PROVIDERS=false
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
         FACTORY_STATE_SECRET=jira-platform-status-native-replay
