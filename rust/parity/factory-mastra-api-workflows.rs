@@ -556,6 +556,53 @@ async fn terminal_stream_error(
     }
 }
 
+async fn run_state_conflict(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+    segment: Option<&str>,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let (rejected_status, response) = match segment {
+        Some("restart-async") => (
+            "suspended",
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "This workflow run was not active",
+                headers,
+            ),
+        ),
+        Some("time-travel-async") => (
+            "running",
+            native_json(
+                StatusCode::CONFLICT,
+                json!({
+                    "code":"WORKFLOW_TIME_TRAVEL_RUN_RUNNING",
+                    "error":"This workflow run is still running, cannot time travel"
+                }),
+                headers,
+            ),
+        ),
+        _ => return None,
+    };
+    let status = sqlx::query_scalar::<_, String>(
+        "SELECT COALESCE(snapshot->>'status', '') FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await;
+    match status {
+        Ok(Some(status)) if status == rejected_status => Some(response),
+        Ok(_) => None,
+        Err(_) => Some(error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Error getting workflow run",
+            headers,
+        )),
+    }
+}
+
 async fn create_run(
     pool: &PgPool,
     workflow_id: &str,
@@ -1091,6 +1138,17 @@ pub(super) async fn handle(
                                 headers,
                             )
                             .await
+                        {
+                            return response;
+                        }
+                        if let Some(response) = run_state_conflict(
+                            &storage.pool,
+                            workflow_id,
+                            run_id,
+                            segments.get(1).copied(),
+                            headers,
+                        )
+                        .await
                         {
                             return response;
                         }
