@@ -369,7 +369,7 @@ fn plan(input: &Transition, cur: Card, now: DateTime<Utc>) -> Option<Card> {
 /// Port of `applyStageTransition` (base.js:303): closes the last open entry of each stage leaving
 /// `old` for `new`, then appends an entry for each stage entering. Stages are whatever the
 /// `stages` column holds, so comparisons are by JSON value, as JS `includes`/`===` are.
-fn apply_stage_transition(
+pub(super) fn apply_stage_transition(
     history: &mut Vec<Value>,
     old: &[Value],
     new: &[Value],

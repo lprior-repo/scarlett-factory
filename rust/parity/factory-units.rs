@@ -169,6 +169,8 @@ mod factory_intake_test_move;
 mod factory_js_text;
 #[path = "factory-legacy-commit.rs"]
 mod factory_legacy_commit;
+#[path = "factory-legacy-reroute-store.rs"]
+mod factory_legacy_reroute_store;
 #[path = "factory-legacy-work-items.rs"]
 mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
