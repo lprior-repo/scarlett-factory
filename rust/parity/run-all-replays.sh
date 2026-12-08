@@ -52,6 +52,9 @@ replay_only=${SCARLETT_REPLAY_ONLY:-}
 # Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
 run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
 chmod 700 "$run_root"
+# Per-invocation logs outlive the run workspace; the sandbox sees only this directory.
+replay_logs_dir="$host_tmp/replay-logs/${run_root##*/}"
+mkdir -p -- "$replay_logs_dir"
 mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
 # Cargo runs inside the sandbox (fake-provider build): the shared cargo home is an overlay whose writes land
 # in a discarded tmpfs, so shipped Node code cannot change the host Cargo config or cache; rustup home found
@@ -101,14 +104,14 @@ if [[ $lab_source == /tmp/* ]]; then
   tmp_mount_args+=(--ro-bind "$lab_source" "$lab_source")
 fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
-  --bind "$run_root" "$run_root" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
+  --bind "$run_root" "$run_root" --bind "$replay_logs_dir" "$replay_logs_dir" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
   "${cargo_env[@]}" \
   --setenv PATH "$cargo_bin:$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/tmp" \
   --setenv FACTORY_FEED_CHECKS "$feed_checks_bin" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
-  --setenv REPLAY_ONLY "$replay_only" \
+  --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
@@ -130,7 +133,6 @@ failed=0
 invocations=0
 REPLAY_ONLY=${REPLAY_ONLY:-}
 summary="$RUN_ROOT/summary.tsv"
-REPLAY_LOGS="$host_tmp/replay-logs/${RUN_ROOT##*/}"
 : > "$summary"
 
 stop_server() {
@@ -346,7 +348,6 @@ run_invocation() {
     stop_server
   fi
   # Keep each invocation's full stdout+stderr beyond the run workspace's cleanup.
-  mkdir -p "$REPLAY_LOGS"
   cp -- "$setup_log" "$REPLAY_LOGS/$label.setup.log" 2>/dev/null || true
   cp -- "$run_log" "$REPLAY_LOGS/$label.run.log" 2>/dev/null || true
   if ((setup_rc == 0 && run_rc == 0)); then
