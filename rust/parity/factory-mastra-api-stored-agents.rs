@@ -118,8 +118,11 @@ async fn read_body(request: Request) -> Result<Value, BodyError> {
     serde_json::from_slice(&bytes).map_err(|_| BodyError::Json)
 }
 
-fn merged(parent: &mut Value, version: &Value) {
-    if let (Some(record), Some(config)) = (parent.as_object_mut(), version.as_object()) {
+fn merged(parent: &mut Value, version: Option<&Value>) {
+    let Some(record) = parent.as_object_mut() else {
+        return;
+    };
+    if let Some(config) = version.and_then(Value::as_object) {
         VERSION_CONFIG
             .iter()
             .filter_map(|field| {
@@ -133,15 +136,15 @@ fn merged(parent: &mut Value, version: &Value) {
             .for_each(|(field, value)| {
                 record.insert(field, value);
             });
-        if let Some(version_id) = version.get("id").cloned() {
-            record.insert("resolvedVersionId".to_owned(), version_id);
-        }
-        record.remove("favoriteCount");
-        record.remove("createdAtZ");
-        record.remove("updatedAtZ");
-        if record.get("metadata").is_some_and(Value::is_null) {
-            record.remove("metadata");
-        }
+    }
+    if let Some(version_id) = version.and_then(|version| version.get("id")).cloned() {
+        record.insert("resolvedVersionId".to_owned(), version_id);
+    }
+    record.remove("favoriteCount");
+    record.remove("createdAtZ");
+    record.remove("updatedAtZ");
+    if record.get("metadata").is_some_and(Value::is_null) {
+        record.remove("metadata");
     }
 }
 
@@ -154,10 +157,8 @@ pub(super) async fn get_resolved(
         .bind(id).bind(status).fetch_optional(pool).await?;
     Ok(row.map(|row| {
         let mut parent: Value = row.get("parent");
-        let version: Value = row.get("version");
-        if !version.is_null() {
-            merged(&mut parent, &version);
-        }
+        let version: Option<Value> = row.get("version");
+        merged(&mut parent, version.as_ref());
         parent
     }))
 }
@@ -267,10 +268,8 @@ async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response 
         .into_iter()
         .map(|row| {
             let mut parent: Value = row.get("parent");
-            let version: Value = row.get("version");
-            if !version.is_null() {
-                merged(&mut parent, &version);
-            }
+            let version: Option<Value> = row.get("version");
+            merged(&mut parent, version.as_ref());
             parent
         })
         .collect::<Vec<_>>();
@@ -782,10 +781,8 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
     let mut dependents = Vec::new();
     for row in rows {
         let mut record: Value = row.get("parent");
-        let version: Value = row.get("version");
-        if !version.is_null() {
-            merged(&mut record, &version);
-        }
+        let version: Option<Value> = row.get("version");
+        merged(&mut record, version.as_ref());
         if record.get("id").and_then(Value::as_str) == Some(id) {
             continue;
         }

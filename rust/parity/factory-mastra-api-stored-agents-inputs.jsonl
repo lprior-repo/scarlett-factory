@@ -195,3 +195,6 @@
 {"name":"ws-in-config-notobj","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"inline\",\"config\":\"bad\"}}"}
 {"name":"ws-in-valid-full","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"inline\",\"config\":{\"name\":\"x\",\"description\":\"d\",\"filesystem\":{\"provider\":\"p\",\"config\":{}},\"sandbox\":{\"provider\":\"p\",\"config\":{}},\"mounts\":{\"/m\":{\"provider\":\"p\",\"config\":{}}},\"search\":{\"bm25\":{\"k1\":1.2},\"autoIndexPaths\":[\"a\"],\"vectorConfig\":{}},\"skills\":[\"s\"],\"tools\":{\"enabled\":true,\"tools\":{\"t\":{\"requireReadBeforeWrite\":true}}},\"autoSync\":true,\"operationTimeout\":5,\"extra\":1}}}"}
 {"name":"ws-in-valid-min","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"inline\",\"config\":{\"name\":\"x\"}}}"}
+{"name":"versionless-agent-read-draft","method":"GET","path":"/api/stored/agents/bare-agent?status=draft"}
+{"name":"versionless-agent-read-default","method":"GET","path":"/api/stored/agents/bare-agent"}
+{"name":"versionless-agent-versions","method":"GET","path":"/api/stored/agents/bare-agent/versions"}

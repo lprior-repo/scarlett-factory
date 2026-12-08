@@ -71,6 +71,8 @@ SQL
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_app "$kind"
+    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -XAtq -v ON_ERROR_STOP=1 \
+      -c "INSERT INTO mastra_agents (id,status,\"authorId\",visibility,metadata,\"favoriteCount\",\"createdAt\",\"updatedAt\") VALUES ('bare-agent','draft','local','private',NULL,0,now(),now())" >/dev/null
     replay >"$LAB/$kind.jsonl"
     stop_app
     cp "$LAB/mutations" "$LAB/$kind.mutations"
