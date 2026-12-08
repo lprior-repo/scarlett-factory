@@ -2,10 +2,7 @@
 //! reads the thread, then writes its title and `mastra.om` metadata. The commit to the observation
 //! record and the group indexing run before it, and the `alreadyCovered` skip is the caller's.
 
-use std::{
-    fmt::Debug,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::fmt::Debug;
 
 use mastra_pg::thread_store::{Thread, ThreadStoreError, get_thread_by_id, patch_thread_at};
 use serde_json::{Map, Value};
@@ -59,18 +56,13 @@ pub enum PersistError {
     #[error(transparent)]
     Store(#[from] ThreadStoreError),
     #[error("the thread was aborted before its patch")]
-    Aborted,
+    Aborted(Value),
 }
 
-/// The dist's `opts.abortSignal`: checked right before the thread patch, as `throwIfAborted` is.
+/// The dist's `opts.abortSignal`, checked right before the thread patch as `throwIfAborted` is.
+/// `reason` is the signal's `reason` once aborted (any JSON value, as JS allows), `None` while live.
 pub trait AbortCheck: Debug + Sync {
-    fn is_aborted(&self) -> bool;
-}
-
-impl AbortCheck for AtomicBool {
-    fn is_aborted(&self) -> bool {
-        self.load(Ordering::SeqCst)
-    }
+    fn reason(&self) -> Option<Value>;
 }
 
 /// The patch `persist` builds from a thread it has read. Pure: no I/O.
@@ -127,8 +119,8 @@ pub async fn persist_thread(
         .map(|title| js_trim(title).to_owned());
     let patch = plan_thread_patch(&thread, input)?;
     // `throwIfAborted` runs once the thread exists and its patch is planned, before `patchThread`.
-    if abort.is_some_and(|abort| abort.is_aborted()) {
-        return Err(PersistError::Aborted);
+    if let Some(reason) = abort.and_then(|abort| abort.reason()) {
+        return Err(PersistError::Aborted(reason));
     }
     let Some(patched) = patch_thread_at(
         pool,
