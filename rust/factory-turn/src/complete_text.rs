@@ -22,9 +22,11 @@ const UNLISTED_ANTHROPIC_OUTPUT_CAP: u64 = 4_096;
 /// The `user-agent` Mastra's runtime sends, which leads the AI SDK package versions of each wire.
 const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
 const OPENAI_SDK: &str = "ai-sdk-openai/4.0.106 ai-sdk-provider-utils/5.0.81 node.js/26";
-const ANTHROPIC_SDK: &str = "ai-sdk/anthropic/3.0.137 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
+const ANTHROPIC_SDK: &str =
+    "ai-sdk/anthropic/3.0.137 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
 const GOOGLE_SDK: &str = "ai-sdk/google/3.0.140 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
-const PERPLEXITY_SDK: &str = "ai-sdk/perplexity/3.1.9 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
+const PERPLEXITY_SDK: &str =
+    "ai-sdk/perplexity/3.1.9 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
 const GATEWAY_SDK: &str = "ai-sdk/gateway/3.0.228 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
 const OPENAI_COMPATIBLE_SDK: &str =
     "ai-sdk/openai-compatible/2.0.88 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
@@ -184,8 +186,8 @@ fn models_dev_wire(provider: &str, responses_shape: bool, npm: Option<&str>) -> 
         "gemini" | "google" => Wire::GenerateContent,
         "vercel" => Wire::Gateway,
         "perplexity" => Wire::PerplexityAgent,
-        "mistral" | "groq" | "openrouter" | "deepseek" | "cerebras"
-        | "togetherai" | "deepinfra" => Wire::Chat,
+        "mistral" | "groq" | "openrouter" | "deepseek" | "cerebras" | "togetherai"
+        | "deepinfra" => Wire::Chat,
         _ if provider.contains("alibaba") => Wire::Chat,
         _ => match npm {
             Some("@ai-sdk/anthropic") => Wire::AnthropicMessages,
@@ -233,7 +235,10 @@ async fn chat_text(
     sdk: &str,
 ) -> Result<String, FactoryError> {
     let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
-    let wire = with_node_headers(chat_request(api_key, model_id, turns, ChatShape::Plain), sdk);
+    let wire = with_node_headers(
+        chat_request(api_key, model_id, turns, ChatShape::Plain),
+        sdk,
+    );
     let body = send_json(&http, &wire).await?;
     chat_content(&body)
 }
@@ -428,8 +433,10 @@ fn with_node_headers(mut wire: WireRequest, sdk: &str) -> WireRequest {
     ] {
         wire.headers.insert(name.to_owned(), value.to_owned());
     }
-    wire.headers
-        .insert("user-agent".to_owned(), format!("{MASTRA_USER_AGENT} {sdk}"));
+    wire.headers.insert(
+        "user-agent".to_owned(),
+        format!("{MASTRA_USER_AGENT} {sdk}"),
+    );
     wire
 }
 

@@ -171,9 +171,8 @@ mod tests {
 
     use serde_json::{Map, Value, json};
 
+    use super::{SessionError, SessionRegistry, SessionSpec, test_registry, test_sandboxes};
     use mastra_settings::initial_state::BootSnapshot;
-    use super::{SessionError, SessionSpec, test_registry, test_sandboxes};
-
 
     fn spec(id: &str, resource_id: &str, org_id: Option<&str>) -> SessionSpec {
         SessionSpec {

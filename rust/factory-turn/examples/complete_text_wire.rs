@@ -15,8 +15,14 @@ async fn main() {
     let system = ["Name this session."];
     let user = ["Fix the login bug"];
     let turns = [
-        Turn { speaker: Speaker::System, parts: &system },
-        Turn { speaker: Speaker::User, parts: &user },
+        Turn {
+            speaker: Speaker::System,
+            parts: &system,
+        },
+        Turn {
+            speaker: Speaker::User,
+            parts: &user,
+        },
     ];
     match complete_text(provider, model, &turns).await {
         Ok(text) => println!("{text}"),

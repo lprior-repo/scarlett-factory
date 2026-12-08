@@ -10,6 +10,7 @@ use std::fmt;
 
 pub mod agent_catalog;
 pub mod anthropic_stream;
+pub mod complete_structured;
 pub mod complete_text;
 pub mod credential_policy;
 pub mod default_model;
@@ -23,7 +24,6 @@ pub mod models_dev;
 pub mod om_model;
 pub mod om_observer;
 pub mod ports;
-pub mod complete_structured;
 pub mod provider;
 pub mod provider_endpoint;
 pub mod provider_ids;
