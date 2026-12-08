@@ -26,7 +26,8 @@ run_inner() {
 
   start_app() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 60))
-    env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory \
+    env -i PATH="$PATH" HOME="$HOME" XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config" \
+      XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory \
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
@@ -309,20 +310,36 @@ else
       echo "Refusing runtime env file: $file" >&2; exit 2;
     }
   done
-  for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq sha256sum npm node; do
+  for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq sha256sum npm node openssl tar; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-models-oracle.XXXXXX")
   printf 'Oracle scratch: %s\n' "$LAB" >&2
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
+  # Locked @mastra/core dist/capabilities overlay: extracted from the checked-in tarball the lock names,
+  # refused unless its integrity matches the lock and its version matches the mounted original.
+  REPO=$(cd -- "$ROOT/../.." && pwd -P)
+  CAP_TGZ="$REPO/vendor/mastra-core-1.87.0-alpha.12.tgz"
+  [[ "sha512-$(openssl dgst -sha512 -binary "$CAP_TGZ" | base64 -w0)" == "$(jq -r '.packages["node_modules/@mastra/core"].integrity' "$REPO/package-lock.json")" ]] || {
+    echo "Vendor tarball integrity differs from package-lock.json: $CAP_TGZ" >&2; exit 2
+  }
+  CAP_SRC="$LAB/capabilities-source"
+  mkdir -p "$CAP_SRC"
+  tar -xzf "$CAP_TGZ" -C "$CAP_SRC" package/package.json package/dist/capabilities
+  [[ $(jq -r .version "$CAP_SRC/package/package.json") == "$(jq -r .version "$APP/node_modules/@mastra/core/package.json")" ]] || {
+    echo "Mounted @mastra/core version differs from the locked tarball" >&2; exit 2
+  }
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   mkdir -p "$LAB/tmp"
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" \
     --ro-bind / / --bind "$LAB" "$LAB" \
+    --ro-bind "$CAP_SRC/package/dist/capabilities" "$APP/node_modules/@mastra/core/dist/capabilities" \
     --bind "$LAB/mastra" "$APP/.mastra" \
     --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
+    --setenv XDG_CACHE_HOME "$LAB/home/.cache" --setenv XDG_CONFIG_HOME "$LAB/home/.config" \
+    --setenv XDG_DATA_HOME "$LAB/home/.local/share" --setenv XDG_STATE_HOME "$LAB/home/.local/state" \
     --setenv SCARLETT_PARITY_PG_PORT "${SCARLETT_PARITY_PG_PORT:?}" --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv MODE "$MODE" --setenv PROBE "$PROBE" \
