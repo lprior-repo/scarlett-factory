@@ -26,12 +26,12 @@ use dev::session_runtime::{DisplayState, SessionError, SessionRegistry, SessionS
 use serde_json::{Map, Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
+use mastra_pg::mastra_memory::thread_exists;
 use mastra_pg::memory_thread_list::{
     SortDirection, ThreadFilter, ThreadListArgs, ThreadOrder, ThreadOrderField, list_threads,
 };
 use mastra_pg::thread_session_store::load_thread;
 use mastra_pg::thread_state::{ThreadStateError, ThreadStateStore};
-use mastra_pg::mastra_memory::thread_exists;
 use mastra_pg::workflow_summary_list::PerPage;
 use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -172,7 +172,12 @@ fn register_created_response(
     response: &Value,
     resource_explicit: bool,
 ) -> Result<(), SessionError> {
-    let text = |key: &str| response.get(key).and_then(Value::as_str).unwrap_or_default();
+    let text = |key: &str| {
+        response
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
     let thread_id = Some(text("threadId")).filter(|thread| !thread.is_empty());
     sessions
         .create_session(SessionSpec {
@@ -185,6 +190,7 @@ fn register_created_response(
             project_id: None,
             initial_state: Map::new(),
             repo: None,
+            saved_usage: None,
         })
         .map(|_| ())
 }
@@ -614,12 +620,15 @@ async fn session_state_response(
             Err(error) => return session_state_failure(&error, headers),
         }
     }
-    let thread_id = requested_thread.map(str::to_owned).or_else(|| own_thread.clone());
-    let serves_live = live
-        .as_ref()
-        .is_some_and(|live| serves_live_thread(live.current_thread().as_deref(), requested_thread));
+    let thread_id = requested_thread
+        .map(str::to_owned)
+        .or_else(|| own_thread.clone());
     let (state, display, running) = match &live {
-        Some(live) if serves_live => (live.state().get(), live.display_state(), live.turn_running()),
+        Some(live) => (
+            live.state().get(),
+            live.display_state(),
+            live.turn_running(),
+        ),
         _ => {
             let metadata = match &thread_id {
                 Some(thread) => match thread_metadata(pool, thread).await {
@@ -628,10 +637,13 @@ async fn session_state_response(
                 },
                 None => None,
             };
-            let display = DisplayState::restored(metadata.as_ref().and_then(|m| m.get("tokenUsage")));
+            let display =
+                DisplayState::restored(metadata.as_ref().and_then(|m| m.get("tokenUsage")));
             let state = match &live {
                 Some(live) => live.state().get(),
-                None => metadata.and_then(|m| m.as_object().cloned()).unwrap_or_default(),
+                None => metadata
+                    .and_then(|m| m.as_object().cloned())
+                    .unwrap_or_default(),
             };
             (state, display, false)
         }
@@ -685,12 +697,6 @@ async fn session_state_response(
         }),
         headers,
     )
-}
-
-/// Whether a live session answers a read for `requested`: only for the thread it is on. Any other
-/// requested thread reads its stored projection, so a live tally never shows under another thread.
-fn serves_live_thread(current: Option<&str>, requested: Option<&str>) -> bool {
-    requested.is_none_or(|requested| current == Some(requested))
 }
 
 /// `GET .../sessions/:id/threads`: the session's resource's threads, newest first, narrowed by a
@@ -1343,16 +1349,6 @@ mod session_state_tests {
             {"id": "2", "content": "b", "status": "blocked", "activeForm": "B"}
         ]);
         assert_eq!(session_tasks(Some(stored)), json!([]));
-    }
-
-    #[test]
-    fn a_live_session_answers_only_the_thread_it_is_on() {
-        use super::serves_live_thread;
-        assert!(serves_live_thread(Some("t1"), Some("t1")));
-        assert!(!serves_live_thread(Some("t1"), Some("t2")));
-        assert!(!serves_live_thread(None, Some("t2")));
-        assert!(serves_live_thread(Some("t1"), None));
-        assert!(serves_live_thread(None, None));
     }
 
     #[test]

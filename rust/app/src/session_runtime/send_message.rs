@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use factory_live_sessions::live_runs::{BlockingRun, LiveRunRegistry, Reservation};
+use factory_live_sessions::session_conversation::ThreadMetadataStore;
+use factory_live_sessions::session_sandbox_start::HostError;
 use factory_turn::FactoryError;
 use mastra_harness::run::Turn;
 
@@ -34,10 +36,11 @@ pub trait TurnRunner: Sync {
 /// Runs one turn of `prompt` on the session's current thread for its resource. The thread is
 /// held from admission until the turn returns, and the turn counts as in flight meanwhile.
 /// Its events update the pending approvals.
-pub async fn send_message<R: TurnRunner>(
+pub async fn send_message<R: TurnRunner, T: ThreadMetadataStore>(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
     runner: &R,
+    threads: &T,
     startup: &StartupPrompt,
     prompt: &str,
 ) -> Result<Turn, FactoryError> {
@@ -52,7 +55,21 @@ pub async fn send_message<R: TurnRunner>(
         .run_turn(&thread, session.resource_id(), &system, prompt)
         .await?;
     session.record_events(&turn.events);
+    persist_token_usage(session, threads, &thread)?;
     Ok(turn)
+}
+
+/// Write the session tally to the thread's `tokenUsage` metadata, so a later resume restores it.
+/// The shipped runtime writes it per step; this writes the tally once the turn's events are in,
+/// so a restart mid-turn loses that turn's steps (see the per-step feed the integrator owns).
+fn persist_token_usage<T: ThreadMetadataStore>(
+    session: &LiveSession,
+    threads: &T,
+    thread: &str,
+) -> Result<(), FactoryError> {
+    threads
+        .set_metadata(thread, "tokenUsage", session.token_usage())
+        .map_err(|HostError(message)| FactoryError(message))
 }
 
 /// Admit a run on `thread`. While another run holds the thread, wait for it to end; fail when
@@ -111,6 +128,8 @@ mod tests {
     use crate::session_runtime::prompt_context::StartupPrompt;
     use crate::session_runtime::{SessionRegistry, SessionSpec, test_registry};
     use factory_live_sessions::live_runs::LiveRunRegistry;
+    use factory_live_sessions::session_conversation::ThreadMetadataStore;
+    use factory_live_sessions::session_sandbox_start::HostError;
 
     /// The real-dist recorded events of the `tool-then-text` case, where `ask_user` parks.
     const RECORDED: &str =
@@ -153,6 +172,26 @@ mod tests {
         }
     }
 
+    /// Records the thread metadata each turn writes.
+    #[derive(Default)]
+    struct Metadata {
+        written: Mutex<Vec<(String, String, Value)>>,
+    }
+
+    impl ThreadMetadataStore for Metadata {
+        fn metadata(&self, _thread_id: &str) -> Result<Map<String, Value>, HostError> {
+            Ok(Map::new())
+        }
+
+        fn set_metadata(&self, thread_id: &str, key: &str, value: Value) -> Result<(), HostError> {
+            self.written
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((thread_id.to_owned(), key.to_owned(), value));
+            Ok(())
+        }
+    }
+
     fn session_on(
         registry: &SessionRegistry,
         thread: &str,
@@ -168,6 +207,7 @@ mod tests {
                 project_id: None,
                 initial_state: Map::new(),
                 repo: None,
+                saved_usage: None,
             })
             .unwrap_or_else(|e| panic!("{e}"))
     }
@@ -185,6 +225,7 @@ mod tests {
             &session,
             &runs,
             &runner,
+            &Metadata::default(),
             &StartupPrompt::default(),
             "Read the file.",
         )
@@ -213,6 +254,7 @@ mod tests {
             &session,
             &runs,
             &runner,
+            &Metadata::default(),
             &StartupPrompt::default(),
             "Read the file.",
         )
@@ -242,6 +284,7 @@ mod tests {
                 project_id: None,
                 initial_state: Map::new(),
                 repo: None,
+                saved_usage: None,
             })
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(std::sync::Arc::ptr_eq(&session, &switched));
@@ -249,9 +292,16 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+        send_message(
+            &session,
+            &runs,
+            &runner,
+            &Metadata::default(),
+            &StartupPrompt::default(),
+            "hi",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
         let threads = runner
             .threads
             .lock()
@@ -286,9 +336,16 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+        send_message(
+            &session,
+            &runs,
+            &runner,
+            &Metadata::default(),
+            &StartupPrompt::default(),
+            "hi",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
         let threads = runner
             .threads
             .lock()
@@ -307,9 +364,16 @@ mod tests {
             threads: Mutex::new(Vec::new()),
             events: Vec::new(),
         };
-        let err = send_message(&session, &runs, &runner, &StartupPrompt::default(), "hi")
-            .await
-            .err();
+        let err = send_message(
+            &session,
+            &runs,
+            &runner,
+            &Metadata::default(),
+            &StartupPrompt::default(),
+            "hi",
+        )
+        .await
+        .err();
         assert_eq!(err.map(|e| e.0).as_deref(), Some(PARKED));
         assert!(
             runner
@@ -318,5 +382,62 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn a_turn_persists_the_session_tally_to_its_thread() {
+        let registry = test_registry();
+        let runs = Arc::new(LiveRunRegistry::default());
+        let session = session_on(&registry, "t1");
+        let runner = Scripted {
+            threads: Mutex::new(Vec::new()),
+            events: vec![json!({
+                "type": "usage_update",
+                "usage": {"promptTokens": 3, "completionTokens": 2, "totalTokens": 5}
+            })],
+        };
+        let metadata = Metadata::default();
+        for _ in 0..2 {
+            send_message(
+                &session,
+                &runs,
+                &runner,
+                &metadata,
+                &StartupPrompt::default(),
+                "hi",
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let written = metadata
+            .written
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(written.len(), 2);
+        assert_eq!(written[1].0, "t1");
+        assert_eq!(written[1].1, "tokenUsage");
+        assert_eq!(written[1].2["promptTokens"], json!(6));
+        assert_eq!(written[1].2["totalTokens"], json!(10));
+    }
+
+    #[test]
+    fn a_switch_restores_the_saved_tally_of_the_new_thread() {
+        let registry = test_registry();
+        let session = session_on(&registry, "t1");
+        registry
+            .create_session(SessionSpec {
+                id: "s1".to_owned(),
+                owner_id: "owner-1".to_owned(),
+                resource_id: "r1".to_owned(),
+                resource_explicit: true,
+                org_id: None,
+                thread_id: Some("t2".to_owned()),
+                project_id: None,
+                initial_state: Map::new(),
+                repo: None,
+                saved_usage: Some(json!({"totalTokens": 7})),
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(session.token_usage()["totalTokens"], json!(7));
     }
 }

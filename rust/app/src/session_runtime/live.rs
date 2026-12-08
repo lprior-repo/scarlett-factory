@@ -47,6 +47,7 @@ impl LiveSession {
         thread_id: Option<String>,
         project_id: Option<String>,
         initial_state: Map<String, Value>,
+        display: DisplayState,
     ) -> Self {
         Self {
             id,
@@ -58,7 +59,7 @@ impl LiveSession {
             pending: Mutex::new(Vec::new()),
             state: LiveSessionState::new(initial_state),
             workspace: Mutex::new(None),
-            display: Mutex::new(DisplayState::default()),
+            display: Mutex::new(display),
         }
     }
 
@@ -108,6 +109,11 @@ impl LiveSession {
         self.display_slot().clone()
     }
 
+    /// The session's accumulated token tally, the value persisted as the thread's `tokenUsage`.
+    pub fn token_usage(&self) -> Value {
+        self.display_slot().token_usage()
+    }
+
     /// Attach the session's workspace host, built from the sandbox spec the session runs in.
     pub fn attach_workspace(&self, spec: &LocalSandboxSpec, repo: Option<RepoPlan>) {
         *self.workspace_slot() = Some(Attached {
@@ -117,9 +123,9 @@ impl LiveSession {
     }
 
     /// Bind the session to `thread_id`, as `session.thread.switch` does.
-    pub(super) fn switch_thread(&self, thread_id: &str) {
+    pub(super) fn switch_thread(&self, thread_id: &str, saved_usage: Option<&Value>) {
         *self.thread_slot() = Some(thread_id.to_owned());
-        self.display_slot().reset_om();
+        *self.display_slot() = DisplayState::restored(saved_usage);
     }
 
     /// Count a turn as in flight; the session is running while any turn is.

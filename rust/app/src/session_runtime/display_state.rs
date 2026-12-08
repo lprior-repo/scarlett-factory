@@ -348,6 +348,9 @@ mod tests {
     #[test]
     fn a_thread_without_saved_usage_restores_the_empty_state() {
         assert_eq!(DisplayState::restored(None), DisplayState::default());
-        assert_eq!(DisplayState::restored(Some(&json!(null))), DisplayState::default());
+        assert_eq!(
+            DisplayState::restored(Some(&json!(null))),
+            DisplayState::default()
+        );
     }
 }

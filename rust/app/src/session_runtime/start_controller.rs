@@ -130,6 +130,10 @@ impl ConversationController for RegistryStartController<'_> {
             project_id: session.factory_project_id.clone(),
             initial_state: Map::new(),
             repo: None,
+            saved_usage: self
+                .threads
+                .metadata(&session.session_id)?
+                .remove("tokenUsage"),
         };
         self.registry
             .create_session(spec)

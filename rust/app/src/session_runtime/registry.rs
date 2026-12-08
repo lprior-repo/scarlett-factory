@@ -11,6 +11,7 @@ use mastra_sandbox::local_sandbox::SandboxEnv;
 use mastra_settings::initial_state::BootSnapshot;
 use serde_json::{Map, Value};
 
+use super::display_state::DisplayState;
 use super::live::LiveSession;
 use super::start_hook::RepoPlan;
 
@@ -29,6 +30,8 @@ pub struct SessionSpec {
     pub initial_state: Map<String, Value>,
     /// The repository plan the session workspace materializes on start; `None` runs no repo setup.
     pub repo: Option<RepoPlan>,
+    /// The thread tally persisted in the thread metadata, restored when the session takes the thread.
+    pub saved_usage: Option<Value>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -107,6 +110,7 @@ impl SessionRegistry {
             spec.thread_id.clone(),
             spec.project_id.clone(),
             initial_state,
+            DisplayState::restored(spec.saved_usage.as_ref()),
         );
         session.attach_workspace(&self.sandboxes.create(&spec.id), spec.repo.clone());
         seed_session_org(&mut session, spec.org_id.as_deref()).map_err(SessionError::Host)?;
@@ -133,7 +137,7 @@ fn adopt(session: Arc<LiveSession>, spec: &SessionSpec) -> Result<Arc<LiveSessio
         .filter(|thread| !thread.is_empty())
         && session.current_thread().as_deref() != Some(thread_id)
     {
-        session.switch_thread(thread_id);
+        session.switch_thread(thread_id, spec.saved_usage.as_ref());
     }
     session.seed_org(spec.org_id.as_deref())?;
     Ok(session)
@@ -185,6 +189,7 @@ mod tests {
             project_id: None,
             initial_state: Map::new(),
             repo: None,
+            saved_usage: None,
         }
     }
 
@@ -249,6 +254,7 @@ mod tests {
             .create_session(SessionSpec {
                 initial_state,
                 repo: None,
+                saved_usage: None,
                 ..spec("s1", "r1", Some("org-1"))
             })
             .unwrap_or_else(|e| panic!("{e}"));
@@ -287,6 +293,7 @@ mod tests {
             .create_session(SessionSpec {
                 initial_state,
                 repo: None,
+                saved_usage: None,
                 ..spec("s1", "r1", Some("org-1"))
             })
             .unwrap_or_else(|e| panic!("{e}"));
