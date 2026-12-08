@@ -625,11 +625,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mastra-memory"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "mastra-pg"
 version = "0.1.0"
 dependencies = [
  "log",
  "mastra-contracts",
+ "mastra-memory",
  "serde",
  "serde_json",
  "sqlx",
