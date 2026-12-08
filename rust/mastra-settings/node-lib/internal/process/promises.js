@@ -27,6 +27,7 @@ const {
   triggerUncaughtException,
   exitCodes: { kGenericUserError },
 } = internalBinding('errors');
+const { isNativeError } = internalBinding('types');
 
 const {
   pushAsyncContext,
@@ -170,10 +171,11 @@ function hasRejectionToWarn() {
  * @returns {obj is Error}
  */
 function isErrorLike(obj) {
-  // QuickJS keeps `stack` off the instance, so an Error counts as error-like here as in V8's own check.
+  // QuickJS keeps `stack` off native Errors, so the brand check stands in for V8's own-stack check. Unlike
+  // `instanceof`, it reads no prototype, so a Proxy reason runs no user trap here.
   return typeof obj === 'object' &&
          obj !== null &&
-         (ObjectPrototypeHasOwnProperty(obj, 'stack') || obj instanceof Error);
+         (ObjectPrototypeHasOwnProperty(obj, 'stack') || isNativeError(obj));
 }
 
 /**

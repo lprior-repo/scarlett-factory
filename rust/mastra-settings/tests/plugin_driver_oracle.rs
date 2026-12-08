@@ -188,6 +188,8 @@ fn timer_failure_child() {
     };
     let source = match case.to_string_lossy().as_ref() {
         "rejection" => "Promise.reject(new Error(\"boom-rej\"));",
+        "proxy" => "Promise.reject(new Proxy({}, { getPrototypeOf() { process.stderr.write(\"TRAP \"); return Object.prototype; }, get() { process.stderr.write(\"TRAP \"); return undefined; } }));",
+        "getter" => "Promise.reject(Object.create({ get constructor() { process.stderr.write(\"TRAP \"); return Object; } }));",
         _ => "throw new Error(\"boom-throw\");",
     };
     run_timer_failure(case.to_string_lossy().as_ref(), source);
@@ -207,5 +209,16 @@ fn timer_failures_report_error_stack_matches_node_24_14() {
             !stderr.contains("ERR_UNHANDLED_REJECTION"),
             "{case}: an Error reason must not be wrapped: {stderr}"
         );
+    }
+}
+
+/// Reporting a rejection with a non-Error reason must not run user code: Proxy traps and prototype getters
+/// stay untouched, and the report still names the rejection.
+#[test]
+fn non_error_rejection_report_runs_no_user_code() {
+    for case in ["proxy", "getter"] {
+        let stderr = spawn_timer_failure_child(case);
+        assert!(stderr.contains("plugin timer failed:"), "{case}: no report: {stderr}");
+        assert!(!stderr.contains("TRAP"), "{case}: reporting ran user code: {stderr}");
     }
 }
