@@ -7,6 +7,7 @@ pub mod js;
 pub mod load;
 pub mod migrate;
 pub mod model;
+pub mod om_packs;
 pub mod packs;
 pub mod parse;
 pub mod providers;
