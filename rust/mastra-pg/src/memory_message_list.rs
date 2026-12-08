@@ -129,19 +129,25 @@ async fn paged_in_sql(
     }
 }
 
-/// Page and total from one statement; a count runs only for an empty page past the end.
+/// Page and total under one REPEATABLE READ snapshot, so an empty page past the end
+/// reports a count that describes the same rows the page was read from.
 async fn page_with_total(
     pool: &PgPool,
     filter: &MessageFilter<'_>,
     offset: i64,
     n: i64,
 ) -> Result<PageParts, MemoryThreadError> {
-    let (rows, total) = fetch_page(pool, filter, Some(n), offset, true).await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *tx)
+        .await?;
+    let (rows, total) = fetch_page(&mut *tx, filter, Some(n), offset, true).await?;
     let total = match total {
         Some(total) => total,
         None if offset == 0 => 0,
-        None => count_rows(pool, filter).await?,
+        None => count_rows(&mut *tx, filter).await?,
     };
+    tx.commit().await?;
     Ok(PageParts {
         rows,
         total,

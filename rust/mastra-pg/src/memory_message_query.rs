@@ -2,7 +2,7 @@
 //! Metadata filters are applied in Rust after fetching, as the list contract requires.
 
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Postgres, QueryBuilder, Row};
+use sqlx::{Postgres, QueryBuilder, Row};
 
 use crate::memory_messages::{
     MESSAGE_COLUMNS, MemoryMessage, ORDER_KEY, RAW_CREATED_AT, message_from_row,
@@ -30,8 +30,8 @@ pub struct MessageFilter<'a> {
 /// One ordered page of `filter`. With `with_total`, the filter's row count rides on the same
 /// statement as a scalar subquery, so page and total share one snapshot; it is `None` when
 /// the page is empty and the caller must count separately.
-pub(crate) async fn fetch_page(
-    pool: &PgPool,
+pub(crate) async fn fetch_page<'e>(
+    executor: impl sqlx::Executor<'e, Database = Postgres>,
     filter: &MessageFilter<'_>,
     limit: Option<i64>,
     offset: i64,
@@ -53,7 +53,7 @@ pub(crate) async fn fetch_page(
     if offset > 0 {
         qb.push(" OFFSET ").push_bind(offset);
     }
-    let rows = qb.build().fetch_all(pool).await?;
+    let rows = qb.build().fetch_all(executor).await?;
     let total = match rows.first() {
         Some(row) if with_total => Some(row.try_get::<i64, _>("__total")?),
         _ => None,
@@ -66,13 +66,13 @@ pub(crate) async fn fetch_page(
 }
 
 /// Number of rows matching `filter`, ignoring paging.
-pub(crate) async fn count_rows(
-    pool: &PgPool,
+pub(crate) async fn count_rows<'e>(
+    executor: impl sqlx::Executor<'e, Database = Postgres>,
     filter: &MessageFilter<'_>,
 ) -> Result<i64, MemoryThreadError> {
     let mut qb = QueryBuilder::new(format!("SELECT COUNT(*) FROM {MESSAGES} WHERE "));
     push_filter(&mut qb, filter);
-    Ok(qb.build_query_scalar::<i64>().fetch_one(pool).await?)
+    Ok(qb.build_query_scalar::<i64>().fetch_one(executor).await?)
 }
 
 fn push_filter<'a>(qb: &mut QueryBuilder<'a, Postgres>, filter: &MessageFilter<'a>) {
