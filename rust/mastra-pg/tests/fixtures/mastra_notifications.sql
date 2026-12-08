@@ -1,0 +1,48 @@
+CREATE TABLE mastra_notifications (
+    id text NOT NULL,
+    "threadId" text NOT NULL,
+    source text NOT NULL,
+    kind text NOT NULL,
+    priority text NOT NULL,
+    status text NOT NULL,
+    summary text NOT NULL,
+    payload jsonb,
+    "resourceId" text,
+    "agentId" text,
+    "sourceId" text,
+    "dedupeKey" text,
+    "coalesceKey" text,
+    "coalescedCount" integer NOT NULL,
+    attributes jsonb,
+    "createdAt" timestamp without time zone NOT NULL,
+    "updatedAt" timestamp without time zone NOT NULL,
+    "deliveredAt" timestamp without time zone,
+    "seenAt" timestamp without time zone,
+    "dismissedAt" timestamp without time zone,
+    "archivedAt" timestamp without time zone,
+    "discardedAt" timestamp without time zone,
+    "deliverAt" timestamp without time zone,
+    "summaryAt" timestamp without time zone,
+    "deliveryReason" text,
+    "deliveryAttempts" integer NOT NULL,
+    "lastDeliveryAttemptAt" timestamp without time zone,
+    "lastDeliveryError" text,
+    "deliveredSignalId" text,
+    "summarySignalId" text,
+    metadata jsonb,
+    "createdAtZ" timestamp with time zone DEFAULT now(),
+    "updatedAtZ" timestamp with time zone DEFAULT now(),
+    "deliveredAtZ" timestamp with time zone DEFAULT now(),
+    "seenAtZ" timestamp with time zone DEFAULT now(),
+    "dismissedAtZ" timestamp with time zone DEFAULT now(),
+    "archivedAtZ" timestamp with time zone DEFAULT now(),
+    "discardedAtZ" timestamp with time zone DEFAULT now(),
+    "deliverAtZ" timestamp with time zone DEFAULT now(),
+    "summaryAtZ" timestamp with time zone DEFAULT now(),
+    "lastDeliveryAttemptAtZ" timestamp with time zone DEFAULT now()
+);
+ALTER TABLE ONLY mastra_notifications
+    ADD CONSTRAINT mastra_notifications_pkey PRIMARY KEY ("threadId", id);
+CREATE INDEX idx_notifications_coalescing ON mastra_notifications USING btree ("threadId", source, kind, status, "agentId", "resourceId", "dedupeKey", "coalesceKey");
+CREATE INDEX idx_notifications_due ON mastra_notifications USING btree (status, "deliverAt", "summaryAt");
+CREATE INDEX idx_notifications_thread_status_updated ON mastra_notifications USING btree ("threadId", status, "updatedAt");
