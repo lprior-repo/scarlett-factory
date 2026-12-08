@@ -99,7 +99,8 @@ pub(super) fn route<'b>(
     })?;
     let board = &installed.board;
     let from_stage = canonical_stage(from_board, item)?;
-    check_transition(board, request, &from_stage, crosses)?;
+    let files_past_edges = call.route_filing && from_stage == from_board.initial_phase;
+    check_transition(board, request, &from_stage, crosses, files_past_edges)?;
     if crosses && !request.event_route {
         check_crossing(from_board, board, &from_stage, &request.stage)?;
     }
@@ -154,9 +155,11 @@ fn check_transition(
     request: &TransitionRequest,
     from: &str,
     crosses: bool,
+    files_past_edges: bool,
 ) -> Result<(), Refusal> {
     let stage = request.stage.as_str();
-    let allowed = request.event_route || crosses || board.allows_transition(from, stage);
+    let allowed =
+        request.event_route || crosses || files_past_edges || board.allows_transition(from, stage);
     if board.has_phase(stage) && allowed {
         return Ok(());
     }
@@ -354,7 +357,7 @@ fn run_decisions(call: &TransitionCall, item: &WorkItem, route: &Route<'_>) -> V
         reenter: request.reenter,
         board_entry: route.crosses,
     };
-    phase_run_decision(
+    let mut decisions = phase_run_decision(
         route.board,
         &request.stage,
         item,
@@ -364,7 +367,24 @@ fn run_decisions(call: &TransitionCall, item: &WorkItem, route: &Route<'_>) -> V
     )
     .into_iter()
     .filter(|decision| !(starts_run(&decision.run) && run_already_underway(request, &decision.run)))
-    .collect()
+    .collect::<Vec<Decision>>();
+    if call.untrusted_pull_request_event {
+        for decision in &mut decisions {
+            mark_untrusted(decision);
+        }
+    }
+    decisions
+}
+
+/// A skill run or a prepared binding message from an untrusted pull request event is marked as such.
+fn mark_untrusted(decision: &mut Decision) {
+    let kind = decision.body.get("type").and_then(Value::as_str);
+    let prepared = decision.body.get("prepareBinding") == Some(&json!(true));
+    if kind == Some("invokeSkill") || (kind == Some("sendMessage") && prepared) {
+        decision
+            .body
+            .insert("untrustedPullRequestEvent".to_owned(), json!(true));
+    }
 }
 
 /// A `sendMessage` decision that announces the stage move ahead of the run (`factory-stage:`).

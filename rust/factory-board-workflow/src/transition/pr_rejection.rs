@@ -35,7 +35,7 @@ pub fn pull_request_card_rejection(
     if !card.standalone_pull_request || to_stage == review || !board.is_working(to_stage) {
         return None;
     }
-    let exits = build_exit_names(board, review);
+    let exits = build_exit_keys(board, review);
     Some(format!(
         "A pull request card is only reviewed on the {} board; it cannot enter {to_stage}. Move it to {}.",
         board.name,
@@ -43,19 +43,14 @@ pub fn pull_request_card_rejection(
     ))
 }
 
-fn build_exit_names(board: &TransitionBoard, review: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    names.push(
-        board
-            .phase(review)
-            .map_or(review.to_owned(), |p| p.name.clone()),
-    );
-    for (_, phase) in board.phases.iter() {
+fn build_exit_keys(board: &TransitionBoard, review: &str) -> Vec<String> {
+    let mut keys = vec![review.to_owned()];
+    for (key, phase) in board.phases.iter() {
         if matches!(phase.kind, PhaseKind::Terminal) {
-            names.push(phase.name.clone());
+            keys.push(key.clone());
         }
     }
-    names
+    keys
 }
 
 #[cfg(test)]

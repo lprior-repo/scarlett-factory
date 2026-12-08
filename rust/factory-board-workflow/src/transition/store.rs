@@ -54,14 +54,6 @@ pub enum TransitionResult {
         decisions: Vec<Value>,
     },
     Rejected(Rejection),
-    /// An error thrown by the transition service (JS: caught exceptions with name/message/code).
-    Error {
-        name: String,
-        message: String,
-        code: Option<String>,
-        transition_id: String,
-        item_id: String,
-    },
 }
 
 impl TransitionResult {
@@ -89,25 +81,6 @@ impl TransitionResult {
                 "code": r.code,
                 "reason": r.reason,
             }),
-            Self::Error {
-                name,
-                message,
-                code,
-                transition_id,
-                item_id,
-            } => {
-                let mut obj = json!({
-                    "status": "error",
-                    "name": name,
-                    "message": message,
-                    "transitionId": transition_id,
-                    "itemId": item_id,
-                });
-                if let Some(c) = code {
-                    obj["code"] = json!(c);
-                }
-                obj
-            }
         }
     }
 }
@@ -167,14 +140,33 @@ impl CommitInput {
     }
 }
 
-/// The storage a transition commits through.
+/// The deferred-decision statuses that make a card busy (`#cardBusy`'s `listDeferredDecisions`).
+pub const BUSY_DEFERRED_STATUSES: [&str; 3] = ["pending", "retry", "leased"];
+
+/// The scope of a busy check: the card's deferred decisions in one tenant project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusyQuery<'a> {
+    pub org_id: &'a str,
+    pub factory_project_id: &'a str,
+    pub statuses: &'static [&'static str],
+    pub work_item_id: &'a str,
+}
+
+/// The storage a transition commits through. Every lookup is scoped by org (and project,
+/// where the JS storage call is).
 pub trait TransitionStore {
-    /// The stored result for an ingress identity, if a commit already answered it.
-    fn result_by_ingress(&self, identity: &str) -> Option<TransitionResult>;
-    /// The work item with this id, if it exists.
-    fn get(&self, work_item_id: &str) -> Option<WorkItem>;
+    /// The stored result for an ingress identity in a project, if a commit already answered it.
+    fn result_by_ingress(
+        &self,
+        org_id: &str,
+        factory_project_id: &str,
+        identity: &str,
+    ) -> Option<TransitionResult>;
+    /// The work item with this id in an org, if it exists.
+    fn get(&self, org_id: &str, work_item_id: &str) -> Option<WorkItem>;
     /// Commits a transition. `None` when the work item does not exist.
     fn commit(&self, input: CommitInput) -> Option<TransitionResult>;
-    /// Whether the card's run is busy: a run-bearing decision is deferred or a run is in flight.
-    fn card_busy(&self, work_item_id: &str) -> bool;
+    /// Whether the card's run is busy: a run-bearing decision matching `query` is deferred, or a
+    /// run is in flight.
+    fn card_busy(&self, query: &BusyQuery<'_>) -> bool;
 }

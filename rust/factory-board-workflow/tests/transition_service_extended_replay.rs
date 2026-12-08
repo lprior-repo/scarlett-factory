@@ -1,9 +1,6 @@
 //! Replays extended transition service scenarios (auto-approval, PR rejection, audit)
 //! captured from the original JS FactoryTransitionService.
 
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::collapsible_if)]
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -15,7 +12,7 @@ use factory_board_workflow::transition::service::{
     InstalledBoard, TransitionCall, TransitionService,
 };
 use factory_board_workflow::transition::store::{
-    CommitInput, TransitionResult, TransitionStore, WorkItem,
+    BusyQuery, CommitInput, TransitionResult, TransitionStore, WorkItem,
 };
 use serde_json::{Value, json};
 
@@ -181,7 +178,7 @@ impl MemoryStore {
 }
 
 impl TransitionStore for MemoryStore {
-    fn get(&self, id: &str) -> Option<WorkItem> {
+    fn get(&self, _org_id: &str, id: &str) -> Option<WorkItem> {
         self.items.borrow().get(id).cloned()
     }
 
@@ -225,11 +222,16 @@ impl TransitionStore for MemoryStore {
         }
     }
 
-    fn result_by_ingress(&self, _identity: &str) -> Option<TransitionResult> {
+    fn result_by_ingress(
+        &self,
+        _org_id: &str,
+        _project_id: &str,
+        _identity: &str,
+    ) -> Option<TransitionResult> {
         None
     }
 
-    fn card_busy(&self, _id: &str) -> bool {
+    fn card_busy(&self, _query: &BusyQuery<'_>) -> bool {
         false
     }
 }
@@ -280,16 +282,22 @@ fn request_from_json(value: &Value) -> TransitionRequest {
 }
 
 #[test]
-fn extended_transition_scenarios_match_js() {
-    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
-    let scenarios = fixture.get("scenarios").and_then(Value::as_array).unwrap();
+fn extended_transition_scenarios_match_js() -> Result<(), String> {
+    let fixture: Value = serde_json::from_str(FIXTURE).map_err(|e| e.to_string())?;
+    let scenarios = fixture
+        .get("scenarios")
+        .and_then(Value::as_array)
+        .ok_or("fixture has no scenarios")?;
 
     for scenario in scenarios {
         let name = str_field(scenario, "name");
-        let item_value = scenario.get("item").unwrap();
-        let request_value = scenario.get("request").unwrap();
-        let input_value = scenario.get("input").unwrap();
-        let expect_accepted = scenario.get("expectAccepted").unwrap().as_bool().unwrap();
+        let item_value = scenario.get("item").ok_or("scenario has no item")?;
+        let request_value = scenario.get("request").ok_or("scenario has no request")?;
+        let input_value = scenario.get("input").ok_or("scenario has no input")?;
+        let expect_accepted = scenario
+            .get("expectAccepted")
+            .and_then(Value::as_bool)
+            .ok_or("scenario has no expectAccepted")?;
 
         let store = MemoryStore::new();
 
@@ -348,6 +356,14 @@ fn extended_transition_scenarios_match_js() {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             run_interrupted: false,
+            route_filing: input_value
+                .get("routeFiling")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            untrusted_pull_request_event: input_value
+                .get("untrustedPullRequestEvent")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         };
 
         let result = service.transition(call);
@@ -370,4 +386,5 @@ fn extended_transition_scenarios_match_js() {
             }
         );
     }
+    Ok(())
 }

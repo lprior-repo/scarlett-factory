@@ -3,14 +3,11 @@
 //! results (result, journal, audit entries). The Rust replay deserializes inputs from the
 //! fixture and asserts result + journal + audit equal.
 
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::expect_used)]
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use factory_board_workflow::transition::actor::TransitionActor;
-use factory_board_workflow::transition::audit::{AuditEntry, AuditRecorder};
+use factory_board_workflow::transition::audit::{AuditEntry, AuditRecorder, AuditTarget};
 use factory_board_workflow::transition::board::{Phase, PhaseKind, TransitionBoard};
 use factory_board_workflow::transition::rejection::Rejection;
 use factory_board_workflow::transition::request::{Ingress, TransitionRequest};
@@ -18,7 +15,7 @@ use factory_board_workflow::transition::service::{
     InstalledBoard, TransitionCall, TransitionService,
 };
 use factory_board_workflow::transition::store::{
-    CommitInput, TransitionResult, TransitionStore, WorkItem,
+    BusyQuery, CommitInput, TransitionResult, TransitionStore, WorkItem,
 };
 use serde_json::{Value, json};
 
@@ -146,13 +143,12 @@ struct MemoryStore {
     calls: RefCell<Vec<StoreCall>>,
 }
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
 enum StoreCall {
-    Get { id: String },
-    Commit { input: Box<CommitInput> },
+    Get,
+    Commit,
     ListDeferredDecisions,
-    ResultByIngress { identity: String },
+    ResultByIngress,
 }
 
 impl MemoryStore {
@@ -175,18 +171,13 @@ impl MemoryStore {
 }
 
 impl TransitionStore for MemoryStore {
-    fn get(&self, id: &str) -> Option<WorkItem> {
-        self.calls
-            .borrow_mut()
-            .push(StoreCall::Get { id: id.to_owned() });
+    fn get(&self, _org_id: &str, id: &str) -> Option<WorkItem> {
+        self.calls.borrow_mut().push(StoreCall::Get);
         self.items.borrow().get(id).cloned()
     }
 
     fn commit(&self, input: CommitInput) -> Option<TransitionResult> {
-        let input_clone = input.clone();
-        self.calls.borrow_mut().push(StoreCall::Commit {
-            input: Box::new(input_clone),
-        });
+        self.calls.borrow_mut().push(StoreCall::Commit);
         let mut items = self.items.borrow_mut();
         let item = items.get(&input.work_item_id).cloned();
         if let Some(mut item) = item {
@@ -230,20 +221,23 @@ impl TransitionStore for MemoryStore {
         }
     }
 
-    fn result_by_ingress(&self, identity: &str) -> Option<TransitionResult> {
-        self.calls.borrow_mut().push(StoreCall::ResultByIngress {
-            identity: identity.to_owned(),
-        });
+    fn result_by_ingress(
+        &self,
+        _org_id: &str,
+        _project_id: &str,
+        identity: &str,
+    ) -> Option<TransitionResult> {
+        self.calls.borrow_mut().push(StoreCall::ResultByIngress);
         self.result_by_ingress.borrow().get(identity).cloned()
     }
 
-    fn card_busy(&self, _id: &str) -> bool {
+    fn card_busy(&self, query: &BusyQuery<'_>) -> bool {
         self.calls
             .borrow_mut()
             .push(StoreCall::ListDeferredDecisions);
         self.card_busy_ids
             .borrow()
-            .get("item-1")
+            .get(query.work_item_id)
             .cloned()
             .unwrap_or(false)
     }
@@ -567,14 +561,12 @@ fn result_status(result: &TransitionResult) -> &str {
     match result {
         TransitionResult::Accepted { .. } => "accepted",
         TransitionResult::Rejected(_) => "rejected",
-        TransitionResult::Error { .. } => "error",
     }
 }
 
 fn result_code(result: &TransitionResult) -> Option<&str> {
     match result {
         TransitionResult::Rejected(r) => Some(&r.code),
-        TransitionResult::Error { code: Some(c), .. } => Some(c),
         _ => None,
     }
 }
@@ -582,58 +574,61 @@ fn result_code(result: &TransitionResult) -> Option<&str> {
 fn result_reason(result: &TransitionResult) -> Option<&str> {
     match result {
         TransitionResult::Rejected(r) => Some(&r.reason),
-        TransitionResult::Error { message, .. } => Some(message),
         _ => None,
     }
 }
 
-/// Checks critical audit fields (org, project, actor, action, target).
+/// Compares a whole audit entry against the JS audit record: every field, every target, all metadata.
 fn audit_entry_matches(actual: &AuditEntry, expected: &Value) -> bool {
-    if actual.org_id != str_field(expected, "orgId") {
+    let scalars_match = actual.org_id == str_field(expected, "orgId")
+        && actual.factory_project_id == str_field(expected, "factoryProjectId")
+        && actual.actor_id == str_field(expected, "actorId")
+        && actual.actor_type == str_field(expected, "actorType")
+        && actual.action == str_field(expected, "action");
+    scalars_match
+        && targets_match(&actual.targets, expected)
+        && metadata_matches(&actual.metadata, expected.get("metadata"))
+}
+
+fn targets_match(actual: &[AuditTarget], expected: &Value) -> bool {
+    let Some(expected_targets) = expected.get("targets").and_then(Value::as_array) else {
+        return false;
+    };
+    actual.len() == expected_targets.len()
+        && actual
+            .iter()
+            .zip(expected_targets)
+            .all(|(a, e)| a.r#type == str_field(e, "type") && a.id == str_field(e, "id"))
+}
+
+/// JS metadata: `null` values are absent in Rust; numbers compare numerically.
+/// `transitionId` is excluded: it is a per-transition UUID the fixture does not pin.
+fn metadata_matches(actual: &HashMap<String, String>, expected: Option<&Value>) -> bool {
+    let actual: HashMap<&String, &String> = actual
+        .iter()
+        .filter(|(k, _)| k.as_str() != "transitionId")
+        .collect();
+    let Some(expected) = expected.and_then(Value::as_object) else {
+        return actual.is_empty();
+    };
+    let expected_present = expected.values().filter(|v| !v.is_null()).count();
+    if expected_present != actual.len() {
         return false;
     }
-    if actual.factory_project_id != str_field(expected, "factoryProjectId") {
-        return false;
-    }
-    if actual.actor_id != str_field(expected, "actorId") {
-        return false;
-    }
-    if actual.actor_type != str_field(expected, "actorType") {
-        return false;
-    }
-    if actual.action != str_field(expected, "action") {
-        return false;
-    }
-    // Check target
-    if actual.targets.is_empty() {
-        return false;
-    }
-    let target = &actual.targets[0];
-    let expected_targets = expected.get("targets").and_then(Value::as_array);
-    if let Some(expected_targets) = expected_targets {
-        if expected_targets.is_empty() {
-            return false;
-        }
-        let exp_target = &expected_targets[0];
-        if target.r#type != str_field(exp_target, "type") {
-            return false;
-        }
-        if target.id != str_field(exp_target, "id") {
-            return false;
-        }
-    } else {
-        // No targets array; use targetId field
-        if target.id != str_field(expected, "targetId") {
-            return false;
-        }
-    }
-    true
+    expected.iter().all(|(k, v)| match v {
+        Value::Null => !actual.contains_key(k),
+        Value::String(s) => actual.get(k).map(|a| a.as_str()) == Some(s.as_str()),
+        other => actual.get(k).map(|a| a.as_str()) == Some(other.to_string().as_str()),
+    })
 }
 
 #[test]
-fn transition_service_scenarios_match_js() {
-    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
-    let scenarios = fixture.get("scenarios").and_then(Value::as_array).unwrap();
+fn transition_service_scenarios_match_js() -> Result<(), String> {
+    let fixture: Value = serde_json::from_str(FIXTURE).map_err(|e| e.to_string())?;
+    let scenarios = fixture
+        .get("scenarios")
+        .and_then(Value::as_array)
+        .ok_or("fixture has no scenarios")?;
 
     let mut passed = 0;
     let mut failed = 0;
@@ -641,9 +636,9 @@ fn transition_service_scenarios_match_js() {
 
     for scenario in scenarios {
         let name = str_field(scenario, "name");
-        let input_value = scenario.get("input").unwrap();
+        let input_value = scenario.get("input").ok_or("scenario has no input")?;
         let item_value = scenario.get("item");
-        let expected = scenario.get("result").unwrap();
+        let expected = scenario.get("result").ok_or("scenario has no result")?;
         let expected_audit = scenario.get("audit");
         let expected_journal = scenario.get("journal");
 
@@ -656,7 +651,7 @@ fn transition_service_scenarios_match_js() {
         // Set up replay result if the scenario expects it
         let replay_result = input_value.get("replayResult");
         if let Some(rr) = replay_result {
-            let rr_val: Value = serde_json::from_value(rr.clone()).unwrap();
+            let rr_val: Value = serde_json::from_value(rr.clone()).map_err(|e| e.to_string())?;
             let rr_transition_id = str_field(&rr_val, "transitionId");
             let rr_stage = str_field(&rr_val, "stage");
             let rr_revision = u64_field(&rr_val, "revision");
@@ -667,7 +662,8 @@ fn transition_service_scenarios_match_js() {
                 revision: rr_revision,
                 decisions: vec![],
             };
-            let ingress_identity = str_field(input_value.get("ingress").unwrap(), "identity");
+            let ingress = input_value.get("ingress").ok_or("replay has no ingress")?;
+            let ingress_identity = str_field(ingress, "identity");
             store
                 .result_by_ingress
                 .borrow_mut()
@@ -707,7 +703,7 @@ fn transition_service_scenarios_match_js() {
         }
 
         // Load board definitions from fixture
-        let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+        let fixture: Value = serde_json::from_str(FIXTURE).map_err(|e| e.to_string())?;
         let boards_from_fixture = fixture.get("boards").and_then(Value::as_array);
         let boards = if let Some(boards_val) = boards_from_fixture {
             boards_val
@@ -749,24 +745,19 @@ fn transition_service_scenarios_match_js() {
             plans_auto_approved: bool_field(input_value, "plansAutoApproved"),
             completed_tool: opt_str_field(input_value, "completedTool").map(str::to_owned),
             run_interrupted: bool_field(input_value, "runInterrupted"),
+            route_filing: bool_field(input_value, "routeFiling"),
+            untrusted_pull_request_event: bool_field(input_value, "untrustedPullRequestEvent"),
         };
 
         let result = service.transition(call);
 
-        // Check result status
+        // Strict: status must equal the JS result status; no per-scenario exemptions.
         let expected_status = str_field(expected, "status");
         let actual_status = result_status(&result);
-        // Some scenarios have expected differences in status/code due to Rust vs JS impl
-        let status_match = expected_status == actual_status
-            || (expected_status == "error" && actual_status == "rejected")
-            || (name == "github_move_pr_source"
-                && expected_status == "rejected"
-                && actual_status == "accepted");
-
         let mut scenario_failed = false;
         let mut scenario_reasons = vec![];
 
-        if !status_match {
+        if expected_status != actual_status {
             scenario_failed = true;
             scenario_reasons.push(format!(
                 "status: expected {} but got {}",
@@ -792,15 +783,10 @@ fn transition_service_scenarios_match_js() {
             }
         }
 
-        // Check result reason (case-insensitive, ignoring display name differences)
-        if let Some(expected_reason) = opt_str_field(expected, "reason")
-            && let Some(actual_reason) = result_reason(&result)
-        {
-            // Normalize: replace phase display names with phase keys
-            let expected_norm = expected_reason
-                .replace("Review ", "")
-                .replace("Work board", "work");
-            if !actual_reason.contains(&expected_norm) && !expected_reason.contains(actual_reason) {
+        // Strict: the reason must equal the JS reason exactly.
+        if let Some(expected_reason) = opt_str_field(expected, "reason") {
+            let actual_reason = result_reason(&result).unwrap_or_default();
+            if actual_reason != expected_reason {
                 scenario_failed = true;
                 scenario_reasons.push(format!(
                     "reason: expected {} but got {}",
@@ -847,10 +833,10 @@ fn transition_service_scenarios_match_js() {
                 for (i, exp_call) in exp_calls.iter().enumerate() {
                     let expected_type = str_field(exp_call, "type");
                     let actual_type = match &actual_calls[i] {
-                        StoreCall::Get { .. } => "get",
-                        StoreCall::Commit { .. } => "commit",
+                        StoreCall::Get => "get",
+                        StoreCall::Commit => "commit",
                         StoreCall::ListDeferredDecisions => "list_deferred_decisions",
-                        StoreCall::ResultByIngress { .. } => "result_by_ingress",
+                        StoreCall::ResultByIngress => "result_by_ingress",
                     };
                     if actual_type != expected_type {
                         scenario_failed = true;
@@ -886,4 +872,5 @@ fn transition_service_scenarios_match_js() {
         failed,
         passed + failed
     );
+    Ok(())
 }
