@@ -21,9 +21,11 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
+use super::factory_js_text::{JsValue, js_units, json_string_literal, json_value};
 use super::factory_mastra_task_tools;
+use super::factory_mastra_tool_input::js_type_name;
 use super::factory_request_gate;
-use super::{Original, native_json, original};
+use super::{Original, native_json, native_raw_json, original};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
@@ -905,20 +907,24 @@ fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) 
 }
 
 /// Zod's root-object failure for a JSON body that parsed to a non-object value.
-fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
-    let received = match payload {
+fn root_not_object(received: &str, headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
+        headers,
+    )
+}
+
+/// zod's `received` name for a serde-parsed body value.
+fn value_received(payload: &Value) -> &'static str {
+    match payload {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
         Value::Number(_) => "number",
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
-    };
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
-        headers,
-    )
+    }
 }
 
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.
@@ -958,7 +964,7 @@ pub(super) async fn enhance_instructions(
         }
     };
     let Some(object) = payload.as_object() else {
-        return root_not_object(&payload, request.headers());
+        return root_not_object(value_received(&payload), request.headers());
     };
     let issues = ["instructions", "comment"]
         .into_iter()
@@ -1009,7 +1015,7 @@ pub(super) async fn execute_tool(
         Err(response) => return response,
     };
     if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(&tool_id) {
-        return native_json(StatusCode::OK, task_tool.answer(&data), request.headers());
+        return native_raw_json(StatusCode::OK, task_tool.answer(&data), request.headers());
     }
     if tool_id == "list-available-agents" {
         return native_json(
@@ -1023,7 +1029,7 @@ pub(super) async fn execute_tool(
 
 /// Reads a tool call's JSON body and returns its `data` argument, with the request rebuilt for a
 /// later proxy. `Err` carries the native response for a body the original rejects.
-async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> {
+async fn read_tool_call(request: Request) -> Result<(JsValue, Request), Response> {
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
@@ -1042,30 +1048,37 @@ async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> 
     ))
 }
 
-/// The `data` argument of a tool call, with the original's parse and validation errors.
-fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
-    let payload = if bytes.is_empty() {
-        json!({})
-    } else {
-        serde_json::from_slice::<Value>(bytes)
-            .map_err(|error| malformed_json(bytes, &error, headers))?
-    };
-    let mut object = match payload {
-        Value::Object(object) => object,
-        other => return Err(root_not_object(&other, headers)),
-    };
-    let data = object.remove("data").ok_or_else(|| {
-        native_json(
+/// The `data` argument of a tool call, as V8 parsed it, with the original's parse and validation
+/// errors.
+fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<JsValue, Response> {
+    if bytes.is_empty() {
+        return Err(data_required(headers));
+    }
+    let payload = json_value(bytes).map_err(|units| {
+        native_raw_json(
             StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
+            format!(
+                r#"{{"error":"Invalid request body","issues":[{{"field":"body","message":{}}}]}}"#,
+                json_string_literal(&units)
+            ),
             headers,
         )
     })?;
-    if data.is_null()
-        || data.as_bool() == Some(false)
-        || data.as_str() == Some("")
-        || data.as_f64() == Some(0.0)
-    {
+    let root = js_type_name(&payload);
+    let JsValue::Object(mut fields) = payload else {
+        return Err(root_not_object(&root, headers));
+    };
+    let data = fields
+        .shift_remove(&js_units("data"))
+        .ok_or_else(|| data_required(headers))?;
+    let falsy = match &data {
+        JsValue::Null => true,
+        JsValue::Bool(value) => !value,
+        JsValue::String(units) => units.is_empty(),
+        JsValue::Number(value) => *value == 0.0,
+        JsValue::Array(_) | JsValue::Object(_) => false,
+    };
+    if falsy {
         return Err(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error": "Argument \"data\" is required"}),
@@ -1073,6 +1086,14 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
         ));
     }
     Ok(data)
+}
+
+fn data_required(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
+        headers,
+    )
 }
 
 /// The generated listing for a registry-listing tool. A tool the snapshot lacks means the
