@@ -294,8 +294,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // that break `migrateFromAuth`) aborts startup, so the native boot must abort too.
     if let Some(app_dir) = catalog_environment::app_data_dir() {
         let settings_path = app_dir.join("settings.json");
-        if let Err(error) = mastra_settings::load_settings(&app_dir, &settings_path) {
-            eprintln!("Error: loadSettings failed at startup: {error}");
+        let settings = match mastra_settings::load_settings(&app_dir, &settings_path) {
+            Ok(settings) => settings,
+            Err(error) => {
+                eprintln!("Error: loadSettings failed at startup: {error}");
+                std::process::exit(1);
+            }
+        };
+        if let Err(error) = mastra_settings::load::check_boot_mode_defaults(&settings) {
+            eprintln!("Error: applyModeDefaultsToModes failed at startup: {error}");
             std::process::exit(1);
         }
     }
