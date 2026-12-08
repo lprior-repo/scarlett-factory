@@ -8,3 +8,7 @@ pr-synchronize-linked|pull_request|synchronize|1
 pr-reopened-linked|pull_request|reopened|1
 issue-comment-linked-db-error|issue_comment|created|2
 issue-comment-slow-member|issue_comment|created|1|slowmember
+issue-comment-custom-bot|issue_comment|created|1|ops-bot[bot]
+issue-comment-custom-bot-unlinked|issue_comment|created||ops-bot[bot]
+issue-comment-unlisted-bot|issue_comment|created|1|stranger[bot]
+issue-comment-default-bot|issue_comment|created|1|coderabbitai[bot]
