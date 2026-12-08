@@ -18,8 +18,8 @@ pub(super) enum Error {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Projection(#[from] CardWireError),
-    #[error("work-item session is not an object")]
-    Session,
+    #[error("work-item sessions cannot be stamped: {0:?}")]
+    Session(card_update::SpreadError),
 }
 
 pub(super) enum Placement {
@@ -156,11 +156,12 @@ async fn file_once(
             .await?;
     }
     let metadata = input.shift_remove("metadata");
-    let Some(sessions) =
-        card_update::stamp_sessions(&take_object(input.shift_remove("sessions")), user)
-    else {
-        return Err(Error::Session);
+    // base.js:2980 `stampSessions(input.sessions ?? {}, userId)`: any JSON value spreads, nullish is empty.
+    let sessions = match input.shift_remove("sessions") {
+        None | Some(Value::Null) => Value::Object(Map::new()),
+        Some(value) => value,
     };
+    let sessions = card_update::stamp_sessions(&sessions, user).map_err(Error::Session)?;
     let board_metadata = if let Some(number) = number {
         let mut metadata = take_object(metadata);
         metadata.shift_remove("__proto__");

@@ -245,7 +245,7 @@ pub(super) async fn patch(
     let title_changed = supplied_title.is_some_and(|value| work["title"].as_str() != Some(value));
     let description_changed =
         supplied_description.is_some_and(|value| value.as_str() != work["description"].as_str());
-    let sessions = next_sessions(&board, patch.get("sessions"), user);
+    let sessions = next_sessions(&board, patch.get("sessions"), user)?;
     let metadata = match source_patch.as_mut() {
         Some((_, plan)) => Some(plan.board.take()),
         None => next_metadata(&board, incoming_metadata),
@@ -459,7 +459,7 @@ async fn patch_legacy(
     let title_changed = supplied_title.is_some_and(|title| row["title"].as_str() != Some(title));
     let description_changed =
         supplied_description.is_some_and(|value| value.as_str() != row["description"].as_str());
-    let sessions = next_sessions(&row, patch.get("sessions"), user);
+    let sessions = next_sessions(&row, patch.get("sessions"), user)?;
     let metadata = next_metadata(&row, patch.get("metadata"));
     if patch.contains_key("sessions") && sessions.is_none() {
         return Ok(Some(Outcome::InvalidPatch));
@@ -783,15 +783,21 @@ async fn relation_scope(pool: &PgPool, org: &str, id: &str) -> Result<Option<Str
     .await
 }
 
-fn next_sessions(board: &Value, supplied: Option<&Value>, user: &str) -> Option<Value> {
-    let Value::Object(incoming) = supplied? else {
-        return None;
+fn next_sessions(
+    board: &Value,
+    supplied: Option<&Value>,
+    user: &str,
+) -> Result<Option<Value>, Error> {
+    let Some(incoming) = supplied.filter(|value| value.is_object()) else {
+        return Ok(None);
     };
     card_update::merge_sessions(
         board.get("sessions").unwrap_or(&Value::Null),
         incoming,
         user,
     )
+    .map(Some)
+    .map_err(|_| Error::InvalidState("board sessions cannot be merged"))
 }
 
 fn next_metadata(board: &Value, supplied: Option<&Value>) -> Option<Value> {

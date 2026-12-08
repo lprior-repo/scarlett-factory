@@ -47,40 +47,65 @@ pub(super) fn initial_stage_history(stages: &[Value], by: &str, now: &str) -> Va
     )
 }
 
-/// base.js:324 `stampSessions`: every incoming session gets `startedBy`. A `null` session spreads
-/// to an empty object there; any other non-object cannot be stamped and yields `None`.
+/// A JS spread that throws, or yields a key or value PG `jsonb` cannot store.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SpreadError {
+    /// base.js:324 `Object.entries(null)` throws.
+    NullSessions,
+    /// A non-BMP character spreads into lone surrogates, which `jsonb` rejects.
+    LoneSurrogate,
+}
+
+/// JS `{...value}` as own entries: object fields, array indices, UTF-16 units of a string.
+/// Other primitives spread to nothing.
+fn spread_entries(value: &Value) -> Result<Vec<(String, Value)>, SpreadError> {
+    Ok(match value {
+        Value::Object(fields) => fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (index.to_string(), item.clone()))
+            .collect(),
+        Value::String(text) => {
+            if text.chars().any(|c| u32::from(c) > 0xFFFF) {
+                return Err(SpreadError::LoneSurrogate);
+            }
+            text.chars()
+                .enumerate()
+                .map(|(index, c)| (index.to_string(), Value::String(c.to_string())))
+                .collect()
+        }
+        _ => Vec::new(),
+    })
+}
+
+/// base.js:324 `stampSessions`: `Object.fromEntries(Object.entries(sessions).map(([r, s]) =>
+/// [r, {...s, startedBy}]))`.
 pub(super) fn stamp_sessions(
-    incoming: &Map<String, Value>,
+    incoming: &Value,
     by: &str,
-) -> Option<Map<String, Value>> {
-    incoming
-        .iter()
-        .map(|(role, session)| {
-            let mut stamped = match session {
-                Value::Null => Map::new(),
-                Value::Object(fields) => fields.clone(),
-                _ => return None,
-            };
-            stamped.insert("startedBy".into(), json!(by));
-            Some((role.clone(), Value::Object(stamped)))
-        })
-        .collect()
+) -> Result<Map<String, Value>, SpreadError> {
+    if incoming.is_null() {
+        return Err(SpreadError::NullSessions);
+    }
+    let mut stamped = Map::new();
+    for (role, session) in spread_entries(incoming)? {
+        let mut fields: Map<String, Value> = spread_entries(&session)?.into_iter().collect();
+        fields.insert("startedBy".into(), json!(by));
+        stamped.insert(role, Value::Object(fields));
+    }
+    Ok(stamped)
 }
 
 /// base.js:330 `applyUpdate`, sessions branch: `{...current.sessions, ...stampSessions(input.sessions)}`.
-/// A `null` current map spreads to nothing there, so it starts empty here.
 pub(super) fn merge_sessions(
     current: &Value,
-    incoming: &Map<String, Value>,
+    incoming: &Value,
     by: &str,
-) -> Option<Value> {
-    let mut sessions = match current {
-        Value::Null => Map::new(),
-        Value::Object(fields) => fields.clone(),
-        _ => return None,
-    };
+) -> Result<Value, SpreadError> {
+    let mut sessions: Map<String, Value> = spread_entries(current)?.into_iter().collect();
     sessions.extend(stamp_sessions(incoming, by)?);
-    Some(Value::Object(sessions))
+    Ok(Value::Object(sessions))
 }
 
 #[cfg(test)]
@@ -141,26 +166,70 @@ mod tests {
     fn stamp_sessions_adds_started_by_and_keeps_fields() {
         // base.js:324-328.
         let incoming = json!({"coder": {"threadId": "t", "sessionId": "s"}});
-        let stamped = stamp_sessions(incoming.as_object().expect("object"), "lewis")
-            .expect("object sessions");
         assert_eq!(
-            Value::Object(stamped),
-            json!({"coder": {"threadId": "t", "sessionId": "s", "startedBy": "lewis"}})
+            stamp_sessions(&incoming, "lewis").map(Value::Object),
+            Ok(json!({"coder": {"threadId": "t", "sessionId": "s", "startedBy": "lewis"}}))
         );
     }
 
     #[test]
-    fn stamp_sessions_spreads_null_and_rejects_other_scalars() {
-        // base.js:324: `{...null, startedBy}` is `{startedBy}`; `{...'x'}` cannot be stamped here.
-        let null_session = json!({"coder": null});
-        let stamped = stamp_sessions(null_session.as_object().expect("object"), "lewis")
-            .expect("null spreads");
+    fn stamp_sessions_spreads_every_value_like_object_spread() {
+        // Expected values are the output of base.js:324 run under node 24 on the same inputs.
+        let cases = [
+            (json!({"dev": null}), json!({"dev": {"startedBy": "lewis"}})),
+            (json!({"dev": 5}), json!({"dev": {"startedBy": "lewis"}})),
+            (json!({"dev": true}), json!({"dev": {"startedBy": "lewis"}})),
+            (
+                json!({"dev": ["x"]}),
+                json!({"dev": {"0": "x", "startedBy": "lewis"}}),
+            ),
+            (
+                json!({"dev": "ab"}),
+                json!({"dev": {"0": "a", "1": "b", "startedBy": "lewis"}}),
+            ),
+            (
+                json!({"dev": {"startedBy": "old", "x": 1}}),
+                json!({"dev": {"startedBy": "lewis", "x": 1}}),
+            ),
+            (
+                json!("ab"),
+                json!({"0": {"0": "a", "startedBy": "lewis"}, "1": {"0": "b", "startedBy": "lewis"}}),
+            ),
+            (
+                json!(["x", "y"]),
+                json!({"0": {"0": "x", "startedBy": "lewis"}, "1": {"0": "y", "startedBy": "lewis"}}),
+            ),
+            (json!("é"), json!({"0": {"0": "é", "startedBy": "lewis"}})),
+            (json!(""), json!({})),
+            (json!(5), json!({})),
+            (json!(true), json!({})),
+            (json!({}), json!({})),
+        ];
+        for (incoming, expected) in cases {
+            assert_eq!(
+                stamp_sessions(&incoming, "lewis").map(Value::Object),
+                Ok(expected),
+                "incoming {incoming}"
+            );
+        }
+    }
+
+    #[test]
+    fn stamp_sessions_rejects_null_and_lone_surrogates() {
+        // base.js:324: Object.entries(null) throws.
         assert_eq!(
-            Value::Object(stamped),
-            json!({"coder": {"startedBy": "lewis"}})
+            stamp_sessions(&Value::Null, "lewis"),
+            Err(SpreadError::NullSessions)
         );
-        let scalar = json!({"coder": "s"});
-        assert!(stamp_sessions(scalar.as_object().expect("object"), "lewis").is_none());
+        // A non-BMP character spreads into lone surrogates, which PG jsonb rejects.
+        assert_eq!(
+            stamp_sessions(&json!({"dev": "😀"}), "lewis"),
+            Err(SpreadError::LoneSurrogate)
+        );
+        assert_eq!(
+            stamp_sessions(&json!("😀"), "lewis"),
+            Err(SpreadError::LoneSurrogate)
+        );
     }
 
     #[test]
@@ -168,26 +237,46 @@ mod tests {
         // base.js:330-345 sessions branch: `{...current.sessions, ...stamped}`.
         let current = json!({"coder": {"threadId": "old"}, "reviewer": {"threadId": "r"}});
         let incoming = json!({"coder": {"threadId": "new"}});
-        let merged = merge_sessions(&current, incoming.as_object().expect("object"), "lewis")
-            .expect("object current");
         assert_eq!(
-            merged,
-            json!({
+            merge_sessions(&current, &incoming, "lewis"),
+            Ok(json!({
                 "coder": {"threadId": "new", "startedBy": "lewis"},
                 "reviewer": {"threadId": "r"},
-            })
+            }))
         );
     }
 
     #[test]
-    fn merge_sessions_treats_null_current_as_empty() {
-        // base.js:333-345 spreads `current.sessions` even when null.
-        let incoming = json!({"coder": {"threadId": "t"}});
-        let merged = merge_sessions(&Value::Null, incoming.as_object().expect("object"), "lewis")
-            .expect("null current");
+    fn merge_sessions_spreads_current_like_object_spread() {
+        // base.js:333 spreads `current.sessions` whatever its type; expected values from node 24.
+        let incoming = json!({"dev": {"x": 1}});
+        let cases = [
+            (Value::Null, json!({"dev": {"x": 1, "startedBy": "lewis"}})),
+            (json!(5), json!({"dev": {"x": 1, "startedBy": "lewis"}})),
+            (json!(true), json!({"dev": {"x": 1, "startedBy": "lewis"}})),
+            (
+                json!("ab"),
+                json!({"0": "a", "1": "b", "dev": {"x": 1, "startedBy": "lewis"}}),
+            ),
+            (
+                json!(["q"]),
+                json!({"0": "q", "dev": {"x": 1, "startedBy": "lewis"}}),
+            ),
+        ];
+        for (current, expected) in cases {
+            assert_eq!(
+                merge_sessions(&current, &incoming, "lewis"),
+                Ok(expected),
+                "current {current}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_sessions_rejects_lone_surrogates_from_current() {
         assert_eq!(
-            merged,
-            json!({"coder": {"threadId": "t", "startedBy": "lewis"}})
+            merge_sessions(&json!("😀"), &json!({}), "lewis"),
+            Err(SpreadError::LoneSurrogate)
         );
     }
 }
