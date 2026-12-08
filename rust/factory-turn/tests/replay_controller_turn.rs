@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use factory_turn::FactoryError;
-use factory_turn::approval_park::{ApprovalHub, ParkingApprovalGate, Response};
+use factory_turn::approval_park::{ApprovalHub, ParkWait, ParkingApprovalGate, Response};
 use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
     Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps, TurnRecord, send,
@@ -186,11 +186,22 @@ fn check_gate(
 fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(), FactoryError> {
     let mut failure: Option<FactoryError> = None;
     let mut answered = 0;
-    while hub.wait_for_parked(1)? {
+    loop {
+        match hub.wait_for_parked_within(1, GATE_WAIT)? {
+            ParkWait::Parked => {}
+            ParkWait::Closed => break,
+            ParkWait::TimedOut => {
+                hub.close()?;
+                failure.get_or_insert(FactoryError::new("no approval gate parked in time"));
+                break;
+            }
+        }
         let Some((call, name, thread, run, args)) =
             hub.with_state(|state| state.parked())?.into_iter().next()
         else {
-            continue;
+            hub.close()?;
+            failure.get_or_insert(FactoryError::new("a parked gate count named no gate"));
+            break;
         };
         let checked = check_gate(approvals.parks.get(answered), &call, &name, &args);
         answered += 1;
@@ -215,6 +226,9 @@ fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(
         None => Ok(()),
     }
 }
+
+/// How long the responder waits for the next gate before it fails the case.
+const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 const GATE_THREAD: &str = "thread";
 const GATE_RUN: &str = "run";
@@ -976,18 +990,20 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
         );
     }
 
-    // Mutation 3: Shared message ids (two messages have same id).
+    // Mutation 3: Shared message ids (the second message reuses the first's id).
     {
         let mut mutated_events = events.clone();
-        // Make the second assistant message have the same id as the first.
-        let first_assistant_id = "00000000-0000-4000-8000-000000000028";
-        for event in mutated_events.iter_mut() {
-            if event["type"] == json!("message_start")
-                && event["message"]["id"] == json!("00000000-0000-4000-8000-000000000186")
-            {
-                event["message"]["id"] = json!(first_assistant_id);
-            }
-        }
+        let starts: Vec<usize> = mutated_events
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| event["type"] == json!("message_start"))
+            .map(|(index, _)| index)
+            .collect();
+        let [first, second, ..] = starts[..] else {
+            return Err("fewer than two message_start events to corrupt".into());
+        };
+        let first_id = mutated_events[first]["message"]["id"].clone();
+        mutated_events[second]["message"]["id"] = first_id;
         let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
         assert!(
             result.is_err(),

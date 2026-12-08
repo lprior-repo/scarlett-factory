@@ -9,10 +9,12 @@
 //! waits on the hub's condvar until the wait is parked, then responds.
 
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
+use factory_turn::FactoryError;
 use factory_turn::approval_park::{
-    ApprovalHub, ApprovalRegistry, ParkingApprovalGate, Response, Resume,
+    ApprovalHub, ApprovalRegistry, ParkWait, ParkingApprovalGate, Response, Resume,
 };
 use factory_turn::controller_turn::{ApprovalDecision, ApprovalGate};
 use serde_json::{Value, json};
@@ -196,16 +198,95 @@ fn declined() -> ApprovalDecision {
     }
 }
 
-/// Parks a turn's gate on a second thread, responds once the hub shows it
-/// parked, and returns the decision the blocked turn received.
+/// The longest a test waits on the hub or a turn thread before it fails.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// Fails unless `count` gates park within `WAIT`, and the waiter wakes promptly:
+/// a gate that parks only at the deadline means an arm never notified the hub.
+fn expect_parked(hub: &ApprovalHub, count: usize) -> TestResult {
+    let start = std::time::Instant::now();
+    match hub.wait_for_parked_within(count, WAIT)? {
+        ParkWait::Parked if start.elapsed() < WAIT / 2 => Ok(()),
+        ParkWait::Parked => Err(format!("{count} gates parked only at the deadline").into()),
+        other => Err(format!("expected {count} parked gates, got {other:?}").into()),
+    }
+}
+
+/// Fails unless the exact suspension parks within `WAIT`.
+fn expect_suspended(hub: &ApprovalHub, call: &str, run: &str) -> TestResult {
+    if hub.wait_for_suspension_within(call, THREAD, run, WAIT)? {
+        Ok(())
+    } else {
+        Err(format!("suspension {call}/{run} never parked").into())
+    }
+}
+
+/// Runs `body`, then closes the hub. A closed hub releases any turn still
+/// parked, so a failed body cannot leave a thread blocked for the test run.
+fn with_hub<T>(
+    hub: &ApprovalHub,
+    body: impl FnOnce() -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
+    let outcome = body();
+    hub.close()?;
+    outcome
+}
+
+/// Runs a turn's gate on its own thread. The result comes back over a channel
+/// that is read with `recv`, so a turn that never decides fails the test within
+/// `WAIT` instead of hanging it.
+fn spawn_decide(
+    hub: &Arc<ApprovalHub>,
+    call: &'static str,
+    run: &'static str,
+) -> mpsc::Receiver<Result<ApprovalDecision, FactoryError>> {
+    spawn_decide_on(hub, THREAD, call, run)
+}
+
+/// Runs a gate for `thread`, as `spawn_decide`.
+fn spawn_decide_on(
+    hub: &Arc<ApprovalHub>,
+    thread: &'static str,
+    call: &'static str,
+    run: &'static str,
+) -> mpsc::Receiver<Result<ApprovalDecision, FactoryError>> {
+    let (tx, rx) = mpsc::channel();
+    let hub = Arc::clone(hub);
+    std::thread::spawn(move || {
+        let mut gate = ParkingApprovalGate::new(hub, thread, run);
+        let _ = tx.send(gate.decide(call, "ask_user", &json!({ "question": "ok?" })));
+    });
+    rx
+}
+
+/// Runs a suspended turn's `await_resume` on its own thread, as `spawn_decide`.
+fn spawn_await(
+    hub: &Arc<ApprovalHub>,
+    call: &'static str,
+    run: &'static str,
+) -> mpsc::Receiver<Result<Resume, FactoryError>> {
+    let (tx, rx) = mpsc::channel();
+    let hub = Arc::clone(hub);
+    std::thread::spawn(move || {
+        let _ = tx.send(hub.await_resume(call, THREAD, run));
+    });
+    rx
+}
+
+/// Reads a turn's result, failing if it does not arrive within `WAIT`.
+fn recv<T>(rx: &mpsc::Receiver<Result<T, FactoryError>>) -> Result<T, Box<dyn Error>> {
+    Ok(rx.recv_timeout(WAIT)??)
+}
+
+/// Parks a turn's gate, applies the response once it is parked, and returns the
+/// decision the blocked turn received.
 fn decide_through(response: Response<'_>) -> Result<ApprovalDecision, Box<dyn Error>> {
     let hub = Arc::new(ApprovalHub::default());
-    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), THREAD, "run-1");
-    std::thread::scope(|scope| -> Result<ApprovalDecision, Box<dyn Error>> {
-        let turn = scope.spawn(move || gate.decide("call-1", TOOL, &json!({ "text": "hi" })));
-        hub.wait_for_parked(1)?;
+    let rx = spawn_decide(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        expect_parked(&hub, 1)?;
         hub.respond_to_approval(response)?;
-        Ok(turn.join().map_err(|_| "turn thread panicked")??)
+        recv(&rx)
     })
 }
 
@@ -255,43 +336,6 @@ fn blank_decline_reason_falls_back_to_canonical_text() -> TestResult {
 }
 
 #[test]
-fn delivered_resume_is_removed_from_pending_suspensions() -> TestResult {
-    let hub = ApprovalHub::default();
-    std::thread::scope(|scope| -> TestResult {
-        let waiter = scope.spawn(|| hub.await_resume("call-1", THREAD, "run-1"));
-        hub.wait_for_suspension("call-1", THREAD, "run-1")?;
-        hub.respond_to_suspension(json!({ "ok": 1 }), Some("call-1"), Some("run-1"))?;
-        waiter.join().map_err(|_| "waiter panicked")??;
-        Ok(())
-    })?;
-    if hub
-        .respond_to_suspension(json!({}), Some("call-1"), Some("run-1"))?
-        .is_some()
-    {
-        return Err("resume was delivered twice".into());
-    }
-    Ok(())
-}
-
-#[test]
-fn resume_is_keyed_by_exact_run() -> TestResult {
-    let hub = ApprovalHub::default();
-    std::thread::scope(|scope| -> TestResult {
-        let waiter = scope.spawn(|| hub.await_resume("call-1", THREAD, "run-1"));
-        hub.wait_for_suspension("call-1", THREAD, "run-1")?;
-        if hub
-            .respond_to_suspension(json!({}), Some("call-1"), Some("run-2"))?
-            .is_some()
-        {
-            return Err("resume for run-2 reached run-1 suspension".into());
-        }
-        hub.respond_to_suspension(json!({}), Some("call-1"), Some("run-1"))?;
-        waiter.join().map_err(|_| "waiter panicked")??;
-        Ok(())
-    })
-}
-
-#[test]
 fn approve_without_id_resumes_sole_parked_turn() -> TestResult {
     let decision = decide_through(Response {
         decision: Some("approve"),
@@ -306,12 +350,10 @@ fn approve_without_id_resumes_sole_parked_turn() -> TestResult {
 #[test]
 fn absent_id_with_two_parked_turns_is_stale_until_id_given() -> TestResult {
     let hub = Arc::new(ApprovalHub::default());
-    let mut first = ParkingApprovalGate::new(Arc::clone(&hub), THREAD, "run-1");
-    let mut second = ParkingApprovalGate::new(Arc::clone(&hub), THREAD, "run-1");
-    std::thread::scope(|scope| -> TestResult {
-        let turn_one = scope.spawn(move || first.decide("call-1", TOOL, &json!({})));
-        let turn_two = scope.spawn(move || second.decide("call-2", TOOL, &json!({})));
-        hub.wait_for_parked(2)?;
+    let rx_one = spawn_decide(&hub, "call-1", "run-1");
+    let rx_two = spawn_decide(&hub, "call-2", "run-1");
+    with_hub(&hub, || {
+        expect_parked(&hub, 2)?;
         let rejected = hub.respond_to_approval(Response {
             decision: Some("approve"),
             ..Response::default()
@@ -324,19 +366,53 @@ fn absent_id_with_two_parked_turns_is_stale_until_id_given() -> TestResult {
             call: Some("call-2"),
             ..Response::default()
         })?;
-        let second_decision = turn_two.join().map_err(|_| "turn two panicked")??;
-        if second_decision != declined() {
-            return Err(format!("call-2 delivered {second_decision:?}").into());
+        if recv(&rx_two)? != declined() {
+            return Err("call-2 did not receive its decline".into());
         }
         hub.respond_to_approval(Response {
             decision: Some("approve"),
             call: Some("call-1"),
             ..Response::default()
         })?;
-        let first_decision = turn_one.join().map_err(|_| "turn one panicked")??;
-        if first_decision != ApprovalDecision::Approved {
-            return Err(format!("call-1 delivered {first_decision:?}").into());
+        if recv(&rx_one)? != ApprovalDecision::Approved {
+            return Err("call-1 did not receive its approval".into());
         }
+        Ok(())
+    })
+}
+
+#[test]
+fn delivered_resume_is_removed_from_pending_suspensions() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let rx = spawn_await(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        expect_suspended(&hub, "call-1", "run-1")?;
+        hub.respond_to_suspension(json!({ "ok": 1 }), Some("call-1"), Some("run-1"))?;
+        recv(&rx)?;
+        if hub
+            .respond_to_suspension(json!({}), Some("call-1"), Some("run-1"))?
+            .is_some()
+        {
+            return Err("resume was delivered twice".into());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn resume_is_keyed_by_exact_run() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let rx = spawn_await(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        expect_suspended(&hub, "call-1", "run-1")?;
+        if hub
+            .respond_to_suspension(json!({}), Some("call-1"), Some("run-2"))?
+            .is_some()
+        {
+            return Err("resume for run-2 reached run-1 suspension".into());
+        }
+        hub.respond_to_suspension(json!({}), Some("call-1"), Some("run-1"))?;
+        recv(&rx)?;
         Ok(())
     })
 }
@@ -345,19 +421,206 @@ fn absent_id_with_two_parked_turns_is_stale_until_id_given() -> TestResult {
 fn suspension_blocks_until_resume_delivers_data() -> TestResult {
     let hub = Arc::new(ApprovalHub::default());
     let data = json!({ "action": "approved", "note": "go ahead" });
-    std::thread::scope(|scope| -> TestResult {
-        let waiter = {
-            let hub = Arc::clone(&hub);
-            scope.spawn(move || hub.await_resume("call-1", THREAD, "run-1"))
-        };
-        hub.wait_for_suspension("call-1", THREAD, "run-1")?;
+    let rx = spawn_await(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        expect_suspended(&hub, "call-1", "run-1")?;
         hub.respond_to_suspension(data.clone(), Some("call-1"), Some("run-1"))?;
-        let resume = waiter.join().map_err(|_| "suspended turn panicked")??;
+        let resume = recv(&rx)?;
         if resume.data != data || resume.call != "call-1" || resume.run != "run-1" {
             return Err(format!("resume delivered {resume:?}").into());
         }
         Ok(())
     })
+}
+
+#[test]
+fn closed_hub_releases_parked_turn_with_error() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let rx = spawn_decide(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        expect_parked(&hub, 1)?;
+        Ok(())
+    })?;
+    match rx.recv_timeout(WAIT) {
+        Ok(Err(_)) => Ok(()),
+        Ok(Ok(decision)) => Err(format!("a closed hub decided {decision:?}").into()),
+        Err(e) => Err(format!("a closed hub never released the turn: {e}").into()),
+    }
+}
+
+#[test]
+fn arm_stores_tool_name_and_args() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    let args = json!({ "question": "ok?", "choices": ["yes", "no"] });
+    registry.arm("call-7", "ask_user", "thread-a", "run-9", &args);
+    let want = vec![(
+        "call-7".to_owned(),
+        "ask_user".to_owned(),
+        "thread-a".to_owned(),
+        "run-9".to_owned(),
+        args,
+    )];
+    if registry.parked() != want {
+        return Err(format!("parked {:?}", registry.parked()).into());
+    }
+    Ok(())
+}
+
+#[test]
+fn absent_tool_call_id_matches_any_call() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("call-1", TOOL, THREAD, "run-1", &json!({}));
+    let reply = registry.respond(Response {
+        decision: Some("approve"),
+        thread: Some(THREAD),
+        run: Some("run-1"),
+        ..Response::default()
+    });
+    if reply != json!({ "accepted": true }) {
+        return Err(format!("absent call id rejected: {reply}").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn always_allow_is_recorded_only_for_that_decision_as_tool_then_thread() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("call-1", "bash", "thread-a", "run-1", &json!({}));
+    registry.respond(Response {
+        decision: Some("approve"),
+        call: Some("call-1"),
+        ..Response::default()
+    });
+    if !registry.always_allowed().is_empty() {
+        return Err("a plain approve recorded an always-allow".into());
+    }
+    registry.arm("call-2", "bash", "thread-a", "run-1", &json!({}));
+    registry.respond(Response {
+        decision: Some("always_allow_category"),
+        call: Some("call-2"),
+        ..Response::default()
+    });
+    let want = vec![("bash".to_owned(), "thread-a".to_owned())];
+    if registry.always_allowed() != want.as_slice() {
+        return Err(format!("always-allow recorded {:?}", registry.always_allowed()).into());
+    }
+    Ok(())
+}
+
+#[test]
+fn decision_for_same_call_id_distinguishes_thread_and_run() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("call-1", TOOL, "thread-a", "run-1", &json!({}));
+    registry.arm("call-1", TOOL, "thread-a", "run-2", &json!({}));
+    registry.respond(Response {
+        decision: Some("decline"),
+        call: Some("call-1"),
+        thread: Some("thread-a"),
+        run: Some("run-1"),
+        decline_reason: None,
+    });
+    registry.respond(Response {
+        decision: Some("approve"),
+        call: Some("call-1"),
+        thread: Some("thread-a"),
+        run: Some("run-2"),
+        decline_reason: None,
+    });
+    if registry.decision_for("call-1", "thread-a", "run-1") != Some(&declined()) {
+        return Err("run-1 did not keep its decline".into());
+    }
+    if registry.decision_for("call-1", "thread-a", "run-2") != Some(&ApprovalDecision::Approved) {
+        return Err("run-2 did not keep its approval".into());
+    }
+    if registry
+        .decision_for("call-1", "thread-b", "run-1")
+        .is_some()
+    {
+        return Err("a different thread found a decision".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn response_before_park_is_rejected_and_decide_then_parks() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let rejected = hub.respond_to_approval(Response {
+        decision: Some("approve"),
+        ..Response::default()
+    })?;
+    if rejected != json!({ "accepted": false, "reason": "not_pending" }) {
+        return Err(format!("pre-park response was {rejected}").into());
+    }
+    let rx = spawn_decide(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        expect_parked(&hub, 1)?;
+        let parked = hub.with_state(|state| state.parked())?;
+        let want = vec![(
+            "call-1".to_owned(),
+            "ask_user".to_owned(),
+            THREAD.to_owned(),
+            "run-1".to_owned(),
+            json!({ "question": "ok?" }),
+        )];
+        if parked != want {
+            return Err(format!("parked rows {parked:?}").into());
+        }
+        hub.respond_to_approval(Response {
+            decision: Some("approve"),
+            ..Response::default()
+        })?;
+        if recv(&rx)? != ApprovalDecision::Approved {
+            return Err("the pre-park response leaked into the decision".into());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn pending_error_text_is_not_pending_when_empty_else_stale() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    let empty = registry.respond(Response {
+        decision: Some("approve"),
+        ..Response::default()
+    });
+    if empty != json!({ "accepted": false, "reason": "not_pending" }) {
+        return Err(format!("empty registry replied {empty}").into());
+    }
+    registry.arm("call-1", TOOL, THREAD, "run-1", &json!({}));
+    let mismatch = registry.respond(Response {
+        decision: Some("approve"),
+        call: Some("call-9"),
+        ..Response::default()
+    });
+    if mismatch != json!({ "accepted": false, "reason": "stale_tool_call" }) {
+        return Err(format!("mismatched call replied {mismatch}").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn register_suspension_is_deduplicated() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.register_suspension("call-1", THREAD, "run-1");
+    registry.register_suspension("call-1", THREAD, "run-1");
+    let claim = registry.claim_suspension(Some("call-1"), Some("run-1"));
+    if claim["accepted"] != json!(true) {
+        return Err(format!("a duplicated suspension was not claimable: {claim}").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn has_suspension_matches_exact_run_id() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.register_suspension("call-1", THREAD, "run-1");
+    if registry.has_suspension("call-1", THREAD, "run-2") {
+        return Err("run-2 found run-1's suspension".into());
+    }
+    if !registry.has_suspension("call-1", THREAD, "run-1") {
+        return Err("run-1 did not find its suspension".into());
+    }
+    Ok(())
 }
 
 fn declined_for(thread: &str, run: &str) -> ApprovalRegistry {
@@ -386,4 +649,173 @@ fn decision_is_keyed_by_exact_thread_and_run() -> TestResult {
         return Err("the exact thread and run did not find the decision".into());
     }
     Ok(())
+}
+
+#[test]
+fn has_suspension_matches_exact_call_and_thread() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.register_suspension("call-1", THREAD, "run-1");
+    if registry.has_suspension("call-2", THREAD, "run-1") {
+        return Err("call-2 found call-1's suspension".into());
+    }
+    if registry.has_suspension("call-1", "thread-x", "run-1") {
+        return Err("another thread found the suspension".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn closed_hub_releases_awaiting_turn() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let rx = spawn_await(&hub, "call-1", "run-1");
+    with_hub(&hub, || expect_suspended(&hub, "call-1", "run-1"))?;
+    match rx.recv_timeout(WAIT) {
+        Ok(Err(_)) => Ok(()),
+        Ok(Ok(resume)) => Err(format!("a closed hub resumed {resume:?}").into()),
+        Err(e) => Err(format!("a closed hub never released the awaiting turn: {e}").into()),
+    }
+}
+
+#[test]
+fn parked_waiter_wakes_when_gate_arms() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let waiter = {
+        let hub = Arc::clone(&hub);
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let parked = hub.wait_for_parked_within(1, WAIT);
+            (parked, start.elapsed())
+        })
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let _gate = spawn_decide(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        let (parked, elapsed) = waiter.join().map_err(|_| "waiter panicked")?;
+        if !matches!(parked?, ParkWait::Parked) {
+            return Err("waiter did not see the armed gate".into());
+        }
+        if elapsed >= WAIT / 2 {
+            return Err(format!("waiter slept {elapsed:?} before waking").into());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn suspension_waiter_wakes_when_turn_suspends() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let waiter = {
+        let hub = Arc::clone(&hub);
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let suspended = hub.wait_for_suspension_within("call-1", THREAD, "run-1", WAIT);
+            (suspended, start.elapsed())
+        })
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let rx = spawn_await(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        let (suspended, elapsed) = waiter.join().map_err(|_| "waiter panicked")?;
+        if !suspended? {
+            return Err("the suspension never woke its waiter".into());
+        }
+        if elapsed >= WAIT / 2 {
+            return Err(format!("waiter slept {elapsed:?} before waking").into());
+        }
+        hub.respond_to_suspension(json!({}), Some("call-1"), Some("run-1"))?;
+        recv(&rx)?;
+        Ok(())
+    })
+}
+
+#[test]
+fn gate_does_not_take_decision_delivered_to_other_thread() -> TestResult {
+    const ROUNDS: usize = 50;
+    for _ in 0..ROUNDS {
+        let hub = Arc::new(ApprovalHub::default());
+        let rx_a = spawn_decide_on(&hub, "thread-a", "call-1", "run-1");
+        let rx_b = spawn_decide_on(&hub, "thread-b", "call-1", "run-1");
+        with_hub(&hub, || {
+            expect_parked(&hub, 2)?;
+            hub.respond_to_approval(Response {
+                decision: Some("approve"),
+                call: Some("call-1"),
+                thread: Some("thread-a"),
+                run: Some("run-1"),
+                decline_reason: None,
+            })?;
+            if recv(&rx_a)? != ApprovalDecision::Approved {
+                return Err("thread-a did not get its approval".into());
+            }
+            if rx_b.recv_timeout(Duration::from_millis(5)).is_ok() {
+                return Err("thread-b took thread-a's decision".into());
+            }
+            hub.respond_to_approval(Response {
+                decision: Some("approve"),
+                call: Some("call-1"),
+                thread: Some("thread-b"),
+                run: Some("run-1"),
+                decline_reason: None,
+            })?;
+            if recv(&rx_b)? != ApprovalDecision::Approved {
+                return Err("thread-b did not get its own approval".into());
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn awaiting_turn_ignores_resume_for_other_run() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    hub.with_state(|state| state.register_suspension("call-1", THREAD, "run-1"))?;
+    hub.respond_to_suspension(json!({ "for": "run-1" }), Some("call-1"), Some("run-1"))?;
+    let rx = spawn_await(&hub, "call-1", "run-2");
+    with_hub(&hub, || {
+        expect_suspended(&hub, "call-1", "run-2")?;
+        hub.respond_to_suspension(json!({ "for": "run-2" }), Some("call-1"), Some("run-2"))?;
+        let resume = recv(&rx)?;
+        if resume.run != "run-2" || resume.data != json!({ "for": "run-2" }) {
+            return Err(format!("run-2 received {resume:?}").into());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn delivered_resume_is_consumed_by_one_await() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let first = spawn_await(&hub, "call-1", "run-1");
+    with_hub(&hub, || {
+        expect_suspended(&hub, "call-1", "run-1")?;
+        hub.respond_to_suspension(json!({ "n": 1 }), Some("call-1"), Some("run-1"))?;
+        recv(&first)?;
+        let second = spawn_await(&hub, "call-1", "run-1");
+        if second.recv_timeout(Duration::from_millis(200)).is_ok() {
+            return Err("a consumed resume answered a second await".into());
+        }
+        hub.respond_to_suspension(json!({ "n": 2 }), Some("call-1"), Some("run-1"))?;
+        let resume = recv(&second)?;
+        if resume.data != json!({ "n": 2 }) {
+            return Err(format!("second await received {resume:?}").into());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn wait_for_parked_times_out_on_empty_hub() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let (tx, rx) = mpsc::channel();
+    let waiter = Arc::clone(&hub);
+    std::thread::spawn(move || {
+        let _ = tx.send(waiter.wait_for_parked_within(1, Duration::from_millis(50)));
+    });
+    let outcome = recv(&rx)?;
+    if matches!(outcome, ParkWait::TimedOut) {
+        Ok(())
+    } else {
+        Err(format!("empty hub waited to {outcome:?}").into())
+    }
 }

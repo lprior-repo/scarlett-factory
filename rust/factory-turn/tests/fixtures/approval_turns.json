@@ -1,5 +1,5 @@
 {
-  "_note": "Captured from the installed @mastra/core AgentController (Node 20) by a throwaway driver (not committed): approve and decline answer the tool_approval_required event synchronously; suspend answers 250 ms after the event, once the parked row is stored. Ids (controller and row ids alike) are masked as <uuid> by the replay, because the capture draws more ids than the port models.",
+  "_note": "Captured from the installed @mastra/core AgentController (Node 20) by tests/capture/approval_turns_capture.mjs: fake clock and id counter, stubbed chat endpoint.",
   "config": {
     "model": "stub-model",
     "provider": "stub.chat",
@@ -15,7 +15,6 @@
         "name": "echo",
         "description": "Echo the text back.",
         "parameters": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
           "type": "object",
           "properties": {
             "text": {
@@ -25,7 +24,8 @@
           "required": [
             "text"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
         }
       }
     },
@@ -638,7 +638,8 @@
         "00000000-0000-4000-8000-000000000287",
         "00000000-0000-4000-8000-000000000288",
         "00000000-0000-4000-8000-000000000289",
-        "00000000-0000-4000-8000-000000000290"
+        "00000000-0000-4000-8000-000000000290",
+        "00000000-0000-4000-8000-000000000291"
       ],
       "requests": [
         {
@@ -661,7 +662,6 @@
                   "name": "echo",
                   "description": "Echo the text back.",
                   "parameters": {
-                    "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
                     "properties": {
                       "text": {
@@ -671,7 +671,8 @@
                     "required": [
                       "text"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "$schema": "http://json-schema.org/draft-07/schema#"
                   }
                 }
               },
@@ -927,7 +928,6 @@
                   "name": "echo",
                   "description": "Echo the text back.",
                   "parameters": {
-                    "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
                     "properties": {
                       "text": {
@@ -937,7 +937,8 @@
                     "required": [
                       "text"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "$schema": "http://json-schema.org/draft-07/schema#"
                   }
                 }
               },
@@ -1162,7 +1163,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000001",
+            "id": "00000000-0000-4000-8000-000000000002",
             "role": "signal",
             "content": {
               "format": 2,
@@ -1170,39 +1171,39 @@
                 {
                   "type": "data-user-message",
                   "data": {
-                    "id": "00000000-0000-4000-8000-000000000001",
+                    "id": "00000000-0000-4000-8000-000000000002",
                     "type": "user",
                     "tagName": "user",
                     "contents": "say hi",
-                    "createdAt": "2026-12-07T22:51:19.358Z",
-                    "acceptedAt": "2026-12-07T22:51:19.346Z"
+                    "createdAt": "2026-12-07T22:51:19.030Z",
+                    "acceptedAt": "2026-12-07T22:51:19.004Z"
                   }
                 }
               ],
               "metadata": {
                 "signal": {
-                  "id": "00000000-0000-4000-8000-000000000001",
+                  "id": "00000000-0000-4000-8000-000000000002",
                   "type": "user",
                   "tagName": "user",
                   "contents": "say hi",
-                  "createdAt": "2026-12-07T22:51:19.358Z",
-                  "acceptedAt": "2026-12-07T22:51:19.346Z"
+                  "createdAt": "2026-12-07T22:51:19.030Z",
+                  "acceptedAt": "2026-12-07T22:51:19.004Z"
                 }
               }
             },
-            "createdAt": "2026-12-07T22:51:19.358Z"
+            "createdAt": "2026-12-07T22:51:19.030Z"
           }
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000001"
+          "id": "00000000-0000-4000-8000-000000000002"
         },
         {
           "type": "tool_input_start",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_1",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "tool_input_delta",
@@ -1210,18 +1211,18 @@
           "toolCallId": "call_1",
           "argsTextDelta": "{\"text\":\"hi\"}",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "tool_input_end",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_1",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000028",
+            "id": "00000000-0000-4000-8000-000000000029",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -1244,7 +1245,7 @@
                 "provider": "stub.chat"
               }
             },
-            "createdAt": "2026-12-07T22:51:19.384Z"
+            "createdAt": "2026-12-07T22:51:19.097Z"
           }
         },
         {
@@ -1267,7 +1268,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000028",
+          "id": "00000000-0000-4000-8000-000000000029",
           "event": {
             "type": "part",
             "index": 0,
@@ -1299,12 +1300,12 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000028"
+          "id": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000186",
+            "id": "00000000-0000-4000-8000-000000000187",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -1320,12 +1321,12 @@
                 "provider": "stub.chat"
               }
             },
-            "createdAt": "2026-12-07T22:51:19.493Z"
+            "createdAt": "2026-12-07T22:51:19.410Z"
           }
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000186",
+          "id": "00000000-0000-4000-8000-000000000187",
           "event": {
             "type": "text-delta",
             "delta": "done"
@@ -1333,7 +1334,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000186"
+          "id": "00000000-0000-4000-8000-000000000187"
         },
         {
           "type": "agent_end",
@@ -1342,39 +1343,38 @@
       ],
       "messages": [
         {
-          "id": "00000000-0000-4000-8000-000000000001",
-          "role": "signal",
-          "createdAt": "2026-12-07T22:51:19.358Z",
+          "id": "00000000-0000-4000-8000-000000000002",
+          "type": "user",
+          "createdAt": "2026-12-07T22:51:19.030Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "user",
           "content": {
             "format": 2,
             "parts": [
               {
                 "type": "text",
                 "text": "say hi",
-                "createdAt": 1796683879358
+                "createdAt": 1796683879031
               }
             ],
             "metadata": {
               "signal": {
-                "id": "00000000-0000-4000-8000-000000000001",
+                "id": "00000000-0000-4000-8000-000000000002",
                 "type": "user",
                 "tagName": "user",
-                "createdAt": "2026-12-07T22:51:19.358Z",
-                "acceptedAt": "2026-12-07T22:51:19.346Z"
+                "createdAt": "2026-12-07T22:51:19.030Z",
+                "acceptedAt": "2026-12-07T22:51:19.004Z"
               }
             }
-          }
+          },
+          "role": "signal"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000028",
-          "role": "assistant",
-          "createdAt": "2026-12-07T22:51:19.433Z",
+          "id": "00000000-0000-4000-8000-000000000029",
+          "type": "text",
+          "createdAt": "2026-12-07T22:51:19.149Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "text",
           "content": {
             "format": 2,
             "parts": [
@@ -1395,11 +1395,11 @@
                     "approved": true
                   }
                 },
-                "updatedAt": 1796683879482
+                "updatedAt": 1796683879322
               },
               {
                 "type": "step-start",
-                "createdAt": 1796683879487
+                "createdAt": 1796683879386
               }
             ],
             "metadata": {
@@ -1409,22 +1409,22 @@
                 "responseBoundary": true
               }
             }
-          }
+          },
+          "role": "assistant"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000186",
-          "role": "assistant",
-          "createdAt": "2026-12-07T22:51:19.495Z",
+          "id": "00000000-0000-4000-8000-000000000187",
+          "type": "text",
+          "createdAt": "2026-12-07T22:51:19.424Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "text",
           "content": {
             "format": 2,
             "parts": [
               {
                 "type": "text",
                 "text": "done",
-                "createdAt": 1796683879495
+                "createdAt": 1796683879425
               }
             ],
             "content": "done",
@@ -1432,7 +1432,8 @@
               "modelId": "stub-model",
               "provider": "stub.chat"
             }
-          }
+          },
+          "role": "assistant"
         }
       ],
       "reason": "no thanks"
@@ -1854,7 +1855,6 @@
                   "name": "echo",
                   "description": "Echo the text back.",
                   "parameters": {
-                    "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
                     "properties": {
                       "text": {
@@ -1864,7 +1864,8 @@
                     "required": [
                       "text"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "$schema": "http://json-schema.org/draft-07/schema#"
                   }
                 }
               },
@@ -2120,7 +2121,6 @@
                   "name": "echo",
                   "description": "Echo the text back.",
                   "parameters": {
-                    "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
                     "properties": {
                       "text": {
@@ -2130,7 +2130,8 @@
                     "required": [
                       "text"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "$schema": "http://json-schema.org/draft-07/schema#"
                   }
                 }
               },
@@ -2355,7 +2356,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000001",
+            "id": "00000000-0000-4000-8000-000000000002",
             "role": "signal",
             "content": {
               "format": 2,
@@ -2363,39 +2364,39 @@
                 {
                   "type": "data-user-message",
                   "data": {
-                    "id": "00000000-0000-4000-8000-000000000001",
+                    "id": "00000000-0000-4000-8000-000000000002",
                     "type": "user",
                     "tagName": "user",
                     "contents": "say hi",
-                    "createdAt": "2026-12-07T22:51:20.463Z",
-                    "acceptedAt": "2026-12-07T22:51:20.451Z"
+                    "createdAt": "2026-12-07T22:51:19.030Z",
+                    "acceptedAt": "2026-12-07T22:51:19.004Z"
                   }
                 }
               ],
               "metadata": {
                 "signal": {
-                  "id": "00000000-0000-4000-8000-000000000001",
+                  "id": "00000000-0000-4000-8000-000000000002",
                   "type": "user",
                   "tagName": "user",
                   "contents": "say hi",
-                  "createdAt": "2026-12-07T22:51:20.463Z",
-                  "acceptedAt": "2026-12-07T22:51:20.451Z"
+                  "createdAt": "2026-12-07T22:51:19.030Z",
+                  "acceptedAt": "2026-12-07T22:51:19.004Z"
                 }
               }
             },
-            "createdAt": "2026-12-07T22:51:20.463Z"
+            "createdAt": "2026-12-07T22:51:19.030Z"
           }
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000001"
+          "id": "00000000-0000-4000-8000-000000000002"
         },
         {
           "type": "tool_input_start",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_1",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "tool_input_delta",
@@ -2403,18 +2404,18 @@
           "toolCallId": "call_1",
           "argsTextDelta": "{\"text\":\"hi\"}",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "tool_input_end",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_1",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000028",
+            "id": "00000000-0000-4000-8000-000000000029",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -2437,7 +2438,7 @@
                 "provider": "stub.chat"
               }
             },
-            "createdAt": "2026-12-07T22:51:20.486Z"
+            "createdAt": "2026-12-07T22:51:19.097Z"
           }
         },
         {
@@ -2460,7 +2461,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000028",
+          "id": "00000000-0000-4000-8000-000000000029",
           "event": {
             "type": "part",
             "index": 0,
@@ -2492,7 +2493,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000028"
+          "id": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "message_start",
@@ -2513,7 +2514,7 @@
                 "provider": "stub.chat"
               }
             },
-            "createdAt": "2026-12-07T22:51:20.600Z"
+            "createdAt": "2026-12-07T22:51:19.401Z"
           }
         },
         {
@@ -2535,39 +2536,38 @@
       ],
       "messages": [
         {
-          "id": "00000000-0000-4000-8000-000000000001",
-          "role": "signal",
-          "createdAt": "2026-12-07T22:51:20.463Z",
+          "id": "00000000-0000-4000-8000-000000000002",
+          "type": "user",
+          "createdAt": "2026-12-07T22:51:19.030Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "user",
           "content": {
             "format": 2,
             "parts": [
               {
                 "type": "text",
                 "text": "say hi",
-                "createdAt": 1796683880464
+                "createdAt": 1796683879031
               }
             ],
             "metadata": {
               "signal": {
-                "id": "00000000-0000-4000-8000-000000000001",
+                "id": "00000000-0000-4000-8000-000000000002",
                 "type": "user",
                 "tagName": "user",
-                "createdAt": "2026-12-07T22:51:20.463Z",
-                "acceptedAt": "2026-12-07T22:51:20.451Z"
+                "createdAt": "2026-12-07T22:51:19.030Z",
+                "acceptedAt": "2026-12-07T22:51:19.004Z"
               }
             }
-          }
+          },
+          "role": "signal"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000028",
-          "role": "assistant",
-          "createdAt": "2026-12-07T22:51:20.538Z",
+          "id": "00000000-0000-4000-8000-000000000029",
+          "type": "text",
+          "createdAt": "2026-12-07T22:51:19.149Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "text",
           "content": {
             "format": 2,
             "parts": [
@@ -2586,11 +2586,11 @@
                     "reason": "no thanks"
                   }
                 },
-                "updatedAt": 1796683880588
+                "updatedAt": 1796683879313
               },
               {
                 "type": "step-start",
-                "createdAt": 1796683880594
+                "createdAt": 1796683879377
               }
             ],
             "metadata": {
@@ -2600,22 +2600,22 @@
                 "responseBoundary": true
               }
             }
-          }
+          },
+          "role": "assistant"
         },
         {
           "id": "00000000-0000-4000-8000-000000000181",
-          "role": "assistant",
-          "createdAt": "2026-12-07T22:51:20.602Z",
+          "type": "text",
+          "createdAt": "2026-12-07T22:51:19.415Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "text",
           "content": {
             "format": 2,
             "parts": [
               {
                 "type": "text",
                 "text": "done",
-                "createdAt": 1796683880602
+                "createdAt": 1796683879416
               }
             ],
             "content": "done",
@@ -2623,7 +2623,8 @@
               "modelId": "stub-model",
               "provider": "stub.chat"
             }
-          }
+          },
+          "role": "assistant"
         }
       ],
       "reason": "no thanks"
@@ -3050,7 +3051,6 @@
                   "name": "echo",
                   "description": "Echo the text back.",
                   "parameters": {
-                    "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
                     "properties": {
                       "text": {
@@ -3060,7 +3060,8 @@
                     "required": [
                       "text"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "$schema": "http://json-schema.org/draft-07/schema#"
                   }
                 }
               },
@@ -3316,7 +3317,6 @@
                   "name": "echo",
                   "description": "Echo the text back.",
                   "parameters": {
-                    "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
                     "properties": {
                       "text": {
@@ -3326,7 +3326,8 @@
                     "required": [
                       "text"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "$schema": "http://json-schema.org/draft-07/schema#"
                   }
                 }
               },
@@ -3551,7 +3552,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000001",
+            "id": "00000000-0000-4000-8000-000000000002",
             "role": "signal",
             "content": {
               "format": 2,
@@ -3559,39 +3560,39 @@
                 {
                   "type": "data-user-message",
                   "data": {
-                    "id": "00000000-0000-4000-8000-000000000001",
+                    "id": "00000000-0000-4000-8000-000000000002",
                     "type": "user",
                     "tagName": "user",
                     "contents": "say hi",
-                    "createdAt": "2026-12-07T22:51:21.583Z",
-                    "acceptedAt": "2026-12-07T22:51:21.572Z"
+                    "createdAt": "2026-12-07T22:51:19.030Z",
+                    "acceptedAt": "2026-12-07T22:51:19.004Z"
                   }
                 }
               ],
               "metadata": {
                 "signal": {
-                  "id": "00000000-0000-4000-8000-000000000001",
+                  "id": "00000000-0000-4000-8000-000000000002",
                   "type": "user",
                   "tagName": "user",
                   "contents": "say hi",
-                  "createdAt": "2026-12-07T22:51:21.583Z",
-                  "acceptedAt": "2026-12-07T22:51:21.572Z"
+                  "createdAt": "2026-12-07T22:51:19.030Z",
+                  "acceptedAt": "2026-12-07T22:51:19.004Z"
                 }
               }
             },
-            "createdAt": "2026-12-07T22:51:21.583Z"
+            "createdAt": "2026-12-07T22:51:19.030Z"
           }
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000001"
+          "id": "00000000-0000-4000-8000-000000000002"
         },
         {
           "type": "tool_input_start",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_1",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "tool_input_delta",
@@ -3599,18 +3600,18 @@
           "toolCallId": "call_1",
           "argsTextDelta": "{\"text\":\"hi\"}",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "tool_input_end",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_1",
-          "messageId": "00000000-0000-4000-8000-000000000028"
+          "messageId": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000028",
+            "id": "00000000-0000-4000-8000-000000000029",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -3633,7 +3634,7 @@
                 "provider": "stub.chat"
               }
             },
-            "createdAt": "2026-12-07T22:51:21.605Z"
+            "createdAt": "2026-12-07T22:51:19.097Z"
           }
         },
         {
@@ -3656,7 +3657,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000028",
+          "id": "00000000-0000-4000-8000-000000000029",
           "event": {
             "type": "part",
             "index": 0,
@@ -3688,7 +3689,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000028"
+          "id": "00000000-0000-4000-8000-000000000029"
         },
         {
           "type": "message_start",
@@ -3709,7 +3710,7 @@
                 "provider": "stub.chat"
               }
             },
-            "createdAt": "2026-12-07T22:51:22.037Z"
+            "createdAt": "2026-12-07T22:51:19.410Z"
           }
         },
         {
@@ -3731,39 +3732,38 @@
       ],
       "messages": [
         {
-          "id": "00000000-0000-4000-8000-000000000001",
-          "role": "signal",
-          "createdAt": "2026-12-07T22:51:21.583Z",
+          "id": "00000000-0000-4000-8000-000000000002",
+          "type": "user",
+          "createdAt": "2026-12-07T22:51:19.030Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "user",
           "content": {
             "format": 2,
             "parts": [
               {
                 "type": "text",
                 "text": "say hi",
-                "createdAt": 1796683881584
+                "createdAt": 1796683879031
               }
             ],
             "metadata": {
               "signal": {
-                "id": "00000000-0000-4000-8000-000000000001",
+                "id": "00000000-0000-4000-8000-000000000002",
                 "type": "user",
                 "tagName": "user",
-                "createdAt": "2026-12-07T22:51:21.583Z",
-                "acceptedAt": "2026-12-07T22:51:21.572Z"
+                "createdAt": "2026-12-07T22:51:19.030Z",
+                "acceptedAt": "2026-12-07T22:51:19.004Z"
               }
             }
-          }
+          },
+          "role": "signal"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000028",
-          "role": "assistant",
-          "createdAt": "2026-12-07T22:51:21.649Z",
+          "id": "00000000-0000-4000-8000-000000000029",
+          "type": "text",
+          "createdAt": "2026-12-07T22:51:19.149Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "text",
           "content": {
             "format": 2,
             "parts": [
@@ -3784,11 +3784,11 @@
                     "approved": true
                   }
                 },
-                "updatedAt": 1796683882027
+                "updatedAt": 1796683879322
               },
               {
                 "type": "step-start",
-                "createdAt": 1796683882032
+                "createdAt": 1796683879386
               }
             ],
             "metadata": {
@@ -3798,22 +3798,22 @@
                 "responseBoundary": true
               }
             }
-          }
+          },
+          "role": "assistant"
         },
         {
           "id": "00000000-0000-4000-8000-000000000186",
-          "role": "assistant",
-          "createdAt": "2026-12-07T22:51:22.039Z",
+          "type": "text",
+          "createdAt": "2026-12-07T22:51:19.424Z",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "resourceId": "ctrl",
-          "type": "text",
           "content": {
             "format": 2,
             "parts": [
               {
                 "type": "text",
                 "text": "done",
-                "createdAt": 1796683882039
+                "createdAt": 1796683879425
               }
             ],
             "content": "done",
@@ -3821,80 +3821,11 @@
               "modelId": "stub-model",
               "provider": "stub.chat"
             }
-          }
+          },
+          "role": "assistant"
         }
       ],
-      "reason": "no thanks",
-      "parkedRow": [
-        {
-          "id": "00000000-0000-4000-8000-000000000001",
-          "role": "signal",
-          "createdAt": "2026-12-07T22:51:21.583Z",
-          "threadId": "00000000-0000-4000-8000-000000000001",
-          "resourceId": "ctrl",
-          "type": "user",
-          "content": {
-            "format": 2,
-            "parts": [
-              {
-                "type": "text",
-                "text": "say hi",
-                "createdAt": 1796683881584
-              }
-            ],
-            "metadata": {
-              "signal": {
-                "id": "00000000-0000-4000-8000-000000000001",
-                "type": "user",
-                "tagName": "user",
-                "createdAt": "2026-12-07T22:51:21.583Z",
-                "acceptedAt": "2026-12-07T22:51:21.572Z"
-              }
-            }
-          }
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000028",
-          "role": "assistant",
-          "createdAt": "2026-12-07T22:51:21.649Z",
-          "threadId": "00000000-0000-4000-8000-000000000001",
-          "resourceId": "ctrl",
-          "type": "text",
-          "content": {
-            "format": 2,
-            "parts": [
-              {
-                "type": "tool-invocation",
-                "toolInvocation": {
-                  "state": "call",
-                  "toolCallId": "call_1",
-                  "toolName": "echo",
-                  "args": {
-                    "text": "hi"
-                  }
-                },
-                "createdAt": 1796683881649
-              }
-            ],
-            "metadata": {
-              "modelId": "stub-model",
-              "provider": "stub.chat",
-              "pendingToolApprovals": {
-                "call_1": {
-                  "toolCallId": "call_1",
-                  "toolName": "echo",
-                  "args": {
-                    "text": "hi"
-                  },
-                  "type": "approval",
-                  "runId": "00000000-0000-4000-8000-000000000002",
-                  "resumeSchema": "{\"$schema\":\"http://json-schema.org/draft-07/schema#\",\"type\":\"object\",\"properties\":{\"approved\":{\"type\":\"boolean\",\"description\":\"Controls if the tool call is approved or not, should be true when approved and false when declined\"},\"reason\":{\"description\":\"Optional explanation for the decision, surfaced to the model when the tool call is declined\",\"type\":\"string\"}},\"required\":[\"approved\"],\"additionalProperties\":false}"
-                }
-              }
-            }
-          }
-        }
-      ]
+      "reason": "no thanks"
     }
   ]
 }
