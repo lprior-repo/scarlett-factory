@@ -1,0 +1,10 @@
+{
+  "models": {
+    "activeModelPackId": "varied",
+    "modeDefaults": {}
+  },
+  "onboarding": {
+    "modePackId": "varied"
+  },
+  "customModelPacks": []
+}
