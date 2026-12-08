@@ -1240,32 +1240,49 @@ pub(super) async fn get_agent_plan(
     if !has_plan_capability {
         return not_found("Plan capability not found".to_owned(), &request);
     }
-    if let Some(root) = plan_workspace_root(agent) {
-        let path = query.get("path").and_then(Value::as_str).unwrap_or_default();
-        return read_plan_file(&root, path, request.headers()).await;
+    let path = query.get("path").and_then(Value::as_str).unwrap_or_default();
+    match agent.get("workspace") {
+        None => read_plan_file(None, path, request.headers()).await,
+        Some(workspace) => match workspace.get("basePath").and_then(Value::as_str) {
+            Some(root) => {
+                read_plan_file(Some(std::path::Path::new(root)), path, request.headers()).await
+            }
+            None => original::proxy(State(original), request).await,
+        },
     }
-    original::proxy(State(original), request).await
 }
 
-/// Workspace root a plan read is confined to, from the agent's registry entry. Agents without
-/// one keep the original route.
-fn plan_workspace_root(agent: &Value) -> Option<std::path::PathBuf> {
-    agent
-        .get("workspace")
-        .and_then(|workspace| workspace.get("basePath"))
-        .and_then(Value::as_str)
-        .map(std::path::PathBuf::from)
-}
+const PLANS_DIRECTORY: &str = ".mastracode/plans/";
+/// Symlink hops allowed while resolving a plan path, as Linux `MAXSYMLINKS`.
+const MAX_SYMLINK_HOPS: usize = 40;
 
-/// Original `isPlanPath`: a relative `.md` path with no root, `..`, or `.` components.
+/// Original `isPlanPath`: the `.mastracode/plans/` prefix and `.md` suffix, no backslash or NUL,
+/// and every `/`-separated segment after the prefix non-empty and neither `.` nor `..`.
 fn is_plan_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(PLANS_DIRECTORY) else {
+        return false;
+    };
     path.ends_with(".md")
-        && std::path::Path::new(path)
-            .components()
-            .all(|component| matches!(component, std::path::Component::Normal(_)))
+        && !path.contains(['\\', '\0'])
+        && rest
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
-async fn read_plan_file(root: &std::path::Path, path: &str, headers: &HeaderMap) -> Response {
+/// Why a plan could not be read, mapped to the original route's response by `read_plan_file`.
+enum PlanReadError {
+    NotFound,
+    Denied,
+    Failed(String),
+}
+
+/// Reads a submitted plan from the agent workspace. `root` is `None` when the agent has no
+/// workspace filesystem.
+async fn read_plan_file(
+    root: Option<&std::path::Path>,
+    path: &str,
+    headers: &HeaderMap,
+) -> Response {
     if !is_plan_path(path) {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -1273,51 +1290,162 @@ async fn read_plan_file(root: &std::path::Path, path: &str, headers: &HeaderMap)
             headers,
         );
     }
-    let canonical_root = match tokio::fs::canonicalize(root).await {
-        Ok(canonical_root) => canonical_root,
-        Err(error) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": error.to_string()}),
-                headers,
-            );
-        }
-    };
-    let resolved = match tokio::fs::canonicalize(canonical_root.join(path)).await {
-        Ok(resolved) => resolved,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": format!("Plan file \"{path}\" not found")}),
-                headers,
-            );
-        }
-        Err(error) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": error.to_string()}),
-                headers,
-            );
-        }
-    };
-    if !resolved.starts_with(&canonical_root) {
+    let Some(root) = root else {
         return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "No workspace filesystem configured"}),
+            headers,
+        );
+    };
+    let (root, relative) = (root.to_path_buf(), path.to_owned());
+    let read = tokio::task::spawn_blocking(move || read_plan_bytes(&root, &relative))
+        .await
+        .unwrap_or_else(|error| Err(PlanReadError::Failed(error.to_string())));
+    match read {
+        Ok(bytes) => native_json(
+            StatusCode::OK,
+            json!({"path": path, "content": String::from_utf8_lossy(&bytes).into_owned()}),
+            headers,
+        ),
+        Err(PlanReadError::NotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": format!("Plan file \"{path}\" not found")}),
+            headers,
+        ),
+        Err(PlanReadError::Denied) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": format!("Permission denied: access on {path}")}),
             headers,
-        );
-    }
-    match tokio::fs::read_to_string(&resolved).await {
-        Ok(content) => native_json(
-            StatusCode::OK,
-            json!({"path": path, "content": content}),
-            headers,
         ),
-        Err(error) => native_json(
+        Err(PlanReadError::Failed(message)) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": error.to_string()}),
+            json!({"error": message}),
             headers,
         ),
+    }
+}
+
+/// Blocking half of a plan read. The final open is descriptor-relative under the canonical
+/// root with `BENEATH`, so nothing the kernel resolves can leave the workspace.
+fn read_plan_bytes(root: &std::path::Path, relative: &str) -> Result<Vec<u8>, PlanReadError> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
+    use std::io::Read as _;
+
+    let canonical_root = std::fs::canonicalize(root).map_err(plan_io_error)?;
+    let resolved = resolve_plan_links(&canonical_root, relative, root)?;
+    let root_fd = open(
+        canonical_root.as_path(),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|errno| plan_errno(errno, root, relative))?;
+    let fd = openat2(
+        &root_fd,
+        resolved.as_path(),
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
+    )
+    .map_err(|errno| plan_errno(errno, root, relative))?;
+    let mut file = std::fs::File::from(fd);
+    let metadata = file.metadata().map_err(plan_io_error)?;
+    if metadata.is_dir() {
+        return Err(PlanReadError::Failed(format!(
+            "Path is a directory: {relative}"
+        )));
+    }
+    if !metadata.is_file() {
+        return Err(PlanReadError::Failed(format!(
+            "Not a regular file: {relative}"
+        )));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(plan_io_error)?;
+    Ok(bytes)
+}
+
+/// Expands every symlink in `relative` by hand, relative to `canonical_root`, so the final open
+/// never meets an absolute link it cannot follow. A link whose target leaves the root is
+/// `Denied` before its target is checked for existence, as the original containment check did.
+/// Expansion stops at the first component that cannot be read; the open then reports it.
+fn resolve_plan_links(
+    canonical_root: &std::path::Path,
+    relative: &str,
+    root: &std::path::Path,
+) -> Result<std::path::PathBuf, PlanReadError> {
+    use std::collections::VecDeque;
+    use std::ffi::OsString;
+
+    let mut pending: VecDeque<OsString> = relative.split('/').map(OsString::from).collect();
+    let mut resolved: Vec<OsString> = Vec::new();
+    let mut hops = 0_usize;
+    while let Some(segment) = pending.pop_front() {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            if resolved.pop().is_none() {
+                return Err(PlanReadError::Denied);
+            }
+            continue;
+        }
+        let mut candidate = canonical_root.to_path_buf();
+        candidate.extend(resolved.iter());
+        candidate.push(&segment);
+        match std::fs::symlink_metadata(&candidate) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                hops += 1;
+                if hops > MAX_SYMLINK_HOPS {
+                    return Err(plan_errno(rustix::io::Errno::LOOP, root, relative));
+                }
+                let target = std::fs::read_link(&candidate).map_err(plan_io_error)?;
+                let target = if target.is_absolute() {
+                    resolved.clear();
+                    target
+                        .strip_prefix(canonical_root)
+                        .map_err(|_| PlanReadError::Denied)?
+                        .to_path_buf()
+                } else {
+                    target
+                };
+                for part in target.iter().rev() {
+                    pending.push_front(part.to_os_string());
+                }
+            }
+            Ok(_) => resolved.push(segment),
+            Err(_) => {
+                resolved.push(segment);
+                resolved.extend(pending.drain(..));
+                break;
+            }
+        }
+    }
+    Ok(resolved.iter().collect())
+}
+
+/// Maps a failed plan open to the original `exists` and `readFile` outcomes. `ENOENT` is
+/// not found; a `BENEATH` escape is denied; other errors keep their Node-style `realpath` text.
+fn plan_errno(errno: rustix::io::Errno, root: &std::path::Path, relative: &str) -> PlanReadError {
+    let (code, description) = match errno {
+        rustix::io::Errno::NOENT => return PlanReadError::NotFound,
+        rustix::io::Errno::XDEV => return PlanReadError::Denied,
+        rustix::io::Errno::NOTDIR => ("ENOTDIR", "not a directory"),
+        rustix::io::Errno::LOOP => ("ELOOP", "too many symbolic links encountered"),
+        rustix::io::Errno::NAMETOOLONG => ("ENAMETOOLONG", "file name too long"),
+        rustix::io::Errno::ACCESS => ("EACCES", "permission denied"),
+        other => return PlanReadError::Failed(std::io::Error::from(other).to_string()),
+    };
+    PlanReadError::Failed(format!(
+        "{code}: {description}, realpath '{}'",
+        root.join(relative).display()
+    ))
+}
+
+fn plan_io_error(error: std::io::Error) -> PlanReadError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        PlanReadError::NotFound
+    } else {
+        PlanReadError::Failed(error.to_string())
     }
 }
 
@@ -1499,6 +1627,15 @@ mod tests {
         std::fs::write(outside.join("secret.md"), "secret\n").unwrap();
         symlink(outside.join("secret.md"), plans.join("escape.md")).unwrap();
         symlink(&outside, plans.join("escdir")).unwrap();
+        let canonical = std::fs::canonicalize(&workspace).unwrap();
+        symlink(canonical.join(".mastracode/plans/feature.md"), plans.join("absin.md")).unwrap();
+        symlink(canonical.join(".mastracode/plans/sub"), plans.join("absdir")).unwrap();
+        symlink("sub", plans.join("linkdir")).unwrap();
+        symlink("feature.md", plans.join("alias.md")).unwrap();
+        symlink("missing.md", plans.join("dangle.md")).unwrap();
+        symlink(canonical.join(".mastracode/plans/missing.md"), plans.join("absdang.md")).unwrap();
+        symlink("../../../outside/nope.md", plans.join("dangout.md")).unwrap();
+        symlink(plans.join("loop.md"), plans.join("loop.md")).unwrap();
 
         let cases = [
             (
@@ -1530,16 +1667,55 @@ mod tests {
                 500,
                 json!({"error": "Permission denied: access on .mastracode/plans/escdir/secret.md"}),
             ),
+            (
+                ".mastracode/plans/absin.md",
+                200,
+                json!({"path": ".mastracode/plans/absin.md", "content": "# Feature plan\n\n- step one\n"}),
+            ),
+            (
+                ".mastracode/plans/absdir/deep.md",
+                200,
+                json!({"path": ".mastracode/plans/absdir/deep.md", "content": "# Deep plan\n"}),
+            ),
+            (
+                ".mastracode/plans/linkdir/deep.md",
+                200,
+                json!({"path": ".mastracode/plans/linkdir/deep.md", "content": "# Deep plan\n"}),
+            ),
+            (
+                ".mastracode/plans/alias.md",
+                200,
+                json!({"path": ".mastracode/plans/alias.md", "content": "# Feature plan\n\n- step one\n"}),
+            ),
+            (
+                ".mastracode/plans/dangle.md",
+                404,
+                json!({"error": "Plan file \".mastracode/plans/dangle.md\" not found"}),
+            ),
+            (
+                ".mastracode/plans/absdang.md",
+                404,
+                json!({"error": "Plan file \".mastracode/plans/absdang.md\" not found"}),
+            ),
+            (
+                ".mastracode/plans/dangout.md",
+                500,
+                json!({"error": "Permission denied: access on .mastracode/plans/dangout.md"}),
+            ),
         ];
         let headers = axum::http::HeaderMap::new();
         for (path, status, expected) in cases {
-            let response = super::read_plan_file(&workspace, path, &headers).await;
+            let response = super::read_plan_file(Some(workspace.as_path()), path, &headers).await;
             assert_eq!(response.status().as_u16(), status, "status for {path}");
             let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
                 .unwrap();
             let body: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(body, expected, "body for {path}");
+        }
+        for path in [".mastracode/plans/loop.md", ".mastracode/plans/feature.md/x.md"] {
+            let response = super::read_plan_file(Some(workspace.as_path()), path, &headers).await;
+            assert_eq!(response.status().as_u16(), 500, "status for {path}");
         }
         std::fs::remove_dir_all(base).unwrap();
     }
