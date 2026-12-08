@@ -228,6 +228,14 @@ SQL
     [[ $(pg -c "SELECT board FROM factory_board_items WHERE id='72000000-0000-4000-8000-0000000001e1'") == review ]]
     dump_state "$dir/after-review-create.tsv"
     diff -u "$dir/before-review-create.tsv" "$dir/after-review-create.tsv"
+    pg -c "UPDATE factory_board_items SET stages='[\"done\"]', stage_history='[{\"stage\":\"review\"},{\"stage\":\"done\"}]' WHERE id='72000000-0000-4000-8000-0000000001e1'" >/dev/null
+    status=$(curl -sS --max-time 15 -o "$dir/released-review-create.body" -w '%{http_code}' \
+        -H 'Accept: application/json' -H 'Content-Type: application/json' \
+        --data '{"key":"review","name":"Review","description":null,"phases":[{"key":"todo","name":"Todo","kind":"resting"}]}' \
+        "$base$project_path/boards")
+    [[ $status == 201 ]]
+    [[ $(pg -c "SELECT board FROM factory_board_items WHERE id='72000000-0000-4000-8000-0000000001e1'") == work ]]
+    [[ $(pg -c "SELECT stage_history->0->>'stage' FROM factory_board_items WHERE id='72000000-0000-4000-8000-0000000001e1'") == pr-review ]]
     stop_server
 }
 [[ -z $(pg -c "SELECT id FROM factory_projects WHERE id='$project'") ]] || {
@@ -239,7 +247,7 @@ original_command="env HOME=$(printf '%q' "$ORIGINAL_HOME") MASTRA_AUTO_REFRESH_P
 native_command=$(printf '%q' "$wrapper")
 exercise_edges original-edges "$original_command"
 exercise_edges native-edges "$native_command"
-for artifact in identity.body after-identity.tsv before-rollback.tsv after-rollback.tsv before-occupied.tsv after-occupied.tsv rollback.body occupied.body modern.body missing-reset.body custom-reset.body review-create.body; do
+for artifact in identity.body after-identity.tsv before-rollback.tsv after-rollback.tsv before-occupied.tsv after-occupied.tsv rollback.body occupied.body modern.body missing-reset.body custom-reset.body review-create.body released-review-create.body; do
     cmp "$root/original-edges/$artifact" "$root/native-edges/$artifact"
 done
 cold_reset original-cold "$original_command"

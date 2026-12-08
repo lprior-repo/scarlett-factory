@@ -374,6 +374,20 @@ pub(super) async fn create_custom_board(
     board: &BoardDefinition,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    let created = insert_custom_board(&mut tx, org, project, actor, board).await?;
+    tx.commit().await?;
+    Ok(created)
+}
+
+/// The insert half of {@link create_custom_board}, for callers that write more in the same
+/// transaction.
+pub(super) async fn insert_custom_board(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+    actor: &str,
+    board: &BoardDefinition,
+) -> Result<bool, sqlx::Error> {
     let inserted = sqlx::query(
         "INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, \
              description, position, revision, created_by, created_at, updated_by, updated_at) \
@@ -389,14 +403,19 @@ pub(super) async fn create_custom_board(
     .bind(&board.name)
     .bind(&board.description)
     .bind(actor)
-    .execute(&mut *tx)
+    .execute(&mut *connection)
     .await?;
     let created = inserted.rows_affected() == 1;
     if created {
-        insert_phases(&mut tx, Scope { org, project }, &board.key, &board.phases).await?;
-        bump_definition_version(&mut tx, org, project).await?;
+        insert_phases(
+            connection,
+            Scope { org, project },
+            &board.key,
+            &board.phases,
+        )
+        .await?;
+        bump_definition_version(connection, org, project).await?;
     }
-    tx.commit().await?;
     Ok(created)
 }
 
