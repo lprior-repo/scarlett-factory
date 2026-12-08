@@ -10,27 +10,27 @@ use super::{ProjectReads, native_json};
 use axum::{
     Extension,
     extract::{Path, Request},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::Response,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgExecutor, PgPool};
 
 // The authenticated tenant. `LocalFactoryAuth` resolves the local request to org and user `local`
 // (`@mastra/factory/dist/local-auth.js:3-7,39-46`).
-struct Tenant {
-    org: &'static str,
-    user: &'static str,
+pub(super) struct Tenant {
+    pub(super) org: &'static str,
+    pub(super) user: &'static str,
 }
 
-const LOCAL_TENANT: Tenant = Tenant {
+pub(super) const LOCAL_TENANT: Tenant = Tenant {
     org: "local",
     user: "local",
 };
 
 // Mirrors `resolveProjectRepository` (source-control-sessions.js:146-171): org-scoped through the connection and limited to the configured version-control integrations.
-const REPOSITORY: &str = "SELECT pr.id::text FROM factory_project_repositories pr \
+const REPOSITORY: &str = "SELECT pr.id::text AS id FROM factory_project_repositories pr \
 JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id \
 JOIN source_control_installations i ON i.id::text = c.installation_id \
 JOIN source_control_repositories r ON r.id::text = pr.repository_id AND r.installation_id = c.installation_id \
@@ -42,6 +42,12 @@ pub(super) const SESSION_COLUMNS: &str = "s.id::text AS id, s.session_id, s.proj
 s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, \
 s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, \
 s.first_meaningful_exec_at, s.created_at, s.updated_at";
+
+/// The project repository `resolveProjectRepository` returns, as far as the session routes read it.
+#[derive(FromRow)]
+pub(super) struct Repository {
+    pub(super) id: String,
+}
 
 #[derive(FromRow)]
 pub(super) struct Session {
@@ -68,8 +74,8 @@ pub(super) struct Session {
     updated_at: DateTime<Utc>,
 }
 
-enum Lookup {
-    Found(Value),
+pub(super) enum Lookup<T> {
+    Found(T),
     Missing,
     // Postgres rejects text its `uuid` parser refuses (`is_pg_uuid`) before any row is read.
     Malformed,
@@ -107,32 +113,65 @@ fn is_pg_uuid(text: &str) -> bool {
     at == bytes.len()
 }
 
+/// `resolveProjectRepository` for the tenant's org, read through `executor`.
+pub(super) async fn project_repository(
+    executor: impl PgExecutor<'_>,
+    integrations: &[&str],
+    tenant: &Tenant,
+    id: &str,
+) -> Result<Lookup<Repository>, sqlx::Error> {
+    if !is_pg_uuid(id) {
+        return Ok(Lookup::Malformed);
+    }
+    let found = sqlx::query_as::<_, Repository>(REPOSITORY)
+        .bind(tenant.org)
+        .bind(id)
+        .bind(integrations)
+        .fetch_optional(executor)
+        .await?;
+    Ok(found.map_or(Lookup::Missing, Lookup::Found))
+}
+
+/// The 500 for a session route whose lookup failed unexpectedly.
+pub(super) fn internal_error(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"internal_error", "message":"Internal server error"}),
+        headers,
+    )
+}
+
+/// The 500 for a project-repository id Postgres refuses as a uuid, before any row is read.
+pub(super) fn malformed_id(id: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({
+            "error": "internal_error",
+            "message": format!("invalid input syntax for type uuid: \"{id}\""),
+        }),
+        headers,
+    )
+}
+
 async fn sessions(
     pool: &PgPool,
     integrations: &[&str],
     tenant: &Tenant,
     id: &str,
-) -> Result<Lookup, sqlx::Error> {
-    if !is_pg_uuid(id) {
-        return Ok(Lookup::Malformed);
-    }
+) -> Result<Lookup<Value>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let repository: Option<(String,)> = sqlx::query_as(REPOSITORY)
-        .bind(tenant.org)
-        .bind(id)
-        .bind(integrations)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some((repository_id,)) = repository else {
-        return Ok(Lookup::Missing);
+    let repository = match project_repository(&mut *tx, integrations, tenant, id).await? {
+        Lookup::Found(repository) => repository,
+        Lookup::Missing => return Ok(Lookup::Missing),
+        Lookup::Malformed => return Ok(Lookup::Malformed),
     };
     let rows = sqlx::query_as::<_, Session>(&format!(
         "SELECT {SESSION_COLUMNS} FROM source_control_sessions s WHERE s.project_repository_id = $1"
     ))
-    .bind(&repository_id)
+    .bind(&repository.id)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -145,9 +184,9 @@ async fn sessions(
     Ok(Lookup::Found(json!({ "sessions": listed })))
 }
 
-// `toSession` (base.js:369-391) followed by `withOwnerProfile` (project-sessions.js:62-68).
-pub(super) fn wire(session: &Session) -> Value {
-    let mut body = json!({
+// `toSession` (base.js:369-391): the session as both the POST create answer and the list carry it.
+pub(super) fn session_json(session: &Session) -> Value {
+    json!({
         "id": session.id,
         "sessionId": session.session_id,
         "projectRepositoryId": session.project_repository_id,
@@ -168,7 +207,12 @@ pub(super) fn wire(session: &Session) -> Value {
         "firstMeaningfulExecAt": session.first_meaningful_exec_at.as_ref().map(date_string),
         "createdAt": date_string(&session.created_at),
         "updatedAt": date_string(&session.updated_at),
-    });
+    })
+}
+
+// `withOwnerProfile` (project-sessions.js:62-68) over `session_json`; only the list read applies it.
+pub(super) fn wire(session: &Session) -> Value {
+    let mut body = session_json(session);
     // `isFactoryPrincipalId` (storage/domains/projects/base.js:37-38) owners resolve to "Factory".
     if session.user_id.starts_with("factory-project:") {
         body["owner"] = json!({ "id": session.user_id, "name": "Factory" });
@@ -204,21 +248,10 @@ pub(super) async fn source_control_sessions(
             json!({ "error": "Project repository not found" }),
             request.headers(),
         ),
-        Ok(Lookup::Malformed) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({
-                "error": "internal_error",
-                "message": format!("invalid input syntax for type uuid: \"{project_repository_id}\""),
-            }),
-            request.headers(),
-        ),
+        Ok(Lookup::Malformed) => malformed_id(&project_repository_id, request.headers()),
         Err(error) => {
             eprintln!("Native source-control sessions read failed: {error}");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"internal_error", "message":"Internal server error"}),
-                request.headers(),
-            )
+            internal_error(request.headers())
         }
     }
 }
