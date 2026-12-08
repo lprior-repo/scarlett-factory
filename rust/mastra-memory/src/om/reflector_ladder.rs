@@ -81,11 +81,129 @@ impl<E: fmt::Display> fmt::Display for LadderError<E> {
     }
 }
 
-/// Runs the compression ladder over `observations`.
+/// Whether the ladder needs another model call after an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Ask [`LadderStepper::next_prompt`] for the next attempt.
+    Continue,
+    /// The reflection is settled; call [`LadderStepper::finish`].
+    Done,
+}
+
+/// The ladder as a state machine. An async caller drives the model between steps; the sync
+/// [`run_reflector_ladder`] drives the same steps in a loop.
+pub struct LadderStepper<'a> {
+    observations: &'a str,
+    manual_prompt: Option<&'a str>,
+    skip_continuation_hints: bool,
+    target_threshold: f64,
+    original_tokens: u64,
+    max_level: u8,
+    current_level: u8,
+    attempts: u32,
+    usage: Usage,
+    parsed: ReflectorOutput,
+    done: bool,
+}
+
+impl<'a> LadderStepper<'a> {
+    /// `target_threshold` is the resolved `observationTokensThreshold`; the caller owns the default.
+    /// `start_level` is `compressionStartLevel ?? 0`.
+    pub fn new(
+        observations: &'a str,
+        manual_prompt: Option<&'a str>,
+        skip_continuation_hints: bool,
+        target_threshold: f64,
+        start_level: u8,
+    ) -> Self {
+        Self {
+            observations,
+            manual_prompt,
+            skip_continuation_hints,
+            target_threshold,
+            original_tokens: estimate_token_count(observations),
+            max_level: MAX_COMPRESSION_LEVEL.min(start_level.saturating_add(LEVEL_SPAN)),
+            current_level: start_level,
+            attempts: 0,
+            usage: Usage::default(),
+            parsed: ReflectorOutput {
+                observations: String::new(),
+                degenerate: false,
+                suggested_continuation: None,
+                extraction_failures: Vec::new(),
+            },
+            done: false,
+        }
+    }
+
+    /// The prompt for the next attempt, or `None` once the ladder has settled.
+    pub fn next_prompt(&self) -> Option<String> {
+        (!self.done && self.current_level <= self.max_level).then(|| {
+            build_reflector_prompt(
+                self.observations,
+                self.manual_prompt,
+                self.current_level,
+                self.skip_continuation_hints,
+            )
+        })
+    }
+
+    /// Records one model reply and decides whether to keep climbing. `new_anchor_id` mints the
+    /// fallback anchor id used when observation groups are reconciled.
+    pub fn accept(
+        &mut self,
+        reply: ModelReply,
+        new_anchor_id: &mut impl FnMut() -> String,
+    ) -> Step {
+        self.attempts += 1;
+        self.usage.input_tokens += reply.usage.input_tokens;
+        self.usage.output_tokens += reply.usage.output_tokens;
+        self.usage.total_tokens += reply.usage.total_tokens;
+
+        self.parsed = parse_reflector_output(&reply.text, Some(self.observations), new_anchor_id);
+        let empty_output = !self.parsed.degenerate
+            && !js::trim(self.observations).is_empty()
+            && js::trim(&self.parsed.observations).is_empty();
+        let reflected_tokens = if self.parsed.degenerate || empty_output {
+            self.original_tokens
+        } else {
+            estimate_token_count(&self.parsed.observations)
+        };
+        let usable = !self.parsed.degenerate && !empty_output;
+        let at_cap = self.current_level >= self.max_level;
+
+        if (usable && validate_compression(reflected_tokens as f64, self.target_threshold))
+            || at_cap
+        {
+            self.done = true;
+            return Step::Done;
+        }
+        self.current_level = self.current_level.saturating_add(1).min(self.max_level);
+        Step::Continue
+    }
+
+    /// The committed reflection, or the refusal to commit an empty one over non-empty observations.
+    pub fn finish<E>(self) -> Result<LadderResult, LadderError<E>> {
+        if !js::trim(self.observations).is_empty() && js::trim(&self.parsed.observations).is_empty()
+        {
+            return Err(LadderError::EmptyReflection {
+                attempts: self.attempts,
+                degenerate: self.parsed.degenerate,
+                original_tokens: self.original_tokens,
+            });
+        }
+
+        Ok(LadderResult {
+            observations: self.parsed.observations,
+            suggested_continuation: self.parsed.suggested_continuation,
+            usage: (self.usage.total_tokens > 0).then_some(self.usage),
+        })
+    }
+}
+
+/// Runs the compression ladder over `observations` with a synchronous model.
 ///
-/// `target_threshold` is the resolved `observationTokensThreshold`; the caller owns the default.
-/// `start_level` is `compressionStartLevel ?? 0`. `new_anchor_id` mints the fallback anchor id used
-/// when observation groups are reconciled, and is called at most once per attempt.
+/// Parameters are those of [`LadderStepper::new`]. `new_anchor_id` is called at most once per attempt.
 pub fn run_reflector_ladder<E>(
     observations: &str,
     manual_prompt: Option<&str>,
@@ -95,65 +213,16 @@ pub fn run_reflector_ladder<E>(
     mut model: impl FnMut(&str) -> Result<ModelReply, E>,
     mut new_anchor_id: impl FnMut() -> String,
 ) -> Result<LadderResult, LadderError<E>> {
-    let original_tokens = estimate_token_count(observations);
-    let max_level = MAX_COMPRESSION_LEVEL.min(start_level.saturating_add(LEVEL_SPAN));
-    let mut current_level = start_level;
-    let mut attempts: u32 = 0;
-    let mut usage = Usage::default();
-    let mut parsed = ReflectorOutput {
-        observations: String::new(),
-        degenerate: false,
-        suggested_continuation: None,
-        extraction_failures: Vec::new(),
-    };
-
-    while current_level <= max_level {
-        attempts += 1;
-        let prompt = build_reflector_prompt(
-            observations,
-            manual_prompt,
-            current_level,
-            skip_continuation_hints,
-        );
+    let mut stepper = LadderStepper::new(
+        observations,
+        manual_prompt,
+        skip_continuation_hints,
+        target_threshold,
+        start_level,
+    );
+    while let Some(prompt) = stepper.next_prompt() {
         let reply = model(&prompt).map_err(LadderError::Model)?;
-        usage.input_tokens += reply.usage.input_tokens;
-        usage.output_tokens += reply.usage.output_tokens;
-        usage.total_tokens += reply.usage.total_tokens;
-
-        parsed = parse_reflector_output(&reply.text, Some(observations), &mut new_anchor_id);
-        let empty_output = !parsed.degenerate
-            && !js::trim(observations).is_empty()
-            && js::trim(&parsed.observations).is_empty();
-        let reflected_tokens = if parsed.degenerate || empty_output {
-            original_tokens
-        } else {
-            estimate_token_count(&parsed.observations)
-        };
-        let usable = !parsed.degenerate && !empty_output;
-
-        if usable
-            && (validate_compression(reflected_tokens as f64, target_threshold)
-                || current_level >= max_level)
-        {
-            break;
-        }
-        if !usable && current_level >= max_level {
-            break;
-        }
-        current_level = current_level.saturating_add(1).min(max_level);
+        stepper.accept(reply, &mut new_anchor_id);
     }
-
-    if !js::trim(observations).is_empty() && js::trim(&parsed.observations).is_empty() {
-        return Err(LadderError::EmptyReflection {
-            attempts,
-            degenerate: parsed.degenerate,
-            original_tokens,
-        });
-    }
-
-    Ok(LadderResult {
-        observations: parsed.observations,
-        suggested_continuation: parsed.suggested_continuation,
-        usage: (usage.total_tokens > 0).then_some(usage),
-    })
+    stepper.finish()
 }
