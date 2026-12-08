@@ -130,43 +130,44 @@ pub fn om_status_part(
 
     let mut root = Map::new();
     root.insert("type".to_owned(), json!("data-om-status"));
-    root.insert(
-        "data".to_owned(),
-        json!({
-            "windows": {
-                "active": {
-                    "messages": {
-                        "tokens": input.pending_tokens,
-                        "threshold": js_number(input.threshold),
-                    },
-                    "observations": {
-                        "tokens": input.current_observation_tokens,
-                        "threshold": js_number(input.effective_observation_threshold),
-                    },
-                },
-                "buffered": {
-                    "observations": {
-                        "chunks": chunks.len(),
-                        "messageTokens": js_number(buffered_message_tokens),
-                        "projectedMessageRemoval": js_number(projected),
-                        "observationTokens": js_number(buffered_observation_tokens),
-                        "status": observation_status,
-                    },
-                    "reflection": {
-                        "inputObservationTokens": record.buffered_reflection_input_tokens.unwrap_or(0),
-                        "observationTokens": record.buffered_reflection_tokens.unwrap_or(0),
-                        "status": reflection_status,
-                    },
-                },
+    let windows = json!({
+        "active": {
+            "messages": {
+                "tokens": input.pending_tokens,
+                "threshold": js_number(input.threshold),
             },
-            "recordId": record.id,
-            "stepNumber": step_number,
-            "generationCount": record.generation_count,
-        }),
-    );
-    if let (Some(thread), Some(Value::Object(data))) = (thread_id, root.get_mut("data")) {
+            "observations": {
+                "tokens": input.current_observation_tokens,
+                "threshold": js_number(input.effective_observation_threshold),
+            },
+        },
+        "buffered": {
+            "observations": {
+                "chunks": chunks.len(),
+                "messageTokens": js_number(buffered_message_tokens),
+                "projectedMessageRemoval": js_number(projected),
+                "observationTokens": js_number(buffered_observation_tokens),
+                "status": observation_status,
+            },
+            "reflection": {
+                "inputObservationTokens": record.buffered_reflection_input_tokens.unwrap_or(0),
+                "observationTokens": record.buffered_reflection_tokens.unwrap_or(0),
+                "status": reflection_status,
+            },
+        },
+    });
+    // `JSON.stringify` drops an `undefined` threadId, so the key is omitted rather than null.
+    let mut data = Map::new();
+    data.insert("windows".to_owned(), windows);
+    data.insert("recordId".to_owned(), json!(record.id));
+    if let Some(thread) = thread_id {
         data.insert("threadId".to_owned(), json!(thread));
     }
+    data.insert("stepNumber".to_owned(), json!(step_number));
+    data.insert("generationCount".to_owned(), json!(record.generation_count));
+
+    root.insert("data".to_owned(), Value::Object(data));
+    root.insert("transient".to_owned(), json!(true));
     Ok(Value::Object(root))
 }
 
