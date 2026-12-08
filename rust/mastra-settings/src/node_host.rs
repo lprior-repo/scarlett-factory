@@ -32,6 +32,7 @@ impl ModuleDef for NodeHost {
         declare.declare("drainMicrotasks")?;
         declare.declare("nodeDebugEnv")?;
         declare.declare("writeStderr")?;
+        declare.declare("setPromiseRejectCallback")?;
         declare.declare("pid")?;
         Ok(())
     }
@@ -56,6 +57,10 @@ impl ModuleDef for NodeHost {
             Function::new(ctx.clone(), |c: Ctx<'js>, init: Value<'js>, before: Value<'js>, after: Value<'js>, settled: Value<'js>| {
                 set_promise_hooks(c, init, before, after, settled)
             })?,
+        )?;
+        exports.export(
+            "setPromiseRejectCallback",
+            Function::new(ctx.clone(), |c: Ctx<'js>, callback: Value<'js>| set_rejection_callback(c, callback))?,
         )?;
         exports.export("monotonicMs", Function::new(ctx.clone(), monotonic_ms)?)?;
         exports.export(
@@ -119,19 +124,25 @@ fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
 /// Plain rquickjs userdata: `Opaque::clear` drops it before the runtime is freed.
 type HookSlots<'js> = RefCell<Vec<Option<Function<'js>>>>;
 
-/// Installs the dispatcher that forwards engine promise events to the hook slots. Call before
-/// `Context::with`: `Runtime::set_promise_hook` takes the runtime lock, which `with` already holds.
+/// The callback installed through `setPromiseRejectCallback`, called with Node's `(type, promise, reason)`.
+type RejectionSlot<'js> = RefCell<Option<Function<'js>>>;
+
+/// Installs the dispatchers that forward engine promise events and rejections to the stored functions. Call before
+/// `Context::with`: the runtime setters take the runtime lock, which `with` already holds.
 pub(crate) fn install_promise_dispatcher(runtime: &Runtime) {
     runtime.set_promise_hook(Some(Box::new(dispatch_promise_event)));
+    runtime.set_host_promise_rejection_tracker(Some(Box::new(dispatch_rejection)));
 }
 
-/// Stores the empty hook slots in the context. With no hook functions set, each event costs one
-/// userdata lookup.
-pub(crate) fn prepare_promise_hooks(ctx: &Ctx<'_>) -> std::result::Result<(), String> {
-    let slots: HookSlots<'_> = RefCell::new(vec![None, None, None, None]);
-    ctx.store_userdata(slots)
-        .map(|_| ())
-        .map_err(|_| "promise hook storage is busy".to_string())
+/// Stores the empty hook and rejection slots in the context. With nothing set, each event costs one userdata lookup.
+pub(crate) fn prepare_host_slots(ctx: &Ctx<'_>) -> std::result::Result<(), String> {
+    let hooks: HookSlots<'_> = RefCell::new(vec![None, None, None, None]);
+    let rejection: RejectionSlot<'_> = RefCell::new(None);
+    ctx.store_userdata(hooks)
+        .map_err(|_| "promise hook storage is busy".to_string())?;
+    ctx.store_userdata(rejection)
+        .map_err(|_| "promise rejection storage is busy".to_string())?;
+    Ok(())
 }
 
 fn dispatch_promise_event<'js>(ctx: Ctx<'js>, kind: PromiseHookType, promise: Value<'js>, parent: Value<'js>) {
@@ -187,6 +198,38 @@ fn hook_function<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<Functi
         return Ok(None);
     }
     Ok(Some(Function::from_js(ctx, value)?))
+}
+
+/// Replaces the rejection callback. A non-function argument clears it.
+fn set_rejection_callback<'js>(ctx: Ctx<'js>, callback: Value<'js>) -> Result<()> {
+    let callback = hook_function(&ctx, callback)?;
+    let slot = ctx.userdata::<RejectionSlot<'js>>().ok_or(Error::Unknown)?;
+    *slot.borrow_mut() = callback;
+    Ok(())
+}
+
+/// Forwards a rejection as Node's `(type, promise, reason)`: `0` for a rejection with no handler, and `1` for a
+/// handler added after one (`kPromiseHandlerAddedAfterReject`, which carries no reason).
+fn dispatch_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: Value<'js>, is_handled: bool) {
+    let callback = match ctx.userdata::<RejectionSlot<'js>>() {
+        Some(slot) => {
+            let slot = slot.borrow();
+            slot.clone()
+        }
+        None => return,
+    };
+    let Some(function) = callback else {
+        return;
+    };
+    let outcome = if is_handled {
+        function.call::<_, ()>((1, promise, Value::new_undefined(ctx.clone())))
+    } else {
+        function.call::<_, ()>((0, promise, reason))
+    };
+    // As with promise hooks, a throwing callback leaves its exception pending with no caller to report it to.
+    if outcome.is_err() {
+        let _ = ctx.catch();
+    }
 }
 
 /// Origin of `monotonicMs`; fixed on first use.

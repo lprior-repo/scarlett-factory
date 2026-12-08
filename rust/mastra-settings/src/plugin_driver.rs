@@ -146,13 +146,14 @@ fn pump(plugin: &mut Plugin) -> Result<Option<Instant>, String> {
     let Plugin { runtime, reply } = plugin;
     let PluginRuntime {
         run_tick,
+        close,
         load,
         context,
         ..
     } = runtime;
     context.with(|ctx| {
         loop {
-            drain_jobs(&ctx);
+            run_close(&ctx, close)?;
             settle(&ctx, load, reply, false)?;
             let tick = run_tick
                 .clone()
@@ -160,7 +161,7 @@ fn pump(plugin: &mut Plugin) -> Result<Option<Instant>, String> {
                 .map_err(|err| describe(&ctx, err))?;
             let wait: f64 = tick.call(()).map_err(|err| describe(&ctx, err))?;
             if wait < 0.0 {
-                drain_jobs(&ctx);
+                run_close(&ctx, close)?;
                 settle(&ctx, load, reply, true)?;
                 return Ok(None);
             }
@@ -198,8 +199,16 @@ fn settle(
     Ok(())
 }
 
-fn drain_jobs(ctx: &Ctx<'_>) {
-    while ctx.execute_pending_job() {}
+/// Runs the callback scope's close: the tick queue, then the microtasks it queued, as Node does after a callback.
+fn run_close(
+    ctx: &Ctx<'_>,
+    close: &rquickjs::Persistent<rquickjs::Function<'static>>,
+) -> Result<(), String> {
+    let close = close
+        .clone()
+        .restore(ctx)
+        .map_err(|err| describe(ctx, err))?;
+    close.call::<_, ()>(()).map_err(|err| describe(ctx, err))
 }
 
 /// Drops every plugin: pending loads are cancelled, and each runtime's queued jobs run before its
@@ -211,6 +220,6 @@ fn shutdown_all(plugins: Vec<Plugin>) {
                 "plugin runtime shut down before its load settled".to_owned()
             ));
         }
-        let _ = plugin.runtime.context.with(|ctx| drain_jobs(&ctx));
+        let _ = plugin.runtime.context.with(|ctx| run_close(&ctx, &plugin.runtime.close));
     }
 }
