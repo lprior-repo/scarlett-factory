@@ -22,7 +22,8 @@ pub const CREATE_TABLE: &str = r##"
           );
         "##;
 
-pub const ADVISORY_LOCK: &str = r##"SELECT pg_advisory_xact_lock((1936876916::bigint << 32) | to_regclass($1)::oid::bigint)"##;
+pub const ADVISORY_LOCK: &str =
+    r##"SELECT pg_advisory_xact_lock((1936876916::bigint << 32) | to_regclass($1)::oid::bigint)"##;
 
 pub const NAMESPACE_STATE: &str = r##"SELECT
          EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1)
@@ -51,7 +52,8 @@ pub const HAS_VECTOR_ID: &str = r##"SELECT 1
 
 pub const ADD_NAMESPACE: &str = r##"ALTER TABLE "@NAME@" ADD COLUMN IF NOT EXISTS namespace VARCHAR(255) NOT NULL DEFAULT 'default'"##;
 
-pub const CREATE_NAMESPACE_INDEX: &str = r##"CREATE UNIQUE INDEX IF NOT EXISTS "@NSINDEX@" ON "@NAME@" (namespace, vector_id)"##;
+pub const CREATE_NAMESPACE_INDEX: &str =
+    r##"CREATE UNIQUE INDEX IF NOT EXISTS "@NSINDEX@" ON "@NAME@" (namespace, vector_id)"##;
 
 pub const LEGACY_CONSTRAINTS: &str = r##"SELECT c.conname
        FROM pg_constraint c

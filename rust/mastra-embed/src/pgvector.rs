@@ -37,6 +37,12 @@ pub enum Error {
     UnsupportedFilter(String),
     #[error("Empty branch in ${0} condition")]
     EmptyBranch(&'static str),
+    #[error("Cannot build an update with no vector or metadata")]
+    NothingToUpdate,
+    #[error("Cannot update or delete with an empty filter")]
+    EmptyFilter,
+    #[error("Cannot delete with an empty ids array")]
+    EmptyIds,
 }
 
 /// Logical operator of a `$and` / `$or` filter node.
@@ -52,6 +58,8 @@ pub enum LogicalOp {
 pub enum Filter {
     /// `{ key: primitive }`, which the original translates to `{ key: { $eq } }`.
     Eq { key: String, value: Value },
+    /// `{ key: { $ne: primitive } }`: present, non-null and not equal.
+    Ne { key: String, value: Value },
     /// `{ $and: [...] }` / `{ $or: [...] }`. Each branch is one object's entries.
     Logical {
         op: LogicalOp,
@@ -132,6 +140,7 @@ fn typed_equality(
     text: &str,
     values: &mut Vec<Value>,
     value: &Value,
+    base: usize,
 ) -> Result<String, Error> {
     let kind = match value {
         Value::Null => {
@@ -145,8 +154,8 @@ fn typed_equality(
         }
     };
     values.push(value.clone());
-    // `$1` minScore and `$2` topK precede the filter binds, so the first is `$3`.
-    let idx = values.len() + 2;
+    // `base` binds precede the filter binds, so the first filter bind is `$base + 1`.
+    let idx = values.len() + base;
     Ok(if kind == "string" || kind == "boolean" {
         format!("(jsonb_typeof({json}) = '{kind}' AND {text} = ${idx}::text)")
     } else {
@@ -154,11 +163,18 @@ fn typed_equality(
     })
 }
 
-fn render_filter(filter: &Filter, values: &mut Vec<Value>) -> Result<String, Error> {
+fn render_filter(filter: &Filter, values: &mut Vec<Value>, base: usize) -> Result<String, Error> {
     match filter {
         Filter::Eq { key, value } => {
             let (json, text) = key_exprs(key)?;
-            typed_equality(&json, &text, values, value)
+            typed_equality(&json, &text, values, value, base)
+        }
+        Filter::Ne { key, value } => {
+            let (json, text) = key_exprs(key)?;
+            let equal = typed_equality(&json, &text, values, value, base)?;
+            Ok(format!(
+                "(jsonb_typeof({json}) <> 'null' AND NOT ({equal}))"
+            ))
         }
         Filter::Logical { op, branches } => {
             if branches.is_empty() {
@@ -176,7 +192,7 @@ fn render_filter(filter: &Filter, values: &mut Vec<Value>) -> Result<String, Err
                 if i > 0 {
                     joined.push_str(joiner);
                 }
-                joined.push_str(&render_branch(branch, values, *op)?);
+                joined.push_str(&render_branch(branch, values, *op, base)?);
             }
             Ok(format!("({joined})"))
         }
@@ -189,6 +205,7 @@ fn render_branch(
     entries: &[Filter],
     values: &mut Vec<Value>,
     parent: LogicalOp,
+    base: usize,
 ) -> Result<String, Error> {
     if entries.is_empty() {
         return Err(Error::EmptyBranch(match parent {
@@ -198,7 +215,7 @@ fn render_branch(
     }
     let mut rendered = Vec::with_capacity(entries.len());
     for entry in entries {
-        rendered.push(render_filter(entry, values)?);
+        rendered.push(render_filter(entry, values, base)?);
     }
     if rendered.len() == 1 {
         Ok(rendered.swap_remove(0))
@@ -208,13 +225,13 @@ fn render_branch(
 }
 
 /// `buildFilterQuery`'s WHERE body (without the `WHERE` keyword) and its bind
-/// values. Values are appended after `$1` (minScore) and `$2` (topK); the
-/// returned values start at index 0 for `$3`.
-fn filter_clause(filter: &[Filter]) -> Result<(String, Vec<Value>), Error> {
+/// values. `base` counts the binds before these: 2 for the query path (`$1`
+/// minScore, `$2` topK) and 0 for delete. Returned values start at `$base + 1`.
+fn filter_clause(filter: &[Filter], base: usize) -> Result<(String, Vec<Value>), Error> {
     let mut values = Vec::new();
     let mut parts = Vec::with_capacity(filter.len());
     for entry in filter {
-        parts.push(render_filter(entry, &mut values)?);
+        parts.push(render_filter(entry, &mut values, base)?);
     }
     Ok((parts.join(" AND "), values))
 }
@@ -289,6 +306,14 @@ pub fn upsert_statements(
     out
 }
 
+/// Scoring and projection options for [`query_statements`].
+#[derive(Debug, Clone, Copy)]
+pub struct QueryOptions {
+    pub top_k: u64,
+    pub min_score: f64,
+    pub include_vector: bool,
+}
+
 /// Exact (non-index-ordered) cosine query: `BEGIN`, the scored CTE, `COMMIT`.
 ///
 /// Bind order is `$1` minScore, `$2` topK, the filter values, then the namespace.
@@ -298,10 +323,14 @@ pub fn query_statements(
     namespace: &str,
     query_vector: &[f64],
     filter: &[Filter],
-    top_k: u64,
-    min_score: f64,
+    options: QueryOptions,
 ) -> Result<Vec<Statement>, Error> {
-    let (clause, filter_values) = filter_clause(filter)?;
+    let QueryOptions {
+        top_k,
+        min_score,
+        include_vector,
+    } = options;
+    let (clause, filter_values) = filter_clause(filter, 2)?;
     let namespace_idx = filter_values.len() + 3;
 
     let mut values = Vec::with_capacity(filter_values.len() + 3);
@@ -316,8 +345,9 @@ pub fn query_statements(
     } else {
         format!(" AND ({clause})")
     };
+    let embed_col = if include_vector { ", embedding" } else { "" };
     let text = format!(
-        "\n        WITH vector_scores AS (\n          SELECT vector_id as id, 1 - (embedding <=> '{vector_str}'::{vector_type}) as score, metadata\n          FROM {table}\n          WHERE namespace = ${namespace_idx}{filter_sql}\n        )\n        SELECT *\n        FROM vector_scores\n        WHERE score > $1\n        ORDER BY score DESC\n        LIMIT $2"
+        "\n        WITH vector_scores AS (\n          SELECT vector_id as id, 1 - (embedding <=> '{vector_str}'::{vector_type}) as score, metadata{embed_col}\n          FROM {table}\n          WHERE namespace = ${namespace_idx}{filter_sql}\n        )\n        SELECT *\n        FROM vector_scores\n        WHERE score > $1\n        ORDER BY score DESC\n        LIMIT $2"
     );
 
     Ok(vec![
@@ -331,4 +361,124 @@ pub fn query_statements(
             values: Vec::new(),
         },
     ])
+}
+
+/// What an `updateVector` call targets.
+#[derive(Debug, Clone, Copy)]
+pub enum UpdateTarget<'a> {
+    /// One row by `vector_id`.
+    Id(&'a str),
+    /// Rows matching a non-empty filter.
+    Filter(&'a [Filter]),
+}
+
+/// `updateVector`: sets the vector and/or metadata on one id or on filter matches.
+/// Binds are the new vector and metadata (when given), the namespace, then the
+/// id or the filter binds.
+pub fn update_statement(
+    table: &str,
+    vector_type: &str,
+    namespace: &str,
+    target: UpdateTarget<'_>,
+    vector: Option<&[f64]>,
+    metadata: Option<&Value>,
+) -> Result<Statement, Error> {
+    let mut sets = Vec::with_capacity(2);
+    let mut values = Vec::with_capacity(4);
+    if let Some(vector) = vector {
+        values.push(Value::String(format_vector(vector)));
+        sets.push(format!("embedding = ${}::{vector_type}", values.len()));
+    }
+    if let Some(metadata) = metadata {
+        values.push(Value::String(metadata.to_string()));
+        sets.push(format!("metadata = ${}::jsonb", values.len()));
+    }
+    if sets.is_empty() {
+        return Err(Error::NothingToUpdate);
+    }
+    values.push(Value::String(namespace.to_owned()));
+    let namespace_idx = values.len();
+    let where_sql = match target {
+        UpdateTarget::Id(id) => {
+            values.push(Value::String(id.to_owned()));
+            format!(
+                "namespace = ${namespace_idx} AND vector_id = ${}",
+                values.len()
+            )
+        }
+        UpdateTarget::Filter(filter) => {
+            if filter.is_empty() {
+                return Err(Error::EmptyFilter);
+            }
+            let (clause, filter_values) = filter_clause(filter, values.len())?;
+            values.extend(filter_values);
+            format!("namespace = ${namespace_idx} AND ({clause})")
+        }
+    };
+    Ok(Statement {
+        text: format!(
+            "\n        UPDATE {table}\n        SET {}\n        WHERE {where_sql}\n      ",
+            sets.join(", ")
+        ),
+        values,
+    })
+}
+
+/// What a `deleteVectors` call targets.
+#[derive(Debug, Clone, Copy)]
+pub enum DeleteTarget<'a> {
+    /// Rows whose `vector_id` is in the list.
+    Ids(&'a [&'a str]),
+    /// Rows matching a non-empty filter.
+    Filter(&'a [Filter]),
+    /// Every row in the namespace.
+    Namespace,
+}
+
+/// `deleteVectors` against `table` within `namespace`.
+pub fn delete_statement(
+    table: &str,
+    namespace: &str,
+    target: DeleteTarget<'_>,
+) -> Result<Statement, Error> {
+    let namespace_value = Value::String(namespace.to_owned());
+    match target {
+        DeleteTarget::Ids(ids) => {
+            if ids.is_empty() {
+                return Err(Error::EmptyIds);
+            }
+            let placeholders: Vec<String> = (1..=ids.len()).map(|i| format!("${i}")).collect();
+            let mut values: Vec<Value> = ids
+                .iter()
+                .map(|id| Value::String((*id).to_owned()))
+                .collect();
+            values.push(namespace_value);
+            Ok(Statement {
+                text: format!(
+                    "DELETE FROM {table} WHERE vector_id IN ({}) AND namespace = ${}",
+                    placeholders.join(", "),
+                    ids.len() + 1
+                ),
+                values,
+            })
+        }
+        DeleteTarget::Filter(filter) => {
+            if filter.is_empty() {
+                return Err(Error::EmptyFilter);
+            }
+            let (clause, mut values) = filter_clause(filter, 0)?;
+            let namespace_idx = values.len() + 1;
+            values.push(namespace_value);
+            Ok(Statement {
+                text: format!(
+                    "DELETE FROM {table} WHERE namespace = ${namespace_idx} AND ({clause})"
+                ),
+                values,
+            })
+        }
+        DeleteTarget::Namespace => Ok(Statement {
+            text: format!("DELETE FROM {table} WHERE namespace = $1"),
+            values: vec![namespace_value],
+        }),
+    }
 }

@@ -2,7 +2,9 @@
 //! (`parity/pgvector.json`): the upsert and the exact query must produce the same
 //! SQL text and bind values the original sent.
 
-use mastra_embed::pgvector::{Filter, LogicalOp, UpsertRow, query_statements, upsert_statements};
+use mastra_embed::pgvector::{
+    Filter, LogicalOp, QueryOptions, UpsertRow, query_statements, upsert_statements,
+};
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -154,8 +156,11 @@ fn query_matches_recorded_statements() -> TestResult {
             namespace,
             &query_vector,
             &filter,
-            top_k,
-            min_score,
+            QueryOptions {
+                top_k,
+                min_score,
+                include_vector: false,
+            },
         )?;
         let got = built.get(1).ok_or("query statement missing")?;
         assert_eq!(got.text, str_at(&scored["text"], "text")?, "query text");
