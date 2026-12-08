@@ -145,7 +145,9 @@ pub(super) async fn handle(
         return fallback(parts, bytes).await;
     }
     match registry_snapshot(pool, LOCAL, &project).await {
-        Ok(snapshot) if snapshot.prepared => {}
+        // A failed seed is logged and skipped by describe() (project-boards.js #seed), so a custom
+        // board is still created and served; the review key's take depends on the registry.
+        Ok(snapshot) if snapshot.prepared || board.key != "review" => {}
         Ok(_) => return fallback(parts, bytes).await,
         Err(error) => return internal(error, headers),
     };

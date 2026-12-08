@@ -150,7 +150,8 @@ async fn custom_detail(
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org_id, project_id).await?;
-    if !snapshot.prepared {
+    // Stored custom rows are served without a prepared registry; only the review key depends on it.
+    if !snapshot.prepared && board_key == REVIEW_BOARD_KEY {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
     let review_in_use = snapshot.retired_review_in_use;
