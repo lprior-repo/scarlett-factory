@@ -294,7 +294,7 @@ fn actors_of<'a>(
     Ok(())
 }
 
-/// `isHumanActorId`. Falsy values are skipped; a truthy non-string throws in the vendor, so it refuses.
+/// `isHumanActorId`. Falsy values are skipped; a truthy non-string fails `actorId.startsWith` in the vendor, a 500.
 fn human_actor(value: Option<&Value>) -> Result<Option<&str>, FilterOptionsError> {
     match value {
         None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(None),
@@ -307,7 +307,7 @@ fn human_actor(value: Option<&Value>) -> Result<Option<&str>, FilterOptionsError
                 .any(|prefix| actor.starts_with(*prefix));
             Ok((!automation && !prefixed).then_some(actor.as_str()))
         }
-        Some(_) => Err(FilterOptionsError::Shape("actor")),
+        Some(_) => Err(JsFault::NotAFunction("actorId.startsWith").into()),
     }
 }
 
