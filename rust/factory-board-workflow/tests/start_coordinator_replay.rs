@@ -1,309 +1,184 @@
-//! Replays journals captured from the original start coordinator
-//! (`start-coordinator.js`). The coordinator's collaborators are fakes fed
-//! with the captured answers; the memory resource decisions and error
-//! conditions come from this crate.
+//! Replays the captured behaviour of the real `FactoryStartCoordinator`
+//! (`dist/rules/start-coordinator.js`, driven by
+//! `tests/capture_start_coordinator.mjs`). Each scenario feeds the recorded
+//! request to the port, serves every outside call from the recorded journal,
+//! and requires the same calls in the same order with the same arguments,
+//! the same warnings, and the same outcome.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 
-use factory_board_workflow::start_coordinator::{
-    BoardEngine, BoardsLoader, CredentialsPrimer, FactoryStorage, Intake, PrepareInput,
-    SessionController, SessionHydrator, SessionModelResolver, StartCoordinator,
+use factory_board_workflow::{
+    Failure, SourceControlHandle, StartConfig, StartCoordinator, StartPorts,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-const CAPTURE: &str = include_str!("fixtures/start_coordinator_capture.json");
+const FIXTURE: &str = include_str!("fixtures/start_coordinator_capture.json");
+const CAPTURED_SCENARIOS: usize = 190;
 
-/// Extract the expected memory resource from the captured createSession call.
-fn expected_resource(scenario: &Value) -> Option<String> {
-    for call in scenario["controllerCalls"].as_array()? {
-        if call["prop"].as_str()? == "createSession" {
-            return call["args"]["resourceId"].as_str().map(|s| s.to_string());
+struct Scripted {
+    journal: RefCell<VecDeque<Value>>,
+    faults: RefCell<Vec<String>>,
+}
+
+impl Scripted {
+    fn fault(&self, message: String) -> Failure {
+        self.faults.borrow_mut().push(message.clone());
+        Failure::error(format!("replay mismatch: {message}"))
+    }
+}
+
+impl StartPorts for Scripted {
+    fn call(&self, port: &str, args: Value) -> Result<Value, Failure> {
+        let Some(entry) = self.journal.borrow_mut().pop_front() else {
+            return Err(self.fault(format!("unexpected call {port} {args}")));
+        };
+        let name = entry.get("name").and_then(Value::as_str).unwrap_or("");
+        let recorded = entry.get("args").cloned().unwrap_or(Value::Null);
+        if name != port || recorded != args {
+            return Err(self.fault(format!("expected {name} {recorded}, got {port} {args}")));
         }
-    }
-    None
-}
-
-/// Extract the expected error from the captured scenario.
-fn expected_error(scenario: &Value) -> Option<String> {
-    let error = scenario.get("error")?;
-    error["message"].as_str().map(|s| s.to_string())
-}
-
-/// Fake controller that returns the captured thread result and records createSession calls.
-struct FakeController {
-    thread_result: Option<Value>,
-    calls: RefCell<Vec<String>>,
-    last_create_session: RefCell<Option<Value>>,
-}
-
-impl SessionController for FakeController {
-    fn query_thread_by_id(&self, thread_id: &str) -> Result<Option<Value>, String> {
-        self.calls
-            .borrow_mut()
-            .push(format!("queryThreadById:{}", thread_id));
-        Ok(self.thread_result.clone())
-    }
-
-    fn create_session(&self, config: &Value) -> Result<Value, String> {
-        self.calls
-            .borrow_mut()
-            .push(format!("createSession:{}", config["resourceId"]));
-        *self.last_create_session.borrow_mut() = Some(config.clone());
-        Ok(Value::Null)
-    }
-}
-
-/// Fake storage that provides the captured session and repository data.
-struct FakeStorage;
-
-impl FactoryStorage for FakeStorage {
-    fn get_session(&self, _org_id: &str, session_id: &str) -> Result<Option<Value>, String> {
-        Ok(Some(serde_json::json!({
-            "sessionId": session_id,
-            "orgId": "org-1",
-            "userId": "user-1",
-            "projectRepositoryId": "repo-1",
-            "branch": "main"
-        })))
-    }
-
-    fn get_project_repository(&self, _org_id: &str, _id: &str) -> Result<Option<Value>, String> {
-        Ok(Some(
-            serde_json::json!({ "connectionId": "conn-1", "repositoryId": "gh-repo-1" }),
-        ))
-    }
-
-    fn get_connection(&self, _org_id: &str, _id: &str) -> Result<Option<Value>, String> {
-        Ok(Some(
-            serde_json::json!({ "factoryProjectId": "project-123", "integrationId": "github" }),
-        ))
-    }
-
-    fn get_repository(&self, _org_id: &str, _id: &str) -> Result<Option<Value>, String> {
-        Ok(Some(serde_json::json!({ "slug": "org/repo" })))
-    }
-
-    fn get_work_item(&self, _org_id: &str, _id: &str) -> Result<Option<Value>, String> {
-        Ok(None)
-    }
-
-    fn prepare_run_start(&self, _input: &Value) -> Result<Value, String> {
-        Ok(serde_json::json!({
-            "item": { "id": "item-1", "revision": 1, "stages": ["to-do"] },
-            "binding": { "id": "binding-1" },
-            "pendingStart": { "status": "pending" },
-            "replayed": false
-        }))
-    }
-
-    fn mark_pending_start(&self, _binding_id: &str, _status: &str) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-/// Fake intake that provides the captured repository resolution.
-struct FakeIntake;
-
-impl Intake for FakeIntake {
-    fn resolve_repository(&self, _input: &Value) -> Result<Value, String> {
-        Ok(serde_json::json!({
-            "status": "linked",
-            "projectRepositoryId": "repo-1",
-            "slug": "org/repo"
-        }))
-    }
-}
-
-/// Fake board engine that accepts moves.
-struct FakeBoardEngine;
-
-impl BoardEngine for FakeBoardEngine {
-    fn request_move(&self, _request: &Value) -> Result<Value, String> {
-        Ok(serde_json::json!({ "status": "accepted", "revision": 2 }))
-    }
-}
-
-/// Fake boards loader.
-struct FakeBoardsLoader;
-
-impl BoardsLoader for FakeBoardsLoader {
-    fn load(&self, _request: &Value) -> Result<Value, String> {
-        Ok(serde_json::json!({}))
-    }
-}
-
-/// Fake credentials primer.
-struct FakeCredentialsPrimer;
-
-impl CredentialsPrimer for FakeCredentialsPrimer {
-    fn prime(&self, _input: &Value) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-/// Fake session hydrator.
-struct FakeSessionHydrator;
-
-impl SessionHydrator for FakeSessionHydrator {
-    fn hydrate(&self, _session: &Value, _input: &Value) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-/// Fake model resolver.
-struct FakeModelResolver;
-
-impl SessionModelResolver for FakeModelResolver {
-    fn resolve(&self, _input: &Value) -> Result<Value, String> {
-        Ok(serde_json::json!({
-            "modelScope": "project",
-            "modelId": "claude-3-sonnet"
-        }))
-    }
-}
-
-/// Run a captured scenario through the Rust coordinator and check the result.
-fn run_scenario(scenario: &Value) -> Result<(), String> {
-    let name = scenario["name"].as_str().unwrap_or("unknown");
-    let thread_result = scenario["threadResult"]
-        .as_object()
-        .map(|o| serde_json::to_value(o).unwrap_or(Value::Null));
-
-    // Map JS thread results to Rust format
-    let rust_thread_result = match thread_result {
-        Some(Value::Object(ref obj)) => {
-            if obj.contains_key("resourceId") {
-                Some(serde_json::json!({
-                    "resourceId": obj["resourceId"]
-                }))
-            } else {
-                None
-            }
+        if let Some(thrown) = entry.get("throw") {
+            let text = |key: &str| {
+                thrown
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            };
+            return Err(Failure::named(&text("name"), text("message")));
         }
-        Some(Value::Null) => None,
-        _ => None,
+        Ok(entry.get("ret").cloned().unwrap_or(Value::Null))
+    }
+}
+
+fn flag(config: &Value, key: &str) -> Result<bool, String> {
+    config
+        .get(key)
+        .and_then(Value::as_bool)
+        .ok_or_else(|| format!("config.{key} missing"))
+}
+
+fn parse_config(scenario: &Value) -> Result<StartConfig, String> {
+    let config = scenario.get("config").ok_or("config missing")?;
+    let source = config
+        .get("sourceControl")
+        .ok_or("config.sourceControl missing")?;
+    let kind = source
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or("sourceControl.kind missing")?;
+    let integration_id = source
+        .get("integrationId")
+        .and_then(Value::as_str)
+        .ok_or("sourceControl.integrationId missing")?
+        .to_string();
+    let source_control = match kind {
+        "factory" => SourceControlHandle::Factory,
+        "handle" => SourceControlHandle::Handle { integration_id },
+        other => return Err(format!("unknown sourceControl.kind {other}")),
     };
+    let credentials = config
+        .get("credentials")
+        .ok_or("config.credentials missing")?;
+    let providers = credentials
+        .get("deploymentProviders")
+        .and_then(Value::as_array)
+        .ok_or("deploymentProviders missing")?
+        .iter()
+        .filter_map(|p| p.as_str().map(str::to_string))
+        .collect();
+    Ok(StartConfig {
+        source_control,
+        has_projects: flag(config, "hasProjects")?,
+        has_model_defaults: flag(config, "hasModelDefaults")?,
+        has_intake: flag(config, "hasIntake")?,
+        has_board_engine: flag(config, "hasBoardEngine")?,
+        has_boards: flag(config, "hasBoards")?,
+        context_models: config
+            .get("contextModels")
+            .and_then(Value::as_object)
+            .cloned(),
+        credentials_registered: flag(credentials, "registered")?,
+        deployment_providers: providers,
+        now_ms: scenario
+            .get("nowMs")
+            .and_then(Value::as_i64)
+            .ok_or("nowMs missing")?,
+    })
+}
 
-    let controller = FakeController {
-        thread_result: rust_thread_result,
-        calls: RefCell::new(vec![]),
-        last_create_session: RefCell::new(None),
+fn outcome_of(result: Result<Value, Failure>) -> Value {
+    let mut map = Map::new();
+    match result {
+        Ok(value) => map.insert("ok".to_string(), value),
+        Err(failure) => map.insert("err".to_string(), failure.to_value()),
     };
+    Value::Object(map)
+}
 
-    let coordinator = StartCoordinator {
-        controller: &controller,
-        storage: &FakeStorage,
-        board_engine: Some(&FakeBoardEngine),
-        intake: &FakeIntake,
-        boards_loader: Some(&FakeBoardsLoader),
-        credentials_primer: &FakeCredentialsPrimer,
-        session_hydrator: &FakeSessionHydrator,
-        model_resolver: Some(&FakeModelResolver),
-        context_models: None,
+fn replay(scenario: &Value) -> Result<(), String> {
+    let config = parse_config(scenario)?;
+    let request = scenario.get("input").ok_or("input missing")?;
+    let journal = scenario
+        .get("journal")
+        .and_then(Value::as_array)
+        .ok_or("journal missing")?;
+    let ports = Scripted {
+        journal: RefCell::new(journal.iter().cloned().collect()),
+        faults: RefCell::new(Vec::new()),
     };
-
-    // Build input from captured scenario
-    let input = match scenario["input"].as_object() {
-        Some(obj) => PrepareInput {
-            org_id: obj["orgId"].as_str().unwrap_or("org-1").to_string(),
-            user_id: obj["userId"].as_str().unwrap_or("user-1").to_string(),
-            factory_project_id: obj["factoryProjectId"]
-                .as_str()
-                .unwrap_or("project-123")
-                .to_string(),
-            session_id: obj["sessionId"]
-                .as_str()
-                .unwrap_or("session-test")
-                .to_string(),
-            work_item: scenario["input"]["workItem"].clone(),
-            role: obj["role"].as_str().unwrap_or("develop").to_string(),
-            model_scope: obj["modelScope"].as_str().unwrap_or("project").to_string(),
-            default_model_id: obj["defaultModelId"]
-                .as_str()
-                .unwrap_or("claude-3-sonnet")
-                .to_string(),
-            thread_title: obj["threadTitle"]
-                .as_str()
-                .unwrap_or("Test thread")
-                .to_string(),
-            kickoff_key: obj["kickoffKey"]
-                .as_str()
-                .unwrap_or("kickoff-1")
-                .to_string(),
-            destination_stage: obj["destinationStage"].as_str().map(|s| s.to_string()),
-            started_by: obj["startedBy"].as_str().map(|s| s.to_string()),
-            request_context: None,
-        },
-        None => {
-            return Err(format!("scenario {} has no input", name));
-        }
-    };
-
-    let result = coordinator.prepare(&input);
-
-    // Check expected error
-    if let Some(expected_err) = expected_error(scenario) {
-        match result {
-            Err(actual_err) => {
-                if !actual_err.contains(&expected_err) {
-                    return Err(format!(
-                        "scenario {}: expected error containing '{}' but got '{}'",
-                        name, expected_err, actual_err
-                    ));
-                }
-            }
-            Ok(_) => {
-                return Err(format!("scenario {}: expected error but got success", name));
-            }
-        }
-    } else if let Some(expected_resource) = expected_resource(scenario) {
-        match result {
-            Ok(output) => {
-                if output.resource_id != expected_resource {
-                    return Err(format!(
-                        "scenario {}: expected resource '{}' but got '{}'",
-                        name, expected_resource, output.resource_id
-                    ));
-                }
-            }
-            Err(err) => {
-                return Err(format!(
-                    "scenario {}: expected success but got error: {}",
-                    name, err
-                ));
-            }
-        }
+    let outcome = outcome_of(StartCoordinator::new(&ports, &config).prepare(request));
+    if let Some(first) = ports.faults.borrow().first() {
+        return Err(first.clone());
     }
-
+    let left = ports.journal.borrow().len();
+    if left != 0 {
+        return Err(format!("{left} recorded calls never made"));
+    }
+    let recorded = scenario.get("outcome").ok_or("outcome missing")?;
+    if &outcome != recorded {
+        return Err(format!("outcome {outcome} != recorded {recorded}"));
+    }
     Ok(())
 }
 
 #[test]
-fn captured_memory_resource_decisions_match() -> Result<(), String> {
-    let scenarios: Vec<Value> =
-        serde_json::from_str(CAPTURE).map_err(|e| format!("failed to parse capture: {}", e))?;
-
-    let mut passed = 0;
-    let mut failed = 0;
-
-    for scenario in scenarios {
-        let name = scenario["name"].as_str().unwrap_or("unknown");
-        match run_scenario(&scenario) {
-            Ok(()) => {
-                passed += 1;
-            }
-            Err(err) => {
-                failed += 1;
-                eprintln!("FAILED {}: {}", name, err);
-            }
+fn captured_start_coordinator_decisions_match() -> Result<(), String> {
+    let fixture: Value = serde_json::from_str(FIXTURE).map_err(|e| e.to_string())?;
+    let header = fixture
+        .get("capturedFrom")
+        .ok_or("capturedFrom header missing")?;
+    for key in ["file", "package", "version", "runtime", "driver"] {
+        if header.get(key).and_then(Value::as_str).is_none() {
+            return Err(format!("capturedFrom.{key} missing"));
         }
     }
-
-    println!("Captured scenarios: {} passed, {} failed", passed, failed);
-
-    if failed > 0 {
-        return Err(format!("{} scenarios failed", failed));
+    let scenarios = fixture
+        .get("scenarios")
+        .and_then(Value::as_array)
+        .ok_or("scenarios missing")?;
+    if scenarios.len() != CAPTURED_SCENARIOS {
+        return Err(format!(
+            "{} scenarios, expected {CAPTURED_SCENARIOS}",
+            scenarios.len()
+        ));
     }
-
-    Ok(())
+    let failures: Vec<String> = scenarios
+        .iter()
+        .filter_map(|scenario| {
+            let name = scenario.get("name").and_then(Value::as_str).unwrap_or("?");
+            replay(scenario).err().map(|why| format!("{name}: {why}"))
+        })
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} of {} scenarios diverge:\n{}",
+            failures.len(),
+            scenarios.len(),
+            failures.join("\n")
+        ))
+    }
 }

@@ -1,733 +1,511 @@
-//! Port of start-coordinator.js: preparing a run session, resolving memory
-//! isolation, and transitioning the card to its destination stage.
-//!
-//! The coordinator sits between the HTTP route and the underlying storage,
-//! controller, and board engine. It decides whether a run shares the
-//! Factory's memory resource or gets its own isolated one, validates the
-//! session's repository binding, hydrates the session with model and
-//! credential context, and optionally moves the card to the requested
-//! destination stage.
+//! Port of `FactoryStartCoordinator.prepare` (`rules/start-coordinator.js`):
+//! prepare a work item's run session. Every outside call goes through
+//! [`StartPorts`], so the decisions here are replayed against the captured
+//! journal of the real coordinator.
+
+mod credentials;
+mod hydration;
+mod js;
+mod ports;
+mod repository;
+mod semantics;
+mod session;
 
 use serde_json::Value;
 
-use crate::transition::is_factory_principal_id;
+use credentials::TenantStore;
+use hydration::{HydrateArgs, SessionModel, hydrate_factory_session, resolve_session_model};
+use js::{field, get, nullish, object, path, str_of, truthy};
+use repository::{
+    RepositoryArgs, Resolution, Resolved, is_run_repository_instruction, repository_chosen_by_run,
+    resolve_run_repository_from_intake, run_repository_instruction, session_repository_slug,
+};
+use semantics::{
+    board_for_work_item, externally_authored, has_pull_request, is_pull_request_review_phase,
+};
+use session::{configure_thread, memory_resource, request_context, resolve_source_session};
 
-// ── Errors ────────────────────────────────────────────────────────────────
+pub use ports::{Failure, SourceControlHandle, StartConfig, StartPorts, call_array};
 
-/// A session that already shares memory with the Factory cannot run untrusted
-/// content (a pull request checkout, or a card written outside the write-access
-/// circle). Start the run in a new session instead.
-pub fn untrusted_shared_session_error(session_id: &str) -> String {
-    format!(
-        "Session {} already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session.",
-        session_id
-    )
+fn repository_error(code: &str, message: String) -> Failure {
+    Failure::named("WorkItemRepositoryError", message).with("code", Value::String(code.to_string()))
 }
 
-/// A work item's repository binding could not be resolved or does not match
-/// the session's bound repository.
-pub fn work_item_repository_error(code: &str, message: &str) -> String {
-    let mut parts = vec![format!("[{}] {}", code, message)];
-    parts.push("WorkItemRepositoryError".to_string());
-    parts.join("\n")
-}
-
-/// The board engine rejected a transition requested at run start.
-pub fn factory_start_transition_error(result: &Value) -> String {
-    let reason = result
-        .get("reason")
-        .and_then(Value::as_str)
-        .unwrap_or("transition rejected");
-    let mut parts = vec![reason];
-    parts.push("FactoryStartTransitionError");
-    parts.join("\n")
-}
-
-// ── Traits for outside effects ────────────────────────────────────────────
-
-/// Session controller: query threads, create sessions, manage thread state.
-pub trait SessionController {
-    /// Look up a thread by id. Returns None if the thread does not exist.
-    fn query_thread_by_id(&self, thread_id: &str) -> Result<Option<Value>, String>;
-
-    /// Create a new session with the given configuration.
-    fn create_session(&self, config: &Value) -> Result<Value, String>;
-}
-
-/// Storage for factory sessions, repositories, connections, and work items.
-pub trait FactoryStorage {
-    /// Look up a session by its id.
-    fn get_session(&self, org_id: &str, session_id: &str) -> Result<Option<Value>, String>;
-
-    /// Look up a project repository by id.
-    fn get_project_repository(&self, org_id: &str, id: &str) -> Result<Option<Value>, String>;
-
-    /// Look up a repository connection by id.
-    fn get_connection(&self, org_id: &str, id: &str) -> Result<Option<Value>, String>;
-
-    /// Look up a repository by id.
-    fn get_repository(&self, org_id: &str, id: &str) -> Result<Option<Value>, String>;
-
-    /// Look up a work item by id.
-    fn get_work_item(&self, org_id: &str, id: &str) -> Result<Option<Value>, String>;
-
-    /// Prepare a run start: create or update the work item and its binding.
-    fn prepare_run_start(&self, input: &Value) -> Result<Value, String>;
-
-    /// Mark a pending start as sent or failed.
-    fn mark_pending_start(&self, binding_id: &str, status: &str) -> Result<(), String>;
-}
-
-/// Intake: resolves the repository a work item should run against.
-pub trait Intake {
-    /// Resolve the repository for a work item from its intake metadata.
-    fn resolve_repository(&self, input: &Value) -> Result<Value, String>;
-}
-
-/// Board engine: moves cards between stages.
-pub trait BoardEngine {
-    /// Request a card move to a destination stage.
-    fn request_move(&self, request: &Value) -> Result<Value, String>;
-}
-
-/// Boards loader: loads board definitions for a project.
-pub trait BoardsLoader {
-    /// Load board definitions for a project. Returns an object with a `get`
-    /// method keyed by board id.
-    fn load(&self, request: &Value) -> Result<Value, String>;
-}
-
-/// Tenant credentials primer.
-pub trait CredentialsPrimer {
-    /// Prime tenant credentials for a user's credential scope.
-    fn prime(&self, input: &Value) -> Result<(), String>;
-}
-
-/// Session hydrator: sets up model context and tools for a session.
-pub trait SessionHydrator {
-    /// Hydrate a session with model and credential context.
-    fn hydrate(&self, session: &Value, input: &Value) -> Result<(), String>;
-}
-
-/// Session model resolver: determines the model scope and id for a session.
-pub trait SessionModelResolver {
-    /// Resolve the model scope and id for a factory session.
-    fn resolve(&self, input: &Value) -> Result<Value, String>;
-}
-
-// ── Helper functions ──────────────────────────────────────────────────────
-
-/// The memory resource a run works on. Trusted runs share the Factory's
-/// resource. A run that reads attacker-controllable content keeps its own
-/// resource, so it can neither plant observations that trusted runs read nor
-/// read what they observed. A session that was isolated stays isolated; one
-/// already sharing memory refuses untrusted work instead of carrying that
-/// memory into it.
-pub fn run_memory_resource(
-    controller: &dyn SessionController,
-    session_id: &str,
-    factory_project_id: &str,
-    untrusted: bool,
-) -> Result<String, String> {
-    let existing = controller.query_thread_by_id(session_id)?;
-    if let Some(thread) = existing {
-        if thread.get("resourceId").and_then(Value::as_str) == Some(session_id) {
-            return Ok(session_id.to_string());
-        }
-        if !untrusted {
-            return Ok(thread
-                .get("resourceId")
-                .and_then(Value::as_str)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| factory_project_id.to_string()));
-        }
-        return Err(untrusted_shared_session_error(session_id));
-    }
-    if untrusted {
-        Ok(session_id.to_string())
-    } else {
-        Ok(factory_project_id.to_string())
-    }
-}
-
-/// Resolve the source session and validate it belongs to the project.
-pub fn resolve_source_session(
-    storage: &dyn FactoryStorage,
-    org_id: &str,
-    session_id: &str,
-    user_id: &str,
-    factory_project_id: &str,
-) -> Result<Value, String> {
-    let session = storage
-        .get_session(org_id, session_id)?
-        .ok_or("Factory session not found")?;
-
-    if session.get("orgId").and_then(Value::as_str) != Some(org_id) {
-        return Err("Factory session not found".to_string());
-    }
-    if session.get("userId").and_then(Value::as_str) != Some(user_id) {
-        return Err("Factory session not found".to_string());
-    }
-
-    let project_repository_id = session
-        .get("projectRepositoryId")
-        .and_then(Value::as_str)
-        .ok_or("Factory session repository not found")?;
-
-    let project_repository = storage
-        .get_project_repository(org_id, project_repository_id)?
-        .ok_or("Factory session repository not found")?;
-
-    let connection_id = project_repository
-        .get("connectionId")
-        .and_then(Value::as_str)
-        .ok_or("Factory session repository connection not found")?;
-
-    let connection = storage
-        .get_connection(org_id, connection_id)?
-        .ok_or("Factory session repository connection not found")?;
-
-    if connection.get("factoryProjectId").and_then(Value::as_str) != Some(factory_project_id) {
-        return Err("Factory session does not belong to this project".to_string());
-    }
-
-    Ok(session)
-}
-
-/// Resolve the repository slug for a session's project repository.
-pub fn session_repository_slug(
-    storage: &dyn FactoryStorage,
-    org_id: &str,
-    project_repository_id: &str,
-) -> Result<String, String> {
-    let link = storage
-        .get_project_repository(org_id, project_repository_id)?
-        .ok_or("Factory session repository not found")?;
-
-    let repository_id = link
-        .get("repositoryId")
-        .and_then(Value::as_str)
-        .ok_or("Factory session repository link has no repository id")?;
-
-    let repository = storage
-        .get_repository(org_id, repository_id)?
-        .ok_or("Factory session repository not found")?;
-
-    Ok(repository
-        .get("slug")
-        .and_then(Value::as_str)
-        .ok_or("Factory session repository has no slug")?
-        .to_string())
-}
-
-/// Whether the run item chose a different repository than its session binding.
-fn repository_chosen_by_run(run_item: &Value, slug: &str) -> bool {
-    run_item
-        .get("workItem")
-        .and_then(|wi| wi.get("metadata"))
-        .and_then(|m| m.get("targetRepository"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| s == slug)
-}
-
-/// The repository instruction string for a run.
-fn run_repository_instruction(repository: &Value, own_slug: &str) -> String {
-    let slug = repository
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or(own_slug);
-    format!("Use repository {}", slug)
-}
-
-/// Whether an instruction string is a run repository instruction.
-fn is_run_repository_instruction(instruction: &str) -> bool {
-    instruction.starts_with("Use repository ")
-}
-
-/// The board id for a work item.
-fn board_for_work_item(item: &Value) -> String {
-    item.get("board")
-        .and_then(Value::as_str)
-        .unwrap_or("work")
-        .to_string()
-}
-
-/// Whether a work item has an attached pull request.
-fn has_pull_request(work_item: &Value) -> bool {
-    work_item
-        .get("metadata")
-        .and_then(|m| m.get("pullRequest"))
-        .is_some()
-}
-
-/// Whether a stage is a pull-request review phase on the board.
-fn is_pull_request_review_phase(board: &Value, stage: &str) -> bool {
-    board
-        .get("phases")
-        .and_then(|p| p.get(stage))
-        .and_then(|phase| phase.get("kind"))
-        .and_then(Value::as_str)
-        .is_some_and(|k| k == "review")
-}
-
-/// Whether a work item was externally authored and not trusted.
-fn externally_authored_work_item(
-    item: Option<&Value>,
-    external_source: Option<&Value>,
-    metadata: Option<&Value>,
-) -> bool {
-    let source = match item {
-        Some(i) => i.get("source").and_then(Value::as_str).unwrap_or("manual"),
-        None => {
-            if let Some(es) = external_source {
-                es.get("type").and_then(Value::as_str).unwrap_or("manual")
-            } else {
-                "manual"
-            }
-        }
-    };
-
-    let metadata = match item {
-        Some(i) => i.get("metadata"),
-        None => metadata,
-    };
-
-    let author_trusted = metadata.is_some_and(|m| {
-        m.get("authorTrusted") == Some(&Value::Bool(true))
-            || m.get("factoryAuthored") == Some(&Value::Bool(true))
-    });
-
-    let external_sources = ["github-issue", "gitlab-issue", "jira", "linear"];
-    external_sources.contains(&source) && !author_trusted
-}
-
-// ── Coordinator ──────────────────────────────────────────────────────────
-
-/// Prepares a run session, resolves memory isolation, and transitions the card
-/// to its destination stage.
+/// The coordinator, built from how the original was constructed.
 pub struct StartCoordinator<'a> {
-    pub controller: &'a dyn SessionController,
-    pub storage: &'a dyn FactoryStorage,
-    pub board_engine: Option<&'a dyn BoardEngine>,
-    pub intake: &'a dyn Intake,
-    pub boards_loader: Option<&'a dyn BoardsLoader>,
-    pub credentials_primer: &'a dyn CredentialsPrimer,
-    pub session_hydrator: &'a dyn SessionHydrator,
-    pub model_resolver: Option<&'a dyn SessionModelResolver>,
-    pub context_models: Option<&'a Value>,
+    ports: &'a dyn StartPorts,
+    config: &'a StartConfig,
 }
 
-/// Input to `prepare`: everything the coordinator needs to start a run.
-#[derive(Debug)]
-pub struct PrepareInput {
-    pub org_id: String,
-    pub user_id: String,
-    pub factory_project_id: String,
-    pub session_id: String,
-    pub work_item: Value,
-    pub role: String,
-    pub model_scope: String,
-    pub default_model_id: String,
-    pub thread_title: String,
-    pub kickoff_key: String,
-    pub destination_stage: Option<String>,
-    pub started_by: Option<String>,
-    pub request_context: Option<Value>,
-}
-
-/// Output of `prepare`: the prepared run's identifiers and state.
-#[derive(Debug)]
-pub struct PrepareOutput {
-    pub work_item_id: String,
-    pub binding_id: String,
-    pub thread_id: String,
-    pub resource_id: String,
-    pub session_id: String,
-    pub branch: String,
-    pub revision: u64,
-    pub kickoff_status: String,
-    pub replayed: bool,
+/// The card a run is prepared for: the stored one, or the one the request describes.
+struct RunItem {
+    stored: Option<Value>,
+    item: Value,
 }
 
 impl<'a> StartCoordinator<'a> {
-    /// Prepare a run session, resolve memory isolation, and transition the card.
-    pub fn prepare(&self, input: &PrepareInput) -> Result<PrepareOutput, String> {
-        // Resolve source session
-        let source_session = resolve_source_session(
-            self.storage,
-            &input.org_id,
-            &input.session_id,
-            &input.user_id,
-            &input.factory_project_id,
-        )?;
+    pub fn new(ports: &'a dyn StartPorts, config: &'a StartConfig) -> Self {
+        Self { ports, config }
+    }
 
-        // Resolve session model
-        let session_model = if let Some(resolver) = self.model_resolver {
-            let resolver_input = serde_json::json!({
-                "factoryProjectId": input.factory_project_id,
-                "orgId": input.org_id,
-                "ownerUserId": source_session.get("userId").and_then(Value::as_str),
-                "context": "run"
-            });
-            resolver.resolve(&resolver_input)?
-        } else {
-            serde_json::json!({
-                "modelScope": input.model_scope,
-                "modelId": input.default_model_id
-            })
-        };
-
-        // Resolve stored work item
-        let stored_item = if let Some(id) = input.work_item.get("id").and_then(Value::as_str) {
-            self.storage.get_work_item(&input.org_id, id)?
-        } else {
-            None
-        };
-
-        let run_item = stored_item.clone().unwrap_or_else(|| {
-            serde_json::json!({
-                "metadata": input.work_item.get("input").and_then(|i| i.get("metadata")),
-                "workItem": {
-                    "metadata": input.work_item.get("input").and_then(|i| i.get("metadata"))
+    fn integration_id(&self, request: &Value) -> Result<String, Failure> {
+        match &self.config.source_control {
+            SourceControlHandle::Handle { integration_id } => Ok(integration_id.clone()),
+            SourceControlHandle::Factory => {
+                let handle = self.ports.call("sourceControl.for", request.clone())?;
+                if !truthy(&handle) {
+                    return Err(Failure::error(
+                        "Factory source control storage is unavailable",
+                    ));
                 }
-            })
-        });
-
-        // Resolve repository
-        let repo_input = serde_json::json!({
-            "orgId": input.org_id,
-            "factoryProjectId": input.factory_project_id,
-            "item": run_item,
-            "boundProjectRepositoryId": source_session.get("projectRepositoryId")
-        });
-        let repository = self.intake.resolve_repository(&repo_input)?;
-
-        if repository.get("status").and_then(Value::as_str) == Some("unlinked") {
-            let hint = repository
-                .get("hint")
-                .and_then(Value::as_str)
-                .unwrap_or("repository not linked");
-            return Err(work_item_repository_error("repository_unlinked", hint));
+                Ok(str_of(get(&handle, "integrationId")).to_string())
+            }
         }
+    }
 
-        let repo_slug = repository.get("slug").and_then(Value::as_str).unwrap_or("");
-        let bound_repo_id = source_session
-            .get("projectRepositoryId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let resolved_repo_id = repository
-            .get("projectRepositoryId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+    fn session_model(&self, request: &Value, owner: &Value) -> Result<SessionModel, Failure> {
+        if self.config.has_projects && self.config.has_model_defaults {
+            return resolve_session_model(self.ports, request, owner);
+        }
+        Ok(SessionModel {
+            scope: field(request, "modelScope"),
+            model_id: field(request, "defaultModelId"),
+        })
+    }
 
-        if resolved_repo_id != bound_repo_id && !repository_chosen_by_run(&run_item, repo_slug) {
-            return Err(work_item_repository_error(
+    fn run_item(&self, request: &Value) -> Result<RunItem, Failure> {
+        let work_item = get(request, "workItem");
+        let stored = if truthy(get(work_item, "id")) {
+            self.ports.call(
+                "storage.get",
+                object(vec![
+                    ("orgId", field(request, "orgId")),
+                    ("id", field(work_item, "id")),
+                ]),
+            )?
+        } else {
+            Value::Null
+        };
+        if !nullish(&stored) {
+            return Ok(RunItem {
+                item: stored.clone(),
+                stored: Some(stored),
+            });
+        }
+        let metadata = get(get(work_item, "input"), "metadata").clone();
+        let item = object(vec![
+            ("metadata", Some(metadata.clone())),
+            ("workItem", Some(object(vec![("metadata", Some(metadata))]))),
+        ]);
+        Ok(RunItem { stored: None, item })
+    }
+
+    /// The repository the run works in, and the slug its session is filed under.
+    fn run_repository(
+        &self,
+        request: &Value,
+        integration: &str,
+        source: &Value,
+        run: &RunItem,
+    ) -> Result<(Resolved, String), Failure> {
+        let bound = get(source, "projectRepositoryId");
+        let args = RepositoryArgs {
+            ports: self.ports,
+            integration,
+            org_id: get(request, "orgId"),
+            factory_project_id: get(request, "factoryProjectId"),
+            item: &run.item,
+            bound_project_repository_id: bound,
+        };
+        let repository = match resolve_run_repository_from_intake(&args, self.config.has_intake)? {
+            Resolution::Unlinked(hint) => {
+                return Err(repository_error("repository_unlinked", hint));
+            }
+            Resolution::Resolved(resolved) => resolved,
+        };
+        let same = &repository.project_repository_id == bound;
+        if !same && !repository_chosen_by_run(&run.item, &repository.slug) {
+            return Err(repository_error(
                 "repository_mismatch",
-                &format!(
+                format!(
                     "This run session is bound to a different repository than {}.",
-                    repo_slug
+                    repository.slug
                 ),
             ));
         }
-
-        let own_slug = if resolved_repo_id == bound_repo_id {
-            repo_slug.to_string()
+        let own_slug = if same {
+            repository.slug.clone()
         } else {
-            session_repository_slug(self.storage, &input.org_id, bound_repo_id)?
+            session_repository_slug(self.ports, get(request, "orgId"), bound)?
         };
+        Ok((repository, own_slug))
+    }
 
-        // Determine run stage and untrusted checkout status
-        let run_stage = input.destination_stage.clone().or_else(|| {
-            stored_item
-                .as_ref()
-                .and_then(|i| i.get("stages"))
-                .and_then(|s| s.get(0))
-                .and_then(Value::as_str)
-                .map(|s| s.to_string())
-        });
+    /// Whether the run reviews a pull request attached to its card.
+    fn reviews_attached_pull_request(
+        &self,
+        request: &Value,
+        stored: Option<&Value>,
+    ) -> Result<bool, Failure> {
+        let Some(stored) = stored else {
+            return Ok(false);
+        };
+        if str_of(path(request, &["workItem", "role"])) != "review"
+            || !has_pull_request(get(stored, "workItem"))
+        {
+            return Ok(false);
+        }
+        if !self.config.has_boards {
+            return Ok(true);
+        }
+        let boards = self.ports.call("boards.load", request.clone())?;
+        let board = get(&boards, str_of(&board_for_work_item(stored)));
+        let stage = match get(request, "destinationStage") {
+            Value::Null => get(stored, "stages").as_array().and_then(|s| s.first()),
+            other => Some(other),
+        };
+        is_pull_request_review_phase(board, stage)
+    }
 
-        let reviews_attached_pull_request = if input.role == "review" {
-            if let Some(si) = stored_item.as_ref() {
-                let has_pr = has_pull_request(si.get("workItem").unwrap_or(&Value::Null));
-                if !has_pr {
-                    false
-                } else if let Some(loader) = self.boards_loader {
-                    let boards = loader.load(&serde_json::json!({
-                        "orgId": input.org_id,
-                        "factoryProjectId": input.factory_project_id
-                    }))?;
-                    let board_id = board_for_work_item(si);
-                    let board = boards.get("get").and_then(|g| g.get(&board_id));
-                    board.is_none()
-                        || is_pull_request_review_phase(
-                            board.unwrap_or(&Value::Null),
-                            run_stage.as_deref().unwrap_or(""),
-                        )
-                } else {
-                    true
-                }
-            } else {
-                false
+    fn untrusted_trust(&self, request: &Value, run: &RunItem, checkout: bool) -> bool {
+        if checkout {
+            return true;
+        }
+        match &run.stored {
+            Some(stored) => {
+                externally_authored(get(stored, "externalSource"), get(stored, "metadata"))
             }
-        } else {
-            false
+            None => {
+                let input = path(request, &["workItem", "input"]);
+                externally_authored(get(input, "externalSource"), get(input, "metadata"))
+            }
+        }
+    }
+
+    fn base_ref(request: &Value, source: &Value, stored: Option<&Value>) -> Option<Value> {
+        if truthy(get(source, "baseBranch")) {
+            return field(source, "baseBranch");
+        }
+        let metadata = match stored {
+            Some(stored) => path(stored, &["workItem", "metadata", "baseBranch"]),
+            None => path(request, &["workItem", "input", "metadata", "baseBranch"]),
         };
+        (metadata.is_string() && truthy(metadata)).then(|| metadata.clone())
+    }
 
-        let external_source = input
-            .work_item
-            .get("input")
-            .and_then(|i| i.get("externalSource"));
-        let untrusted_checkout = external_source
-            .as_ref()
-            .is_some_and(|es| es.get("type").and_then(Value::as_str) == Some("pull-request"))
-            || reviews_attached_pull_request;
-
-        // Determine base ref
-        let base_ref = source_session
-            .get("baseBranch")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                let metadata_base = if let Some(si) = stored_item.as_ref() {
-                    si.get("workItem")
-                        .and_then(|wi| wi.get("metadata"))
-                        .and_then(|m| m.get("baseBranch"))
-                        .and_then(Value::as_str)
-                } else {
-                    input
-                        .work_item
-                        .get("input")
-                        .and_then(|i| i.get("metadata"))
-                        .and_then(|m| m.get("baseBranch"))
-                        .and_then(Value::as_str)
-                };
-                metadata_base.filter(|s| !s.is_empty())
-            });
-
-        // Resolve memory resource
-        let untrusted = untrusted_checkout
-            || externally_authored_work_item(
-                stored_item.as_ref(),
-                external_source,
-                input.work_item.get("input").and_then(|i| i.get("metadata")),
-            );
-
-        let memory_resource_id = run_memory_resource(
-            self.controller,
-            &input.session_id,
-            &input.factory_project_id,
-            untrusted,
+    fn start_session(
+        &self,
+        request: &Value,
+        source: &Value,
+        resource: &Value,
+        context: Value,
+        tags: &Value,
+    ) -> Result<(), Failure> {
+        self.ports.call(
+            "controller.createSession",
+            object(vec![
+                ("id", field(source, "sessionId")),
+                ("ownerId", field(request, "userId")),
+                ("resourceId", Some(resource.clone())),
+                ("threadId", field(source, "sessionId")),
+                ("requestContext", Some(context)),
+                ("tags", Some(tags.clone())),
+            ]),
         )?;
+        Ok(())
+    }
 
-        // Create session
-        let session_tags = serde_json::json!({
-            "factoryProjectId": input.factory_project_id,
-            "projectRepositoryId": bound_repo_id
-        });
-
-        let session_config = serde_json::json!({
-            "id": input.session_id,
-            "ownerId": input.user_id,
-            "resourceId": memory_resource_id,
-            "threadId": input.session_id,
-            "requestContext": input.request_context.clone(),
-            "tags": session_tags
-        });
-
-        let session = self.controller.create_session(&session_config)?;
-
-        // Set plugin instructions
-        let target_instruction = run_repository_instruction(&repository, &own_slug);
-
-        let state_get = session
-            .get("state")
-            .and_then(|s| s.get("get"))
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-
-        let existing_instructions = state_get
-            .get("pluginInstructions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        let filtered: Vec<String> = existing_instructions
-            .iter()
-            .filter_map(|i| i.as_str())
-            .filter(|i| !is_run_repository_instruction(i))
-            .map(|s| s.to_string())
-            .collect();
-
-        let mut plugin_instructions = filtered;
-        plugin_instructions.push(target_instruction);
-
-        let mut state_set = serde_json::to_value(&state_get).unwrap_or(Value::Null);
-        if state_set.is_null() {
-            state_set = serde_json::json!({});
-        }
-
-        state_set["factoryProjectId"] = serde_json::json!(input.factory_project_id);
-        state_set["projectRepositoryId"] = serde_json::json!(bound_repo_id);
-        state_set["factoryOrgId"] = serde_json::json!(input.org_id);
-        state_set["factoryModelScope"] = session_model["modelScope"].clone();
-        state_set["factoryOwnerUserId"] = source_session["userId"].clone();
-        state_set["pluginInstructions"] =
-            serde_json::to_value(&plugin_instructions).unwrap_or(Value::Null);
-
-        if untrusted_checkout {
-            state_set["untrustedCheckout"] = Value::Bool(true);
-            if let Some(ref br) = base_ref {
-                state_set["baseRef"] = serde_json::json!(br);
+    fn plugin_instructions(
+        &self,
+        existing: &Value,
+        instruction: String,
+    ) -> Result<Vec<Value>, Failure> {
+        let current = match get(existing, "pluginInstructions") {
+            Value::Null => Vec::new(),
+            Value::Array(items) => items.clone(),
+            _ => {
+                return Err(Failure::type_error(
+                    "existingPluginInstructions.filter is not a function",
+                ));
+            }
+        };
+        let mut kept = Vec::new();
+        for item in current {
+            let Some(text) = item.as_str() else {
+                return Err(Failure::type_error(
+                    "instruction.startsWith is not a function",
+                ));
+            };
+            if !is_run_repository_instruction(text) {
+                kept.push(item);
             }
         }
+        kept.push(Value::String(instruction));
+        Ok(kept)
+    }
 
-        session_hydrator_call(
-            &session,
-            &serde_json::json!({
-                "orgId": input.org_id,
-                "modelScope": session_model["modelScope"],
-                "ownerUserId": source_session["userId"],
-                "defaultModelId": self
-                    .context_models
-                    .and_then(|cm| cm.get(&input.role))
-                    .cloned()
-                    .unwrap_or(session_model["modelId"].clone())
-            }),
-        );
-
-        // Prime tenant credentials
-        self.credentials_primer.prime(&serde_json::json!({
-            "orgId": input.org_id,
-            "userId": source_session["userId"],
-            "credentialScope": session_model["modelScope"]
-        }))?;
-
-        // Configure thread
-        let thread_id = configure_thread_call(&session, input);
-
-        // Prepare run start
-        let prepared = self.storage.prepare_run_start(&serde_json::json!({
-            "orgId": input.org_id,
-            "userId": input.user_id,
-            "factoryProjectId": input.factory_project_id,
-            "workItem": {
-                "id": input.work_item.get("id"),
-                "input": input.work_item.get("input")
-            },
-            "role": input.role,
-            "expectedBindingId": input.work_item.get("expectedBindingId"),
-            "session": {
-                "sessionId": input.session_id,
-                "branch": source_session.get("branch"),
-                "threadId": thread_id
-            },
-            "resourceId": memory_resource_id,
-            "kickoffKey": input.kickoff_key,
-            "kickoffMessage": null
-        }))?;
-
-        let prepared_item_id = prepared["item"]["id"].as_str().unwrap_or("").to_string();
-        let prepared_binding_id = prepared["binding"]["id"].as_str().unwrap_or("").to_string();
-        let prepared_replayed = prepared["replayed"].as_bool().unwrap_or(false);
-
-        // Set work item thread setting
-        session_thread_setting_call(
-            &session,
-            &serde_json::json!({
-                "key": "factoryWorkItemId",
-                "value": prepared_item_id
-            }),
-        );
-
-        let mut revision = prepared["item"]["revision"].as_u64().unwrap_or(0);
-
-        // Request board transition if destination stage differs
-        if let Some(ref dest) = input.destination_stage {
-            let current_stages = prepared["item"]["stages"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            if current_stages.len() != 1 || current_stages[0].as_str().unwrap_or("") != dest {
-                let board_engine = self
-                    .board_engine
-                    .ok_or("Factory board engine is unavailable.")?;
-
-                let actor_id = input
-                    .started_by
-                    .clone()
-                    .unwrap_or_else(|| input.user_id.clone());
-
-                let actor = if is_factory_principal_id(&actor_id) {
-                    serde_json::json!({ "type": "system", "id": actor_id })
-                } else {
-                    serde_json::json!({ "type": "human", "id": actor_id })
-                };
-
-                let transition_request = serde_json::json!({
-                    "orgId": input.org_id,
-                    "factoryProjectId": input.factory_project_id,
-                    "workItemId": prepared_item_id,
-                    "board": board_for_work_item(&prepared["item"]),
-                    "stage": dest,
-                    "expectedRevision": revision,
-                    "actor": actor,
-                    "ingress": {
-                        "type": "human",
-                        "identity": format!("start:{}:transition", input.kickoff_key)
-                    },
-                    "cause": "run_start"
-                });
-
-                let transition = board_engine.request_move(&transition_request)?;
-
-                if transition["status"].as_str() == Some("rejected") {
-                    self.storage
-                        .mark_pending_start(&prepared_binding_id, "failed")?;
-                    return Err(factory_start_transition_error(&transition));
-                }
-
-                revision = transition["revision"].as_u64().unwrap_or(revision);
-            }
+    /// Record the run's facts on the session, prime its credentials, and give it its model.
+    fn configure(
+        &self,
+        request: &Value,
+        source: &Value,
+        model: &SessionModel,
+        setup: Setup,
+    ) -> Result<(), Failure> {
+        let existing = js_state_get(self.ports)?;
+        let instructions = self.plugin_instructions(&existing, setup.instruction)?;
+        let mut pairs = vec![
+            ("factoryProjectId", field(&setup.tags, "factoryProjectId")),
+            (
+                "projectRepositoryId",
+                field(&setup.tags, "projectRepositoryId"),
+            ),
+            ("factoryOrgId", field(request, "orgId")),
+            ("factoryModelScope", model.scope.clone()),
+            ("factoryOwnerUserId", field(source, "userId")),
+            ("pluginInstructions", Some(Value::Array(instructions))),
+        ];
+        if setup.checkout {
+            pairs.push(("untrustedCheckout", Some(Value::Bool(true))));
+            pairs.push(("baseRef", setup.base_ref));
         }
+        self.ports.call("session.state.set", object(pairs))?;
+        self.hydrate(request, source, model)?;
+        self.ports.call(
+            "session.permissions.setForTool",
+            object(vec![
+                (
+                    "toolName",
+                    Some(Value::String("factory_report_outcome".to_string())),
+                ),
+                ("policy", Some(Value::String("allow".to_string()))),
+            ]),
+        )?;
+        Ok(())
+    }
 
-        // Mark pending start as sent
-        self.storage
-            .mark_pending_start(&prepared_binding_id, "sent")?;
+    /// Prime the owner's credentials and apply the default model to the session.
+    fn hydrate(
+        &self,
+        request: &Value,
+        source: &Value,
+        model: &SessionModel,
+    ) -> Result<(), Failure> {
+        let owner = get(source, "userId");
+        let mut store = TenantStore::new(
+            self.config,
+            get(request, "orgId"),
+            owner,
+            model.scope.clone(),
+        );
+        store.prime(self.ports)?;
+        let role = str_of(path(request, &["workItem", "role"]));
+        let context_model = self
+            .config
+            .context_models
+            .as_ref()
+            .and_then(|models| models.get(role))
+            .filter(|m| !nullish(m))
+            .cloned();
+        let args = HydrateArgs {
+            org_id: get(request, "orgId"),
+            model_scope: model.scope.clone(),
+            owner_user_id: owner,
+            default_model_id: context_model.or_else(|| model.model_id.clone()),
+        };
+        hydrate_factory_session(self.ports, &mut store, args)
+    }
 
-        Ok(PrepareOutput {
-            work_item_id: prepared_item_id,
-            binding_id: prepared_binding_id,
-            thread_id,
-            resource_id: memory_resource_id,
-            session_id: input.session_id.clone(),
-            branch: source_session
-                .get("branch")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            revision,
-            kickoff_status: "sent".to_string(),
-            replayed: prepared_replayed,
-        })
+    fn move_to_destination(
+        &self,
+        request: &Value,
+        prepared: &Value,
+        destination: &Value,
+    ) -> Result<Option<Value>, Failure> {
+        let item = get(prepared, "item");
+        let stages = get(item, "stages").as_array().ok_or_else(|| {
+            Failure::type_error("Cannot read properties of undefined (reading 'length')")
+        })?;
+        if stages.len() == 1 && stages.first() == Some(destination) {
+            return Ok(field(item, "revision"));
+        }
+        if !self.config.has_board_engine {
+            return Err(Failure::error("Factory board engine is unavailable."));
+        }
+        let transition = self.ports.call(
+            "boardEngine.requestMove",
+            move_request(request, item, destination),
+        )?;
+        if str_of(get(&transition, "status")) == "rejected" {
+            self.mark_pending(prepared, "failed")?;
+            return Err(Failure::named(
+                "FactoryStartTransitionError",
+                str_of(get(&transition, "reason")),
+            )
+            .with("result", transition));
+        }
+        Ok(field(&transition, "revision"))
+    }
+
+    fn mark_pending(&self, prepared: &Value, status: &str) -> Result<(), Failure> {
+        let binding = path(prepared, &["binding", "id"]).clone();
+        call_array(
+            self.ports,
+            "storage.markPendingStart",
+            vec![binding, Value::String(status.to_string())],
+        )
+        .map(|_| ())
+    }
+
+    fn start_run(
+        &self,
+        request: &Value,
+        source: &Value,
+        resource: &Value,
+        thread_id: &str,
+    ) -> Result<Value, Failure> {
+        let args = run_start_args(request, source, resource, thread_id);
+        let prepared = self.ports.call("storage.prepareRunStart", args)?;
+        self.ports.call(
+            "session.thread.setSetting",
+            object(vec![
+                ("key", Some("factoryWorkItemId".into())),
+                ("value", field(get(&prepared, "item"), "id")),
+            ]),
+        )?;
+        let destination = get(request, "destinationStage");
+        let revision = if truthy(destination) {
+            self.move_to_destination(request, &prepared, destination)?
+        } else {
+            field(get(&prepared, "item"), "revision")
+        };
+        self.mark_pending(&prepared, "sent")?;
+        Ok(object(vec![
+            ("workItemId", field(get(&prepared, "item"), "id")),
+            ("bindingId", field(get(&prepared, "binding"), "id")),
+            ("threadId", Some(Value::String(thread_id.to_string()))),
+            ("resourceId", Some(resource.clone())),
+            ("sessionId", field(source, "sessionId")),
+            ("branch", field(source, "branch")),
+            ("revision", revision),
+            ("kickoffStatus", Some("sent".into())),
+            ("replayed", field(&prepared, "replayed")),
+        ]))
+    }
+
+    /// `FactoryStartCoordinator.prepare`: the prepared run, or why it cannot start.
+    pub fn prepare(&self, request: &Value) -> Result<Value, Failure> {
+        let integration = self.integration_id(request)?;
+        let source = resolve_source_session(self.ports, request)?;
+        let model = self.session_model(request, get(&source, "userId"))?;
+        let run = self.run_item(request)?;
+        let (repository, own_slug) = self.run_repository(request, &integration, &source, &run)?;
+        let context = request_context(request);
+        let attached = self.reviews_attached_pull_request(request, run.stored.as_ref())?;
+        let checkout = str_of(path(
+            request,
+            &["workItem", "input", "externalSource", "type"],
+        )) == "pull-request"
+            || attached;
+        let base_ref = Self::base_ref(request, &source, run.stored.as_ref());
+        let untrusted = self.untrusted_trust(request, &run, checkout);
+        let resource = memory_resource(self.ports, request, &source, untrusted)?;
+        let tags = object(vec![
+            ("factoryProjectId", field(request, "factoryProjectId")),
+            ("projectRepositoryId", field(&source, "projectRepositoryId")),
+        ]);
+        self.start_session(request, &source, &resource, context, &tags)?;
+        let setup = Setup {
+            tags,
+            instruction: run_repository_instruction(&repository, &own_slug),
+            checkout,
+            base_ref,
+        };
+        self.configure(request, &source, &model, setup)?;
+        let thread_id = configure_thread(self.ports, request)?;
+        self.start_run(request, &source, &resource, &thread_id)
     }
 }
 
-/// Fake session hydrator call for the port.
-fn session_hydrator_call(_session: &Value, _input: &Value) {
-    // Hydration happens inside the session object in JS; in Rust this is a no-op
-    // placeholder for the trait call.
+/// What the session's state is set from, beyond the request and the model.
+struct Setup {
+    tags: Value,
+    instruction: String,
+    checkout: bool,
+    base_ref: Option<Value>,
 }
 
-/// Fake thread setting call for the port.
-fn session_thread_setting_call(_session: &Value, _setting: &Value) {
-    // Thread settings happen inside the session object in JS; in Rust this is a
-    // no-op placeholder for the trait call.
+fn js_state_get(ports: &dyn StartPorts) -> Result<Value, Failure> {
+    call_array(ports, "session.state.get", Vec::new())
 }
 
-/// Fake configure thread call for the port.
-fn configure_thread_call(_session: &Value, input: &PrepareInput) -> String {
-    // In JS, configureThread renames the thread and sets a setting. In Rust,
-    // this is a placeholder returning the thread id.
-    input.session_id.clone()
+/// `request.startedBy`, else the user: a Factory principal starts as the system.
+fn start_actor(request: &Value) -> Value {
+    let user_id = get(request, "userId");
+    let kind = |kind: &str| {
+        object(vec![
+            ("type", Some(kind.into())),
+            ("id", Some(user_id.clone())),
+        ])
+    };
+    match get(request, "startedBy") {
+        Value::Null if str_of(user_id).starts_with("factory-project:") => kind("system"),
+        Value::Null => kind("human"),
+        started_by => started_by.clone(),
+    }
+}
+
+/// The request for the board engine to move a prepared card to its destination.
+fn move_request(request: &Value, item: &Value, destination: &Value) -> Value {
+    let identity = format!(
+        "start:{}:transition",
+        js::to_js_string(get(request, "kickoffKey"))
+    );
+    object(vec![
+        ("orgId", field(request, "orgId")),
+        ("factoryProjectId", field(request, "factoryProjectId")),
+        ("workItemId", field(item, "id")),
+        ("board", Some(board_for_work_item(item))),
+        ("stage", Some(destination.clone())),
+        ("expectedRevision", field(item, "revision")),
+        ("actor", Some(start_actor(request))),
+        (
+            "ingress",
+            Some(object(vec![
+                ("type", Some("human".into())),
+                ("identity", Some(Value::String(identity))),
+            ])),
+        ),
+        ("cause", Some("run_start".into())),
+    ])
+}
+
+/// What the run storage is asked to prepare.
+fn run_start_args(request: &Value, source: &Value, resource: &Value, thread_id: &str) -> Value {
+    let work_item = get(request, "workItem");
+    object(vec![
+        ("orgId", field(request, "orgId")),
+        ("userId", field(request, "userId")),
+        ("factoryProjectId", field(request, "factoryProjectId")),
+        (
+            "workItem",
+            Some(object(vec![
+                ("id", field(work_item, "id")),
+                ("input", field(work_item, "input")),
+            ])),
+        ),
+        ("role", field(work_item, "role")),
+        ("expectedBindingId", field(request, "expectedBindingId")),
+        (
+            "session",
+            Some(object(vec![
+                ("sessionId", field(source, "sessionId")),
+                ("branch", field(source, "branch")),
+                ("threadId", Some(Value::String(thread_id.to_string()))),
+            ])),
+        ),
+        ("resourceId", Some(resource.clone())),
+        ("kickoffKey", field(request, "kickoffKey")),
+        ("kickoffMessage", Some(Value::Null)),
+    ])
 }

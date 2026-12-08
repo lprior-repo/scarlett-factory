@@ -6,12 +6,9 @@
 mod board;
 mod engine;
 mod ports;
-pub mod session_hydration;
-pub mod source_control;
 pub mod start_coordinator;
 mod states;
 pub mod transition;
-pub mod work_items;
 
 pub use board::Board;
 pub use engine::Engine;
@@ -20,6 +17,5 @@ pub use ports::{
     WorkItems,
 };
 pub use start_coordinator::{
-    PrepareInput, PrepareOutput, StartCoordinator, factory_start_transition_error,
-    untrusted_shared_session_error, work_item_repository_error,
+    Failure, SourceControlHandle, StartConfig, StartCoordinator, StartPorts, call_array,
 };
