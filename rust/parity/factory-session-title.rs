@@ -8,16 +8,16 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgPool};
 
-use mastra_pg::mastra_memory::{self, Order};
-use mastra_pg::memory_threads;
-use super::factory_message_ui::to_aiv4_ui_messages;
 use super::factory_js_text::is_whitespace;
+use super::factory_message_ui::to_aiv4_ui_messages;
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::factory_session_title_generate::{
     TitleMessage, format_messages_for_title, generated_title, normalize_session_title,
 };
 use super::factory_session_title_threads::{Session, newest_namable_thread};
 use super::{Original, ProjectReads, native_json, original};
+use mastra_pg::mastra_memory::{self, Order};
+use mastra_pg::memory_threads;
 
 const BODY_LIMIT: usize = 4_718_592;
 const TITLE_LIMIT: usize = 80;
@@ -237,11 +237,15 @@ pub(super) async fn title_transcript(
     thread_id: &str,
     resource_id: &str,
 ) -> Result<String, TitleError> {
-    let mut messages = mastra_memory::list_messages(pool, thread_id, resource_id, 0, TITLE_WINDOW, Order::Desc)
-        .await
-        .map_err(TitleError::Memory)?;
+    let mut messages =
+        mastra_memory::list_messages(pool, thread_id, resource_id, 0, TITLE_WINDOW, Order::Desc)
+            .await
+            .map_err(TitleError::Memory)?;
     messages.reverse();
-    let parsed: Vec<TitleMessage> = to_aiv4_ui_messages(&messages).iter().map(title_message).collect();
+    let parsed: Vec<TitleMessage> = to_aiv4_ui_messages(&messages)
+        .iter()
+        .map(title_message)
+        .collect();
     if !parsed.iter().any(|message| message.role == "user") {
         return Err(TitleError::NoUserMessage);
     }
@@ -250,9 +254,20 @@ pub(super) async fn title_transcript(
 
 fn title_message(message: &Value) -> TitleMessage {
     TitleMessage {
-        role: message.get("role").and_then(Value::as_str).unwrap_or_default().to_owned(),
-        content: message.get("content").and_then(Value::as_str).map(str::to_owned),
-        parts: message.get("parts").and_then(Value::as_array).cloned().unwrap_or_default(),
+        role: message
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        content: message
+            .get("content")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        parts: message
+            .get("parts")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
     }
 }
 
@@ -338,7 +353,14 @@ pub(super) async fn handle(
         // source-control-sessions.js:730-761: an owned session without a controller is 503, a
         // missing conversation is 409, and an existing thread goes to the original generator.
         let Some(integrations) = storage.cold_session_integrations else {
-            return unavailable(&storage.pool, &scope, &id, &parts.headers, SESSIONS_UNAVAILABLE).await;
+            return unavailable(
+                &storage.pool,
+                &scope,
+                &id,
+                &parts.headers,
+                SESSIONS_UNAVAILABLE,
+            )
+            .await;
         };
         return match generation_gate(&storage.pool, &scope, &id, integrations).await {
             Ok(Generation::NotOwned) => native_json(
@@ -365,7 +387,14 @@ pub(super) async fn handle(
         return reply(StatusCode::BAD_REQUEST, "Enter a title for the session.");
     };
     let Some(integrations) = storage.cold_session_integrations else {
-        return unavailable(&storage.pool, &scope, &id, &parts.headers, RENAME_UNAVAILABLE).await;
+        return unavailable(
+            &storage.pool,
+            &scope,
+            &id,
+            &parts.headers,
+            RENAME_UNAVAILABLE,
+        )
+        .await;
     };
     match rename(&storage.pool, &scope, &id, &title, integrations).await {
         Ok(Rename::Done) => native_json(StatusCode::OK, json!({"title": title}), &parts.headers),
