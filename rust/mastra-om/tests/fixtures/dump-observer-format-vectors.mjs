@@ -29,6 +29,9 @@ const ROOTS = [
   "toolErrorTextToString",
   "formatToolResultForObserver",
   "truncateStringByTokens",
+  "formatObserverAttachmentPlaceholder",
+  "extractToolResultAttachments",
+  "toObserverInputAttachmentPart",
 ];
 
 function refs(node) {
@@ -65,8 +68,11 @@ const {
   toolErrorTextToString,
   formatToolResultForObserver,
   truncateStringByTokens,
+  formatObserverAttachmentPlaceholder,
+  extractToolResultAttachments,
+  toObserverInputAttachmentPart,
 } = new Function(
-  `${closure}\nreturn { formatObserverLines, createObserverToolFormattingState, maybeTruncate, toolErrorTextToString, formatToolResultForObserver, truncateStringByTokens };`,
+  `${closure}\nreturn { formatObserverLines, createObserverToolFormattingState, maybeTruncate, toolErrorTextToString, formatToolResultForObserver, truncateStringByTokens, formatObserverAttachmentPlaceholder, extractToolResultAttachments, toObserverInputAttachmentPart };`,
 )();
 
 // ---- formatObserverLines -------------------------------------------------------------------
@@ -294,9 +300,95 @@ const stepTwoA = {
   toolErrorText: ERROR_TEXT_CASES.map((c) => ({ name: c.name, errorText: c.errorText, expected: toolErrorTextToString(c.errorText) })),
 };
 
+// ---- attachments -----------------------------------------------------------------------------
+const PLACEHOLDER_CASES = [
+  {
+    name: "image-and-file-counters-are-independent",
+    counter: { nextImageId: 1, nextFileId: 1 },
+    parts: [
+      { type: "image", image: "data:image/png;base64,AAAA", mimeType: "image/png" },
+      { type: "file", data: "https://example.com/a%20b/report.pdf", mimeType: "application/pdf" },
+      { type: "image", image: "https://example.com/pics/cat%21.JPG" },
+      { type: "file", data: "data:application/pdf;base64,AAAA", filename: "  spec.pdf  " },
+      { type: "file", data: "https://example.com/x/bad%ZZ.png" },
+      { type: "image", image: "not a url", mimeType: "image/webp" },
+      { type: "image", image: "data:image/png;base64,AAAA", mimeType: "" },
+      { type: "file", data: "https://example.com/x/y.bin", mimeType: "" },
+      { type: "file", data: "https://example.com/x/%E9.bin" },
+      { type: "file", data: "https://example.com/x/%E2%9C%93.txt", mimeType: "text/plain" },
+      { type: "file", data: "https://example.com/x/a.png", filename: "   " },
+      { type: "file", data: "https://example.com/x/z.bin", filename: "named.bin", mimeType: "application/octet-stream" },
+      { type: "file", data: "ZZ", filename: "shot.PNG" },
+      { type: "file", data: "data:image/jpeg;base64,AAAA", mimeType: "IMAGE/JPEG" },
+    ],
+  },
+  {
+    name: "counters-start-mid-sequence",
+    counter: { nextImageId: 7, nextFileId: 3 },
+    parts: [
+      { type: "file", data: "https://example.com/x/doc.pdf", filename: "Q3 report.pdf" },
+      { type: "image", image: "https://example.com/x/a%2Fb.gif" },
+    ],
+  },
+];
+const MIXED_RESULT = {
+  type: "content",
+  value: [
+    { type: "text", text: "before" },
+    { type: "image-data", data: "AAAA", mediaType: "image/png" },
+    { type: "image-url", url: "https://example.com/a/b.jpg" },
+    { type: "media", data: "BBBB", mediaType: "application/pdf" },
+    { type: "media", data: "CCCC", mediaType: "IMAGE/GIF" },
+    { type: "file-data", data: "DDDD", mediaType: "text/plain", filename: "notes.txt" },
+    { type: "file-url", url: "https://example.com/doc.pdf" },
+    { type: "file-data", data: "EEEE", mediaType: "image/webp" },
+    { type: "file-data", data: "ZZ", filename: "shot.PNG" },
+    { type: "image-data", data: "FFFF", mediaType: "" },
+    { type: "unknown", data: 1 },
+    { type: "image-data", data: 5 },
+    null,
+  ],
+};
+const EXTRACT_CASES = [
+  { name: "text-only-content-is-unchanged", result: { type: "content", value: [{ type: "text", text: "hi" }] }, filter: true },
+  { name: "non-content-result-is-unchanged", result: { type: "json", value: { a: 1 } }, filter: true },
+  { name: "mixed-blocks-filter-all", result: MIXED_RESULT, filter: true },
+  { name: "mixed-blocks-filter-off", result: MIXED_RESULT, filter: false },
+  { name: "mixed-blocks-filter-mime-patterns", result: MIXED_RESULT, filter: ["image/*", "application/pdf"] },
+  { name: "mixed-blocks-filter-empty-list", result: MIXED_RESULT, filter: [] },
+  { name: "mixed-blocks-filter-exact-mime-case", result: MIXED_RESULT, filter: ["IMAGE/GIF", "text/plain"] },
+  { name: "counters-continue-from-given-values", result: MIXED_RESULT, filter: true, counter: { nextImageId: 4, nextFileId: 2 } },
+  {
+    name: "file-url-image-extension-without-mime-is-image",
+    result: { type: "content", value: [{ type: "file-url", url: "https://example.com/p.webp?x=1" }] },
+    filter: ["image/*"],
+  },
+];
+const attachmentsStep = {
+  placeholder: PLACEHOLDER_CASES.map((c) => {
+    const counter = { ...c.counter };
+    const placeholders = c.parts.map((part) => formatObserverAttachmentPlaceholder(part, counter));
+    return { name: c.name, counter: c.counter, parts: c.parts, placeholders, counterAfter: { ...counter } };
+  }),
+  extract: EXTRACT_CASES.map((c) => {
+    const counter = { nextImageId: 1, nextFileId: 1, ...c.counter };
+    const start = { ...counter };
+    const out = extractToolResultAttachments(c.result, counter, c.filter);
+    return {
+      name: c.name,
+      result: c.result,
+      filter: c.filter,
+      counter: start,
+      resultWithoutAttachments: out.resultWithoutAttachments,
+      attachments: out.attachments,
+      counterAfter: { ...counter },
+    };
+  }),
+};
+
 process.stdout.write(
   JSON.stringify(
-    { formatObserverLines: lineVectors, toolFormattingState: TOOL_MESSAGE_CASES.map(toolVector), ...stepTwoA },
+    { formatObserverLines: lineVectors, toolFormattingState: TOOL_MESSAGE_CASES.map(toolVector), ...stepTwoA, attachments: attachmentsStep },
     null,
     1,
   ) + "\n",

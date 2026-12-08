@@ -113,10 +113,17 @@ fn has_image_extension(value: &str) -> bool {
         .is_some_and(|extension| IMAGE_FILE_EXTENSIONS.contains(&extension.as_str()))
 }
 
-/// `isImageLikeObserverFilePart`. Only reached for parts without a MIME type.
-fn is_image_like(part: &ObserverFilePart<'_>) -> bool {
+/// `isImageLikeObserverFilePart`: an image MIME type, an image data URL, an http(s) URL or a
+/// filename with an image extension. Only file parts qualify.
+pub fn is_image_like(part: &ObserverFilePart<'_>) -> bool {
     if part.kind != PartKind::File {
         return false;
+    }
+    if part
+        .mime_type
+        .is_some_and(|mime| mime.to_lowercase().starts_with("image/"))
+    {
+        return true;
     }
     if let Some(data) = part.data {
         if data.starts_with("data:image/") {

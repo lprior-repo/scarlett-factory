@@ -9,6 +9,7 @@ pub mod degenerate;
 pub mod index;
 pub mod js_text;
 pub mod observation_lines;
+pub mod observer_attachments;
 pub mod observer_format;
 pub mod observer_output;
 pub mod observer_truncate;
