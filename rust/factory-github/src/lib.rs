@@ -13,6 +13,7 @@ pub mod js;
 pub mod metadata;
 pub mod permission_cache;
 pub mod request;
+pub mod reconcile_events;
 pub mod rest;
 pub mod sender;
 pub mod verdict;
