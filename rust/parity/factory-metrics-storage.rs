@@ -354,8 +354,8 @@ const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
           'self-review-switch-v1', 'auto-run-switch-v1', \
           'work-phase-runners-v1', 'work-phase-outcomes-v1' \
       ] \
-      AND NOT EXISTS (SELECT 1 FROM factory_boards o \
-          WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work') \
+      AND ($3 OR NOT EXISTS (SELECT 1 FROM factory_boards o \
+          WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work')) \
     ORDER BY p.position";
 
 pub(super) async fn require_seeded_work<'c>(
@@ -363,9 +363,28 @@ pub(super) async fn require_seeded_work<'c>(
     org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
+    work_phases_seeded(executor, org_id, project_id, false).await
+}
+
+/// Only the Work board's seeding matters; other boards in the project are ignored.
+pub(super) async fn require_seeded_work_board<'c>(
+    executor: impl Executor<'c, Database = Postgres>,
+    org_id: &str,
+    project_id: &str,
+) -> Result<(), MetricsStorageError> {
+    work_phases_seeded(executor, org_id, project_id, true).await
+}
+
+async fn work_phases_seeded<'c>(
+    executor: impl Executor<'c, Database = Postgres>,
+    org_id: &str,
+    project_id: &str,
+    other_boards_allowed: bool,
+) -> Result<(), MetricsStorageError> {
     let mut phases = sqlx::query_as::<_, (String, String)>(READY_WORK_PHASES_SQL)
         .bind(org_id)
         .bind(project_id)
+        .bind(other_boards_allowed)
         .fetch_all(executor)
         .await?;
     if phases
