@@ -606,10 +606,12 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "futures-util",
+ "iana-time-zone",
  "icu_collator",
  "icu_locale",
  "indexmap",
  "mastra-contracts",
+ "mastra-memory",
  "mastra-pg",
  "reqwest 0.12.28",
  "rig-core",
@@ -1640,6 +1642,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mastra-memory"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "mastra-pg"
 version = "0.1.0"
 dependencies = [
@@ -1649,6 +1659,7 @@ dependencies = [
  "indexmap",
  "log",
  "mastra-contracts",
+ "mastra-memory",
  "serde",
  "serde_json",
  "sqlx",

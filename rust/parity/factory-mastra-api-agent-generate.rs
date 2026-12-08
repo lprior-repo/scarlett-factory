@@ -231,14 +231,12 @@ pub(super) async fn handle(
     };
     let is_stream = action == "stream";
     let memory = if input.get("memory").is_some() {
-        if is_stream {
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-        }
         let call = memory::Call {
             provider,
             agent_id,
             model_id,
             instructions,
+            stream: is_stream,
         };
         match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
             Ok(Some(memory)) => Some(memory),
@@ -295,6 +293,16 @@ pub(super) async fn handle(
         Some(Err(error)) => return provider_transport_error(&error, &headers),
     };
     if is_stream {
+        let memory = match stored {
+            Some(run) => match memory::StreamTurn::start(&storage.pool, run).await {
+                Ok(turn) => Some(turn),
+                Err(error) => {
+                    tracing::warn!(%error, "native agent stream memory preparation failed");
+                    return memory::storage_failure(&headers);
+                }
+            },
+            None => None,
+        };
         return match http.send_stream(&wire).await {
             Ok(response) if (200..300).contains(&response.status) => {
                 stream::relay(stream::RelayInput {
@@ -305,6 +313,7 @@ pub(super) async fn handle(
                     turns: &turns,
                     headers: &headers,
                     retry: matches!(provider, Provider::OpenAi).then_some((http, wire)),
+                    memory,
                 })
                 .await
             }

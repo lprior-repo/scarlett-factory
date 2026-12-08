@@ -1,6 +1,5 @@
-//! Memory-backed `generate`: thread history feeds the provider input, and the
-//! turn plus the reply are stored after the provider call succeeds. Anthropic
-//! generate outside `code-agent` is not stored; it only echoes the ids.
+//! Memory-backed agent turns: scoped history feeds the provider and the turn
+//! is persisted at the terminal boundary.
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -20,6 +19,9 @@ use super::request::{Turn, provider_request};
 use super::usage::{anthropic_usage, usage};
 use super::{STABLE_UUID, output_text, tokenx};
 
+#[path = "memory_observer.rs"]
+mod observer;
+
 const TASKLIST: &str = include_str!("memory-tasklist.txt");
 const RECALL: &str = include_str!("memory-recall.txt");
 
@@ -34,6 +36,7 @@ pub(super) struct Call<'a> {
     pub(super) agent_id: &'a str,
     pub(super) model_id: &'a str,
     pub(super) instructions: &'a str,
+    pub(super) stream: bool,
 }
 
 /// How a memory-bearing generate request is served.
@@ -96,7 +99,9 @@ pub(super) async fn prepare(
     if turn.role != "user" || !call.provider.reachable() {
         return Ok(None);
     }
-    if matches!(call.provider, Provider::Anthropic) && call.agent_id != "code-agent" {
+    if call.agent_id != "code-agent"
+        && (call.stream || matches!(call.provider, Provider::Anthropic))
+    {
         return Ok(Some(Memory::Ephemeral {
             thread: thread.to_owned(),
             resource: resource.to_owned(),
@@ -145,10 +150,16 @@ pub(super) async fn prepare(
 /// The provider request for a stored turn: thread history, then the turn.
 fn memory_wire(call: &Call<'_>, history: &[Value], turn: &Turn<'_>) -> Option<WireRequest> {
     match call.provider {
-        Provider::OpenAi => Some(openai_responses_wire(json!({
-            "input": openai_input(call.instructions, history, turn)?,
-            "model": call.model_id,
-        }))),
+        Provider::OpenAi => {
+            let mut body = json!({
+                "input": openai_input(call.instructions, history, turn)?,
+                "model": call.model_id,
+            });
+            if call.stream {
+                body["stream"] = json!(true);
+            }
+            Some(openai_responses_wire(body))
+        }
         Provider::Anthropic => {
             let mut turns = Vec::with_capacity(history.len() + 3);
             turns.extend([TASKLIST, RECALL].map(|text| Turn {
@@ -174,7 +185,7 @@ fn memory_wire(call: &Call<'_>, history: &[Value], turn: &Turn<'_>) -> Option<Wi
                 call.model_id,
                 call.instructions,
                 &turns,
-                false,
+                call.stream,
             )
             .ok()
         }
@@ -249,6 +260,244 @@ impl Reply {
     }
 }
 
+struct AssistantMessage<'a> {
+    id: &'a str,
+    content: &'a Value,
+    created_at: &'a str,
+}
+
+impl Run {
+    async fn save(
+        &self,
+        pool: &PgPool,
+        user_at: DateTime<Utc>,
+        assistant: Option<AssistantMessage<'_>>,
+    ) -> Result<(), mastra_memory::MemoryError> {
+        let (user_ms, user_iso) = stamp(user_at);
+        let user_content = user_content(&self.user_text, user_ms).to_string();
+        let user_id = Uuid::new_v4().to_string();
+        let user = NewMessage {
+            id: &user_id,
+            thread_id: &self.thread,
+            resource_id: &self.resource,
+            role: "user",
+            content: &user_content,
+            created_at: Some(&user_iso),
+        };
+        if let Some(assistant) = assistant {
+            let content = assistant.content.to_string();
+            let assistant = NewMessage {
+                id: assistant.id,
+                thread_id: &self.thread,
+                resource_id: &self.resource,
+                role: "assistant",
+                content: &content,
+                created_at: Some(assistant.created_at),
+            };
+            mastra_memory::save_messages(pool, &[user, assistant]).await?;
+        } else {
+            mastra_memory::save_messages(pool, &[user]).await?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) enum StreamOutcome<'a> {
+    Reply { response: &'a Value, text: &'a str },
+    Failure { text: &'a str, error: &'a Value },
+    NoReply,
+}
+
+impl Run {
+    fn stream_messages(&self, timestamp: i64) -> (Vec<Value>, Vec<Value>) {
+        let history = self
+            .history
+            .iter()
+            .filter_map(|message| {
+                let role = message["role"].as_str()?;
+                Some(stream_message(role, &message["content"]))
+            })
+            .collect();
+        let user = stream_message("user", &user_content(&self.user_text, timestamp));
+        (history, vec![user])
+    }
+
+    async fn save_stream(
+        &self,
+        pool: &PgPool,
+        user_at: DateTime<Utc>,
+        outcome: StreamOutcome<'_>,
+    ) -> Result<Option<StreamAssistant>, mastra_memory::MemoryError> {
+        let (assistant_ms, created_at) = stamp(user_at + chrono::Duration::milliseconds(1));
+        let (text, item_id, error) = match outcome {
+            StreamOutcome::NoReply => {
+                self.save(pool, user_at, None).await?;
+                return Ok(None);
+            }
+            StreamOutcome::Reply { response, text } => {
+                let item_id = match self.provider {
+                    Provider::OpenAi => response.pointer("/output/0/id").and_then(Value::as_str),
+                    Provider::Anthropic => None,
+                };
+                (text, item_id, None)
+            }
+            StreamOutcome::Failure { text, error } => (text, None, Some(error)),
+        };
+        let mut parts = Vec::with_capacity(if error.is_some() { 2 } else { 1 });
+        if error.is_none() || !text.is_empty() {
+            parts.push(assistant_text_part(text, item_id, assistant_ms));
+        }
+        if let Some(error) = error {
+            parts.push(assistant_error_part(error, assistant_ms));
+        }
+        let content = json!({
+            "format":2,
+            "content":text,
+            "metadata":{
+                "modelId":self.model_id,
+                "provider": match self.provider {
+                    Provider::OpenAi => "openai",
+                    Provider::Anthropic => "anthropic",
+                },
+            },
+            "parts":parts,
+        });
+        let id = Uuid::new_v4().to_string();
+        self.save(
+            pool,
+            user_at,
+            Some(AssistantMessage {
+                id: &id,
+                content: &content,
+                created_at: &created_at,
+            }),
+        )
+        .await?;
+        Ok(Some(StreamAssistant {
+            id,
+            content,
+            timestamp: assistant_ms,
+        }))
+    }
+}
+
+pub(super) struct StreamTurn {
+    pool: PgPool,
+    run: Run,
+    started_at: DateTime<Utc>,
+    status: Option<Value>,
+}
+
+impl StreamTurn {
+    pub(super) async fn start(pool: &PgPool, run: Run) -> Result<Self, observer::Error> {
+        let started_at = Utc::now();
+        let status = observer::start(pool, &run, started_at).await?;
+        Ok(Self {
+            pool: pool.clone(),
+            run,
+            started_at,
+            status: Some(status),
+        })
+    }
+
+    pub(super) fn started_at(&self) -> DateTime<Utc> {
+        self.started_at
+    }
+
+    pub(super) fn take_projection(&mut self) -> (Vec<Value>, Vec<Value>, Option<Value>) {
+        let (history, input) = self.run.stream_messages(self.started_at.timestamp_millis());
+        (history, input, self.status.take())
+    }
+    pub(super) async fn save(
+        &self,
+        outcome: StreamOutcome<'_>,
+    ) -> Result<StreamFinish<'_>, mastra_memory::MemoryError> {
+        let assistant = self
+            .run
+            .save_stream(&self.pool, self.started_at, outcome)
+            .await?;
+        Ok(StreamFinish {
+            run: &self.run,
+            assistant,
+        })
+    }
+}
+
+struct StreamAssistant {
+    id: String,
+    content: Value,
+    timestamp: i64,
+}
+
+pub(super) struct StreamFinish<'a> {
+    run: &'a Run,
+    assistant: Option<StreamAssistant>,
+}
+
+impl StreamFinish<'_> {
+    pub(super) fn response(self, metadata: &Value) -> Value {
+        let mut response = metadata.clone();
+        if let Some(metadata) = response.as_object_mut() {
+            metadata.shift_remove("providerMetadata");
+        }
+        let (messages, ui_messages) = self.assistant.map_or_else(
+            || (vec![], vec![]),
+            |mut assistant| {
+                let message = stream_message("assistant", &assistant.content);
+                let messages = if message["content"].as_array().is_some_and(Vec::is_empty) {
+                    vec![]
+                } else {
+                    vec![message]
+                };
+                let mut parts = assistant.content["parts"].take();
+                if let Some(parts) = parts.as_array_mut() {
+                    for part in parts.iter_mut().filter(|part| part["type"] == "text") {
+                        if let Some(created_at) = part
+                            .as_object_mut()
+                            .and_then(|part| part.shift_remove("createdAt"))
+                        {
+                            part["providerMetadata"]["mastra"]["createdAt"] = created_at;
+                        }
+                    }
+                }
+                let ui = json!({
+                    "id": assistant.id,
+                    "role": "assistant",
+                    "metadata": {
+                        "modelId": self.run.model_id,
+                        "provider": metadata["modelMetadata"]["modelProvider"],
+                        "createdAt": assistant.timestamp,
+                        "threadId": self.run.thread,
+                        "resourceId": self.run.resource
+                    },
+                    "parts": parts
+                });
+                (messages, vec![ui])
+            },
+        );
+        response["messages"] = json!(messages);
+        response["uiMessages"] = json!(ui_messages);
+        response
+    }
+}
+
+fn stream_message(role: &str, content: &Value) -> Value {
+    let parts = content["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| {
+            let text = part.get("text")?.as_str()?;
+            let mut options = part["providerMetadata"].clone();
+            if let Some(timestamp) = part.get("createdAt") {
+                options["mastra"]["createdAt"] = timestamp.clone();
+            }
+            Some(json!({"type":"text","text":text,"providerOptions":options}))
+        })
+        .collect::<Vec<_>>();
+    json!({"role":role,"content":parts})
+}
+
 /// Stores the turn and reply, then builds the memory-shaped generate response.
 pub(super) async fn complete(
     pool: &PgPool,
@@ -265,35 +514,20 @@ pub(super) async fn complete(
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let user_at = Utc::now();
     let asst_at = user_at + chrono::Duration::milliseconds(1);
-    let (user_ms, user_iso) = stamp(user_at);
     let (asst_ms, asst_iso) = stamp(asst_at);
-    let user_id = Uuid::new_v4().to_string();
     let asst_id = Uuid::new_v4().to_string();
-    let user_content = user_content(&run.user_text, user_ms).to_string();
     let asst_content = assistant_content(&reply, model_id, asst_ms);
-    let asst_content_json = asst_content.to_string();
-    let saved = mastra_memory::save_messages(
-        pool,
-        &[
-            NewMessage {
-                id: &user_id,
-                thread_id: &run.thread,
-                resource_id: &run.resource,
-                role: "user",
-                content: &user_content,
-                created_at: Some(&user_iso),
-            },
-            NewMessage {
+    let saved = run
+        .save(
+            pool,
+            user_at,
+            Some(AssistantMessage {
                 id: &asst_id,
-                thread_id: &run.thread,
-                resource_id: &run.resource,
-                role: "assistant",
-                content: &asst_content_json,
-                created_at: Some(&asst_iso),
-            },
-        ],
-    )
-    .await;
+                content: &asst_content,
+                created_at: &asst_iso,
+            }),
+        )
+        .await;
     if saved.is_err() {
         return storage_failure(headers);
     }
@@ -303,7 +537,7 @@ pub(super) async fn complete(
     };
 
     let request_data = json!({"body":request});
-    let estimate = token_estimate(text);
+    let estimate = token_estimate("text", text);
     let step_part = json!({"type":"text","text":text,"providerOptions":part_keys(json!({"createdAt":asst_ms}), item_id)});
     let step_ui = json!({"type":"text","text":text,"providerMetadata":part_keys(json!({"createdAt":asst_ms}), item_id)});
     let final_ai = json!({"type":"text","text":text,"providerOptions":part_keys(json!({"createdAt":asst_ms,"tokenEstimate":estimate}), item_id)});
@@ -392,11 +626,11 @@ fn sha256_hex(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-fn token_estimate(text: &str) -> Value {
+fn token_estimate(kind: &str, text: &str) -> Value {
     json!({
         "v":8,
         "source":"v8:tokenx",
-        "key":format!("text:{}", sha256_hex(text)),
+        "key":format!("{kind}:{}", sha256_hex(text)),
         "tokens":tokenx::estimate_token_count(text),
     })
 }
@@ -418,7 +652,7 @@ fn user_content(text: &str, created_at: i64) -> Value {
             "type":"text",
             "text":text,
             "createdAt":created_at,
-            "providerMetadata":{"mastra":{"tokenEstimate":token_estimate(text)}}
+            "providerMetadata":{"mastra":{"tokenEstimate":token_estimate("text", text)}}
         }]
     })
 }
@@ -428,19 +662,35 @@ fn assistant_content(reply: &Reply, model_id: &str, created_at: i64) -> Value {
         "format":2,
         "content":reply.text,
         "metadata":{"modelId":model_id,"provider":reply.provider},
-        "parts":[{
-            "type":"text",
-            "text":reply.text,
-            "createdAt":created_at,
-            "providerMetadata":part_keys(
-                json!({"tokenEstimate":token_estimate(&reply.text)}),
-                reply.item_id.as_deref(),
-            )
-        }]
+        "parts":[assistant_text_part(&reply.text, reply.item_id.as_deref(), created_at)]
     })
 }
 
-fn storage_failure(headers: &HeaderMap) -> Response {
+fn assistant_text_part(text: &str, item_id: Option<&str>, created_at: i64) -> Value {
+    json!({
+        "type":"text",
+        "text":text,
+        "createdAt":created_at,
+        "providerMetadata":part_keys(json!({"tokenEstimate":token_estimate("text", text)}), item_id)
+    })
+}
+
+fn assistant_error_part(error: &Value, created_at: i64) -> Value {
+    let mut stored = json!({"name":error["name"],"message":error["message"]});
+    if let Some(status) = error.get("statusCode") {
+        stored["statusCode"] = status.clone();
+    }
+    if let Some(code) = error.get("code").and_then(Value::as_str) {
+        stored["codes"] = json!([code]);
+    }
+    let mut part = json!({"type":"error","error":stored,"createdAt":created_at});
+    let mut serialized = String::new();
+    mastra_contracts::js_json::write_js_value(&part, &mut serialized);
+    part["providerMetadata"]["mastra"]["tokenEstimate"] = token_estimate("part-error", &serialized);
+    part
+}
+
+pub(super) fn storage_failure(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),
