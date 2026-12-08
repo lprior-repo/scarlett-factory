@@ -170,9 +170,10 @@ function hasRejectionToWarn() {
  * @returns {obj is Error}
  */
 function isErrorLike(obj) {
+  // QuickJS keeps `stack` off the instance, so an Error counts as error-like here as in V8's own check.
   return typeof obj === 'object' &&
          obj !== null &&
-         ObjectPrototypeHasOwnProperty(obj, 'stack');
+         (ObjectPrototypeHasOwnProperty(obj, 'stack') || obj instanceof Error);
 }
 
 /**
