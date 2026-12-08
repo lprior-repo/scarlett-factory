@@ -222,20 +222,26 @@ impl TransitionStore for MemoryStore {
 
     fn result_by_ingress(
         &self,
-        _org_id: &str,
-        _project_id: &str,
+        org_id: &str,
+        project_id: &str,
         identity: &str,
     ) -> Option<TransitionResult> {
-        self.calls
-            .borrow_mut()
-            .push(json!({ "type": "result_by_ingress", "identity": identity }));
+        self.calls.borrow_mut().push(json!({
+            "type": "result_by_ingress",
+            "orgId": org_id,
+            "factoryProjectId": project_id,
+            "identity": identity,
+        }));
         self.result_by_ingress.borrow().get(identity).cloned()
     }
 
     fn card_busy(&self, query: &BusyQuery<'_>) -> bool {
-        self.calls
-            .borrow_mut()
-            .push(json!({ "type": "list_deferred_decisions", "workItemId": query.work_item_id }));
+        self.calls.borrow_mut().push(json!({
+            "type": "list_deferred_decisions",
+            "orgId": query.org_id,
+            "factoryProjectId": query.factory_project_id,
+            "filter": { "statuses": query.statuses, "workItemId": query.work_item_id },
+        }));
         self.card_busy_ids
             .borrow()
             .get(query.work_item_id)
