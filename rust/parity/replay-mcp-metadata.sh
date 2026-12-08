@@ -105,12 +105,13 @@ stop() {
 cleanup() { stop; if [[ -n $dotenv ]]; then rm -- "$dotenv"; fi; }
 trap cleanup EXIT
 start() {
-    local label=$1 i
+    local label=$1
     shift
     "${clean[@]}" "MASTRACODE_UI_DIST=$root/ui" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
     # The original's boot timeout is 60s; tune with SCARLETT_NATIVE_BOOT_TIMEOUT.
-    local boot_timeout=${SCARLETT_NATIVE_BOOT_TIMEOUT:-60}
-    for ((i=0;i<boot_timeout*10;i++)); do
+    local boot_timeout=${SCARLETT_NATIVE_BOOT_TIMEOUT:-60} deadline
+    deadline=$((SECONDS+boot_timeout))
+    while ((SECONDS < deadline)); do
         curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1 && return 0
         kill -0 "$native_pid" 2>/dev/null || break; sleep .1
     done

@@ -173,6 +173,8 @@ race_card_gone() {
     printf "BEGIN; SELECT pg_backend_pid(); DELETE FROM factory_board_items WHERE id='%s7';\n" "$ids" >&"${CARD_GATE[1]}"
     read -r -t 5 backend <&"${CARD_GATE[0]}"
     [[ $backend =~ ^[0-9]+$ ]]
+    local audit_before
+    audit_before=$(sql -c "SELECT count(*) FROM audit_events WHERE factory_project_id='$project'")
     post card-gone 7 422 "$input" & local poster=$!
     for ((i=0; i<100; i++)); do
         blocked=$(sql -c "WITH RECURSIVE waiting(pid) AS (
@@ -187,6 +189,11 @@ race_card_gone() {
     wait "$gate"
     [[ $blocked == 1 ]] || { printf '%s: the concurrent caller did not reach the deleted card lock\n' "$mode" >&2; return 1; }
     wait "$poster"
+    local audit_after
+    audit_after=$(sql -c "SELECT count(*) FROM audit_events WHERE factory_project_id='$project'")
+    printf '%s\n' "$((audit_after - audit_before))" >"$root/$mode.card-gone-audit-delta"
+    [[ $(cat "$root/$mode.card-gone-audit-delta") == 1 ]]
+    sql -c "SELECT coalesce(jsonb_agg(jsonb_build_object('action',action,'targets',targets,'metadata',metadata-'transitionId') ORDER BY action),'[]') FROM audit_events WHERE factory_project_id='$project' AND metadata->>'cause'='card-gone'" >"$root/$mode.card-gone-audit.json"
     jq -e '.result.code=="invalid_transition" and .result.reason=="Work item not found."' "$root/$mode.card-gone.json" >/dev/null
 }
 version() { sql -c "SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id='$project'"; }
@@ -359,6 +366,8 @@ for label in move replay stale disarm silent race-accepted race-rejected concurr
 done
 cmp "$root/original.refusal-delta" "$root/native.refusal-delta"
 cmp "$root/original.absent-delta" "$root/native.absent-delta"
+cmp "$root/original.card-gone-audit-delta" "$root/native.card-gone-audit-delta"
+cmp "$root/original.card-gone-audit.json" "$root/native.card-gone-audit.json"
 normalize "$root/original.snapshot.json" >"$root/original.normalized.json"
 normalize "$root/native.snapshot.json" >"$root/native.normalized.json"
 cmp "$root/original.normalized.json" "$root/native.normalized.json"

@@ -53,7 +53,12 @@ struct Card {
 pub(super) enum Outcome {
     OutsideContract,
     Replay(Value),
-    Rejected(Value),
+    /// A card deleted under the lock: only the receipt is written, and the caller audits it with the snapshot's stage and title.
+    Rejected {
+        result: Value,
+        from: String,
+        title: String,
+    },
     Evaluated {
         result: Value,
         /// `None` when the card does not exist, so the audit row has no stage or name.
@@ -206,7 +211,7 @@ async fn commit_once(
         armed,
     }) = card
     else {
-        return refuse_vanished(tx, request).await;
+        return refuse_vanished(tx, request, from, title).await;
     };
     let Some(current) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
@@ -367,8 +372,15 @@ async fn record_refusal(
 async fn refuse_vanished(
     tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
+    from: &str,
+    title: String,
 ) -> Result<Outcome, sqlx::Error> {
-    Ok(Outcome::Rejected(record_missing_card(tx, request).await?))
+    let result = record_missing_card(tx, request).await?;
+    Ok(Outcome::Rejected {
+        result,
+        from: from.to_owned(),
+        title,
+    })
 }
 
 async fn record_receipt(
