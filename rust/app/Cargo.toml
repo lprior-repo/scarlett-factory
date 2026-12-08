@@ -22,6 +22,7 @@ chrono-tz = "=0.10.4"
 cron = "=0.15.0"
 factory-github = { path = "../factory-github" }
 factory-live-sessions = { path = "../factory-live-sessions" }
+mastra-harness = { path = "../mastra-harness" }
 factory-turn = { path = "../factory-turn" }
 flate2 = "1"
 form_urlencoded = "1"

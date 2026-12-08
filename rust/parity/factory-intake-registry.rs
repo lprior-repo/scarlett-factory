@@ -315,6 +315,22 @@ pub(super) async fn ready_registry_snapshot(
     snapshot(connection, scope, split, true).await.map(Some)
 }
 
+/// Whether a project's stored Review placements stay on Review, read without preparing its
+/// registry: an unprepared project has no board of its own under the key yet.
+pub(super) async fn keeps_review_placements(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, RegistryError> {
+    if let Some(snapshot) = ready_registry_snapshot(connection, org, project).await? {
+        return Ok(snapshot.keeps_review_placements());
+    }
+    let split = Split::status(connection).await?;
+    Ok(split
+        .review_in_use(connection, Scope { org, project })
+        .await?)
+}
+
 async fn snapshot(
     connection: &mut PgConnection,
     scope: Scope<'_>,
