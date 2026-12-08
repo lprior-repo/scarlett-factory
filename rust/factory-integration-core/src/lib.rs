@@ -8,6 +8,7 @@ use std::fmt;
 
 pub mod channel_announcements;
 pub mod member_access;
+pub mod notification_sender;
 pub mod pull_request_contract;
 pub mod pull_request_head;
 pub mod session_resolve;

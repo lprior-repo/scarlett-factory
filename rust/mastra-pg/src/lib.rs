@@ -20,6 +20,7 @@ pub mod memory_messages;
 pub mod memory_settings;
 pub mod memory_thread_list;
 pub mod memory_threads;
+pub mod notifications;
 pub mod om_lifecycle;
 pub mod om_lineage;
 pub mod om_record;
