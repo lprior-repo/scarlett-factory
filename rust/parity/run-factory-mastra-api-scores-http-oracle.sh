@@ -52,7 +52,7 @@ run_inner() {
       [[ -z $body ]] || args+=(--data-binary "$body")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}' | jq -c 'walk(if type == "object" then with_entries(if (.key == "createdAt" or .key == "updatedAt") and (.value | type == "string") and (.value | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$")) then .value = "<iso-timestamp>" else . end) else . end)'
     done <"$input"
   }
   for kind in original native; do

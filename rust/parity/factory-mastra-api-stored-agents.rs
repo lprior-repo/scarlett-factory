@@ -85,7 +85,7 @@ fn response(
 ) -> Response {
     native_json(status, json!({"error": message.into()}), headers)
 }
-fn invalid_body(headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn invalid_body(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({
@@ -145,7 +145,11 @@ fn merged(parent: &mut Value, version: &Value) {
     }
 }
 
-async fn get_resolved(pool: &PgPool, id: &str, status: &str) -> Result<Option<Value>, sqlx::Error> {
+pub(super) async fn get_resolved(
+    pool: &PgPool,
+    id: &str,
+    status: &str,
+) -> Result<Option<Value>, sqlx::Error> {
     let row = sqlx::query("SELECT to_jsonb(a) AS parent, to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id = CASE WHEN $2 = 'draft' THEN (SELECT id FROM mastra_agent_versions WHERE \"agentId\"=a.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END WHERE a.id=$1")
         .bind(id).bind(status).fetch_optional(pool).await?;
     Ok(row.map(|row| {

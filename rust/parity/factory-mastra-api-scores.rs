@@ -1,42 +1,45 @@
-//! Native read routes for Mastra's score and scorer APIs.
+//! Native routes for Mastra's score API.
 //!
 //! Route semantics are pinned to the installed `@mastra/server` scores handler
-//! and `@mastra/pg` ScoresPG implementation; the code-defined scorer registry
-//! is embedded from `factory-mastra-api-scores-registry.json`.
-//! Source evidence: `node_modules/@mastra/deployer/node_modules/@mastra/server/dist/scores-e2wpnbas.js:18-95,105-278`,
-//! `node_modules/@mastra/pg/dist/index.js:25767-25786,25906-26124`, and
-//! `node_modules/@mastra/core/dist/constants-CFWgIaqA.js:1353-1470`.
+//! (`scores-e2wpnbas.js:18-95,105-300`). The factory runs with score storage
+//! disabled (`factory.js:1247` `disableScoreStorage ?? true`, which wires
+//! `DiscardingScoresStorage`), so `POST /scores` echoes the normalised score
+//! without persisting it and every listing is empty. Entity routes still run
+//! the original agent and workflow existence checks first.
+//! The code-defined scorer registry is embedded from `factory-mastra-api-scores-registry.json`
+//! (`constants-CFWgIaqA.js:1353-1470`).
 //! Factory auth and deployer CORS/timeout wrap these API routes
 //! (`factory.js:1654-1660`; `server/index.js:5141-5150`).
 
 use axum::{
     Extension,
+    body::to_bytes,
     extract::{Request, State},
-    http::StatusCode,
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, SecondsFormat, Utc};
-use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, QueryBuilder, types::Json};
+use chrono::{SecondsFormat, Utc};
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
 
+use super::factory_mastra_api_agents;
+use super::factory_mastra_api_stored_agents::{get_resolved, invalid_body, received};
+use super::factory_mastra_api_workflows::workflow_map;
 use super::{Original, ProjectReads, native_json};
+
+const BODY_LIMIT: usize = 4_718_592;
 
 const SCORERS: &str = include_str!("factory-mastra-api-scores-registry.json");
 const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;
 
-#[derive(Clone, Copy)]
-enum Filter<'a> {
-    Run(&'a str),
-    Scorer {
-        scorer_id: &'a str,
-        entity_id: Option<&'a str>,
-        entity_type: Option<&'a str>,
-    },
+enum Listing<'a> {
+    Run,
+    Scorer,
     Entity {
-        entity_id: &'a str,
         entity_type: &'a str,
+        entity_id: &'a str,
     },
 }
 
@@ -46,44 +49,57 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let path = request.uri().path();
+    if path == "/api/scores" {
+        return if request.method() == Method::POST {
+            save(request, &storage.pool).await
+        } else {
+            not_found()
+        };
+    }
+    if request.method() != Method::GET {
+        return not_found();
+    }
     if path == "/api/scores/scorers" {
         return registry(request.headers(), None);
     }
     if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
         return registry(request.headers(), Some(id));
     }
-    let filter = if let Some(run_id) = path.strip_prefix("/api/scores/run/") {
-        Some(Filter::Run(run_id))
-    } else if let Some(scorer_id) = path.strip_prefix("/api/scores/scorer/") {
-        Some(Filter::Scorer {
-            scorer_id,
-            entity_id: query_value(request.uri().query(), "entityId"),
-            entity_type: query_value(request.uri().query(), "entityType"),
-        })
-    } else {
-        parse_entity_path(path)
-    };
-    let Some(filter) = filter else {
+    let Some(listing) = listing(path) else {
         return not_found();
     };
     let (page, per_page) = match pagination(request.uri().query()) {
         Ok(pagination) => pagination,
         Err((field, message)) => return invalid_query(request.headers(), field, message),
     };
-    match list_scores(&storage.pool, filter, page, per_page).await {
-        Ok(body) => native_json(StatusCode::OK, body, request.headers()),
-        Err(error) => {
-            eprintln!("Native score storage error: {error}");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Internal server error"}),
-                request.headers(),
-            )
+    if let Listing::Entity {
+        entity_type,
+        entity_id,
+    } = listing
+    {
+        match entity_error(&storage.pool, entity_type, entity_id).await {
+            Ok(None) => {}
+            Ok(Some((status, message))) => {
+                return native_json(status, json!({"error": message}), request.headers());
+            }
+            Err(error) => {
+                eprintln!("Native score entity lookup error: {error}");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Internal server error"}),
+                    request.headers(),
+                );
+            }
         }
     }
+    native_json(
+        StatusCode::OK,
+        empty_list(page, per_page),
+        request.headers(),
+    )
 }
 
-fn registry(headers: &axum::http::HeaderMap, scorer_id: Option<&str>) -> Response {
+fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
     let registry: Value = match serde_json::from_str(SCORERS) {
         Ok(value) => value,
         Err(error) => {
@@ -105,11 +121,21 @@ fn registry(headers: &axum::http::HeaderMap, scorer_id: Option<&str>) -> Respons
     native_json(StatusCode::OK, body, headers)
 }
 
-fn parse_entity_path(path: &str) -> Option<Filter<'_>> {
+fn listing(path: &str) -> Option<Listing<'_>> {
+    if path.starts_with("/api/scores/run/") {
+        Some(Listing::Run)
+    } else if path.starts_with("/api/scores/scorer/") {
+        Some(Listing::Scorer)
+    } else {
+        parse_entity_path(path)
+    }
+}
+
+fn parse_entity_path(path: &str) -> Option<Listing<'_>> {
     let suffix = path.strip_prefix("/api/scores/entity/")?;
     let (entity_type, entity_id) = suffix.split_once('/')?;
     (!entity_type.is_empty() && !entity_id.is_empty() && !entity_id.contains('/')).then_some(
-        Filter::Entity {
+        Listing::Entity {
             entity_type,
             entity_id,
         },
@@ -158,7 +184,7 @@ fn parse_pagination_value(value: &str) -> Result<i64, &'static str> {
     Ok(number as i64)
 }
 
-fn invalid_query(headers: &axum::http::HeaderMap, field: &str, message: &str) -> Response {
+fn invalid_query(headers: &HeaderMap, field: &str, message: &str) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({"error":"Invalid query parameters","issues":[{"field":field,"message":message}]}),
@@ -166,112 +192,138 @@ fn invalid_query(headers: &axum::http::HeaderMap, field: &str, message: &str) ->
     )
 }
 
-async fn list_scores(
-    pool: &PgPool,
-    filter: Filter<'_>,
-    page: i64,
-    per_page: i64,
-) -> Result<Value, sqlx::Error> {
-    let offset = page.saturating_mul(per_page);
-    let mut count =
-        QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM mastra_scorers AS s WHERE ");
-    append_filter(&mut count, filter);
-    let total: i64 = count.build_query_scalar().fetch_one(pool).await?;
+fn empty_list(page: i64, per_page: i64) -> Value {
+    json!({"pagination":{"total":0,"page":page,"perPage":per_page,"hasMore":false},"scores":[]})
+}
 
-    let mut rows = QueryBuilder::<Postgres>::new(
-        "SELECT jsonb_strip_nulls((to_jsonb(s) - 'createdAtZ' - 'updatedAtZ' - 'createdAt' - 'updatedAt') || jsonb_build_object('createdAt', to_jsonb(s.\"createdAtZ\"), 'updatedAt', to_jsonb(s.\"updatedAtZ\"))) FROM mastra_scorers AS s WHERE ",
-    );
-    append_filter(&mut rows, filter);
-    rows.push(" ORDER BY s.\"createdAt\" DESC LIMIT ")
-        .push_bind(per_page)
-        .push(" OFFSET ")
-        .push_bind(offset);
-    let records: Vec<Json<Value>> = rows.build_query_scalar().fetch_all(pool).await?;
-    let scores = records
-        .into_iter()
-        .map(|record| response_score(record.0))
-        .collect::<Vec<_>>();
-    Ok(
-        json!({"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":offset.saturating_add(per_page) < total},"scores":scores}),
+/// Original `getAgentFromSystem` (AGENT) and `mastra.getWorkflowById` (WORKFLOW)
+/// run before the listing; other entity types list nothing.
+async fn entity_error(
+    pool: &PgPool,
+    entity_type: &str,
+    entity_id: &str,
+) -> Result<Option<(StatusCode, String)>, String> {
+    match entity_type {
+        "AGENT" => {
+            if code_agent_exists(entity_id)
+                || get_resolved(pool, entity_id, "published")
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .is_some()
+            {
+                return Ok(None);
+            }
+            Ok(Some((
+                StatusCode::NOT_FOUND,
+                format!("Agent with id {entity_id} not found"),
+            )))
+        }
+        "WORKFLOW" => {
+            let workflows = workflow_map().map_err(|error| error.to_string())?;
+            if workflows.get(entity_id).is_some() {
+                Ok(None)
+            } else {
+                Ok(Some((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Workflow with id {entity_id} not found"),
+                )))
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+fn code_agent_exists(agent_id: &str) -> bool {
+    let registry = factory_mastra_api_agents::registry();
+    ["agentDetails", "agents"].into_iter().any(|view| {
+        registry
+            .get(view)
+            .and_then(Value::as_object)
+            .is_some_and(|agents| agents.contains_key(agent_id))
+    })
+}
+
+async fn save(request: Request, pool: &PgPool) -> Response {
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
+        return invalid_body(headers);
+    };
+    if bytes.is_empty() {
+        return invalid_body(headers);
+    }
+    let body = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(body) => body,
+        Err(error) => return factory_mastra_api_agents::malformed_json(&bytes, &error, headers),
+    };
+    let mut object = match body {
+        Value::Object(object) => object,
+        other => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
+                headers,
+            );
+        }
+    };
+    let score = match object.remove("score") {
+        None => return score_read_error("undefined", headers),
+        Some(Value::Null) => return score_read_error("null", headers),
+        Some(score) => score,
+    };
+    match stored_score(score, pool).await {
+        Ok(score) => native_json(StatusCode::OK, json!({"score": score}), headers),
+        Err(error) => {
+            eprintln!("Native score storage error: {error}");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal server error"}),
+                headers,
+            )
+        }
+    }
+}
+
+fn score_read_error(missing: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": format!("Cannot read properties of {missing} (reading 'id')")}),
+        headers,
     )
 }
 
-fn append_filter<'a>(query: &mut QueryBuilder<'a, Postgres>, filter: Filter<'a>) {
-    match filter {
-        Filter::Run(run_id) => {
-            query.push("s.\"runId\" = ").push_bind(run_id);
-        }
-        Filter::Scorer {
-            scorer_id,
-            entity_id,
-            entity_type,
-        } => {
-            query.push("s.\"scorerId\" = ").push_bind(scorer_id);
-            if let Some(entity_id) = entity_id.filter(|value| !value.is_empty()) {
-                query.push(" AND s.\"entityId\" = ").push_bind(entity_id);
-            }
-            if let Some(entity_type) = entity_type.filter(|value| !value.is_empty()) {
-                query
-                    .push(" AND s.\"entityType\" = ")
-                    .push_bind(entity_type);
-            }
-        }
-        Filter::Entity {
-            entity_id,
-            entity_type,
-        } => {
-            query
-                .push("s.\"entityId\" = ")
-                .push_bind(entity_id)
-                .push(" AND s.\"entityType\" = ")
-                .push_bind(entity_type);
-        }
-    }
-}
-fn response_score(score: Value) -> Value {
-    let mut score = add_trace_details(score);
-    let Some(object) = score.as_object_mut() else {
-        return score;
+/// Original discarding `saveScore`: `{...score, id: score.id ?? uuid, createdAt, updatedAt}`.
+/// Spreading an array or string yields index keys; spreading a number or boolean yields nothing.
+async fn stored_score(score: Value, pool: &PgPool) -> Result<Value, sqlx::Error> {
+    let mut fields = match score {
+        Value::Object(fields) => fields,
+        Value::Array(items) => index_keys(items),
+        Value::String(text) => index_keys(text.chars().map(|c| Value::String(c.to_string()))),
+        _ => Map::new(),
     };
-    ["createdAt", "updatedAt"].into_iter().for_each(|field| {
-        if let Some(timestamp) = object
-            .get(field)
-            .and_then(Value::as_str)
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        {
-            object.insert(
-                field.to_owned(),
-                Value::String(
-                    timestamp
-                        .with_timezone(&Utc)
-                        .to_rfc3339_opts(SecondsFormat::Millis, true),
-                ),
-            );
-        }
-    });
-    score
+    let id = match fields.get("id") {
+        Some(id) if !id.is_null() => id.clone(),
+        _ => Value::String(
+            sqlx::query_scalar::<_, String>("SELECT gen_random_uuid()::text")
+                .fetch_one(pool)
+                .await?,
+        ),
+    };
+    let now = Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
+    fields.insert("id".to_owned(), id);
+    fields.insert("createdAt".to_owned(), now.clone());
+    fields.insert("updatedAt".to_owned(), now);
+    Ok(Value::Object(fields))
 }
 
-fn add_trace_details(mut score: Value) -> Value {
-    let Some(trace_id) = score
-        .get("traceId")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
-        return score;
-    };
-    let mut parts = trace_id.splitn(2, '-');
-    let Some(trace) = parts.next() else {
-        return score;
-    };
-    if let Some(object) = score.as_object_mut() {
-        object.insert("traceId".to_owned(), Value::String(trace.to_owned()));
-        if let Some(span) = parts.next() {
-            object.insert("spanId".to_owned(), Value::String(span.to_owned()));
-        }
-    }
-    score
+fn index_keys(values: impl IntoIterator<Item = Value>) -> Map<String, Value> {
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| (index.to_string(), value))
+        .collect()
 }
+
 fn not_found() -> Response {
     let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
     response.headers_mut().insert(

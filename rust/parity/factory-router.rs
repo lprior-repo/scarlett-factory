@@ -1374,6 +1374,7 @@ pub fn router(
             "/web/factory/projects/{id}/run-queue",
             any(run_queue_or_original),
         )
+        .route("/api/scores", any(factory_mastra_api_scores::handle))
         .route(
             "/api/scores/scorers",
             any(factory_mastra_api_scores::handle),
