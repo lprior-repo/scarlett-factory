@@ -37,7 +37,7 @@ pub(super) struct Call<'a> {
     pub(super) provider: WireKind,
     pub(super) agent_id: &'a str,
     pub(super) model_id: &'a str,
-    pub(super) instructions: &'a str,
+    pub(super) instructions: &'a [&'a str],
     pub(super) stream: bool,
 }
 
@@ -214,8 +214,8 @@ fn memory_wire(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option
 
 fn openai_input(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option<Vec<Value>> {
     let mut input = Vec::with_capacity(history.len() + turns.len() + 4);
-    if !call.instructions.is_empty() {
-        input.push(json!({"role":"system","content":call.instructions}));
+    for text in call.instructions {
+        input.push(json!({"role":"system","content":text}));
     }
     input.extend(
         scaffolding(call)

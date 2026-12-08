@@ -171,11 +171,22 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
     Ok(vec![Part::Text(Cow::Owned(joined))])
 }
 
-/// The provider body for one model call. The instructions lead as a system turn, as the original sends them.
+/// The system texts the original keeps, in order: an empty text adds nothing and a text equal to an earlier one is dropped.
+pub(super) fn system_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut kept: Vec<&'a str> = Vec::new();
+    for text in texts {
+        if !text.is_empty() && !kept.contains(&text) {
+            kept.push(text);
+        }
+    }
+    kept
+}
+
+/// The provider body for one model call. The instructions lead as system turns, as the original sends them.
 pub(super) fn provider_request(
     provider: WireKind,
     model_id: &str,
-    instructions: &str,
+    instructions: &[&str],
     turns: &[Turn<'_>],
     streaming: bool,
 ) -> Result<WireRequest, FactoryError> {
@@ -192,13 +203,11 @@ pub(super) fn provider_request(
         .iter()
         .map(|(_, parts)| parts.iter().map(Cow::as_ref).collect())
         .collect();
-    let mut rig_turns = Vec::with_capacity(texts.len() + 1);
-    if !instructions.is_empty() {
-        rig_turns.push(RigTurn {
-            speaker: Speaker::System,
-            parts: std::slice::from_ref(&instructions),
-        });
-    }
+    let mut rig_turns = Vec::with_capacity(instructions.len() + texts.len());
+    rig_turns.extend(instructions.iter().map(|text| RigTurn {
+        speaker: Speaker::System,
+        parts: std::slice::from_ref(text),
+    }));
     rig_turns.extend(
         upstream
             .iter()

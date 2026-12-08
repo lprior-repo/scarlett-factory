@@ -229,12 +229,15 @@ pub(super) async fn handle(
             return native_unavailable(&headers);
         }
     };
-    let agent_instructions = agent.get("instructions").and_then(Value::as_str);
+    let agent_instructions = agent
+        .get("instructions")
+        .and_then(Value::as_str)
+        .map(|text| request::system_texts([text]));
     let instructions = match input.get("instructions") {
         None | Some(Value::Null | Value::Bool(false)) => agent_instructions,
         Some(Value::String(text)) if text.is_empty() => agent_instructions,
         Some(Value::Number(number)) if number.as_f64() == Some(0.0) => agent_instructions,
-        Some(Value::String(text)) => Some(text.as_str()),
+        Some(Value::String(text)) => Some(request::system_texts([text.as_str()])),
         Some(Value::Bool(true)) => return invalid_instruction("true", &headers),
         Some(Value::Number(number)) => {
             let mut buffer = ryu_js::Buffer::new();
@@ -243,10 +246,11 @@ pub(super) async fn handle(
                 &headers,
             );
         }
-        Some(Value::Array(items)) => match items.as_slice() {
-            [Value::String(text)] if !text.is_empty() => Some(text.as_str()),
-            _ => None,
-        },
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<&str>>>()
+            .map(request::system_texts),
         Some(object @ Value::Object(map)) if !map.contains_key("role") => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -268,7 +272,7 @@ pub(super) async fn handle(
             provider,
             agent_id,
             model_id,
-            instructions,
+            instructions: &instructions,
             stream: is_stream,
         };
         match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
@@ -292,7 +296,7 @@ pub(super) async fn handle(
     if memory.is_none() && matches!(provider, WireKind::Anthropic) && instructions.is_empty() {
         return unavailable(&headers);
     }
-    let request_wire = || provider_request(provider, model_id, instructions, &turns, is_stream);
+    let request_wire = || provider_request(provider, model_id, &instructions, &turns, is_stream);
     let (wire, stored, ephemeral) = match memory {
         Some(Memory::Stored { run, wire }) => (Ok(wire), Some(run), None),
         Some(Memory::Ephemeral { thread, resource }) => {
