@@ -12,9 +12,7 @@ use super::factory_oauth_device::{
 };
 
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-const USERCODE_URL: &str = "https://auth.openai.com/api/accounts/deviceauth/usercode";
-const DEVICE_TOKEN_URL: &str = "https://auth.openai.com/api/accounts/deviceauth/token";
-const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
+const ISSUER: &str = "https://auth.openai.com";
 const VERIFY_URL: &str = "https://auth.openai.com/codex/device";
 const CALLBACK_URL: &str = "https://auth.openai.com/deviceauth/callback";
 const ORIGINATOR: &str = "mastracode";
@@ -24,9 +22,32 @@ const DEFAULT_INTERVAL_SECONDS: f64 = 5.0;
 const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
 const UA: &str = "mastracode";
 
+/// The issuer origin. A loopback override is honored only in the disposable parity lab, so the
+/// fake upstream can stand in for `auth.openai.com` there and nowhere else.
+fn endpoint(path: &str) -> String {
+    let issuer = if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")
+        && let Ok(raw) = std::env::var("SCARLETT_PARITY_OPENAI_AUTH_URL")
+        && reqwest::Url::parse(&raw)
+            .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+    {
+        raw
+    } else {
+        ISSUER.to_owned()
+    };
+    format!("{issuer}{path}")
+}
+
 pub(super) async fn start(now_ms: f64) -> Result<Started, String> {
     let body = json!({"client_id": CLIENT_ID, "originator": ORIGINATOR});
-    let response = send(post_json(USERCODE_URL, &body, TIMEOUT).header(USER_AGENT, UA)).await?;
+    let response = send(
+        post_json(
+            &endpoint("/api/accounts/deviceauth/usercode"),
+            &body,
+            TIMEOUT,
+        )
+        .header(USER_AGENT, UA),
+    )
+    .await?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!(
@@ -84,7 +105,11 @@ pub(super) async fn poll(pending: &Value, now_ms: f64) -> Result<Step, String> {
         "device_auth_id": text(pending, "deviceAuthId").unwrap_or_default(),
         "user_code": text(pending, "userCode").unwrap_or_default(),
     });
-    let response = send(post_json(DEVICE_TOKEN_URL, &body, TIMEOUT).header(USER_AGENT, UA)).await?;
+    let response = send(
+        post_json(&endpoint("/api/accounts/deviceauth/token"), &body, TIMEOUT)
+            .header(USER_AGENT, UA),
+    )
+    .await?;
     let status = response.status();
     if !status.is_success() {
         return Ok(
@@ -117,7 +142,7 @@ pub(super) async fn poll(pending: &Value, now_ms: f64) -> Result<Step, String> {
         ("code_verifier", verifier),
         ("redirect_uri", CALLBACK_URL),
     ];
-    let response = send(post_form(TOKEN_URL, &fields, TIMEOUT)).await?;
+    let response = send(post_form(&endpoint("/oauth/token"), &fields, TIMEOUT)).await?;
     if !response.status().is_success() {
         return Ok(Step::Failed("Token exchange failed".into()));
     }

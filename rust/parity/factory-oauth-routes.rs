@@ -590,7 +590,7 @@ pub(super) async fn poll(
                 }
                 return native_json(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error": message}),
+                    json!({"error": "internal_error", "message": message}),
                     &parts.headers,
                 );
             }
