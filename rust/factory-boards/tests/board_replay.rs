@@ -2,8 +2,11 @@
 //! Node 20 (see `rust/MAP.md`, factory-boards): each declaration's compiled board and flow, and each
 //! refusal message, compared to the original's output.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 
+use factory_board_engine::board::{Board as EngineBoard, Boards as EngineBoards};
+use factory_board_engine::phase_automation::{WorkItem, auto_approved_exit_tool};
 use factory_board_engine::rule_group::FactRules;
 use factory_boards::board_definition::board_definition_of;
 use factory_boards::decl::{
@@ -12,7 +15,10 @@ use factory_boards::decl::{
 };
 use factory_boards::stored_board::compile_stored_board;
 use factory_boards::{Board, BoardFlow, Phase, board_flow};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+
+#[path = "support/json.rs"]
+pub mod support_json;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -174,7 +180,7 @@ fn exit_tool_of(value: &Value) -> Result<Option<ExitToolDecl>, Box<dyn Error>> {
                 .unwrap_or_default()
                 .to_owned(),
             auto_approve: flag_of(exit, "autoApprove"),
-            auto_approve_when: present(exit, "autoApproveWhen").is_some(),
+            auto_approve_when: map.get("autoApproveWhen").cloned(),
             unknown_keys: map
                 .keys()
                 .any(|key| !matches!(key.as_str(), "id" | "autoApprove" | "autoApproveWhen")),
@@ -424,16 +430,6 @@ fn captured_refusals_match_the_original_message() -> TestResult {
     Ok(())
 }
 
-/// Whether a declaration uses the still-unported exit-tool approval rule.
-fn uses_rule_group(decl: &BoardDecl) -> bool {
-    decl.phases.iter().any(|(_, phase)| {
-        phase
-            .exit_tool
-            .as_ref()
-            .is_some_and(|tool| tool.auto_approve_when)
-    })
-}
-
 fn pick(value: &Value, keys: &[&str]) -> Value {
     Value::Object(
         keys.iter()
@@ -462,10 +458,13 @@ fn phase_summary(phase: &Phase) -> Value {
         map.insert("autoStartWhen".to_owned(), condition.clone());
     }
     if let (Some(tool), Some(map)) = (&phase.exit_tool, out.as_object_mut()) {
-        map.insert(
-            "exitTool".to_owned(),
-            json!({ "id": tool.id, "autoApprove": tool.auto_approve }),
-        );
+        let mut exit_tool = json!({ "id": tool.id, "autoApprove": tool.auto_approve });
+        if let Some(condition) = &tool.auto_approve_when
+            && let Some(fields) = exit_tool.as_object_mut()
+        {
+            fields.insert("autoApproveWhen".to_owned(), condition.clone());
+        }
+        map.insert("exitTool".to_owned(), exit_tool);
     }
     out
 }
@@ -499,7 +498,13 @@ fn compare_gap_success(
             ],
         );
         if let Some(exit) = want.get("exitTool").filter(|exit| !exit.is_null()) {
-            expect["exitTool"] = pick(exit, &["id", "autoApprove"]);
+            let mut expected_exit = pick(exit, &["id", "autoApprove"]);
+            if let Some(condition) = present(exit, "autoApproveWhen")
+                && let Some(fields) = expected_exit.as_object_mut()
+            {
+                fields.insert("autoApproveWhen".to_owned(), condition.clone());
+            }
+            expect["exitTool"] = expected_exit;
         }
         for field in ["role", "autoStart", "autoStartWhen", "exitTool"] {
             if expect[field].is_null() {
@@ -523,7 +528,7 @@ fn compare_gap_success(
 }
 
 #[test]
-fn gap_cases_match_the_original_or_refuse_the_unported_rule_groups() -> TestResult {
+fn gap_cases_match_the_original() -> TestResult {
     let text = include_str!("fixtures/board_gaps.json");
     let fixture: Value = serde_json::from_str(text)?;
     let cases = fixture
@@ -534,19 +539,8 @@ fn gap_cases_match_the_original_or_refuse_the_unported_rule_groups() -> TestResu
         let label = str_of(case, "label")?;
         let decl = decl_from_json(case.get("input").ok_or("missing input")?)?;
         let expected = case.get("result").ok_or("missing result")?;
-        let rule_group = uses_rule_group(&decl);
         let outcome = Board::define(&decl);
         if expected.get("ok") == Some(&Value::Bool(true)) {
-            if rule_group {
-                let refusal = match outcome {
-                    Ok(_) => return Err(format!("{label}: accepted a rule group").into()),
-                    Err(error) => error,
-                };
-                if !refusal.message().contains("is not ported") {
-                    return Err(format!("{label}: {}", refusal.message()).into());
-                }
-                continue;
-            }
             let board = outcome?;
             let warnings = case.get("warnings").ok_or("missing warnings")?;
             compare_gap_success(label, expected, &board, warnings)?;
@@ -562,6 +556,174 @@ fn gap_cases_match_the_original_or_refuse_the_unported_rule_groups() -> TestResu
         assert_eq!(refusal.message(), message, "{label}: refusal message");
     }
     Ok(())
+}
+
+fn engine_boards(definition: &Value) -> Result<EngineBoards, Box<dyn Error>> {
+    let phase_rows = definition
+        .get("phases")
+        .and_then(Value::as_array)
+        .ok_or("definition phases must be an array")?;
+    let phases = phase_rows
+        .iter()
+        .map(|phase| Ok::<_, Box<dyn Error>>((str_of(phase, "key")?.to_owned(), phase.clone())))
+        .collect::<Result<Map<String, Value>, Box<dyn Error>>>()?;
+    let key = str_of(definition, "key")?.to_owned();
+    Ok(BTreeMap::from([(key, EngineBoard::new(phases))]))
+}
+
+fn auto_approval(definition: &Value, facts: &Value) -> Result<Value, Box<dyn Error>> {
+    let boards = engine_boards(definition)?;
+    let facts = facts.as_object().ok_or("facts must be an object")?;
+    let item = WorkItem {
+        board: Some(str_of(definition, "key")?.to_owned()),
+        stages: vec!["work".to_owned()],
+        stage_history: Vec::new(),
+        metadata: Map::new(),
+    };
+    Ok(auto_approved_exit_tool(&boards, &item, facts, &FactRules)
+        .map_or(Value::Null, |tool| Value::String(tool.to_owned())))
+}
+
+fn input_with_exit_tool(input: &Value, exit_tool: &Value) -> Result<Value, Box<dyn Error>> {
+    let mut candidate = input.clone();
+    let phases = candidate
+        .get_mut("phases")
+        .and_then(Value::as_object_mut)
+        .ok_or("input phases must be an object")?;
+    let work = phases
+        .get_mut("work")
+        .and_then(Value::as_object_mut)
+        .ok_or("input work phase must be an object")?;
+    work.insert("exitTool".to_owned(), exit_tool.clone());
+    Ok(candidate)
+}
+
+fn compare_exit_runtime(definition: &Value, rows: &[Value]) -> TestResult {
+    for row in rows {
+        let actual = auto_approval(
+            definition,
+            row.get("facts").ok_or("runtime row needs facts")?,
+        )?;
+        let expected = row.get("expect").ok_or("runtime row needs expect")?;
+        let label = str_of(row, "name")?;
+        assert_eq!(&actual, expected, "{label}: auto-approved exit tool");
+    }
+    Ok(())
+}
+
+fn compare_exit_gates(input: &Value, cases: &[Value], facts: &Value) -> TestResult {
+    for case in cases {
+        let exit_tool = case.get("exitTool").ok_or("gate case needs exitTool")?;
+        let candidate = input_with_exit_tool(input, exit_tool)?;
+        let board = Board::define(&decl_from_json(&candidate)?)?;
+        let auto_approve = board
+            .phase("work")
+            .and_then(|phase| phase.exit_tool.as_ref())
+            .map(|tool| tool.auto_approve)
+            .ok_or("compiled work exit tool missing")?;
+        assert_eq!(
+            auto_approve,
+            case.get("autoApprove")
+                .and_then(Value::as_bool)
+                .ok_or("gate case needs autoApprove")?,
+            "{}: normalized autoApprove",
+            str_of(case, "name")?
+        );
+        let definition = support_json::definition_json(&board_definition_of(&board));
+        let actual = auto_approval(&definition, facts)?;
+        assert_eq!(
+            &actual,
+            case.get("expect").ok_or("gate case needs expect")?,
+            "{}: auto-approved exit tool",
+            str_of(case, "name")?
+        );
+    }
+    Ok(())
+}
+
+fn compare_exit_refusals(input: &Value, cases: &[Value]) -> TestResult {
+    for case in cases {
+        let exit_tool = case.get("exitTool").ok_or("refusal case needs exitTool")?;
+        let candidate = input_with_exit_tool(input, exit_tool)?;
+        let refusal = match Board::define(&decl_from_json(&candidate)?) {
+            Ok(_) => {
+                return Err(
+                    format!("{}: accepted invalid exit rule", str_of(case, "name")?).into(),
+                );
+            }
+            Err(error) => error,
+        };
+        assert_eq!(
+            refusal.message(),
+            str_of(case, "message")?,
+            "{}: refusal message",
+            str_of(case, "name")?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn exit_tool_auto_approve_matches_original_and_round_trips() -> TestResult {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/exit_tool_auto_approve.json"))?;
+    let input = fixture.get("input").ok_or("fixture needs input")?;
+    let board = Board::define(&decl_from_json(input)?)?;
+    let expected_condition = fixture
+        .pointer("/definition/phases/1/exitTool/autoApproveWhen")
+        .ok_or("fixture needs normalized exit condition")?;
+    let exit = board
+        .phase("work")
+        .and_then(|phase| phase.exit_tool.as_ref())
+        .ok_or("compiled work phase needs exit tool")?;
+    assert!(exit.auto_approve);
+    assert_eq!(exit.auto_approve_when.as_ref(), Some(expected_condition));
+    let definition = support_json::definition_json(&board_definition_of(&board));
+    let expected_definition = fixture
+        .get("definition")
+        .ok_or("fixture needs definition")?;
+    assert_eq!(
+        &definition, expected_definition,
+        "normalized definition matches the original"
+    );
+
+    let stored = support_json::stored_of(expected_definition)
+        .map_err(|error| format!("captured definition: {error}"))?;
+    let restored =
+        compile_stored_board(&stored, None).map_err(|error| error.message().to_owned())?;
+    let round_trip = support_json::definition_json(&board_definition_of(&restored));
+    assert_eq!(
+        &round_trip,
+        fixture.get("roundTrip").ok_or("fixture needs roundTrip")?,
+        "stored board round-trip matches the original"
+    );
+
+    let runtime = fixture
+        .get("runtime")
+        .and_then(Value::as_array)
+        .ok_or("fixture runtime must be an array")?;
+    compare_exit_runtime(&definition, runtime)?;
+    compare_exit_runtime(&round_trip, runtime)?;
+    let matching_facts = runtime
+        .iter()
+        .find(|row| row.get("name").and_then(Value::as_str) == Some("matching"))
+        .and_then(|row| row.get("facts"))
+        .ok_or("fixture needs matching facts")?;
+    compare_exit_gates(
+        input,
+        fixture
+            .get("gates")
+            .and_then(Value::as_array)
+            .ok_or("fixture gates must be an array")?,
+        matching_facts,
+    )?;
+    compare_exit_refusals(
+        input,
+        fixture
+            .get("refusals")
+            .and_then(Value::as_array)
+            .ok_or("fixture refusals must be an array")?,
+    )
 }
 
 fn conditional_board_capture() -> Result<(Board, Value), Box<dyn Error>> {

@@ -6,8 +6,8 @@
 use std::error::Error;
 
 use factory_boards::decl::{
-    BoardDecl, Callable, EventRulesDecl, Handler, PhaseDecl, RunnerDecl, SourceClosedDecl,
-    ToolRuleDecl,
+    BoardDecl, Callable, EventRulesDecl, ExitToolDecl, Flag, Handler, PhaseDecl, RunnerDecl,
+    SourceClosedDecl, ToolRuleDecl,
 };
 use factory_boards::{
     Board, StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board,
@@ -76,6 +76,15 @@ fn stored_from_json(value: &Value) -> Result<StoredBoard, Box<dyn Error>> {
                     .get("autoStart")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                exit_tool: phase.get("exitTool").map(|exit| ExitToolDecl {
+                    id: opt_str(exit, "id").unwrap_or_default(),
+                    auto_approve: exit
+                        .get("autoApprove")
+                        .and_then(Value::as_bool)
+                        .map(Flag::Bool),
+                    auto_approve_when: exit.get("autoApproveWhen").cloned(),
+                    ..ExitToolDecl::default()
+                }),
                 ..StoredPhase::default()
             })
         })
@@ -149,6 +158,37 @@ fn stored_successes_compile_to_the_original_board() -> TestResult {
             return Err(format!("{label}: compiled board differs\n{actual}\n{expected}").into());
         }
     }
+    Ok(())
+}
+
+#[test]
+fn stored_exit_tool_condition_survives_compile() -> TestResult {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/exit_tool_auto_approve.json"))?;
+    let definition = fixture
+        .get("definition")
+        .ok_or("fixture needs definition")?;
+    let work = definition
+        .get("phases")
+        .and_then(Value::as_array)
+        .and_then(|phases| {
+            phases
+                .iter()
+                .find(|phase| phase.get("key").and_then(Value::as_str) == Some("work"))
+        })
+        .ok_or("definition needs work phase")?;
+    let expected_condition = work
+        .get("exitTool")
+        .and_then(|exit| exit.get("autoApproveWhen"))
+        .ok_or("work phase needs autoApproveWhen")?;
+    let stored = stored_from_json(definition)?;
+    let board = compile_stored_board(&stored, None)?;
+    let exit = board
+        .phase("work")
+        .and_then(|phase| phase.exit_tool.as_ref())
+        .ok_or("compiled work phase needs exit tool")?;
+    assert!(exit.auto_approve);
+    assert_eq!(exit.auto_approve_when.as_ref(), Some(expected_condition));
     Ok(())
 }
 

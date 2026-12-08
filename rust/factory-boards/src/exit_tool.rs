@@ -1,8 +1,10 @@
 //! A working phase's `exitTool`, validated as `resolveExitTool` in `dist/boards/define-board.js`.
-//! `autoApproveWhen` rule groups are not evaluated, so declaring one is refused (see rust/MAP.md).
+//! Its `autoApproveWhen` condition shares the phase rule-group validator.
 
 use crate::board::{BoardResult, is_identifier, refuse};
 use crate::decl::{ExitToolDecl, Flag};
+use crate::phase::resolve_rule_group;
+use serde_json::Value;
 
 /// The Factory tools that already end a phase; a working phase cannot exit with them.
 const MOVE_TOOLS: [&str; 2] = ["factory_transition_work_item", "factory_report_outcome"];
@@ -13,6 +15,7 @@ const MAX_TOOL_ID_LENGTH: usize = 128;
 pub struct ExitTool {
     pub id: String,
     pub auto_approve: bool,
+    pub auto_approve_when: Option<Value>,
 }
 
 /// Validates an exit tool in the original's order; `label` is the `Phase "…"` prefix.
@@ -38,18 +41,19 @@ pub fn resolve_exit_tool(label: &str, decl: &ExitToolDecl) -> BoardResult<ExitTo
             return refuse(format!("{label} exitTool.autoApprove must be a boolean."));
         }
     };
-    if decl.auto_approve_when && !auto_approve {
+    let auto_approve_when = resolve_rule_group(
+        label,
+        "exitTool.autoApproveWhen",
+        decl.auto_approve_when.as_ref(),
+    )?;
+    if auto_approve_when.is_some() && !auto_approve {
         return refuse(format!(
             "{label} exitTool.autoApproveWhen needs autoApprove."
-        ));
-    }
-    if decl.auto_approve_when {
-        return refuse(format!(
-            "{label} exitTool.autoApproveWhen is not ported: its rule is not evaluated (see rust/MAP.md)."
         ));
     }
     Ok(ExitTool {
         id: decl.id.clone(),
         auto_approve,
+        auto_approve_when,
     })
 }

@@ -112,13 +112,6 @@ const codeBehaviourOf = (board) => ({
 
 const DEFINITIONS = Object.fromEntries(Object.entries(LIBRARY).map(([name, board]) => [name, boardDefinitionOf(board)]));
 DEFINITIONS["work-triage"] = workSeedWithTriage();
-for (const [name, definition] of Object.entries(DEFINITIONS)) {
-  for (const phase of definition.phases) {
-    if (phase.autoStartWhen !== undefined || phase.exitTool?.autoApproveWhen !== undefined) {
-      throw new Error(`${name}: rule groups are not modelled by the Rust port`);
-    }
-  }
-}
 
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;

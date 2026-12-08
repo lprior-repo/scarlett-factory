@@ -90,6 +90,7 @@ fn phase_of(value: &Value) -> Res<StoredPhase> {
                 .get("autoApprove")
                 .and_then(Value::as_bool)
                 .map(Flag::Bool),
+            auto_approve_when: tool.get("autoApproveWhen").cloned(),
             ..ExitToolDecl::default()
         }),
         tools: value
@@ -169,7 +170,13 @@ fn phase_json(phase: &StoredPhase) -> Value {
             Some(Flag::Bool(on)) => json!(on),
             _ => Value::Null,
         };
-        json!({ "id": tool.id, "autoApprove": approve })
+        let mut exit = Map::new();
+        exit.insert("id".to_owned(), Value::String(tool.id.clone()));
+        exit.insert("autoApprove".to_owned(), approve);
+        if let Some(condition) = &tool.auto_approve_when {
+            exit.insert("autoApproveWhen".to_owned(), condition.clone());
+        }
+        Value::Object(exit)
     });
     put(&mut map, "exitTool", exit);
     put(

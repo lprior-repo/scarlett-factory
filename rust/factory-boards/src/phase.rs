@@ -319,6 +319,23 @@ fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     })
 }
 
+/// Validates and normalizes a condition group with the schema shared by phase rules.
+pub(crate) fn resolve_rule_group(
+    label: &str,
+    field: &str,
+    group: Option<&Value>,
+) -> BoardResult<Option<Value>> {
+    let Some(group) = group else {
+        return Ok(None);
+    };
+    match normalize_rule_group(group, 1) {
+        Ok(group) => Ok(Some(group)),
+        Err(message) => refuse(format!(
+            "{label} {field} is not a valid condition: {message}"
+        )),
+    }
+}
+
 /// `autoStart` must be boolean; a declared `autoStartWhen` must be a valid group and needs `true`.
 fn resolve_auto_start(label: &str, phase: &PhaseDecl) -> BoardResult<(bool, Option<Value>)> {
     let auto_start = match phase.auto_start {
@@ -326,17 +343,8 @@ fn resolve_auto_start(label: &str, phase: &PhaseDecl) -> BoardResult<(bool, Opti
         Some(Flag::Bool(on)) => on,
         Some(Flag::Other) => return refuse(format!("{label} autoStart must be a boolean.")),
     };
-    let auto_start_when = match phase.auto_start_when.as_ref() {
-        None => None,
-        Some(group) => match normalize_rule_group(group, 1) {
-            Ok(group) => Some(group),
-            Err(message) => {
-                return refuse(format!(
-                    "{label} autoStartWhen is not a valid condition: {message}"
-                ));
-            }
-        },
-    };
+    let auto_start_when =
+        resolve_rule_group(label, "autoStartWhen", phase.auto_start_when.as_ref())?;
     if auto_start_when.is_some() && !auto_start {
         return refuse(format!("{label} autoStartWhen needs autoStart."));
     }

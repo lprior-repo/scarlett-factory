@@ -81,6 +81,12 @@ definition-drops-runner @@@ src/board_definition.rs @@@ runner: phase\.runner\.a
 definition-drops-tools @@@ src/board_definition.rs @@@ tools: phase\.tools\.clone\(\), @@@ tools: Vec::new(),
 definition-drops-outcomes @@@ src/board_definition.rs @@@ outcomes: phase\.outcomes\.iter\(\)\.map\(outcome_decl\)\.collect\(\), @@@ outcomes: Vec::new(),
 definition-drops-exit-tool-auto-approve @@@ src/board_definition.rs @@@ auto_approve: Some\(Flag::Bool\(tool\.auto_approve\)\), @@@ auto_approve: Some(Flag::Bool(false)),
+definition-drops-exit-tool-auto-approve-when @@@ src/board_definition.rs @@@ auto_approve_when: tool\.auto_approve_when\.clone\(\), @@@ auto_approve_when: None,
+exit-tool-skips-auto-approve-when-validation @@@ src/exit_tool.rs @@@ let auto_approve_when = resolve_rule_group\(\s*label, "exitTool\.autoApproveWhen", decl\.auto_approve_when\.as_ref\(\),\s*\)\?; @@@ let auto_approve_when = decl.auto_approve_when.clone();
+exit-tool-skips-auto-approve-when-gate @@@ src/exit_tool.rs @@@ if auto_approve_when\.is_some\(\) && !auto_approve \{ @@@ if false {
+exit-tool-drops-auto-approve-when @@@ src/exit_tool.rs @@@ auto_approve_when,\s*\}\) @@@ auto_approve_when: None,\n    })
+stored-json-drops-exit-tool-auto-approve-when @@@ tests/support/json.rs @@@ auto_approve_when: tool\.get\("autoApproveWhen"\)\.cloned\(\), @@@ auto_approve_when: None,
+stored-json-omits-exit-tool-auto-approve-when @@@ tests/support/json.rs @@@ if let Some\(condition\) = &tool\.auto_approve_when \{ @@@ if false {
 definition-drops-exit-tool-id @@@ src/board_definition.rs @@@ id: tool\.id\.clone\(\),\s*auto_approve @@@ id: String::new(),\n auto_approve
 skill-triage-is-a-bundled-skill @@@ src/skill_problems.rs @@@ "factory-triage", @@@ "factory-triaged",
 skill-configure-rules-is-a-bundled-skill @@@ src/skill_problems.rs @@@ "configure-factory-rules", @@@ "configure-factory-rule",

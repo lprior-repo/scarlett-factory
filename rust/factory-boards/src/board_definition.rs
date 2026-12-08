@@ -53,6 +53,7 @@ fn stored_phase(position: usize, phase: &Phase) -> StoredPhase {
         exit_tool: phase.exit_tool.as_ref().map(|tool| ExitToolDecl {
             id: tool.id.clone(),
             auto_approve: Some(Flag::Bool(tool.auto_approve)),
+            auto_approve_when: tool.auto_approve_when.clone(),
             ..ExitToolDecl::default()
         }),
         tools: phase.tools.clone(),

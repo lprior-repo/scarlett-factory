@@ -73,8 +73,8 @@ pub struct OutcomeDecl {
 pub struct ExitToolDecl {
     pub id: String,
     pub auto_approve: Option<Flag>,
-    /// `autoApproveWhen` is declared. Its rule group is not validated (see rust/MAP.md).
-    pub auto_approve_when: bool,
+    /// `autoApproveWhen` condition, normalized and validated like `autoStartWhen`.
+    pub auto_approve_when: Option<Value>,
     /// The object declares a key besides `id`, `autoApprove` and `autoApproveWhen`.
     pub unknown_keys: bool,
 }
