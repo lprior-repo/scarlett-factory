@@ -29,6 +29,8 @@ for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp set
 done
 # Native registries are pinned to the locked package; a lab an online original refreshed would diverge.
 bash "$repo/rust/parity/refresh-factory-provider-registries.sh" --check-lab "$lab_source"
+bash "$repo/rust/parity/refresh-factory-model-reasoning-registry.sh" --check
+bash "$repo/rust/parity/refresh-factory-model-reasoning-registry.sh" --check-lab "$lab_source"
 
 # Pinned to an absolute Node 24.14.0 (the version the oauth-start trace ran the app under); a mise shim may resolve
 # differently. SCARLETT_REPLAY_NODE overrides it. The check below still enforces the shipped engines floor.
