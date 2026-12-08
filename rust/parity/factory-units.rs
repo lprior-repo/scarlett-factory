@@ -165,8 +165,12 @@ mod factory_intake_test_history;
 mod factory_intake_test_item;
 #[path = "factory-intake-test-move.rs"]
 mod factory_intake_test_move;
+#[path = "factory-js-fault.rs"]
+mod factory_js_fault;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
+#[path = "factory-legacy-work-items.rs"]
+mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
 #[path = "factory-mastra-api-agent-controller.rs"]
