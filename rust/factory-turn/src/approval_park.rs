@@ -114,7 +114,32 @@ impl ApprovalRegistry {
         {
             return decision;
         }
-        ApprovalDecision::Approved
+        unreachable!("approval gate never resolved");
+    }
+
+    /// Find matching gate keys.
+    fn find_matching_gates(
+        &self,
+        tool_call_id: Option<&str>,
+        thread_id: Option<&str>,
+        run_id: Option<&str>,
+    ) -> Vec<String> {
+        let mut matching_keys = Vec::new();
+        for (key, shared) in self.gates.iter() {
+            if let Ok(guard) = shared.state.lock() {
+                let matches = (tool_call_id.is_none()
+                    || tool_call_id
+                        .map(|t| guard.tool_call_id == t)
+                        .is_some_and(|m| m))
+                    && (thread_id.is_none()
+                        || thread_id.map(|t| guard.thread_id == t).is_some_and(|m| m))
+                    && (run_id.is_none() || run_id.map(|r| guard.run_id == r).is_some_and(|m| m));
+                if matches {
+                    matching_keys.push(key.clone());
+                }
+            }
+        }
+        matching_keys
     }
 
     /// Apply a user's approval response to a parked gate.
@@ -125,23 +150,7 @@ impl ApprovalRegistry {
         run_id: Option<&str>,
         response: ApprovalResponse,
     ) -> Value {
-        // Find matching gates.
-        let mut matching_keys = Vec::new();
-        for (key, shared) in self.gates.iter() {
-            if let Ok(guard) = shared.state.lock() {
-                let matches = (tool_call_id.is_none()
-                    || tool_call_id.map(|t| guard.tool_call_id == t).is_some_and(|m| m))
-                    && (thread_id.is_none()
-                        || thread_id
-                            .map(|t| guard.thread_id == t)
-                            .is_some_and(|m| m))
-                    && (run_id.is_none()
-                        || run_id.map(|r| guard.run_id == r).is_some_and(|m| m));
-                if matches {
-                    matching_keys.push(key.clone());
-                }
-            }
-        }
+        let mut matching_keys = self.find_matching_gates(tool_call_id, thread_id, run_id);
 
         if matching_keys.is_empty() {
             if !self.gates.is_empty() {
@@ -166,6 +175,8 @@ impl ApprovalRegistry {
                 "decline" => ApprovalDecision::Denied {
                     reason: "declined".to_owned(),
                 },
+                // Suspend is handled by the suspension system, not the approval gate.
+                // Treat as approve for the gate resolution.
                 "suspend" => ApprovalDecision::Approved,
                 _ => ApprovalDecision::Approved,
             };
@@ -193,13 +204,12 @@ impl ApprovalRegistry {
         for shared in self.gates.values() {
             if let Ok(guard) = shared.state.lock() {
                 let matches = (tool_call_id.is_none()
-                    || tool_call_id.map(|t| guard.tool_call_id == t).is_some_and(|m| m))
+                    || tool_call_id
+                        .map(|t| guard.tool_call_id == t)
+                        .is_some_and(|m| m))
                     && (thread_id.is_none()
-                        || thread_id
-                            .map(|t| guard.thread_id == t)
-                            .is_some_and(|m| m))
-                    && (run_id.is_none()
-                        || run_id.map(|r| guard.run_id == r).is_some_and(|m| m));
+                        || thread_id.map(|t| guard.thread_id == t).is_some_and(|m| m))
+                    && (run_id.is_none() || run_id.map(|r| guard.run_id == r).is_some_and(|m| m));
                 if matches {
                     return true;
                 }
@@ -209,12 +219,7 @@ impl ApprovalRegistry {
     }
 
     /// Park a tool suspension awaiting resume.
-    pub fn register_suspension(
-        &mut self,
-        tool_call_id: &str,
-        thread_id: &str,
-        run_id: &str,
-    ) {
+    pub fn register_suspension(&mut self, tool_call_id: &str, thread_id: &str, run_id: &str) {
         let key = Self::suspension_key(tool_call_id, thread_id, run_id);
         self.suspensions.insert(
             key,
@@ -237,13 +242,14 @@ impl ApprovalRegistry {
         let mut matching_keys = Vec::new();
         for (key, suspension) in self.suspensions.iter() {
             let matches = (tool_call_id.is_none()
-                || tool_call_id.map(|t| suspension.tool_call_id == t).is_some_and(|m| m))
+                || tool_call_id
+                    .map(|t| suspension.tool_call_id == t)
+                    .is_some_and(|m| m))
                 && (thread_id.is_none()
                     || thread_id
                         .map(|t| suspension.thread_id == t)
                         .is_some_and(|m| m))
-                && (run_id.is_none()
-                    || run_id.map(|r| suspension.run_id == r).is_some_and(|m| m));
+                && (run_id.is_none() || run_id.map(|r| suspension.run_id == r).is_some_and(|m| m));
             if matches {
                 matching_keys.push(key.clone());
             }
@@ -294,13 +300,14 @@ impl ApprovalRegistry {
         let mut matching_keys = Vec::new();
         for (key, suspension) in self.suspensions.iter() {
             let matches = (tool_call_id.is_none()
-                || tool_call_id.map(|t| suspension.tool_call_id == t).is_some_and(|m| m))
+                || tool_call_id
+                    .map(|t| suspension.tool_call_id == t)
+                    .is_some_and(|m| m))
                 && (thread_id.is_none()
                     || thread_id
                         .map(|t| suspension.thread_id == t)
                         .is_some_and(|m| m))
-                && (run_id.is_none()
-                    || run_id.map(|r| suspension.run_id == r).is_some_and(|m| m));
+                && (run_id.is_none() || run_id.map(|r| suspension.run_id == r).is_some_and(|m| m));
             if matches {
                 matching_keys.push(key.clone());
             }
@@ -367,7 +374,9 @@ impl ParkingApprovalGate {
 impl ApprovalGate for ParkingApprovalGate {
     fn decide(&mut self, call_id: &str, name: &str, args: &Value) -> ApprovalDecision {
         self.registry.arm(call_id, "thread-1", "run-1");
-        let decision = self.registry.wait_for_approval(call_id, "thread-1", "run-1");
+        let decision = self
+            .registry
+            .wait_for_approval(call_id, "thread-1", "run-1");
         let _ = name;
         let _ = args;
         decision
