@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+use super::factory_board_routes::explicitly_accepts_json;
 use crate::original::{self, Original};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -195,40 +196,6 @@ fn vite_html_fallback(
                 && !is_registered))
 }
 
-fn explicitly_accepts_json(request_headers: &HeaderMap) -> bool {
-    request_headers
-        .get(axum::http::header::ACCEPT)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|accept| {
-            accept.split(',').any(|media_range| {
-                let mut parameters = media_range.split(';');
-                let Some(media_type) = parameters.next() else {
-                    return false;
-                };
-                if !media_type.trim().eq_ignore_ascii_case("application/json") {
-                    return false;
-                }
-                let quality = parameters.find(|parameter| {
-                    parameter
-                        .trim()
-                        .get(..2)
-                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("q="))
-                });
-                match quality {
-                    None => true,
-                    Some(parameter) => match parameter
-                        .trim()
-                        .get(2..)
-                        .map(str::trim)
-                        .and_then(|value| value.parse::<f64>().ok())
-                    {
-                        None => true,
-                        Some(value) => value.is_nan() || value > 0.0,
-                    },
-                }
-            })
-        })
-}
 fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
     request_headers
         .get(axum::http::header::ACCEPT)
