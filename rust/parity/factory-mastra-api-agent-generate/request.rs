@@ -39,7 +39,7 @@ pub(super) fn integer_content_error(message: &Value) -> Option<String> {
 #[derive(Clone)]
 pub(super) enum Part<'a> {
     Text(Cow<'a, str>),
-    /// The raw image value; the provider receives only a placeholder for it.
+    /// The raw image value; a user turn sends the provider a placeholder for it, other turns send it nothing.
     Image(&'a str),
 }
 
@@ -51,11 +51,14 @@ impl Part<'_> {
         }
     }
 
-    /// The text the provider receives for this part.
-    fn upstream(&self) -> Cow<'_, str> {
+    /// The text the provider receives for this part; only a user turn's image reaches it, as a placeholder.
+    fn upstream(&self, role: &str) -> Option<Cow<'_, str>> {
         match self {
-            Part::Text(text) => Cow::Borrowed(text.as_ref()),
-            Part::Image(_) => Cow::Owned(format!("[Attachment unavailable: {IMAGE_MIME}]")),
+            Part::Text(text) => Some(Cow::Borrowed(text.as_ref())),
+            Part::Image(_) if role == "user" => Some(Cow::Owned(format!(
+                "[Attachment unavailable: {IMAGE_MIME}]"
+            ))),
+            Part::Image(_) => None,
         }
     }
 }
@@ -138,8 +141,14 @@ fn parse_content<'a>(content: &'a Value, role: &str) -> Result<Vec<Part<'a>>, Tu
     }
 }
 
-/// User parts stay separate. The text of a system, assistant or tool array
-/// concatenates into one part, since those messages carry a single text.
+const SYSTEM_IMAGE_ERROR: &str = "Invalid system message format. System messages must include 'role' and 'content' properties. The content should be a string.";
+
+/// The data URL an image part is stored and reported under.
+fn image_url(image: &str) -> String {
+    format!("data:{IMAGE_MIME};base64,{image}")
+}
+
+/// User parts stay separate. A system, assistant or tool array keeps its images in place and merges adjacent texts.
 fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>, Turns<'a>> {
     let mut native = Vec::with_capacity(parts.len());
     for part in parts {
@@ -161,14 +170,18 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
     if role == "user" {
         return Ok(native);
     }
-    if native.iter().any(|part| matches!(part, Part::Image(_))) {
-        return Err(Turns::Unsupported);
+    if role == "system" && native.iter().any(|part| matches!(part, Part::Image(_))) {
+        return Err(Turns::Failed(SYSTEM_IMAGE_ERROR.to_owned()));
     }
-    if native.is_empty() {
-        return Ok(native);
+    let mut merged: Vec<Part<'a>> = Vec::with_capacity(native.len());
+    for part in native {
+        if let (Some(Part::Text(prev)), Part::Text(text)) = (merged.last_mut(), &part) {
+            prev.to_mut().push_str(text);
+            continue;
+        }
+        merged.push(part);
     }
-    let joined: String = native.iter().filter_map(Part::text).collect();
-    Ok(vec![Part::Text(Cow::Owned(joined))])
+    Ok(merged)
 }
 
 /// The system texts the original keeps, in order: an empty text adds nothing and a text equal to an earlier one is dropped.
@@ -192,11 +205,15 @@ pub(super) fn provider_request(
 ) -> Result<WireRequest, FactoryError> {
     let upstream: Vec<(Speaker, Vec<Cow<'_, str>>)> = turns
         .iter()
-        .map(|turn| {
-            (
-                speaker(turn.role),
-                turn.parts.iter().map(Part::upstream).collect(),
-            )
+        .filter_map(|turn| {
+            let parts: Vec<Cow<'_, str>> = turn
+                .parts
+                .iter()
+                .filter_map(|part| part.upstream(turn.role))
+                .collect();
+            let only_dropped_images =
+                parts.is_empty() && turn.parts.iter().any(|part| matches!(part, Part::Image(_)));
+            (!only_dropped_images).then(|| (speaker(turn.role), parts))
         })
         .collect();
     let texts: Vec<Vec<&str>> = upstream
@@ -271,7 +288,7 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
                 json!({"type":"text","text":&**text,"createdAt":created_at})
             }
             Part::Image(image) => {
-                let url = format!("data:{IMAGE_MIME};base64,{image}");
+                let url = image_url(image);
                 attachments.push(json!({"contentType":IMAGE_MIME,"url":url}));
                 json!({"createdAt":created_at,"data":url,"mimeType":IMAGE_MIME,"type":"file"})
             }
@@ -300,8 +317,17 @@ pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
             let content: Vec<Value> = turn
                 .parts
                 .iter()
-                .filter_map(Part::text)
-                .map(|text| json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":created_at}}}))
+                .map(|part| match part {
+                    Part::Text(text) => {
+                        json!({"type":"text","text":&**text,"providerOptions":{"mastra":{"createdAt":created_at}}})
+                    }
+                    Part::Image(image) => json!({
+                        "type":"file",
+                        "mediaType":IMAGE_MIME,
+                        "data":image_url(image),
+                        "providerOptions":{"mastra":{"createdAt":created_at}}
+                    }),
+                })
                 .collect();
             json!({"role":turn.role,"content":content})
         })
