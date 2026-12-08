@@ -470,10 +470,10 @@ async fn tool_run_result(
         .iter()
         .rev()
         .find(|turn| turn.role == "user")
-        .map_or("", |turn| turn.text);
+        .map_or(std::borrow::Cow::Borrowed(""), |turn| turn.text());
     let ctx = Context {
         model_id,
-        user_text,
+        user_text: &user_text,
         created_at: &created_at,
         timestamp: now.timestamp_millis(),
         run_id: STABLE_UUID,
