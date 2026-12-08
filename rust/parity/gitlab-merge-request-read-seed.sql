@@ -1,9 +1,15 @@
 -- Synthetic GitLab merge-request read rows. Applied to the original recording DB and to the candidate replay DB.
+-- Idempotent: removes its own fixed-ID rows (child rows first) before inserting, so a second apply on the same DB succeeds.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000001' AND org_id = 'local') THEN
     RAISE EXCEPTION 'missing synthetic base project; initialize disposable DB with project-storage-fixtures.sql first';
   END IF;
 END $$;
+BEGIN;
+DELETE FROM factory_project_repositories WHERE id = 'e2000000-0000-4000-8000-000000000042';
+DELETE FROM factory_project_source_control_connections WHERE id = 'd2000000-0000-4000-8000-000000000042';
+DELETE FROM source_control_repositories WHERE id = 'c2000000-0000-4000-8000-000000000042';
+DELETE FROM source_control_installations WHERE id = 'b2000000-0000-4000-8000-000000000042';
 INSERT INTO source_control_installations (
   id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, provider_metadata, created_at
 ) VALUES (
@@ -29,3 +35,4 @@ INSERT INTO factory_project_repositories (
   'e2000000-0000-4000-8000-000000000042', 'd2000000-0000-4000-8000-000000000042',
   'c2000000-0000-4000-8000-000000000042', 'main', 1, true, 'unbuilt', '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z'
 );
+COMMIT;

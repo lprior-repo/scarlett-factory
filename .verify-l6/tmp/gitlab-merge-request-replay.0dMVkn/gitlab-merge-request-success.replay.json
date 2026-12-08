@@ -1,0 +1,61 @@
+{
+  "build": [
+    "/tmp/gitlab-merge-request-replay.0dMVkn/run-native"
+  ],
+  "passed": 0,
+  "total": 1,
+  "skipped": 0,
+  "failures": [
+    {
+      "case": "gitlab-merge-request-success",
+      "args": [
+        "GET",
+        "/web/gitlab/projects/e2000000-0000-4000-8000-000000000042/prs/42?factoryProjectId=a1000000-0000-4000-8000-000000000001"
+      ],
+      "problems": [
+        {
+          "field": "status",
+          "detail": "expected 200, got 404\n",
+          "at": {
+            "channel": "status",
+            "kind": "200→404"
+          }
+        },
+        {
+          "field": "body",
+          "detail": "- {\"number\":42,\"title\":\"Synthetic merge request\",\"url\":\"http://gitlab.invalid/acme-gl/alpha/-/merge_requests/42\",\"author\":\"synthetic-author\",\"assignees\":[\"synthetic-assignee\"],\"requestedReviewers\":[\"synthetic-reviewer\"],\"baseBranch\":\"main\",\"headBranch\":\"feature/synthetic\",\"createdAt\":\"2026-01-02T03:04:05.000Z\",\"updatedAt\":\"2026-01-03T04:05:06.000Z\",\"description\":\"Synthetic merge request description.\"}\n+ {\"error\":\"project_repository_not_found\"}\n",
+          "at": {
+            "channel": "body",
+            "path": "$.number",
+            "kind": "missing key",
+            "expected_type": "number"
+          }
+        }
+      ]
+    }
+  ],
+  "fallback": {
+    "cases": 0,
+    "total": 1,
+    "rate": 0.0,
+    "names": []
+  },
+  "report": "/tmp/gitlab-merge-request-replay.0dMVkn/gitlab-merge-request-success/rust/app-cases/replay-report.md",
+  "groups": [
+    {
+      "id": "59f5f378",
+      "channel": "status",
+      "kind": "200→404",
+      "cases": 1,
+      "example": "gitlab-merge-request-success"
+    },
+    {
+      "id": "4788b919",
+      "channel": "body",
+      "path": "$.number",
+      "kind": "missing key",
+      "cases": 1,
+      "example": "gitlab-merge-request-success"
+    }
+  ]
+}

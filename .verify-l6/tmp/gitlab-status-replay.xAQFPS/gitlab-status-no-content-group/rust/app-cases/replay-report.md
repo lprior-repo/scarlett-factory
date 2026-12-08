@@ -1,0 +1,9 @@
+# App replay
+
+Build: `/tmp/gitlab-status-replay.xAQFPS/run-native`
+
+Passed: 1/1
+
+Fallback rate: 0.0% (0/1 cases answered by the original)
+
+Every case matches.

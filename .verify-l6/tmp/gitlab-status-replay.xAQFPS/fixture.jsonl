@@ -1,0 +1,12 @@
+{"method":"GET","path":"/success/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/success/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/no-content/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/no-content/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/unauthorized/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/unauthorized/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/forbidden/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/forbidden/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/upstream-failure/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/upstream-failure/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/malformed-json/api/v4/user","private_token_present":true}
+{"method":"GET","path":"/malformed-json/api/v4/user","private_token_present":true}

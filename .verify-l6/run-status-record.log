@@ -1,0 +1,15 @@
++ /home/lewis/src/isoloated/IntegratorL6-gate2/.verify-l6/run-bwrap-record.sh rust/parity/record-gitlab-status.sh /home/lewis/.cache/tmp/sr.B5YDh2/lab/original /home/lewis/.local/share/mise/installs/node/20.20.2/lib/node_modules/rust-anything/node_modules/rust-anything-linux-x64/rust-anything /home/lewis/src/isoloated/IntegratorL6-gate2/.verify-l6/fixtures/gitlab-status-fixture
+pg_ctl: another server might be running; trying to start server anyway
+{"name":"gitlab-status-success-personal","status":200,"body":{"enabled":true,"configured":true,"mode":"direct","accounts":["127.0.0.1:43933"],"reauthRequired":false,"reason":"ready"}}
+{"name":"gitlab-status-success-group","status":200,"body":{"enabled":true,"configured":true,"mode":"direct","accounts":["127.0.0.1:43933"],"reauthRequired":false,"reason":"ready"}}
+{"name":"gitlab-status-no-content-personal","status":200,"body":{"enabled":true,"configured":true,"mode":"direct","accounts":["127.0.0.1:43933"],"reauthRequired":false,"reason":"ready"}}
+{"name":"gitlab-status-no-content-group","status":200,"body":{"enabled":true,"configured":true,"mode":"direct","accounts":["127.0.0.1:43933"],"reauthRequired":false,"reason":"ready"}}
+{"name":"gitlab-status-unauthorized-personal","status":409,"body":{"error":"gitlab_auth_failed","message":"unauthorized"}}
+{"name":"gitlab-status-unauthorized-group","status":409,"body":{"error":"gitlab_auth_failed","message":"unauthorized"}}
+{"name":"gitlab-status-forbidden-personal","status":409,"body":{"error":"gitlab_auth_failed","message":"forbidden"}}
+{"name":"gitlab-status-forbidden-group","status":409,"body":{"error":"gitlab_auth_failed","message":"forbidden"}}
+{"name":"gitlab-status-upstream-failure-personal","status":502,"body":{"error":"gitlab_fetch_failed","message":"fixture upstream failure"}}
+{"name":"gitlab-status-upstream-failure-group","status":502,"body":{"error":"gitlab_fetch_failed","message":"fixture upstream failure"}}
+{"name":"gitlab-status-malformed-json-personal","status":502,"body":{"error":"gitlab_fetch_failed","message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}}
+{"name":"gitlab-status-malformed-json-group","status":502,"body":{"error":"gitlab_fetch_failed","message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}}
+PASS: 12 original GitLab status recordings (six loopback profiles × personal/group token modes), outbound GET path and synthetic private-token verified. /home/lewis/.cache/tmp/sr.B5YDh2/lab/original/gitlab-status-oracle.Y0QtoN

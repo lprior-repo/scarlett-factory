@@ -1,0 +1,8 @@
+{"method":"GET","path":"/projects/empty/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=1&per_page=100","private_token_matches":true}
+{"method":"GET","path":"/projects/paginated/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=1&per_page=100","private_token_matches":true}
+{"method":"GET","path":"/projects/paginated/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=2&per_page=100","private_token_matches":true}
+{"method":"GET","path":"/projects/forbidden/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=1&per_page=100","private_token_matches":true}
+{"method":"GET","path":"/projects/skip-409/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=1&per_page=100","private_token_matches":true}
+{"method":"GET","path":"/projects/detail-503/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=1&per_page=100","private_token_matches":true}
+{"method":"GET","path":"/projects/malformed-json/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=1&per_page=100","private_token_matches":true}
+{"method":"GET","path":"/projects/malformed-shape/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=1&per_page=100","private_token_matches":true}

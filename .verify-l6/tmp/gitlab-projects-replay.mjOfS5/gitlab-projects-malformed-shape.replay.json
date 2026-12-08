@@ -1,0 +1,16 @@
+{
+  "build": [
+    "/tmp/gitlab-projects-replay.mjOfS5/run-native"
+  ],
+  "passed": 1,
+  "total": 1,
+  "skipped": 0,
+  "failures": [],
+  "fallback": {
+    "cases": 0,
+    "total": 1,
+    "rate": 0.0,
+    "names": []
+  },
+  "report": "/tmp/gitlab-projects-replay.mjOfS5/gitlab-projects-malformed-shape/rust/app-cases/replay-report.md"
+}

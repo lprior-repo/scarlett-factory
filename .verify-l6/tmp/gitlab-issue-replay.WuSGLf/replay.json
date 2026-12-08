@@ -1,0 +1,16 @@
+{
+  "build": [
+    "/tmp/gitlab-issue-replay.WuSGLf/run-native"
+  ],
+  "passed": 9,
+  "total": 9,
+  "skipped": 0,
+  "failures": [],
+  "fallback": {
+    "cases": 0,
+    "total": 9,
+    "rate": 0.0,
+    "names": []
+  },
+  "report": "/tmp/gitlab-issue-replay.WuSGLf/app-replay/rust/app-cases/replay-report.md"
+}

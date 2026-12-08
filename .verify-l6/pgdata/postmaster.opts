@@ -1,0 +1,1 @@
+/usr/bin/postgres "-D" "/home/lewis/src/isoloated/IntegratorL6-gate2/.verify-l6/pgdata" "-h" "127.0.0.1" "-p" "54347" "-k" "/home/lewis/src/isoloated/IntegratorL6-gate2/.verify-l6/pgsock"

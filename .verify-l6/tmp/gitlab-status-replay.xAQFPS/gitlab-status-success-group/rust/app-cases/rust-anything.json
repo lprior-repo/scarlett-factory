@@ -1,0 +1,19 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "gitlab-status-success-group",
+  "run": [
+    "npm",
+    "--prefix",
+    "/home/lewis/.cache/tmp/sr.B5YDh2/lab/original",
+    "run",
+    "dev"
+  ],
+  "timeout_secs": 30,
+  "http": {
+    "port": 4128,
+    "ready_request": "GET /health"
+  },
+  "recorded": [
+    "gitlab-status-success-group"
+  ]
+}

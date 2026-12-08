@@ -1,0 +1,3 @@
+#!/bin/bash
+export PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes
+exec /home/lewis/src/isoloated/IntegratorL6-gate2/.verify-l6/target/debug/dev "$@"

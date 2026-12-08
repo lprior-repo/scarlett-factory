@@ -1,0 +1,12 @@
+[request]
+method = "GET"
+path = "/web/gitlab/issues/gitlab-issue%3AeyJ2ZXJzaW9uIjoyLCJob3N0IjoiMTI3LjAuMC4xOjQzOTczIiwicHJvamVjdElkIjoiNzQwIiwiaXNzdWVJaWQiOjE3LCJjdXN0b20iOnRydWV9?factoryProjectId=ea100000-0000-4000-8000-000000000099"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+content-type = "application/json"
+vary = "Origin"

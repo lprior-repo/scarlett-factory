@@ -1,0 +1,28 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "gitlab-issue-read",
+  "run": [
+    "npm",
+    "--prefix",
+    "/home/lewis/.cache/tmp/sr.B5YDh2/lab/original",
+    "run",
+    "dev"
+  ],
+  "timeout_secs": 30,
+  "http": {
+    "port": 43972,
+    "ready_secs": 120,
+    "ready_request": "GET /health"
+  },
+  "recorded": [
+    "issue-head-positive-canonical",
+    "issue-invalid-utf8-percent-encoding",
+    "issue-malformed-percent-encoding",
+    "issue-mixed-percent-encoding",
+    "issue-owner-not-found-before-source-check",
+    "issue-positive-canonical-opaque-extension",
+    "issue-source-not-selected",
+    "issue-source-selected-but-unbound",
+    "issue-upstream-404"
+  ]
+}

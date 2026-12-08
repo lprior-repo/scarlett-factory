@@ -1,0 +1,14 @@
++ /home/lewis/src/isoloated/IntegratorL6-gate2/.verify-l6/run-bwrap.sh rust/parity/replay-gitlab-status.sh /home/lewis/.cache/tmp/sr.B5YDh2/lab/original/gitlab-status-oracle.Y0QtoN /home/lewis/src/isoloated/IntegratorL6-gate2/.verify-l6/fixtures/gitlab-status-fixture /home/lewis/src/isoloated/IntegratorL6-gate2/.verify-l6/target/debug/dev
+PASS gitlab-status-success-personal status=200 content-type=application/json request=1 fallback=0
+PASS gitlab-status-success-group status=200 content-type=application/json request=1 fallback=0
+PASS gitlab-status-no-content-personal status=200 content-type=application/json request=1 fallback=0
+PASS gitlab-status-no-content-group status=200 content-type=application/json request=1 fallback=0
+PASS gitlab-status-unauthorized-personal status=409 content-type=application/json request=1 fallback=0
+PASS gitlab-status-unauthorized-group status=409 content-type=application/json request=1 fallback=0
+PASS gitlab-status-forbidden-personal status=409 content-type=application/json request=1 fallback=0
+PASS gitlab-status-forbidden-group status=409 content-type=application/json request=1 fallback=0
+PASS gitlab-status-upstream-failure-personal status=502 content-type=application/json request=1 fallback=0
+PASS gitlab-status-upstream-failure-group status=502 content-type=application/json request=1 fallback=0
+PASS gitlab-status-malformed-json-personal status=502 content-type=application/json request=1 fallback=0
+PASS gitlab-status-malformed-json-group status=502 content-type=application/json request=1 fallback=0
+PASS: 12 original GitLab status recordings matched the native candidate with one synthetic-authenticated loopback request each and no bridge fallback. /tmp/gitlab-status-replay.xAQFPS

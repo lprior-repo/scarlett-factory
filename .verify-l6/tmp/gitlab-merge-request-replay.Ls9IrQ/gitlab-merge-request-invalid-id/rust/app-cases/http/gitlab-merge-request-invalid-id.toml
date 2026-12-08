@@ -1,0 +1,12 @@
+[request]
+method = "GET"
+path = "/web/gitlab/projects/e2000000-0000-4000-8000-000000000042/prs/not-a-number?factoryProjectId=a1000000-0000-4000-8000-000000000001"
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+content-type = "application/json"
+vary = "Origin"

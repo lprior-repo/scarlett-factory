@@ -1,0 +1,16 @@
+{
+  "build": [
+    "/tmp/gitlab-merge-request-replay.Ls9IrQ/run-native"
+  ],
+  "passed": 1,
+  "total": 1,
+  "skipped": 0,
+  "failures": [],
+  "fallback": {
+    "cases": 0,
+    "total": 1,
+    "rate": 0.0,
+    "names": []
+  },
+  "report": "/tmp/gitlab-merge-request-replay.Ls9IrQ/gitlab-merge-request-wrong-repository/rust/app-cases/replay-report.md"
+}

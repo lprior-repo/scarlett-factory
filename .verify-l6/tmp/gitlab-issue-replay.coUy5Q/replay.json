@@ -1,0 +1,309 @@
+{
+  "build": [
+    "/tmp/gitlab-issue-replay.coUy5Q/run-native"
+  ],
+  "passed": 1,
+  "total": 9,
+  "skipped": 0,
+  "failures": [
+    {
+      "case": "issue-head-positive-canonical",
+      "args": [
+        "HEAD",
+        "/web/gitlab/issues/gitlab-issue%3AeyJ2ZXJzaW9uIjoyLCJob3N0IjoiMTI3LjAuMC4xOjQzOTczIiwicHJvamVjdElkIjoiNzQwIiwiaXNzdWVJaWQiOjE3LCJjdXN0b20iOnRydWV9?factoryProjectId=ea100000-0000-4000-8000-000000000001"
+      ],
+      "problems": [
+        {
+          "field": "status",
+          "detail": "expected 200, got 404\n",
+          "at": {
+            "channel": "status",
+            "kind": "200→404"
+          }
+        }
+      ]
+    },
+    {
+      "case": "issue-invalid-utf8-percent-encoding",
+      "args": [
+        "GET",
+        "/web/gitlab/issues/gitlab-issue%FF?factoryProjectId=ea100000-0000-4000-8000-000000000001"
+      ],
+      "problems": [
+        {
+          "field": "status",
+          "detail": "expected 400, got 404\n",
+          "at": {
+            "channel": "status",
+            "kind": "400→404"
+          }
+        },
+        {
+          "field": "body",
+          "detail": "- {\"error\":\"invalid_gitlab_issue_id\"}\n+ {\"error\":\"factory_project_not_found\"}\n",
+          "at": {
+            "channel": "body",
+            "path": "$.error",
+            "kind": "value",
+            "line": 1,
+            "column": 1,
+            "offset": {
+              "char": 0,
+              "byte": 0
+            },
+            "expected_type": "string",
+            "actual_type": "string",
+            "expected_len": 23,
+            "actual_len": 25,
+            "context": {
+              "expected": "⟨i⟩nvalid_gitlab_is…",
+              "actual": "⟨f⟩actory_project_n…"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "case": "issue-malformed-percent-encoding",
+      "args": [
+        "GET",
+        "/web/gitlab/issues/gitlab-issue%ZZ?factoryProjectId=ea100000-0000-4000-8000-000000000001"
+      ],
+      "problems": [
+        {
+          "field": "status",
+          "detail": "expected 400, got 404\n",
+          "at": {
+            "channel": "status",
+            "kind": "400→404"
+          }
+        },
+        {
+          "field": "body",
+          "detail": "- {\"error\":\"invalid_gitlab_issue_id\"}\n+ {\"error\":\"factory_project_not_found\"}\n",
+          "at": {
+            "channel": "body",
+            "path": "$.error",
+            "kind": "value",
+            "line": 1,
+            "column": 1,
+            "offset": {
+              "char": 0,
+              "byte": 0
+            },
+            "expected_type": "string",
+            "actual_type": "string",
+            "expected_len": 23,
+            "actual_len": 25,
+            "context": {
+              "expected": "⟨i⟩nvalid_gitlab_is…",
+              "actual": "⟨f⟩actory_project_n…"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "case": "issue-mixed-percent-encoding",
+      "args": [
+        "GET",
+        "/web/gitlab/issues/gitlab-issue%FFx%20?factoryProjectId=ea100000-0000-4000-8000-000000000001"
+      ],
+      "problems": [
+        {
+          "field": "status",
+          "detail": "expected 400, got 404\n",
+          "at": {
+            "channel": "status",
+            "kind": "400→404"
+          }
+        },
+        {
+          "field": "body",
+          "detail": "- {\"error\":\"invalid_gitlab_issue_id\"}\n+ {\"error\":\"factory_project_not_found\"}\n",
+          "at": {
+            "channel": "body",
+            "path": "$.error",
+            "kind": "value",
+            "line": 1,
+            "column": 1,
+            "offset": {
+              "char": 0,
+              "byte": 0
+            },
+            "expected_type": "string",
+            "actual_type": "string",
+            "expected_len": 23,
+            "actual_len": 25,
+            "context": {
+              "expected": "⟨i⟩nvalid_gitlab_is…",
+              "actual": "⟨f⟩actory_project_n…"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "case": "issue-positive-canonical-opaque-extension",
+      "args": [
+        "GET",
+        "/web/gitlab/issues/gitlab-issue%3AeyJ2ZXJzaW9uIjoyLCJob3N0IjoiMTI3LjAuMC4xOjQzOTczIiwicHJvamVjdElkIjoiNzQwIiwiaXNzdWVJaWQiOjE3LCJjdXN0b20iOnRydWV9?factoryProjectId=ea100000-0000-4000-8000-000000000001"
+      ],
+      "problems": [
+        {
+          "field": "status",
+          "detail": "expected 200, got 404\n",
+          "at": {
+            "channel": "status",
+            "kind": "200→404"
+          }
+        },
+        {
+          "field": "body",
+          "detail": "- {\"id\":\"17\",\"identifier\":\"omp/fixture#17\",\"title\":\"Synthetic fixture issue\",\"url\":\"http://gitlab.example/omp/fixture/-/issues/17\",\"author\":\"Fixture Author\",\"authorUsername\":\"fixture-author\",\"state\":\"opened\",\"stateType\":\"unstarted\",\"priority\":\"2\",\"assignee\":\"Fixture Assignee\",\"assignees\":[\"Fixture Assignee\"],\"source\":\"omp/fixture\",\"labels\":[\"parity\"],\"labelColors\":{\"parity\":\"#123456\"},\"commentCount\":2,\"createdAt\":\"2026-01-02T03:04:05.000Z\",\"updatedAt\":\"2026-01-03T04:05:06.000Z\",\"description\":\"A read-only local fixture.\",\"comments\":[{\"author\":\"Fixture Commenter\",\"body\":\"Synthetic note\",\"createdAt\":\"2026-01-04T05:06:07.000Z\"}]}\n+ {\"error\":\"factory_project_not_found\"}\n",
+          "at": {
+            "channel": "body",
+            "path": "$.id",
+            "kind": "missing key",
+            "expected_type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "case": "issue-source-not-selected",
+      "args": [
+        "GET",
+        "/web/gitlab/issues/gitlab-issue%3AeyJ2ZXJzaW9uIjoyLCJob3N0IjoiMTI3LjAuMC4xOjQzOTczIiwicHJvamVjdElkIjoiNzQxIiwiaXNzdWVJaWQiOjE3fQ?factoryProjectId=ea100000-0000-4000-8000-000000000001"
+      ],
+      "problems": [
+        {
+          "field": "body",
+          "detail": "- {\"error\":\"gitlab_issue_not_routed\"}\n+ {\"error\":\"factory_project_not_found\"}\n",
+          "at": {
+            "channel": "body",
+            "path": "$.error",
+            "kind": "value",
+            "line": 1,
+            "column": 1,
+            "offset": {
+              "char": 0,
+              "byte": 0
+            },
+            "expected_type": "string",
+            "actual_type": "string",
+            "expected_len": 23,
+            "actual_len": 25,
+            "context": {
+              "expected": "⟨g⟩itlab_issue_not_…",
+              "actual": "⟨f⟩actory_project_n…"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "case": "issue-source-selected-but-unbound",
+      "args": [
+        "GET",
+        "/web/gitlab/issues/gitlab-issue%3AeyJ2ZXJzaW9uIjoyLCJob3N0IjoiMTI3LjAuMC4xOjQzOTczIiwicHJvamVjdElkIjoiNzQwIiwiaXNzdWVJaWQiOjE3LCJjdXN0b20iOnRydWV9?factoryProjectId=ea100000-0000-4000-8000-000000000002"
+      ],
+      "problems": [
+        {
+          "field": "body",
+          "detail": "- {\"error\":\"gitlab_issue_not_routed\"}\n+ {\"error\":\"factory_project_not_found\"}\n",
+          "at": {
+            "channel": "body",
+            "path": "$.error",
+            "kind": "value",
+            "line": 1,
+            "column": 1,
+            "offset": {
+              "char": 0,
+              "byte": 0
+            },
+            "expected_type": "string",
+            "actual_type": "string",
+            "expected_len": 23,
+            "actual_len": 25,
+            "context": {
+              "expected": "⟨g⟩itlab_issue_not_…",
+              "actual": "⟨f⟩actory_project_n…"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "case": "issue-upstream-404",
+      "args": [
+        "GET",
+        "/web/gitlab/issues/gitlab-issue%3AeyJ2ZXJzaW9uIjoyLCJob3N0IjoiMTI3LjAuMC4xOjQzOTczIiwicHJvamVjdElkIjoiNzQwIiwiaXNzdWVJaWQiOjE4fQ?factoryProjectId=ea100000-0000-4000-8000-000000000001"
+      ],
+      "problems": [
+        {
+          "field": "body",
+          "detail": "- {\"error\":\"gitlab_issue_not_found\"}\n+ {\"error\":\"factory_project_not_found\"}\n",
+          "at": {
+            "channel": "body",
+            "path": "$.error",
+            "kind": "value",
+            "line": 1,
+            "column": 1,
+            "offset": {
+              "char": 0,
+              "byte": 0
+            },
+            "expected_type": "string",
+            "actual_type": "string",
+            "expected_len": 22,
+            "actual_len": 25,
+            "context": {
+              "expected": "⟨g⟩itlab_issue_not_…",
+              "actual": "⟨f⟩actory_project_n…"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "fallback": {
+    "cases": 0,
+    "total": 9,
+    "rate": 0.0,
+    "names": []
+  },
+  "report": "/tmp/gitlab-issue-replay.coUy5Q/app-replay/rust/app-cases/replay-report.md",
+  "groups": [
+    {
+      "id": "7b3d207e",
+      "channel": "body",
+      "path": "$.error",
+      "kind": "value",
+      "cases": 6,
+      "example": "issue-invalid-utf8-percent-encoding"
+    },
+    {
+      "id": "ea00de59",
+      "channel": "status",
+      "kind": "400→404",
+      "cases": 3,
+      "example": "issue-invalid-utf8-percent-encoding"
+    },
+    {
+      "id": "59f5f378",
+      "channel": "status",
+      "kind": "200→404",
+      "cases": 2,
+      "example": "issue-head-positive-canonical"
+    },
+    {
+      "id": "8e66a14e",
+      "channel": "body",
+      "path": "$.id",
+      "kind": "missing key",
+      "cases": 1,
+      "example": "issue-positive-canonical-opaque-extension"
+    }
+  ]
+}

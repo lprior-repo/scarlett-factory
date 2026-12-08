@@ -1,0 +1,8 @@
+[GitHub] Disabled: GITHUB_ACCESS_TOKEN is unset and `gh auth token` failed. Run `gh auth login` or set GITHUB_ACCESS_TOKEN, then restart.
+public schema startup: AlreadyPresent { altered: 0 }
+reconciled 0 existing mastra table(s) to expected columns
+work item split open pass copied 0 legacy card(s)
+work item split backfill copied 0 legacy card(s)
+GitLab issue route store lookup failed: error returned from database: relation "intake_source_subscriptions" does not exist
+Native stage-message worker drained; 0 decisions settled
+Native route-again worker drained; 0 decisions settled

@@ -1,0 +1,9 @@
+GitLab project native evidence: /tmp/gitlab-projects-replay.mjOfS5
+PASS gitlab-projects-empty status=200 content-type=application/json outbound_requests=1 fallback=0
+PASS gitlab-projects-paginated status=200 content-type=application/json outbound_requests=2 fallback=0
+PASS gitlab-projects-forbidden status=409 content-type=application/json outbound_requests=1 fallback=0
+PASS gitlab-projects-skip-409 status=200 content-type=application/json outbound_requests=1 fallback=0
+PASS gitlab-projects-detail-503 status=502 content-type=application/json outbound_requests=1 fallback=0
+PASS gitlab-projects-malformed-json status=502 content-type=application/json outbound_requests=1 fallback=0
+PASS gitlab-projects-malformed-shape status=502 content-type=application/json outbound_requests=1 fallback=0
+PASS: 7 original GitLab project recordings matched the native candidate with exact authenticated request sequences, pagination and no bridge fallback. /tmp/gitlab-projects-replay.mjOfS5
