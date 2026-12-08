@@ -265,6 +265,7 @@ impl RegistrySnapshot {
                         .collect(),
                     build: None,
                     pull_request_review: Some(REVIEW.to_owned()),
+                    completed_phase: Some("done".to_owned()),
                 },
             });
         }
@@ -552,6 +553,7 @@ fn phase_kind(kind: &str) -> Option<PhaseKind> {
 
 fn compile_board(board: StoredBoard) -> Option<RegisteredBoard> {
     let compiled = compile(&board.definition)?;
+    let completed_phase = completed_phase(&board.key, &compiled.phases);
     Some(RegisteredBoard {
         name: board.definition["name"].as_str()?.to_owned(),
         arrival: ArrivalBoard {
@@ -564,8 +566,27 @@ fn compile_board(board: StoredBoard) -> Option<RegisteredBoard> {
                 .collect(),
             build: compiled.build_phase,
             pull_request_review: compiled.pr_review_phase,
+            completed_phase,
         },
     })
+}
+
+/// `boardPhaseOutcomes`' completed phase: the work board's `sourceClosed.completed`, which the
+/// vendor applies only when its `done` and `canceled` phases are both terminal, else the first
+/// terminal phase in declared order.
+fn completed_phase(key: &str, phases: &[(String, String)]) -> Option<String> {
+    let terminal = |wanted: &str| {
+        phases
+            .iter()
+            .any(|(phase, kind)| phase == wanted && kind == "terminal")
+    };
+    if key == WORK && terminal("done") && terminal("canceled") {
+        return Some("done".to_owned());
+    }
+    phases
+        .iter()
+        .find(|(_, kind)| kind == "terminal")
+        .map(|(phase, _)| phase.clone())
 }
 
 async fn prepare(
