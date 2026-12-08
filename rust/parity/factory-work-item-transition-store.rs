@@ -63,6 +63,13 @@ pub(super) enum Outcome {
     },
 }
 
+/// How the board's phase graph answers a move from one phase: allowed, refused with the shipped reason, or outside this native contract.
+pub(super) enum Allowance {
+    Allowed,
+    Refused(String),
+    Outside,
+}
+
 pub(super) async fn replay(
     connection: &mut PgConnection,
     org: &str,
@@ -80,7 +87,7 @@ pub(super) async fn replay(
 pub(super) async fn commit(
     pool: &PgPool,
     request: &Move<'_>,
-    allows: impl Fn(&str) -> Option<bool>,
+    allows: impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
     match commit_once(pool, request, &allows).await {
         Err(failure @ sqlx::Error::Database(_))
@@ -107,7 +114,7 @@ pub(super) async fn commit(
 async fn commit_once(
     pool: &PgPool,
     request: &Move<'_>,
-    allows: &impl Fn(&str) -> Option<bool>,
+    allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let Move {
@@ -150,8 +157,21 @@ async fn commit_once(
         return Ok(Outcome::OutsideContract);
     };
     let from = match allows(from) {
-        Some(true) => from,
-        Some(false) => return Ok(Outcome::OutsideContract),
+        Some(Allowance::Allowed) => from,
+        Some(Allowance::Outside) => return Ok(Outcome::OutsideContract),
+        Some(Allowance::Refused(reason)) => {
+            let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+                .fetch_one(&mut *tx)
+                .await?;
+            return Ok(Outcome::Evaluated {
+                result: json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
+                    "code":"invalid_transition", "reason":reason}),
+                from: from.to_owned(),
+                title,
+                changed: false,
+                queued: false,
+            });
+        }
         // The stage is not a phase of the requested board, so the card has no canonical phase.
         None => {
             let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")

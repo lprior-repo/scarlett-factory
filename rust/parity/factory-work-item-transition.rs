@@ -21,7 +21,7 @@ use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_split_migration::copy_legacy_card;
-use super::factory_work_item_transition_store::{Move, Outcome, commit, replay};
+use super::factory_work_item_transition_store::{Allowance, Move, Outcome, commit, replay};
 use super::{Feed, ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -205,7 +205,15 @@ pub(super) async fn handle(
         queue_stage_move: is_resting(input.stage),
     };
     match commit(pool, &request, |from| {
-        phase_kind(from).map(|_| is_resting(from) && allowed(&board.definition, from, input.stage))
+        phase_kind(from).map(|_| {
+            if !is_resting(from) {
+                Allowance::Outside
+            } else if allowed(&board.definition, from, input.stage) {
+                Allowance::Allowed
+            } else {
+                Allowance::Refused(refusal(&board.definition, from, input.stage))
+            }
+        })
     })
     .await
     {
@@ -253,6 +261,33 @@ fn allowed(board: &Value, from: &str, to: &str) -> bool {
         Some(Value::Array(next)) => next.iter().any(|candidate| candidate == to),
         Some(_) => false,
     })
+}
+
+/// The shipped refusal for a move the board's declared next phases do not allow (transition-service.js:319-323).
+fn refusal(board: &Value, from: &str, to: &str) -> String {
+    let mut declared: Vec<&str> = Vec::new();
+    let phase = board["phases"]
+        .as_array()
+        .and_then(|phases| phases.iter().find(|p| p["key"] == from));
+    for next in phase
+        .and_then(|phase| phase["nextPhases"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !declared.contains(&next) {
+            declared.push(next);
+        }
+    }
+    let stages = if declared.is_empty() {
+        format!("No next stage is declared from {from}.")
+    } else {
+        format!("Next stages declared from {from}: {}.", declared.join(", "))
+    };
+    format!(
+        "The {} board does not allow moving from {from} to {to}. {stages}",
+        board["name"].as_str().unwrap_or_default()
+    )
 }
 
 async fn audit(

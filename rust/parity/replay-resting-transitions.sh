@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run only after the shipped server has initialized the disposable lab schema.
 set -euo pipefail
-if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity ]]; then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE (in the disposable lab)\n' "$0" >&2; exit 2
 fi
 while IFS=: read -r interface _; do
@@ -284,6 +284,14 @@ SQL
     sql -c "UPDATE factory_board_items SET stages='[\"ghost\"]' WHERE factory_project_id='$project' AND id='${ids}5'"
     post ghost-stage 5 422 "$(body held 5 7 'ghost-stage')"
     post absent-card 9 422 "$(body held 9 0 'absent-card')"
+    sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-000000000097','local','$project','Fixture 7',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
+        INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}7','local','$project','71000000-0000-4000-8000-000000000097','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
+    # Board edits bump factory_board_definition_versions.version, the ProjectBoardCache key (storage/domains/boards/base.js:825); a bare phase UPDATE is never seen.
+    sql -c "UPDATE factory_board_phases SET next_phases='[]' WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
+    # Direct SQL is seen only after the board cache's 1s recheck (project-boards.js:12); board API writes invalidate it.
+    sleep 2
+    post disallowed 7 422 "$(body queued 5 8 'disallowed')"
+    sql -c "UPDATE factory_board_phases SET next_phases=NULL WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
     stop
 done
 [[ ! -s $root/native.journal ]]
