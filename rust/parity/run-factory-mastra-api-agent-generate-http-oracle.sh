@@ -3,7 +3,8 @@ set -euo pipefail
 
 run_inner() {
   local server='' fake='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     [[ -z ${fake:-} ]] || kill -TERM -- -"$fake" 2>/dev/null || true
@@ -126,7 +127,8 @@ else
   ln -s "$APP_SOURCE/node_modules" "$LAB/app/node_modules"
   APP="$LAB/app"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
+  mkdir -p "$LAB/tmp"
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" \
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \

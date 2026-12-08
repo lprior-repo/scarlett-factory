@@ -2,9 +2,11 @@
 
 mod catalog_environment;
 mod launch_environment;
+mod launch_root;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
+#[cfg(not(feature = "native-only"))]
 #[path = "original.rs"]
 mod generated_original;
 #[path = "../../parity/factory-units.rs"]
@@ -29,18 +31,29 @@ use axum::{
 };
 use dev::environment;
 use factory_spa::UiDist;
-use original::shutdown_signal;
+use launch_root::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
-/// Test-only trust root for the GitHub API client (the lab's fixture certificate).
+/// Test-only trust root for the GitHub API client (the lab's fixture certificate), honored only in native-only parity launches.
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
+    if !launch_root::native_only() {
+        return Ok(None);
+    }
     let Some(path) = std::env::var_os("SCARLETT_PARITY_GITHUB_CA_FILE") else {
         return Ok(None);
     };
     Ok(Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?))
 }
 
+#[cfg(feature = "native-only")]
+fn disposable_database_url() -> Result<String, Box<dyn Error>> {
+    launch_environment::var("DATABASE_URL")
+        .filter(|url| !url.trim().is_empty())
+        .ok_or_else(|| "DATABASE_URL is required".into())
+}
+
+#[cfg(not(feature = "native-only"))]
 fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
         return Err("the Rust front door requires the isolated Scarlett parity database".into());
@@ -66,32 +79,57 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     Ok(database_url)
 }
 mod original {
+    #[cfg(feature = "native-only")]
+    use std::convert::Infallible;
+
     use axum::{
         extract::{Request, State},
         http::StatusCode,
         response::{IntoResponse, Response},
     };
 
+    #[cfg(not(feature = "native-only"))]
     use super::generated_original;
-    pub(super) use generated_original::{report_fallbacks, shutdown_signal};
+
+    /// Native-only builds have no comparison process, so the variant cannot be constructed there.
+    #[cfg(not(feature = "native-only"))]
+    type ComparisonProcess = generated_original::Original;
+    #[cfg(feature = "native-only")]
+    type ComparisonProcess = Infallible;
 
     #[derive(Clone)]
     pub enum Original {
-        Comparison(generated_original::Original),
+        #[cfg_attr(feature = "native-only", allow(dead_code))]
+        Comparison(ComparisonProcess),
         Disabled,
     }
 
     pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
         match original {
-            Original::Comparison(original) => {
-                generated_original::proxy(State(original), request).await
+            Original::Comparison(process) => comparison_proxy(process, request).await,
+            Original::Disabled => {
+                drop(request);
+                (
+                    StatusCode::NOT_IMPLEMENTED,
+                    axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
+                )
+                    .into_response()
             }
-            Original::Disabled => (
-                StatusCode::NOT_IMPLEMENTED,
-                axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
-            )
-                .into_response(),
         }
+    }
+
+    #[cfg(not(feature = "native-only"))]
+    async fn comparison_proxy(
+        original: generated_original::Original,
+        mut request: Request,
+    ) -> Response {
+        super::units::restore_raw_uri(&mut request);
+        generated_original::proxy(State(original), request).await
+    }
+
+    #[cfg(feature = "native-only")]
+    async fn comparison_proxy(original: Infallible, _request: Request) -> Response {
+        match original {}
     }
 }
 
@@ -166,8 +204,6 @@ async fn serve_ui(
     if let Some(response) = units::login_redirect(&request) {
         return response;
     }
-    let allow_spa_fallback =
-        units::should_serve_spa_fallback(request.method(), request.uri().path(), request.headers());
     let allow_vite_html_fallback = if mcp_enabled {
         units::should_serve_vite_html_fallback(
             request.method(),
@@ -191,11 +227,6 @@ async fn serve_ui(
             mcp_enabled,
         )
         .await;
-    let spa_fallback = matches!(&served, Ok(None)) && allow_spa_fallback;
-    let served = match served {
-        Ok(None) if spa_fallback => dist.serve_fallback_index(request.method()).await.map(Some),
-        response => response,
-    };
     match served {
         Ok(Some(mut response)) => {
             if !local_ui_request(&request) {
@@ -223,7 +254,7 @@ fn is_js_whitespace(character: char) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    launch_environment::load(generated_original::root())?;
+    launch_environment::load(launch_root::root())?;
     let database_url = disposable_database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
         Some(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
@@ -299,14 +330,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
             }
         });
-    original::report_fallbacks();
+    launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
         launch_environment::var("MASTRA_DEPLOYMENT_ID")
             .is_some_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
-    let native_only = generated_original::native_only();
+    let native_only = launch_root::native_only();
     let mcp_configuration = units::mcp_metadata::discover();
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
@@ -333,6 +364,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
+    #[cfg(feature = "native-only")]
+    let original = original::Original::Disabled;
+    #[cfg(not(feature = "native-only"))]
     let original = if native_only {
         original::Original::Disabled
     } else {
@@ -341,6 +375,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let route_again_wake = units::RouteAgainWake::default();
+    let sessions = Arc::new(dev::session_runtime::SessionRegistry::new());
+    let live_runs = Arc::new(factory_live_sessions::live_runs::LiveRunRegistry::default());
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
     let backfill = (std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
@@ -479,6 +515,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         original.clone(),
     )
     .layer(axum::Extension(route_again_wake))
+    .layer(axum::Extension(sessions))
+    .layer(axum::Extension(live_runs))
     .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
@@ -491,10 +529,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         )),
         None => app,
     };
-    let serving = axum::serve(listener, app).with_graceful_shutdown(async move {
-        let mut shutdown = http_shutdown;
-        drop(shutdown.wait_for(|stopped| *stopped).await);
-    });
+    let app = tower::ServiceBuilder::new()
+        .map_request(units::route_on_hono_path)
+        .service(app);
+    let serving = axum::serve(listener, axum::ServiceExt::into_make_service(app))
+        .with_graceful_shutdown(async move {
+            let mut shutdown = http_shutdown;
+            drop(shutdown.wait_for(|stopped| *stopped).await);
+        });
     let serving = std::future::IntoFuture::into_future(serving);
     tokio::pin!(serving);
     let result = tokio::select! {
@@ -513,6 +555,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(backfill) = backfill {
         drop(backfill.await);
     }
+    #[cfg(not(feature = "native-only"))]
     if let original::Original::Comparison(process) = original {
         process.stop();
     }

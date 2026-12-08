@@ -57,10 +57,10 @@ done
 
 if [[ -n ${RUST_ANYTHING_BIN:-} ]]; then
   recorder=$(command -v -- "$RUST_ANYTHING_BIN") || { printf 'Rust Anything CLI not found: %s\n' "$RUST_ANYTHING_BIN" >&2; exit 2; }
-elif command -v mise >/dev/null; then
-  recorder=$(mise exec node@20.20.2 -- which rust-anything)
+elif [[ -x $HOME/.local/share/mise/installs/node/20.20.2/bin/rust-anything ]]; then
+  recorder=$HOME/.local/share/mise/installs/node/20.20.2/bin/rust-anything
 else
-  recorder=$(command -v rust-anything) || { printf 'Missing rust-anything (or mise with Node 20)\n' >&2; exit 2; }
+  recorder=$(command -v rust-anything) || { printf 'Missing rust-anything (set RUST_ANYTHING_BIN or install it under Node 20.20.2)\n' >&2; exit 2; }
 fi
 recorder=$(realpath -e -- "$recorder")
 node_bin=$(dirname -- "$recorder")

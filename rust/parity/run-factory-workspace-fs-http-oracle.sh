@@ -16,7 +16,8 @@ if [[ ${1:-} != --inner ]]; then
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   trap 'rm -rf "$LAB"' EXIT
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
+  mkdir -p "$LAB/tmp"
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" \
     --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
     --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
@@ -44,7 +45,8 @@ cleanup() {
 server=''
 trap cleanup EXIT
 
-pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
 createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 
 inputs="$LAB/inputs.jsonl"

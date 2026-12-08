@@ -2,6 +2,7 @@
 # Run inside the disposable network namespace after warming the project schema and fixtures.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
@@ -53,13 +54,7 @@ start_server() {
     PORT=$port RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
         setsid "$@" > "$recording/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
-        if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$server" || break
-        sleep 0.2
-    done
-    cat -- "$recording/$label.log" >&2
-    return 1
+    wait_ready "$base/health" "$server" || { cat -- "$recording/$label.log" >&2; return 1; }
 }
 
 header() {
