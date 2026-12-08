@@ -27,7 +27,7 @@ use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
 use crate::request::turn_body;
 use crate::stream::Recorder;
 
-const RESPONSES_PATH: &str = "/v1/responses";
+pub(crate) const RESPONSES_PATH: &str = "/v1/responses";
 
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
@@ -161,6 +161,9 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                         status: 200,
                         body: completed,
                     });
+                }
+                ProviderResponse::Transport { message } => {
+                    return Err(FactoryError::new(message));
                 }
                 ProviderResponse::Http {
                     url,

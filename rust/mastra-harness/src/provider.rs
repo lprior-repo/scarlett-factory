@@ -14,6 +14,8 @@ pub enum ProviderResponse {
         headers: BTreeMap<String, String>,
         body: String,
     },
+    /// No response arrived: a connection or transport failure.
+    Transport { message: String },
 }
 
 pub trait Provider {
