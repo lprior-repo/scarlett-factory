@@ -104,7 +104,6 @@ mod replay {
     use std::error::Error;
     use std::str::FromStr;
 
-    use chrono::DateTime;
     use serde::Deserialize;
     use sqlx::{Connection, Executor, PgConnection, postgres::PgConnectOptions};
 
@@ -147,16 +146,21 @@ mod replay {
         cases: Vec<Recorded>,
     }
 
-    /// `enteredAt` is wall-clock; both recorded and replayed rows show it as `<ts>`.
+    /// `enteredAt` is wall-clock at recording; only that key is masked, so timestamps preserved in
+    /// `stage_history` and `sessions` still compare exactly.
     fn normalize(value: Value) -> Value {
         match value {
-            Value::String(text) if DateTime::parse_from_rfc3339(&text).is_ok() => {
-                Value::String("<ts>".into())
-            }
             Value::Array(items) => Value::Array(items.into_iter().map(normalize).collect()),
             Value::Object(map) => Value::Object(
                 map.into_iter()
-                    .map(|(key, value)| (key, normalize(value)))
+                    .map(|(key, value)| {
+                        let value = if key == "enteredAt" && value.is_string() {
+                            Value::String("<ts>".into())
+                        } else {
+                            normalize(value)
+                        };
+                        (key, value)
+                    })
                     .collect(),
             ),
             other => other,
