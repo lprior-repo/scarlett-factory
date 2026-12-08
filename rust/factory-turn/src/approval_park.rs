@@ -1,365 +1,270 @@
-//! Rust port of the session's interactive tool-approval gates and parked tool
-//! suspensions. Gates park on a promise until the UI responds approve or decline;
-//! arming is idempotent — a duplicate arm returns the already-parked promise.
-//! Suspensions are keyed by (threadId, runId, toolCallId) and can be claimed and
-//! responded to independently.
+//! Port of the session's tool-approval gates and tool suspensions from the
+//! installed `AgentController` (`approval` and `suspensions` stores).
+//!
+//! The JS gate parks a promise that a UI response resolves. This port keeps the
+//! same state transitions without blocking: a gate is parked by `arm`, a UI
+//! response moves it to a resolved decision, and the turn reads that decision
+//! through `ParkingApprovalGate::decide`. A turn whose decision has not been
+//! delivered fails with a pending error and runs no tool; resuming a parked turn
+//! is not ported (see rust/MAP.md).
+//!
+//! Decision mapping matches the JS `respond`: only the string `"decline"`
+//! declines; `approve`, `always_allow_category`, an unknown string, and an
+//! absent decision all approve.
 
+use crate::FactoryError;
 use crate::controller_turn::{ApprovalDecision, ApprovalGate};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex};
 
-/// A pending approval decision from the UI.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ApprovalResponse {
-    pub decision: String,
+/// The thread and run that own a gate or suspension, plus its tool call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Owner {
+    call: String,
+    thread: String,
+    run: String,
 }
 
-/// A parked approval gate.
-struct ParkedGate {
-    tool_call_id: String,
-    thread_id: String,
-    run_id: String,
-    decision: Option<ApprovalDecision>,
-}
-
-/// Shared state for a parked gate.
-struct GateShared {
-    /// The gate's mutable state (decision).
-    state: Mutex<ParkedGate>,
-    /// Signals when the decision is set.
-    notify: Condvar,
-}
-
-impl GateShared {
-    fn new(tool_call_id: String, thread_id: String, run_id: String) -> Self {
-        Self {
-            state: Mutex::new(ParkedGate {
-                tool_call_id,
-                thread_id,
-                run_id,
-                decision: None,
-            }),
-            notify: Condvar::new(),
-        }
+impl Owner {
+    /// Whether this owner matches the filter. A missing filter field matches
+    /// anything, as the JS `#matching` does for an absent key.
+    fn matches(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> bool {
+        call.is_none_or(|c| c == self.call)
+            && thread.is_none_or(|t| t == self.thread)
+            && run.is_none_or(|r| r == self.run)
     }
 }
 
-/// A parked tool suspension awaiting resume.
-struct ParkedSuspension {
-    tool_call_id: String,
-    thread_id: String,
-    run_id: String,
+/// A parked approval gate and the tool call it guards.
+struct Gate {
+    owner: Owner,
+    tool: String,
+    args: Value,
+}
+
+/// A parked tool suspension awaiting a resume.
+struct Suspension {
+    owner: Owner,
     claimed: bool,
 }
 
-/// Owns the session's interactive tool-approval gates and parked tool
-/// suspensions.
+/// A resume the real JS path would send to the suspended run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resume {
+    pub call: String,
+    pub run: String,
+    pub data: Value,
+}
+
+/// The approval and suspension state of one session.
 #[derive(Default)]
 pub struct ApprovalRegistry {
-    /// Parked gates retain their full thread/run ownership, even when call IDs
-    /// repeat.
-    gates: HashMap<String, Arc<GateShared>>,
-    /// Parked tool calls awaiting a resume, keyed by suspension address.
-    suspensions: HashMap<String, ParkedSuspension>,
-    /// Pre-set decisions (from test harness), applied when gate is armed.
-    pending_decisions: HashMap<String, ApprovalDecision>,
+    gates: Vec<Gate>,
+    resolved: Vec<(Owner, ApprovalDecision)>,
+    always_allow: Vec<(String, String)>,
+    suspensions: Vec<Suspension>,
+    resumes: Vec<Resume>,
 }
 
 impl ApprovalRegistry {
-    fn gate_key(tool_call_id: &str, thread_id: &str, run_id: &str) -> String {
-        format!("{}:{}:{}", tool_call_id, thread_id, run_id)
-    }
-
-    fn suspension_key(tool_call_id: &str, thread_id: &str, run_id: &str) -> String {
-        format!("{}:{}:{}", tool_call_id, thread_id, run_id)
-    }
-
-    /// Park an approval gate. Idempotent: if a gate already exists for this
-    /// call/thread/run, return the existing one rather than replacing it.
-    pub fn arm(&mut self, tool_call_id: &str, thread_id: &str, run_id: &str) {
-        let key = Self::gate_key(tool_call_id, thread_id, run_id);
-        if self.gates.contains_key(&key) {
-            // Duplicate arm returns the already-parked gate.
+    /// Parks a gate. A second arm of the same call, thread and run keeps the
+    /// first gate and its tool name and args.
+    pub fn arm(&mut self, call: &str, tool: &str, thread: &str, run: &str, args: &Value) {
+        let owner = owner(call, thread, run);
+        if self.gates.iter().any(|g| g.owner == owner) {
             return;
         }
-        // Check if there's a pre-set decision.
-        let pending = self.pending_decisions.remove(&key);
-        let shared = Arc::new(GateShared::new(
-            tool_call_id.to_owned(),
-            thread_id.to_owned(),
-            run_id.to_owned(),
-        ));
-        if let Some(decision) = pending
-            && let Ok(mut guard) = shared.state.lock()
-        {
-            guard.decision = Some(decision);
-            shared.notify.notify_one();
-        }
-        self.gates.insert(key, shared);
+        self.gates.push(Gate {
+            owner,
+            tool: tool.to_owned(),
+            args: args.clone(),
+        });
     }
 
-    /// Wait for an approval decision on a parked gate.
-    pub fn wait_for_approval(
-        &self,
-        tool_call_id: &str,
-        thread_id: &str,
-        run_id: &str,
-    ) -> ApprovalDecision {
-        let key = Self::gate_key(tool_call_id, thread_id, run_id);
-        if let Some(shared) = self.gates.get(&key)
-            && let Ok(guard) = shared.state.lock()
-            && let Ok(guard) = shared.notify.wait_while(guard, |g| g.decision.is_none())
-            && let Some(decision) = guard.decision.clone()
-        {
-            return decision;
-        }
-        unreachable!("approval gate never resolved");
+    /// Whether a gate matching every supplied filter is parked.
+    pub fn is_armed(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> bool {
+        self.gates
+            .iter()
+            .any(|g| g.owner.matches(call, thread, run))
     }
 
-    /// Find matching gate keys.
-    fn find_matching_gates(
-        &self,
-        tool_call_id: Option<&str>,
-        thread_id: Option<&str>,
-        run_id: Option<&str>,
-    ) -> Vec<String> {
-        let mut matching_keys = Vec::new();
-        for (key, shared) in self.gates.iter() {
-            if let Ok(guard) = shared.state.lock() {
-                let matches = (tool_call_id.is_none()
-                    || tool_call_id
-                        .map(|t| guard.tool_call_id == t)
-                        .is_some_and(|m| m))
-                    && (thread_id.is_none()
-                        || thread_id.map(|t| guard.thread_id == t).is_some_and(|m| m))
-                    && (run_id.is_none() || run_id.map(|r| guard.run_id == r).is_some_and(|m| m));
-                if matches {
-                    matching_keys.push(key.clone());
-                }
-            }
-        }
-        matching_keys
+    /// The parked gates as (call, tool, thread, run, args).
+    pub fn parked(&self) -> Vec<(String, String, String, String, Value)> {
+        self.gates
+            .iter()
+            .map(|g| {
+                (
+                    g.owner.call.clone(),
+                    g.tool.clone(),
+                    g.owner.thread.clone(),
+                    g.owner.run.clone(),
+                    g.args.clone(),
+                )
+            })
+            .collect()
     }
 
-    /// Apply a user's approval response to a parked gate.
-    pub fn respond_to_tool_approval(
+    /// Applies a UI response. The response must match exactly one parked gate;
+    /// a missing or ambiguous match is rejected and changes nothing.
+    pub fn respond(
         &mut self,
-        tool_call_id: Option<&str>,
-        thread_id: Option<&str>,
-        run_id: Option<&str>,
-        response: ApprovalResponse,
+        decision: Option<&str>,
+        call: &str,
+        thread: Option<&str>,
+        run: Option<&str>,
     ) -> Value {
-        let mut matching_keys = self.find_matching_gates(tool_call_id, thread_id, run_id);
-
-        if matching_keys.is_empty() {
-            if !self.gates.is_empty() {
-                return json!({ "accepted": false, "reason": "stale_tool_call" });
+        let matched: Vec<usize> = self
+            .gates
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.owner.matches(Some(call), thread, run))
+            .map(|(i, _)| i)
+            .collect();
+        let [index] = matched[..] else {
+            let reason = if self.gates.is_empty() {
+                "not_pending"
+            } else {
+                "stale_tool_call"
+            };
+            return json!({ "accepted": false, "reason": reason });
+        };
+        let gate = self.gates.remove(index);
+        if decision == Some("always_allow_category") {
+            self.always_allow
+                .push((gate.tool.clone(), gate.owner.thread.clone()));
+        }
+        let resolved = if decision == Some("decline") {
+            ApprovalDecision::Denied {
+                reason: "Tool call was not approved by the user".to_owned(),
             }
+        } else {
+            ApprovalDecision::Approved
+        };
+        self.resolved.push((gate.owner, resolved));
+        json!({ "accepted": true })
+    }
+
+    /// The decision delivered to an exact gate, if one was delivered.
+    pub fn take_decision(
+        &mut self,
+        call: &str,
+        thread: &str,
+        run: &str,
+    ) -> Option<ApprovalDecision> {
+        let key = owner(call, thread, run);
+        let index = self.resolved.iter().position(|(o, _)| *o == key)?;
+        Some(self.resolved.remove(index).1)
+    }
+
+    /// The decision delivered to an exact gate, without consuming it.
+    pub fn decision_for(&self, call: &str, thread: &str, run: &str) -> Option<&ApprovalDecision> {
+        let key = owner(call, thread, run);
+        self.resolved
+            .iter()
+            .find(|(o, _)| *o == key)
+            .map(|(_, d)| d)
+    }
+
+    /// The (tool, thread) pairs a response asked to always allow.
+    pub fn always_allowed(&self) -> &[(String, String)] {
+        &self.always_allow
+    }
+
+    /// Parks a tool suspension.
+    pub fn register_suspension(&mut self, call: &str, thread: &str, run: &str) {
+        let owner = owner(call, thread, run);
+        if self.suspensions.iter().any(|s| s.owner == owner) {
+            return;
+        }
+        self.suspensions.push(Suspension {
+            owner,
+            claimed: false,
+        });
+    }
+
+    /// Whether the exact suspension is parked.
+    pub fn has_suspension(&self, call: &str, thread: &str, run: &str) -> bool {
+        let key = owner(call, thread, run);
+        self.suspensions.iter().any(|s| s.owner == key)
+    }
+
+    /// The single suspension the call and run name, or none when the filter
+    /// matches zero or several parked suspensions (JS `resolveAddress`).
+    fn resolve_suspension(&self, call: Option<&str>, run: Option<&str>) -> Option<usize> {
+        let mut found = self
+            .suspensions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.owner.matches(call, None, run))
+            .map(|(i, _)| i);
+        let index = found.next()?;
+        found.next().is_none().then_some(index)
+    }
+
+    /// Claims the suspension a resume would target. A suspension can be
+    /// claimed once; a second claim is rejected.
+    pub fn claim_suspension(&mut self, call: Option<&str>, run: Option<&str>) -> Value {
+        let Some(index) = self.resolve_suspension(call, run) else {
+            return json!({ "accepted": false, "reason": "no_pending_suspension" });
+        };
+        let suspension = &mut self.suspensions[index];
+        if suspension.claimed {
             return json!({ "accepted": false, "reason": "not_pending" });
         }
-
-        if matching_keys.len() > 1 {
-            return json!({ "accepted": false, "reason": "ambiguous_tool_call" });
-        }
-
-        let key = match matching_keys.pop() {
-            Some(k) => k,
-            None => {
-                return json!({ "accepted": false, "reason": "not_pending" });
-            }
-        };
-        if let Some(shared) = self.gates.get(&key) {
-            let decision = match response.decision.as_str() {
-                "approve" | "always_allow_category" => ApprovalDecision::Approved,
-                "decline" => ApprovalDecision::Denied {
-                    reason: "declined".to_owned(),
-                },
-                // Suspend is handled by the suspension system, not the approval gate.
-                // Treat as approve for the gate resolution.
-                "suspend" => ApprovalDecision::Approved,
-                _ => ApprovalDecision::Approved,
-            };
-            if let Ok(mut guard) = shared.state.lock() {
-                guard.decision = Some(decision);
-                shared.notify.notify_one();
-            }
-            self.gates.remove(&key);
-            return json!({ "accepted": true });
-        }
-
-        json!({ "accepted": false, "reason": "not_pending" })
+        suspension.claimed = true;
+        json!({
+            "accepted": true,
+            "toolCallId": suspension.owner.call,
+            "runId": suspension.owner.run,
+        })
     }
 
-    /// Whether a gate is parked.
-    pub fn is_armed(
-        &self,
-        tool_call_id: Option<&str>,
-        thread_id: Option<&str>,
-        run_id: Option<&str>,
-    ) -> bool {
-        if tool_call_id.is_none() && thread_id.is_none() && run_id.is_none() {
-            return !self.gates.is_empty();
-        }
-        for shared in self.gates.values() {
-            if let Ok(guard) = shared.state.lock() {
-                let matches = (tool_call_id.is_none()
-                    || tool_call_id
-                        .map(|t| guard.tool_call_id == t)
-                        .is_some_and(|m| m))
-                    && (thread_id.is_none()
-                        || thread_id.map(|t| guard.thread_id == t).is_some_and(|m| m))
-                    && (run_id.is_none() || run_id.map(|r| guard.run_id == r).is_some_and(|m| m));
-                if matches {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    /// Park a tool suspension awaiting resume.
-    pub fn register_suspension(&mut self, tool_call_id: &str, thread_id: &str, run_id: &str) {
-        let key = Self::suspension_key(tool_call_id, thread_id, run_id);
-        self.suspensions.insert(
-            key,
-            ParkedSuspension {
-                tool_call_id: tool_call_id.to_owned(),
-                thread_id: thread_id.to_owned(),
-                run_id: run_id.to_owned(),
-                claimed: false,
-            },
-        );
-    }
-
-    /// Claim the parked suspension a respondToToolSuspension call would resume.
-    pub fn claim_tool_suspension(
+    /// Resumes the suspension the call and run name. Resuming removes the
+    /// suspension and records the delivery; with no unique target nothing happens.
+    pub fn respond_to_suspension(
         &mut self,
-        tool_call_id: Option<&str>,
-        thread_id: Option<&str>,
-        run_id: Option<&str>,
-    ) -> Value {
-        let mut matching_keys = Vec::new();
-        for (key, suspension) in self.suspensions.iter() {
-            let matches = (tool_call_id.is_none()
-                || tool_call_id
-                    .map(|t| suspension.tool_call_id == t)
-                    .is_some_and(|m| m))
-                && (thread_id.is_none()
-                    || thread_id
-                        .map(|t| suspension.thread_id == t)
-                        .is_some_and(|m| m))
-                && (run_id.is_none() || run_id.map(|r| suspension.run_id == r).is_some_and(|m| m));
-            if matches {
-                matching_keys.push(key.clone());
-            }
-        }
-
-        if matching_keys.is_empty() {
-            return json!({ "accepted": false, "reason": "no_pending_suspension" });
-        }
-
-        if matching_keys.len() > 1 {
-            return json!({ "accepted": false, "reason": "ambiguous_suspension" });
-        }
-
-        let key = match matching_keys.pop() {
-            Some(k) => k,
-            None => {
-                return json!({ "accepted": false, "reason": "not_pending" });
-            }
+        data: Value,
+        call: Option<&str>,
+        run: Option<&str>,
+    ) -> Option<Resume> {
+        let index = self.resolve_suspension(call, run)?;
+        let suspension = self.suspensions.remove(index);
+        let resume = Resume {
+            call: suspension.owner.call,
+            run: suspension.owner.run,
+            data,
         };
-        if let Some(suspension) = self.suspensions.get_mut(&key) {
-            if suspension.claimed {
-                return json!({ "accepted": false, "reason": "not_pending" });
-            }
-            suspension.claimed = true;
-            json!({
-                "accepted": true,
-                "toolCallId": suspension.tool_call_id,
-                "address": {
-                    "toolCallId": suspension.tool_call_id,
-                    "threadId": suspension.thread_id,
-                    "runId": suspension.run_id,
-                },
-            })
-        } else {
-            json!({ "accepted": false, "reason": "not_pending" })
-        }
+        self.resumes.push(resume.clone());
+        Some(resume)
     }
 
-    /// Respond to a parked tool suspension. Resumes without error if the
-    /// suspension is not found (stale response).
-    pub fn respond_to_tool_suspension(
-        &mut self,
-        resume_data: Value,
-        tool_call_id: Option<&str>,
-        thread_id: Option<&str>,
-        run_id: Option<&str>,
-    ) {
-        let mut matching_keys = Vec::new();
-        for (key, suspension) in self.suspensions.iter() {
-            let matches = (tool_call_id.is_none()
-                || tool_call_id
-                    .map(|t| suspension.tool_call_id == t)
-                    .is_some_and(|m| m))
-                && (thread_id.is_none()
-                    || thread_id
-                        .map(|t| suspension.thread_id == t)
-                        .is_some_and(|m| m))
-                && (run_id.is_none() || run_id.map(|r| suspension.run_id == r).is_some_and(|m| m));
-            if matches {
-                matching_keys.push(key.clone());
-            }
-        }
-
-        if matching_keys.is_empty() {
-            return;
-        }
-
-        let key = match matching_keys.pop() {
-            Some(k) => k,
-            None => return,
-        };
-        self.suspensions.remove(&key);
-        let _ = resume_data;
-    }
-
-    /// Count of parked suspensions (for testing).
-    pub fn suspension_count(&self) -> usize {
-        self.suspensions.len()
-    }
-
-    /// Count of parked gates (for testing).
-    pub fn gate_count(&self) -> usize {
-        self.gates.len()
-    }
-
-    /// Set a decision for a call (used by the test harness).
-    pub fn set_decision(&mut self, tool_call_id: &str, decision: ApprovalDecision) {
-        // If the gate is already parked, resolve it immediately.
-        let key = Self::gate_key(tool_call_id, "thread-1", "run-1");
-        if let Some(shared) = self.gates.get(&key) {
-            if let Ok(mut guard) = shared.state.lock() {
-                guard.decision = Some(decision);
-                shared.notify.notify_one();
-            }
-        } else {
-            // Store for later resolution when the gate is armed.
-            self.pending_decisions.insert(key, decision);
-        }
+    /// Every resume delivered so far, in order.
+    pub fn resumes(&self) -> &[Resume] {
+        &self.resumes
     }
 }
 
-/// The approval gate that uses the ApprovalRegistry.
-#[derive(Default)]
+fn owner(call: &str, thread: &str, run: &str) -> Owner {
+    Owner {
+        call: call.to_owned(),
+        thread: thread.to_owned(),
+        run: run.to_owned(),
+    }
+}
+
+/// The approval gate a turn uses for one thread and run.
 pub struct ParkingApprovalGate {
     registry: ApprovalRegistry,
+    thread: String,
+    run: String,
 }
 
 impl ParkingApprovalGate {
-    pub fn set_registry(&mut self, registry: ApprovalRegistry) {
-        self.registry = registry;
+    pub fn new(registry: ApprovalRegistry, thread: &str, run: &str) -> Self {
+        Self {
+            registry,
+            thread: thread.to_owned(),
+            run: run.to_owned(),
+        }
     }
 
     pub fn registry(&self) -> &ApprovalRegistry {
@@ -372,13 +277,24 @@ impl ParkingApprovalGate {
 }
 
 impl ApprovalGate for ParkingApprovalGate {
-    fn decide(&mut self, call_id: &str, name: &str, args: &Value) -> ApprovalDecision {
-        self.registry.arm(call_id, "thread-1", "run-1");
-        let decision = self
+    /// Returns the delivered decision for this call. If none was delivered the
+    /// gate is parked and the call fails pending; no decision is assumed.
+    fn decide(
+        &mut self,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<ApprovalDecision, FactoryError> {
+        if let Some(decision) = self
             .registry
-            .wait_for_approval(call_id, "thread-1", "run-1");
-        let _ = name;
-        let _ = args;
-        decision
+            .take_decision(call_id, &self.thread, &self.run)
+        {
+            return Ok(decision);
+        }
+        self.registry
+            .arm(call_id, name, &self.thread, &self.run, args);
+        Err(FactoryError::new(format!(
+            "approval for tool call {call_id} is pending"
+        )))
     }
 }

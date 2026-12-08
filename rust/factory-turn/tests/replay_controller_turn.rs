@@ -14,11 +14,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use factory_turn::FactoryError;
-use factory_turn::approval_park::{ApprovalRegistry, ParkingApprovalGate};
 use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
     ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps,
-    send,
+    TurnRecord, send,
 };
 use factory_turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -27,7 +26,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/controller_turn.json");
 const THREAD_FIXTURE: &str = include_str!("fixtures/thread_history.json");
-const APPROVAL_FIXTURE: &str = include_str!("fixtures/approval_controller.json");
+const APPROVAL_FIXTURE: &str = include_str!("fixtures/approval_turns.json");
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
 
 /// Serves the capture's scripted steps in order and records each request body.
@@ -122,7 +121,8 @@ impl ToolRunner for EchoTools {
 }
 
 /// Answers every approval request with the case's captured decision, validating
-/// the call id, tool name, and args match what the case captured.
+/// the call id, tool name, and args match what the case captured. A mismatch
+/// fails the turn with an error rather than panicking.
 struct CaseDecision {
     decline: Option<String>,
     expected_call_id: Option<String>,
@@ -130,30 +130,37 @@ struct CaseDecision {
     expected_args: Option<Value>,
 }
 
-#[allow(clippy::panic)]
 impl ApprovalGate for CaseDecision {
-    fn decide(&mut self, call_id: &str, name: &str, args: &Value) -> ApprovalDecision {
-        if let Some(expected) = &self.expected_call_id
-            && call_id != expected
-        {
-            panic!("approval call id mismatch: got {call_id}, expected {expected}");
-        }
-        if let Some(expected) = &self.expected_name
-            && name != expected
-        {
-            panic!("approval tool name mismatch: got {name}, expected {expected}");
-        }
+    fn decide(
+        &mut self,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<ApprovalDecision, FactoryError> {
+        check_expected("call id", call_id, self.expected_call_id.as_deref())?;
+        check_expected("tool name", name, self.expected_name.as_deref())?;
         if let Some(expected) = &self.expected_args
             && args != expected
         {
-            panic!("approval args mismatch: got {args}, expected {expected}");
+            return Err(FactoryError::new(format!(
+                "approval args mismatch: got {args}, expected {expected}"
+            )));
         }
-        match &self.decline {
+        Ok(match &self.decline {
             Some(reason) => ApprovalDecision::Denied {
                 reason: reason.clone(),
             },
             None => ApprovalDecision::Approved,
-        }
+        })
+    }
+}
+
+fn check_expected(what: &str, got: &str, expected: Option<&str>) -> Result<(), FactoryError> {
+    match expected {
+        Some(expected) if got != expected => Err(FactoryError::new(format!(
+            "approval {what} mismatch: got {got}, expected {expected}"
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -769,7 +776,21 @@ fn approval_expectations(case: &Value) -> (Option<String>, Option<String>, Optio
     (call_id, tool_name, args)
 }
 
-fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
+/// What one approval turn produced, before the comparison with the capture.
+struct ApprovalRun {
+    record: TurnRecord,
+    bodies: Vec<Value>,
+    runs: usize,
+    ids: QueueIds,
+}
+
+/// Runs one captured approval turn with the given history and row sink.
+fn run_approval_case(
+    fixture: &Value,
+    case: &Value,
+    history: &dyn ThreadHistory,
+    sink: &mut dyn RowSink,
+) -> Result<ApprovalRun, Box<dyn Error>> {
     let config = case_config(fixture, case)?;
     let input = case["input"].as_str().ok_or("input is not a string")?;
     let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
@@ -784,25 +805,13 @@ fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
         next: 0,
     };
     let mut tools = EchoTools::default();
-    let (expected_call_id, _expected_name, _expected_args) = approval_expectations(case);
-
-    // Use the approval registry.
-    let registry = ApprovalRegistry::default();
-    let mut approval = ParkingApprovalGate::default();
-    approval.set_registry(registry);
-
-    // Set the decision for the expected call before the turn runs.
-    if let Some(call_id) = &expected_call_id {
-        let decision = match decline_reason(case) {
-            Some(reason) => ApprovalDecision::Denied { reason },
-            None => ApprovalDecision::Approved,
-        };
-        approval.registry_mut().set_decision(call_id, decision);
-    }
-
-    let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
-    let history = StoredRows(stored.clone());
-    let mut sink = SavedRows::default();
+    let (expected_call_id, expected_name, expected_args) = approval_expectations(case);
+    let mut approval = CaseDecision {
+        decline: decline_reason(case),
+        expected_call_id,
+        expected_name,
+        expected_args,
+    };
     let record = send(
         &config,
         input,
@@ -813,20 +822,78 @@ fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
             tools: &mut tools,
             approval: &mut approval,
             cancel: Arc::clone(&abort_flag),
-            history: &history,
-            sink: &mut sink,
+            history,
+            sink,
         },
     )?;
-    events.extend(record.events);
-    rows.extend(record.rows);
-    stored.extend(sink.0);
-    check_tool_runs(case, tools.runs)?;
+    Ok(ApprovalRun {
+        record,
+        bodies: provider.bodies.into_inner(),
+        runs: tools.runs,
+        ids,
+    })
+}
 
-    // Validate that the approval gate was armed and the decision was applied.
-    // The gate is resolved inline by the ApprovalGate::decide method, so we
-    // just check that the turn completed with the correct decision.
+fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
+    let mut sink = SavedRows::default();
+    let run = run_approval_case(fixture, case, &StoredRows(Vec::new()), &mut sink)?;
+    check_tool_runs(case, run.runs)?;
+    check_outputs(
+        case,
+        &run.bodies,
+        run.record.events,
+        run.record.rows,
+        &sink.0,
+        &run.ids,
+    )
+}
 
-    check_outputs(case, &provider.bodies.borrow(), events, rows, &stored, &ids)
+/// A row sink whose save fails: the turn must fail rather than drop its rows.
+struct FailingSink;
+
+impl RowSink for FailingSink {
+    fn save(&mut self, _rows: &[Value]) -> Result<(), FactoryError> {
+        Err(FactoryError::new("sink unavailable"))
+    }
+}
+
+/// A thread history whose read fails: the turn must fail rather than run
+/// with an empty history.
+struct FailingHistory;
+
+impl ThreadHistory for FailingHistory {
+    fn stored_rows(&self) -> Result<Vec<Value>, FactoryError> {
+        Err(FactoryError::new("history unavailable"))
+    }
+}
+
+fn first_approval_case(fixture: &Value) -> Result<&Value, Box<dyn Error>> {
+    fixture["cases"]
+        .as_array()
+        .and_then(|cases| cases.first())
+        .ok_or_else(|| "approval fixture has no cases".into())
+}
+
+#[test]
+fn failing_sink_fails_the_turn() -> TestResult {
+    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+    let case = first_approval_case(&fixture)?;
+    let mut sink = FailingSink;
+    if run_approval_case(&fixture, case, &StoredRows(Vec::new()), &mut sink).is_ok() {
+        return Err("turn succeeded although the sink failed to save".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn failing_history_fails_the_turn() -> TestResult {
+    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+    let case = first_approval_case(&fixture)?;
+    let mut sink = SavedRows::default();
+    if run_approval_case(&fixture, case, &FailingHistory, &mut sink).is_ok() {
+        return Err("turn succeeded although the history read failed".into());
+    }
+    Ok(())
 }
 
 /// Mutation proofs: deliberately corrupt the actual output and verify the

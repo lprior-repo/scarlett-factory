@@ -44,7 +44,12 @@ pub enum ApprovalDecision {
 
 /// Decides whether a requested tool call may run.
 pub trait ApprovalGate {
-    fn decide(&mut self, call_id: &str, name: &str, args: &Value) -> ApprovalDecision;
+    fn decide(
+        &mut self,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<ApprovalDecision, FactoryError>;
 }
 
 /// A finished call: the part it stores and the content its tool message sends.
@@ -604,7 +609,11 @@ impl Turn<'_> {
             "toolName": call.name,
             "args": call.args,
         }));
-        match self.deps.approval.decide(&call.id, &call.name, &call.args) {
+        match self
+            .deps
+            .approval
+            .decide(&call.id, &call.name, &call.args)?
+        {
             ApprovalDecision::Approved => self.run_approved(thread, mid, index, call, now, true),
             ApprovalDecision::Denied { reason } => {
                 Ok(self.deny_call(thread, mid, index, call, &reason, now))

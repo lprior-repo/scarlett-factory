@@ -1,219 +1,222 @@
-use factory_turn::approval_park::{ApprovalRegistry, ApprovalResponse};
-use serde_json::json;
+//! Replays `fixtures/approval_controller.json`, captured from the installed
+//! `@mastra/core` AgentController by `tests/capture/approval_capture.mjs`, against
+//! the port's approval registry. Each scenario's operations run in order; the
+//! returned values, parked rows, claim results, resume deliveries, and gate
+//! decisions must equal what the JS controller returned.
 
-#[test]
-fn test_absent_decision_returns_approved() {
+use std::error::Error;
+
+use factory_turn::approval_park::{ApprovalRegistry, ParkingApprovalGate, Resume};
+use factory_turn::controller_turn::{ApprovalDecision, ApprovalGate};
+use serde_json::{Value, json};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const FIXTURE: &str = include_str!("fixtures/approval_controller.json");
+/// Number of scenarios the capture driver emits. A change here means the
+/// fixture was recaptured and the port's coverage must be re-read.
+const SCENARIO_COUNT: usize = 22;
+const THREAD: &str = "<thread>";
+const TOOL: &str = "echo";
+
+fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str)
+}
+
+fn scenarios() -> Result<Vec<Value>, Box<dyn Error>> {
+    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    let scenarios = fixture["scenarios"]
+        .as_array()
+        .ok_or("scenarios is not an array")?
+        .clone();
+    if scenarios.len() != SCENARIO_COUNT {
+        return Err(format!(
+            "expected {SCENARIO_COUNT} scenarios, fixture has {}",
+            scenarios.len()
+        )
+        .into());
+    }
+    Ok(scenarios)
+}
+
+/// Runs one captured operation against the registry and returns the value the
+/// port produced in the same shape the capture recorded it.
+fn run_op(registry: &mut ApprovalRegistry, op: &str, args: &Value) -> Result<Value, String> {
+    match op {
+        "ctrlRespond" => Ok(registry.respond(
+            str_arg(args, "decision"),
+            str_arg(args, "toolCallId").unwrap_or_default(),
+            None,
+            None,
+        )),
+        "respond" => Ok(registry.respond(
+            str_arg(args, "decision"),
+            str_arg(args, "toolCallId").unwrap_or_default(),
+            str_arg(args, "threadId"),
+            str_arg(args, "runId"),
+        )),
+        "isArmed" => Ok(json!(registry.is_armed(
+            str_arg(args, "toolCallId"),
+            Some(str_arg(args, "threadId").unwrap_or(THREAD)),
+            str_arg(args, "runId"),
+        ))),
+        "list" => Ok(Value::Array(
+            registry
+                .parked()
+                .into_iter()
+                .map(|(call, tool, thread, run, _)| {
+                    json!({ "toolCallId": call, "toolName": tool, "threadId": thread, "runId": run })
+                })
+                .collect(),
+        )),
+        "claim" => Ok(registry.claim_suspension(
+            str_arg(args, "toolCallId"),
+            str_arg(args, "runId"),
+        )),
+        "resume" => {
+            registry.respond_to_suspension(
+                args["resumeData"].clone(),
+                str_arg(args, "toolCallId"),
+                str_arg(args, "runId"),
+            );
+            Ok(json!("returned"))
+        }
+        "hasSusp" => Ok(json!(registry.has_suspension(
+            str_arg(args, "toolCallId").unwrap_or_default(),
+            THREAD,
+            str_arg(args, "runId").unwrap_or_default(),
+        ))),
+        other => Err(format!("unknown captured op {other}")),
+    }
+}
+
+fn resume_json(resume: &Resume) -> Value {
+    json!({ "runId": resume.run, "toolCallId": resume.call, "resumeData": resume.data })
+}
+
+/// The gate decision label the capture recorded for an armed slot.
+fn decision_label(decision: Option<&ApprovalDecision>) -> &'static str {
+    match decision {
+        Some(ApprovalDecision::Approved) => "approve",
+        Some(ApprovalDecision::Denied { .. }) => "decline",
+        None => "pending",
+    }
+}
+
+fn replay(scenario: &Value) -> TestResult {
+    let name = scenario["name"].as_str().unwrap_or_default();
     let mut registry = ApprovalRegistry::default();
-    registry.arm("call-1", "thread-1", "run-1");
+    let arms = scenario["gates"].as_array().cloned().unwrap_or_default();
+    for slot in &arms {
+        let call = slot["toolCallId"].as_str().unwrap_or_default();
+        let run = slot["runId"].as_str().unwrap_or_default();
+        registry.arm(call, TOOL, THREAD, run, &Value::Null);
+    }
+    for (call, run) in suspensions(scenario) {
+        registry.register_suspension(&call, THREAD, &run);
+    }
+    let ops = scenario["ops"].as_array().cloned().unwrap_or_default();
+    for (index, record) in ops.iter().enumerate() {
+        let op = record["op"].as_str().unwrap_or_default();
+        let args = &record["args"];
+        let got = run_op(&mut registry, op, args).map_err(|e| format!("{name} op {index}: {e}"))?;
+        let want = match record.get("error") {
+            Some(error) => return Err(format!("{name} op {index}: JS threw {error}").into()),
+            None => &record["out"],
+        };
+        if &got != want {
+            return Err(format!("{name} op {index} {op}: got {got}, JS returned {want}").into());
+        }
+    }
+    for slot in &arms {
+        let call = slot["toolCallId"].as_str().unwrap_or_default();
+        let run = slot["runId"].as_str().unwrap_or_default();
+        let want = slot["decision"].as_str().unwrap_or_default();
+        let got = decision_label(registry.decision_for(call, THREAD, run));
+        if got != want {
+            return Err(format!("{name} gate {call}/{run}: got {got}, JS decided {want}").into());
+        }
+    }
+    let want_resumes = scenario["resumeCalls"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let got_resumes: Vec<Value> = registry.resumes().iter().map(resume_json).collect();
+    if got_resumes != want_resumes {
+        return Err(format!("{name}: resumes {got_resumes:?}, JS sent {want_resumes:?}").into());
+    }
+    Ok(())
+}
 
-    // Without any decision set, wait_for_approval would block forever.
-    // This tests that the gate was armed correctly.
-    assert_eq!(registry.gate_count(), 1);
+/// The suspensions a scenario registers, read back from its `ask_user` claims
+/// and resume targets. The capture registers each named pair before its ops.
+fn suspensions(scenario: &Value) -> Vec<(String, String)> {
+    scenario["suspensions"]
+        .as_array()
+        .map(|pairs| {
+            pairs
+                .iter()
+                .filter_map(|p| Some((p[0].as_str()?.to_owned(), p[1].as_str()?.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[test]
-fn test_unknown_decision_string_defaults_to_approved() {
-    let mut registry = ApprovalRegistry::default();
-    registry.arm("call-1", "thread-1", "run-1");
-
-    let result = registry.respond_to_tool_approval(
-        Some("call-1"),
-        None,
-        None,
-        ApprovalResponse {
-            decision: "unknown".to_owned(),
-        },
-    );
-
-    // Should be accepted.
-    assert_eq!(result, json!({ "accepted": true }));
+fn captured_scenarios_match_js_controller() -> TestResult {
+    for scenario in scenarios()? {
+        replay(&scenario)?;
+    }
+    Ok(())
 }
 
 #[test]
-fn test_decline_decision_stored_and_delivered() {
+fn parking_gate_waits_for_delivered_decision() -> TestResult {
     let mut registry = ApprovalRegistry::default();
-    registry.arm("call-1", "thread-1", "run-1");
+    registry.arm("call-1", TOOL, THREAD, "run-1", &json!({ "text": "hi" }));
+    let mut gate = ParkingApprovalGate::new(registry, THREAD, "run-1");
+    if gate
+        .decide("call-1", TOOL, &json!({ "text": "hi" }))
+        .is_ok()
+    {
+        return Err("decide returned a decision before one was delivered".into());
+    }
+    gate.registry_mut()
+        .respond(Some("decline"), "call-1", Some(THREAD), Some("run-1"));
+    let decision = gate.decide("call-1", TOOL, &json!({ "text": "hi" }))?;
+    if decision
+        != (ApprovalDecision::Denied {
+            reason: "Tool call was not approved by the user".to_owned(),
+        })
+    {
+        return Err(format!("decline delivered {decision:?}").into());
+    }
+    Ok(())
+}
 
-    let result = registry.respond_to_tool_approval(
-        Some("call-1"),
-        None,
-        None,
-        ApprovalResponse {
-            decision: "decline".to_owned(),
-        },
-    );
-
-    assert_eq!(result, json!({ "accepted": true }));
+fn declined_for(thread: &str, run: &str) -> ApprovalRegistry {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("call-1", TOOL, thread, run, &json!({}));
+    registry.respond(Some("decline"), "call-1", Some(thread), Some(run));
+    registry
 }
 
 #[test]
-fn test_respond_unknown_id_returns_not_pending() {
-    let mut registry = ApprovalRegistry::default();
-
-    let result = registry.respond_to_tool_approval(
-        Some("unknown-call"),
-        None,
-        None,
-        ApprovalResponse {
-            decision: "approve".to_owned(),
-        },
-    );
-
-    assert_eq!(
-        result,
-        json!({ "accepted": false, "reason": "not_pending" })
-    );
-}
-
-#[test]
-fn test_respond_stale_id_returns_stale_tool_call() {
-    let mut registry = ApprovalRegistry::default();
-    registry.arm("call-1", "thread-1", "run-1");
-
-    let result = registry.respond_to_tool_approval(
-        Some("unknown-call"),
-        None,
-        None,
-        ApprovalResponse {
-            decision: "approve".to_owned(),
-        },
-    );
-
-    assert_eq!(
-        result,
-        json!({ "accepted": false, "reason": "stale_tool_call" })
-    );
-}
-
-#[test]
-fn test_arm_is_idempotent() {
-    let mut registry = ApprovalRegistry::default();
-    registry.arm("call-1", "thread-1", "run-1");
-    registry.arm("call-1", "thread-1", "run-1");
-
-    assert_eq!(registry.gate_count(), 1);
-}
-
-#[test]
-fn test_respond_to_tool_suspension_matches_tool_call_id() {
-    let mut registry = ApprovalRegistry::default();
-    registry.register_suspension("call-1", "thread-1", "run-1");
-    registry.register_suspension("call-2", "thread-1", "run-1");
-
-    // Respond to one specific call.
-    registry.respond_to_tool_suspension(
-        json!({ "action": "approved" }),
-        Some("call-1"),
-        None,
-        None,
-    );
-
-    // call-1 should be removed, call-2 should remain.
-    assert_eq!(registry.suspension_count(), 1);
-}
-
-#[test]
-fn test_respond_to_tool_suspension_matches_run_id() {
-    let mut registry = ApprovalRegistry::default();
-    registry.register_suspension("call-1", "thread-1", "run-1");
-    registry.register_suspension("call-1", "thread-1", "run-2");
-
-    // Respond to one specific run.
-    registry.respond_to_tool_suspension(
-        json!({ "action": "approved" }),
-        Some("call-1"),
-        None,
-        Some("run-1"),
-    );
-
-    // run-1 should be removed, run-2 should remain.
-    assert_eq!(registry.suspension_count(), 1);
-}
-
-#[test]
-fn test_claims_prevent_double_response() {
-    let mut registry = ApprovalRegistry::default();
-    registry.register_suspension("call-1", "thread-1", "run-1");
-
-    let result1 = registry.claim_tool_suspension(Some("call-1"), None, None);
-    assert_eq!(result1["accepted"], true);
-
-    let result2 = registry.claim_tool_suspension(Some("call-1"), None, None);
-    // Second claim should fail because it's already claimed.
-    assert_eq!(result2["accepted"], false);
-}
-
-#[test]
-fn test_respond_unknown_suspension_returns_no_pending() {
-    let mut registry = ApprovalRegistry::default();
-
-    let result = registry.claim_tool_suspension(Some("unknown-call"), None, None);
-    assert_eq!(
-        result,
-        json!({ "accepted": false, "reason": "no_pending_suspension" })
-    );
-}
-
-#[test]
-fn test_respond_to_unknown_suspension_does_not_error() {
-    let mut registry = ApprovalRegistry::default();
-
-    // Should not panic or throw.
-    registry.respond_to_tool_suspension(
-        json!({ "action": "approved" }),
-        Some("unknown-suspension"),
-        None,
-        None,
-    );
-}
-
-#[test]
-fn test_parked_suspension_address_included() {
-    let mut registry = ApprovalRegistry::default();
-    registry.register_suspension("call-1", "thread-1", "run-1");
-
-    let result = registry.claim_tool_suspension(Some("call-1"), None, None);
-
-    assert_eq!(result["address"]["toolCallId"], "call-1");
-    assert_eq!(result["address"]["threadId"], "thread-1");
-    assert_eq!(result["address"]["runId"], "run-1");
-}
-
-#[test]
-fn test_multiple_gates_can_be_parked() {
-    let mut registry = ApprovalRegistry::default();
-    registry.arm("call-1", "thread-1", "run-1");
-    registry.arm("call-2", "thread-1", "run-1");
-
-    assert_eq!(registry.gate_count(), 2);
-
-    // Respond to one, the other is still parked.
-    registry.respond_to_tool_approval(
-        Some("call-1"),
-        None,
-        None,
-        ApprovalResponse {
-            decision: "approve".to_owned(),
-        },
-    );
-
-    assert_eq!(registry.gate_count(), 1);
-}
-
-#[test]
-fn test_gate_removed_after_decision_delivered() {
-    let mut registry = ApprovalRegistry::default();
-    registry.arm("call-1", "thread-1", "run-1");
-
-    registry.respond_to_tool_approval(
-        Some("call-1"),
-        None,
-        None,
-        ApprovalResponse {
-            decision: "approve".to_owned(),
-        },
-    );
-
-    // Gate should be removed after decision is delivered.
-    assert_eq!(registry.gate_count(), 0);
+fn parking_gate_keys_thread_and_run_without_swapping() -> TestResult {
+    let mut swapped =
+        ParkingApprovalGate::new(declined_for("thread-a", "run-b"), "run-b", "thread-a");
+    if swapped.decide("call-1", TOOL, &json!({})).is_ok() {
+        return Err("a gate keyed by swapped thread and run received the decision".into());
+    }
+    let mut exact =
+        ParkingApprovalGate::new(declined_for("thread-a", "run-b"), "thread-a", "run-b");
+    let decision = exact.decide("call-1", TOOL, &json!({}))?;
+    if decision
+        != (ApprovalDecision::Denied {
+            reason: "Tool call was not approved by the user".to_owned(),
+        })
+    {
+        return Err(format!("exact thread and run delivered {decision:?}").into());
+    }
+    Ok(())
 }
