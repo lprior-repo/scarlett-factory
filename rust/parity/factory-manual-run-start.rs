@@ -79,6 +79,13 @@ pub(super) trait RunStartController {
         key: &str,
         value: &Value,
     ) -> Result<(), ControllerError>;
+    /// `permissions.setForTool({toolName, policy})` on the live session `session`.
+    async fn set_tool_policy(
+        &self,
+        session: &str,
+        tool: &str,
+        policy: &str,
+    ) -> Result<(), ControllerError>;
     /// `hydrateFactorySession(session, ..)`: the model the session settled on.
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError>;
     /// A call whose result the coordinator does not read.
@@ -170,6 +177,24 @@ impl RunStartController for JournalController {
             .get_session(session)
             .ok_or_else(|| ControllerError::NotLive(session.to_owned()))?;
         live.state().merge(state);
+        Ok(())
+    }
+
+    async fn set_tool_policy(
+        &self,
+        session: &str,
+        tool: &str,
+        policy: &str,
+    ) -> Result<(), ControllerError> {
+        self.record(
+            "permissions.setForTool",
+            vec![json!({"toolName": tool, "policy": policy})],
+        )?;
+        let live = self
+            .sessions
+            .get_session(session)
+            .ok_or_else(|| ControllerError::NotLive(session.to_owned()))?;
+        live.state().set_policy(tool, policy);
         Ok(())
     }
 
@@ -348,10 +373,7 @@ pub(super) async fn start(
         )));
     }
     controller
-        .call(
-            "permissions.setForTool",
-            vec![json!({"toolName": "factory_report_outcome", "policy": "allow"})],
-        )
+        .set_tool_policy(request.session, "factory_report_outcome", "allow")
         .await?;
     controller
         .rename_thread(request.session, request.thread_title, false)
