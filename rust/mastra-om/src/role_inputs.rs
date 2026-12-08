@@ -181,11 +181,19 @@ pub fn route_memory(route: &[RouteEntry], mut resolves: impl FnMut(&str) -> bool
 }
 
 /// The factory memory settings request context (`mastra__factoryMemorySettings`).
+///
+/// Set by the Factory's `loadMemorySettings` (`@mastra/factory` dist/factory.js L1054-1057):
+/// `requestContext.set("mastra__factoryMemorySettings", await memorySettingsStorage.get(rowKey))`.
+/// The value is the raw PG row or `null` when no row exists, so a `Settings` value with no ids is
+/// normal and resolves to `auto`. It is loaded per request from `factory.js` L1280 (no Factory
+/// processor) and from `rules/processor.js` L248-263 (prepare, processInput, processInputStep).
+/// A failed load stores the sentinel `{status: "unavailable"}` (`rules/processor.js` L202-208).
+/// The row key is built by `factory.js` L1025-1052; `factory_project_settings_user_id` gives its user part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FactoryMemory {
-    /// The stored row could not be read; memory falls back to `auto`.
+    /// The load failed; memory falls back to `auto` (`rules/processor.js` L202-208).
     Unavailable,
-    /// The org/user row, as `{observerModelId, reflectorModelId}`.
+    /// The org/user row, read as `{observerModelId, reflectorModelId}`.
     Settings(FactoryMemorySettings),
 }
 
@@ -196,8 +204,18 @@ pub struct FactoryMemorySettings {
     pub reflector_model_id: Option<String>,
 }
 
-/// Reads the factory memory settings for one org and user from the memory-settings store.
-/// A store error is `Unavailable`; a missing row carries no role ids.
+/// The memory-settings user id for a factory project: `factory-project:<id>`
+/// (`@mastra/factory` dist/storage/domains/projects/base.js L27, `factoryProjectSettingsUserId`).
+pub fn factory_project_settings_user_id(factory_project_id: &str) -> String {
+    format!("factory-project:{factory_project_id}")
+}
+
+/// The user id used when no factory project or tenant scope applies.
+pub const LOCAL_SCOPE: &str = "local";
+
+/// Reads the factory memory settings row for one org and user (`memorySettingsStorage.get`).
+/// A store error is `Unavailable`; a missing row (`null` in the dist) carries no role ids.
+/// The caller passes the user id from `factory_project_settings_user_id`, or `LOCAL_SCOPE`.
 pub fn factory_memory(store: &impl OmSettingsStore, org_id: &str, user_id: &str) -> FactoryMemory {
     match store.get(org_id, user_id) {
         Ok(record) => {
