@@ -663,7 +663,6 @@ Divergence: the stub returns one response id for every step, so the continuation
 
 Divergences and not ported:
 
-<<<<<<< HEAD
 - `replay_controller_turn.rs` uses a scripted provider, so it compares only the JSON bodies. Path, bearer header and SSE framing are covered by the HTTP replay below.
 - Retry rules are in `src/retry.rs` (`RetryPolicy`, `is_retryable`, `retry_delay_ms`), shared by `src/http_provider.rs` and `src/messages_provider.rs`.
 - HTTP adapter: `src/http_provider.rs` (`HttpChatProvider`, ureq 3.5.2). It POSTs `{base}/chat/completions` with bearer auth and the JSON body. A 2xx answer is read lazily as `data:` lines up to `data: [DONE]`. A non-2xx answer is returned whole as `ChatReply::Status`. A transport failure is `Err`. Retries follow `retryWithExponentialBackoffRespectingRetryHeaders` for status answers only: `408`, `409`, `429` and `5xx` up to two retries, with a 2 s base delay doubled per attempt, and a shorter `retry-after-ms` or `retry-after` (seconds) header replacing the delay. HTTP-date `retry-after` values are not parsed. Transport errors are not retried. Timeouts: none are configured, which matches the JS controller, which sets none; ureq 3.5.2 has no default global or phase timeout. Node's fetch (undici) applies its own default header and body timeouts; those are not captured or reproduced. `tests/replay_http_provider.rs` replays both 503 cases from `fixtures/http_retry.json` (captured by `/tmp/s4cap/ctrl/capture10.mjs`, not committed). `tests/replay_http_provider.rs` serves the captured `plain` (SSE) and `provider-error` (401) cases from `fixtures/controller_turn.json` over loopback. It checks the received path, bearer header and body exactly, the streamed chunks against the capture, and the refusal's status, url, content-type and body.
@@ -680,7 +679,6 @@ Divergences and not ported:
 - Ids and clock are injected; the production `crypto.randomUUID` and `new Date()` are not.
 - Events for `display_state_changed` and other UI-only events are not emitted.
 - The Postgres/storage adapter behind `RowSink` is not ported; `save` receives all rows once at turn end.
-=======
 ### issue reconcile worker (`issue-reconcile-worker.js`)
 
 Ported in `src/issue_reconcile_worker.rs`: the interval and lease rules (`DEFAULT_ISSUE_RECONCILE_INTERVAL_MS` 300000, `MIN_LEASE_TTL_MS` 30000, TTL = max(30000, 3 × interval), the positive-finite interval check and its message), the lease key `<id>:issue-reconcile`, the worker name `<id>-issue-reconcile`, the timer state machine (`LoopState`: start schedules now, a finished sweep schedules one interval later or immediately when `request_run` arrived mid-sweep, stop cancels the pending timer and returns whether a sweep is in flight), and one lease-gated tick (`tick`: acquire, renew every max(1000, floor(TTL / 3)) while the sweep runs, release afterwards; acquire errors count as not acquired; sweep and renewal errors are reported in the outcome and do not stop the loop).
@@ -914,4 +912,3 @@ MCP routes (round 6): nothing new. `factory-mcp` covers `/mcp` decisions (slice 
 
 `new Date(string)` parsing (`src/js_date.rs`, submodules `es5`, `legacy`, `token`, `compose`) reproduces V8's ISO reader and legacy fallback. The corpus test replays 4010 Node 20 `Date.parse` results (`tests/fixtures/js_date_corpus.json`) under TZ=UTC and TZ=Asia/Kolkata with zero mismatches. Years beyond chrono's ±262143 range are not represented.
 
->>>>>>> velvet-integrate
