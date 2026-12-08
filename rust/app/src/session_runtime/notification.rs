@@ -7,6 +7,7 @@
 //! entry and the active run's signal queue) is supplied by the live runtime; this
 //! module owns no registry and no turn runner.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 
 use factory_integration_core::Failure;
@@ -14,6 +15,38 @@ use factory_integration_core::notification_sender::{
     Acceptance, ActiveBehavior, IdleBehavior, NotificationInput, NotificationSender,
     NotificationTarget,
 };
+
+/// Which notification record kind a signal carries, mirroring the shipped
+/// `notification` and `notification-summary` tag names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationSignalTag {
+    Notification,
+    NotificationSummary,
+}
+
+/// A delivered-notification signal produced from due `mastra_notifications` rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NotificationSignal {
+    pub id: String,
+    pub tag: NotificationSignalTag,
+    pub contents: String,
+    pub attributes: BTreeMap<String, String>,
+    pub metadata: serde_json::Value,
+    pub notification_ids: Vec<String>,
+}
+
+/// One dispatch unit handed to the live runtime: a signal plus its thread target and idle policy.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NotificationTrigger {
+    pub agent_id: String,
+    pub resource_id: String,
+    pub thread_id: String,
+    pub signal: NotificationSignal,
+    pub require_claimed_owner: bool,
+    pub scopes: Option<Vec<String>>,
+    pub idle_persist: bool,
+    pub request_context: Option<serde_json::Value>,
+}
 
 /// The narrow runtime surface the sender drives. Implementations: the live
 /// session runtime. Every method is awaited in the order `persist`, then

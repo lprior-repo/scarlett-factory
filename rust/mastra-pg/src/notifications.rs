@@ -23,6 +23,7 @@ pub enum NotificationStatus {
     Dismissed,
     Archived,
     Discarded,
+    Failed,
 }
 
 impl NotificationStatus {
@@ -34,6 +35,7 @@ impl NotificationStatus {
             Self::Dismissed => "dismissed",
             Self::Archived => "archived",
             Self::Discarded => "discarded",
+            Self::Failed => "failed",
         }
     }
 
@@ -45,6 +47,7 @@ impl NotificationStatus {
             "dismissed" => Ok(Self::Dismissed),
             "archived" => Ok(Self::Archived),
             "discarded" => Ok(Self::Discarded),
+            "failed" => Ok(Self::Failed),
             other => Err(NotificationStoreError::UnknownStatus(other.to_owned())),
         }
     }
@@ -421,18 +424,23 @@ pub async fn update_status(
     Ok(updated)
 }
 
-/// Records one delivery attempt: increments `delivery_attempts` and stores the attempt time and
-/// the error (`None` clears it). Durable before any retry is scheduled.
-pub async fn record_delivery_attempt(
+/// Records one failed delivery attempt, ported from the shipped `recordDeliveryFailure`. The
+/// attempt count moves to the next value, saturating at `max_attempts`; the row becomes `failed`
+/// once the count reaches the limit. The attempt time and error are always stored. Computed in
+/// one statement so concurrent failures cannot lose an increment.
+pub async fn record_delivery_failure(
     pool: &PgPool,
     thread_id: &str,
     id: &str,
     now_ms: i64,
-    error: Option<&str>,
+    error: &str,
+    max_attempts: i32,
 ) -> Result<NotificationRow, NotificationStoreError> {
     let result = sqlx::query(
         r#"UPDATE mastra_notifications
-           SET "deliveryAttempts" = "deliveryAttempts" + 1,
+           SET "deliveryAttempts" = CASE WHEN "deliveryAttempts" >= $5 THEN "deliveryAttempts"
+                                         ELSE "deliveryAttempts" + 1 END,
+               status = CASE WHEN "deliveryAttempts" + 1 >= $5 THEN 'failed' ELSE status END,
                "lastDeliveryAttemptAt" = to_timestamp($3::float8 / 1000.0) AT TIME ZONE 'UTC',
                "lastDeliveryAttemptAtZ" = to_timestamp($3::float8 / 1000.0),
                "lastDeliveryError" = $4,
@@ -444,6 +452,46 @@ pub async fn record_delivery_attempt(
     .bind(id)
     .bind(now_ms as f64)
     .bind(error)
+    .bind(max_attempts)
+    .execute(pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(NotificationStoreError::NotFound {
+            thread_id: thread_id.to_owned(),
+            id: id.to_owned(),
+        });
+    }
+    get(pool, thread_id, id)
+        .await?
+        .ok_or_else(|| NotificationStoreError::NotFound {
+            thread_id: thread_id.to_owned(),
+            id: id.to_owned(),
+        })
+}
+
+/// Records that a row's summary was accepted: clears `summaryAt`, stores the summary signal id
+/// and the attempt time. Ported from the shipped `sendNotificationSummary` row update.
+pub async fn mark_summary_sent(
+    pool: &PgPool,
+    thread_id: &str,
+    id: &str,
+    summary_signal_id: &str,
+    now_ms: i64,
+) -> Result<NotificationRow, NotificationStoreError> {
+    let result = sqlx::query(
+        r#"UPDATE mastra_notifications
+           SET "summaryAt" = NULL,
+               "summarySignalId" = $3,
+               "lastDeliveryAttemptAt" = to_timestamp($4::float8 / 1000.0) AT TIME ZONE 'UTC',
+               "lastDeliveryAttemptAtZ" = to_timestamp($4::float8 / 1000.0),
+               "updatedAt" = to_timestamp($4::float8 / 1000.0) AT TIME ZONE 'UTC',
+               "updatedAtZ" = to_timestamp($4::float8 / 1000.0)
+           WHERE "threadId" = $1 AND id = $2"#,
+    )
+    .bind(thread_id)
+    .bind(id)
+    .bind(summary_signal_id)
+    .bind(now_ms as f64)
     .execute(pool)
     .await?;
     if result.rows_affected() == 0 {
@@ -501,5 +549,6 @@ const fn status_timestamp_column(status: NotificationStatus) -> Option<&'static 
         NotificationStatus::Dismissed => Some("dismissedAt"),
         NotificationStatus::Archived => Some("archivedAt"),
         NotificationStatus::Discarded => Some("discardedAt"),
+        NotificationStatus::Failed => None,
     }
 }
