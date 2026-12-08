@@ -143,7 +143,7 @@ pub(crate) fn present_value<'de, D: Deserializer<'de>>(
 
 /// `Number.prototype.toString` for a finite number. JSON numbers are read as `f64`, as the
 /// original's `JSON.parse` does, so integers past 2^53 lose precision the same way.
-fn js_number(value: f64) -> String {
+pub(crate) fn js_number(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
