@@ -1,13 +1,13 @@
 //! SQL for message listing: the shared row filter, ordered fetches and counts.
 //! Metadata filters are applied in Rust after fetching, as the list contract requires.
 
-use serde_json::{Map, Value};
-use sqlx::{Postgres, QueryBuilder, Row};
-
+use crate::js_value::{JsValue, same_as_json};
 use crate::memory_messages::{
     MESSAGE_COLUMNS, MemoryMessage, ORDER_KEY, RAW_CREATED_AT, message_from_row,
 };
 use crate::memory_threads::{MESSAGES, MemoryThreadError};
+use serde_json::{Map, Value};
+use sqlx::{Postgres, QueryBuilder, Row};
 
 /// Inclusive or exclusive bounds on `createdAt`; each bound is optional.
 #[derive(Clone, Copy, Debug, Default)]
@@ -102,20 +102,12 @@ fn push_bound<'a>(qb: &mut QueryBuilder<'a, Postgres>, bound: Option<&'a str>, o
 
 /// True when every key of `filter` equals the matching `content.metadata` entry.
 pub(crate) fn matches_metadata(message: &MemoryMessage, filter: &Map<String, Value>) -> bool {
-    let Some(metadata) = message.content.get("metadata").and_then(Value::as_object) else {
+    let Some(metadata @ JsValue::Object(_)) = message.content.get("metadata") else {
         return false;
     };
     filter.iter().all(|(key, value)| {
         metadata
             .get(key)
-            .is_some_and(|actual| same_value(actual, value))
+            .is_some_and(|actual| same_as_json(actual, value))
     })
-}
-
-/// Equality as JS `===` sees it: numbers compare by value, whatever their JSON encoding.
-fn same_value(actual: &Value, expected: &Value) -> bool {
-    match (actual.as_f64(), expected.as_f64()) {
-        (Some(a), Some(b)) => a == b,
-        _ => actual == expected,
-    }
 }

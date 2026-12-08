@@ -6,10 +6,11 @@
 
 use std::collections::HashSet;
 
-use serde_json::{Map, Value};
+use indexmap::IndexMap;
+use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 
-use crate::js_value::{spread_into, truthy};
+use crate::js_value::{JsStr, JsValue, js_str, js_text, spread_into, truthy};
 use crate::memory_messages::{
     MemoryMessage, bump_threads, content_text, distinct_threads, lock_message, parse_content,
 };
@@ -177,44 +178,45 @@ async fn write_row(
 /// Content as the store writes it. A truthy patch merges into the stored value and is written
 /// as JSON; a falsy patch is written as its raw text, as the generic column write does, and
 /// reads back parsed. Returns the column text (`None` is SQL NULL) and the value read back.
-fn content_update(old: Value, patch: &Value) -> Result<(Option<String>, Value), MemoryThreadError> {
-    if !truthy(patch) {
-        let text = falsy_text(patch);
-        let value = text.as_deref().map_or(Value::Null, parse_content);
+fn content_update(
+    old: JsValue,
+    patch: &Value,
+) -> Result<(Option<String>, JsValue), MemoryThreadError> {
+    let patch = JsValue::from(patch);
+    if !truthy(&patch) {
+        let text = falsy_text(&patch);
+        let value = text.as_deref().map_or(JsValue::Null, parse_content);
         return Ok((text, value));
     }
-    let merged = merge_content(old, patch)?;
+    let merged = merge_content(old, &patch);
     Ok((Some(content_text(&merged)), merged))
 }
 
 /// PostgreSQL text for a falsy JS value: `0`, `false`, `""`, or NULL for `null`.
-fn falsy_text(patch: &Value) -> Option<String> {
+fn falsy_text(patch: &JsValue) -> Option<String> {
     match patch {
-        Value::Bool(_) => Some("false".to_owned()),
-        Value::Number(_) => Some("0".to_owned()),
-        Value::String(text) => Some(text.clone()),
-        Value::Null | Value::Array(_) | Value::Object(_) => None,
+        JsValue::Bool(_) => Some("false".to_owned()),
+        JsValue::Number(_) => Some("0".to_owned()),
+        JsValue::Str(units) => Some(js_text(units)),
+        JsValue::Null | JsValue::Array(_) | JsValue::Object(_) => None,
     }
 }
 
 /// `{...old, ...patch}`; `metadata` is also spread key by key when both sides hold a truthy one.
-fn merge_content(old: Value, patch: &Value) -> Result<Value, MemoryThreadError> {
-    let mut base = Map::new();
-    spread_into(&mut base, &old)?;
-    spread_into(&mut base, patch)?;
+fn merge_content(old: JsValue, patch: &JsValue) -> JsValue {
+    let mut base: IndexMap<JsStr, JsValue> = IndexMap::new();
+    spread_into(&mut base, &old);
+    spread_into(&mut base, patch);
     if let (Some(old_meta), Some(new_meta)) = (metadata_of(&old), metadata_of(patch)) {
-        let mut meta = Map::new();
-        spread_into(&mut meta, old_meta)?;
-        spread_into(&mut meta, new_meta)?;
-        base.insert("metadata".to_owned(), Value::Object(meta));
+        let mut meta: IndexMap<JsStr, JsValue> = IndexMap::new();
+        spread_into(&mut meta, old_meta);
+        spread_into(&mut meta, new_meta);
+        base.insert(js_str("metadata"), JsValue::Object(meta));
     }
-    Ok(Value::Object(base))
+    JsValue::Object(base)
 }
 
 /// The truthy `metadata` property of an object value, if it has one.
-fn metadata_of(value: &Value) -> Option<&Value> {
-    match value {
-        Value::Object(entries) => entries.get("metadata").filter(|meta| truthy(meta)),
-        _ => None,
-    }
+fn metadata_of(value: &JsValue) -> Option<&JsValue> {
+    value.get("metadata").filter(|meta| truthy(meta))
 }

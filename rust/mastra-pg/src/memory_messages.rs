@@ -1,9 +1,10 @@
 //! Mastra memory message rows: shared projection, content encoding and thread activity stamps.
 
-use serde_json::Value;
+use indexmap::IndexMap;
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 
-use crate::js_value::js_stringify;
+use crate::js_json::parse_js;
+use crate::js_value::{JsStr, JsValue, js_str, js_stringify, js_text};
 use crate::memory_threads::{MESSAGES, MemoryThreadError, THREADS, not_found};
 
 /// Shared projection; `createdAt` prefers the timezone column, as Mastra's reader does.
@@ -23,7 +24,7 @@ pub struct MemoryMessage {
     pub thread_id: String,
     pub resource_id: Option<String>,
     pub role: String,
-    pub content: Value,
+    pub content: JsValue,
     pub msg_type: Option<String>,
     pub created_at: String,
 }
@@ -45,11 +46,11 @@ pub(crate) fn message_from_row(row: &PgRow) -> Result<MemoryMessage, MemoryThrea
 /// object is rebuilt — strings as the v2 text document, other values as an empty v2 document —
 /// and a rebuilt row loses its `type`. Stored `format: 2` objects keep their stored `type`.
 pub(crate) fn listed(mut message: MemoryMessage) -> MemoryMessage {
-    let is_v2 = matches!(&message.content, Value::Object(map) if map.get("format") == Some(&Value::from(2)));
+    let is_v2 = matches!(message.content.get("format"), Some(JsValue::Number(n)) if n.as_f64() == Some(2.0));
     if !is_v2 {
         message.content = match message.content {
-            Value::String(text) => v2_view(Value::String(text)),
-            _ => serde_json::json!({ "format": 2, "parts": [] }),
+            JsValue::Str(text) => v2_document(Some(text)),
+            _ => v2_document(None),
         };
         message.msg_type = None;
     }
@@ -57,37 +58,53 @@ pub(crate) fn listed(mut message: MemoryMessage) -> MemoryMessage {
 }
 
 /// Stored content is JSON text; a string input is kept as its own text, as Mastra does.
-pub(crate) fn content_text(content: &Value) -> String {
+/// Code units that are not valid text (lone surrogates) are written as U+FFFD, as Node does.
+pub(crate) fn content_text(content: &JsValue) -> String {
     match content {
-        Value::String(text) => text.clone(),
+        JsValue::Str(units) => js_text(units),
         other => js_stringify(other),
     }
 }
 
 /// Parses stored or string content into the JSON document a reader sees; text that is not
 /// JSON (legacy plaintext rows) is returned as a string, as Mastra does.
-pub(crate) fn parse_content(text: &str) -> Value {
-    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
+pub(crate) fn parse_content(text: &str) -> JsValue {
+    parse_js(text).unwrap_or_else(|| JsValue::string(text))
 }
 
 /// Echo form of an input content: string content is parsed and viewed as v2, objects pass through.
-pub(crate) fn content_value(content: &Value) -> Value {
+pub(crate) fn content_value(content: &JsValue) -> JsValue {
     match content {
-        Value::String(text) => v2_view(parse_content(text)),
+        JsValue::Str(units) => v2_view(parse_content(&js_text(units))),
         other => other.clone(),
     }
 }
 
 /// Mastra's message-list view of string content: the v2 document wrapping the text.
-pub(crate) fn v2_view(value: Value) -> Value {
+pub(crate) fn v2_view(value: JsValue) -> JsValue {
     match value {
-        Value::String(text) => serde_json::json!({
-            "format": 2,
-            "parts": [{ "type": "text", "text": text }],
-            "content": text,
-        }),
+        JsValue::Str(text) => v2_document(Some(text)),
         other => other,
     }
+}
+
+/// The v2 message document: `format: 2`, one text part and `content` when text is given.
+fn v2_document(text: Option<JsStr>) -> JsValue {
+    let mut doc = IndexMap::new();
+    doc.insert(js_str("format"), JsValue::Number(2.into()));
+    match text {
+        Some(units) => {
+            let mut part = IndexMap::new();
+            part.insert(js_str("type"), JsValue::string("text"));
+            part.insert(js_str("text"), JsValue::Str(units.clone()));
+            doc.insert(js_str("parts"), JsValue::Array(vec![JsValue::Object(part)]));
+            doc.insert(js_str("content"), JsValue::Str(units));
+        }
+        None => {
+            doc.insert(js_str("parts"), JsValue::Array(Vec::new()));
+        }
+    }
+    JsValue::Object(doc)
 }
 
 /// Stamps `updatedAt` to now on each listed thread; duplicate ids are harmless.
