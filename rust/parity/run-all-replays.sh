@@ -88,6 +88,8 @@ feed_checks_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/
 route_generator="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/generate-factory-request-gate-routes"
 units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("bin"))) | .executable' | sed -n '1p')
 [[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
+om_lifecycle_test=$(cargo test --no-run --manifest-path "$repo/rust/mastra-pg/Cargo.toml" --test om_lifecycle --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("test"))) | .executable' | sed -n '1p')
+[[ -x $om_lifecycle_test ]] || { printf 'Could not build the om_lifecycle test binary.\n' >&2; exit 2; }
 lab="$run_root/lab/original"
 mkdir "$lab"
 # A private reflink copy of the shipped lab: the run never writes into the shared copy, and its trap removes it.
@@ -133,10 +135,11 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" --setenv BOARD_CANDIDATE "$board_candidate" \
   --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
-  --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
+  --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" --setenv OM_LIFECYCLE_TEST "$om_lifecycle_test" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_HTTP_PORT "$SCARLETT_PARITY_HTTP_PORT" --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_WARMUP_PORT "$SCARLETT_PARITY_WARMUP_PORT" --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv SCARLETT_PARITY_DB "$SCARLETT_PARITY_DB" --setenv DATABASE_URL "postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/$SCARLETT_PARITY_DB" \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
+  --setenv SCARLETT_PG_WORKFLOW_DISPOSABLE_DB yes --setenv SCARLETT_PG_WORKFLOW_TEST_URL "postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/scarlett_pg_workflow_test" \
   --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   --setenv FACTORY_STATE_SECRET scarlett-isolated-replay \
   --setenv MASTRA_TELEMETRY_DISABLED 1 --setenv MASTRA_OFFLINE true \
@@ -402,6 +405,13 @@ prepare_template || {
   tail -n 80 "$RUN_ROOT/schema-warmup.log" "$RUN_ROOT/postgres.log" 2>/dev/null >&2 || true
   exit 1
 }
+
+if [[ -n ${OM_LIFECYCLE_TEST:-} ]]; then
+  "$OM_LIFECYCLE_TEST" --test-threads=1 || { printf 'FATAL: om_lifecycle failed under the schema template.\n' >&2; exit 1; }
+else
+  printf 'FATAL: OM_LIFECYCLE_TEST is not set; the om_lifecycle gate cannot be skipped.\n' >&2
+  exit 1
+fi
 
 mapfile -d '' -t scripts < <(git -C "$REPO" ls-files -z -- 'rust/parity/replay-*.sh' 'rust/parity/run-*-http-oracle.sh')
 if ((${#scripts[@]} == 0)); then

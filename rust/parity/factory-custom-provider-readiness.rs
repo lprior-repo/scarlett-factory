@@ -482,7 +482,9 @@ mod tests {
 
         let port = std::env::var("SCARLETT_PARITY_PG_PORT")
             .expect("SCARLETT_PARITY_PG_PORT names the runner's private PostgreSQL port");
-        let database = format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_custom_provider_readiness");
+        let database = format!(
+            "postgres://factory:factory@127.0.0.1:{port}/scarlett_custom_provider_readiness"
+        );
         assert_eq!(
             std::env::var("SCARLETT_CUSTOM_PROVIDER_READINESS_DB").as_deref(),
             Ok(database.as_str())

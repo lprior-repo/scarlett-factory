@@ -29,6 +29,7 @@ pub mod workflow_header_status;
 pub mod workflow_header_writes;
 mod workflow_json;
 pub use workflow_json::WorkflowJsonError;
+pub mod thread_session_store;
 pub mod thread_state;
 pub mod workflow_legacy_results;
 pub mod workflow_legacy_snapshot;
@@ -44,7 +45,6 @@ pub mod workflow_state_writes;
 pub mod workflow_step_merge;
 pub mod workflow_step_reads;
 pub mod workflow_summary_list;
-pub mod thread_session_store;
 pub mod workflow_write_fence;
 
 /// PostgreSQL representation of a stored workflow run.

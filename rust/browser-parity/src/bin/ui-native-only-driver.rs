@@ -4,15 +4,14 @@
 
 #![forbid(unsafe_code)]
 
-use base64::Engine as _;
 use reqwest::{blocking::Client, Method};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::env;
-use std::net::TcpListener;
 use std::io::Write as _;
+use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -107,7 +106,10 @@ fn main() -> Res<()> {
         }
     });
     let session = driver_call(&driver, &client, Method::POST, "/session", Some(caps))?;
-    let session_id = session["sessionId"].as_str().expect("session id").to_string();
+    let session_id = session["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string();
     println!("ChromeDriver session: {}", session_id);
 
     let base = format!("http://127.0.0.1:{}", port);
@@ -146,8 +148,12 @@ fn main() -> Res<()> {
             let mut statuses: HashMap<String, (Option<u64>, bool)> = HashMap::new();
             let mut requests: Vec<Value> = Vec::new();
             for entry in entries {
-                let Some(message) = entry.get("message").and_then(|m| m.as_str()) else { continue };
-                let Ok(perf) = serde_json::from_str::<Value>(message) else { continue };
+                let Some(message) = entry.get("message").and_then(|m| m.as_str()) else {
+                    continue;
+                };
+                let Ok(perf) = serde_json::from_str::<Value>(message) else {
+                    continue;
+                };
                 let cdp = &perf["message"];
                 let params = &cdp["params"];
                 let request_id = params["requestId"].as_str().unwrap_or_default().to_string();
@@ -158,7 +164,8 @@ fn main() -> Res<()> {
                         "url": params["request"]["url"],
                     })),
                     Some("Network.responseReceived") => {
-                        statuses.entry(request_id).or_insert((None, false)).0 = params["response"]["status"].as_u64();
+                        statuses.entry(request_id).or_insert((None, false)).0 =
+                            params["response"]["status"].as_u64();
                     }
                     Some("Network.loadingFailed") => {
                         statuses.entry(request_id).or_insert((None, false)).1 = true;
@@ -167,7 +174,10 @@ fn main() -> Res<()> {
                 }
             }
             for mut row in requests {
-                let (status, failed) = statuses.get(row["requestId"].as_str().unwrap_or_default()).copied().unwrap_or((None, false));
+                let (status, failed) = statuses
+                    .get(row["requestId"].as_str().unwrap_or_default())
+                    .copied()
+                    .unwrap_or((None, false));
                 row["page"] = json!(name);
                 row["status"] = json!(status);
                 row["failed"] = json!(failed);
@@ -176,7 +186,13 @@ fn main() -> Res<()> {
         }
     }
 
-    driver_call(&driver, &client, Method::DELETE, &format!("/session/{}", session_id), None)?;
+    driver_call(
+        &driver,
+        &client,
+        Method::DELETE,
+        &format!("/session/{}", session_id),
+        None,
+    )?;
     println!("Captured requests written to {}", output);
     Ok(())
 }

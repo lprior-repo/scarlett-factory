@@ -82,10 +82,17 @@ async fn overwrite_replaces_value_and_keeps_created_at() -> TestResult {
 async fn state_is_keyed_by_thread_and_type() -> TestResult {
     let (pool, schema, store) = fresh_store().await?;
     let outcome = async {
-        store.set_state("thread-a", "goal", &json!({"v": "g"})).await?;
+        store
+            .set_state("thread-a", "goal", &json!({"v": "g"}))
+            .await?;
         store.set_state("thread-a", "task", &json!(["t"])).await?;
-        store.set_state("thread-b", "goal", &json!({"v": "other"})).await?;
-        assert_eq!(store.get_state("thread-a", "goal").await?, Some(json!({"v": "g"})));
+        store
+            .set_state("thread-b", "goal", &json!({"v": "other"}))
+            .await?;
+        assert_eq!(
+            store.get_state("thread-a", "goal").await?,
+            Some(json!({"v": "g"}))
+        );
         assert_eq!(
             store.get_state("thread-a", "task").await?,
             Some(json!(["t"]))
@@ -106,12 +113,19 @@ async fn state_is_keyed_by_thread_and_type() -> TestResult {
 async fn delete_removes_only_the_addressed_row() -> TestResult {
     let (pool, schema, store) = fresh_store().await?;
     let outcome = async {
-        store.set_state("thread-a", "goal", &json!({"v": "g"})).await?;
-        store.set_state("thread-a", "task", &json!({"v": "t"})).await?;
+        store
+            .set_state("thread-a", "goal", &json!({"v": "g"}))
+            .await?;
+        store
+            .set_state("thread-a", "task", &json!({"v": "t"}))
+            .await?;
         store.delete_state("thread-a", "goal").await?;
         store.delete_state("thread-a", "goal").await?;
         assert_eq!(store.get_state("thread-a", "goal").await?, None);
-        assert_eq!(store.get_state("thread-a", "task").await?, Some(json!({"v": "t"})));
+        assert_eq!(
+            store.get_state("thread-a", "task").await?,
+            Some(json!({"v": "t"}))
+        );
         Ok::<(), Box<dyn Error>>(())
     }
     .await;

@@ -32,10 +32,13 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT")
         .map_err(|_| "SCARLETT_PARITY_PG_PORT names the runner's PostgreSQL port")?;
-    Ok(format!("postgres://factory:factory@127.0.0.1:{port}/{database}"))
+    Ok(format!(
+        "postgres://factory:factory@127.0.0.1:{port}/{database}"
+    ))
 }
 
-const SCHEMA: &str = include_str!("fixtures/om_lifecycle/schema.sql");
+/// The runner's schema template: the shipped application schema plus its fixtures, built once per run.
+const TEMPLATE_DB: &str = "scarlett_rust_parity_template";
 const REPLAY: &str = include_str!("fixtures/om_lifecycle/replay.json");
 
 const THREAD: &str = "thread-om";
@@ -83,9 +86,11 @@ where
         NEXT_DATABASE.fetch_add(1, Ordering::Relaxed)
     );
     let mut admin = PgConnection::connect(&admin_url).await?;
-    sqlx::query(&format!("CREATE DATABASE \"{name}\""))
-        .execute(&mut admin)
-        .await?;
+    sqlx::query(&format!(
+        "CREATE DATABASE \"{name}\" TEMPLATE \"{TEMPLATE_DB}\""
+    ))
+    .execute(&mut admin)
+    .await?;
     sqlx::query(&format!("ALTER DATABASE \"{name}\" SET timezone TO 'UTC'"))
         .execute(&mut admin)
         .await?;
@@ -93,11 +98,7 @@ where
         .max_connections(4)
         .connect_with(PgConnectOptions::from_str(&admin_url)?.database(&name))
         .await?;
-    let outcome: Result<(), Box<dyn Error>> = async {
-        sqlx::raw_sql(SCHEMA).execute(&pool).await?;
-        body(pool.clone()).await
-    }
-    .await;
+    let outcome: Result<(), Box<dyn Error>> = async { body(pool.clone()).await }.await;
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
         .execute(&mut admin)

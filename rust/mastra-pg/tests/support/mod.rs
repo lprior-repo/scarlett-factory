@@ -8,7 +8,9 @@ pub mod fixtures;
 pub fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT")
         .map_err(|_| "SCARLETT_PARITY_PG_PORT names the runner's PostgreSQL port")?;
-    Ok(format!("postgres://factory:factory@127.0.0.1:{port}/{database}"))
+    Ok(format!(
+        "postgres://factory:factory@127.0.0.1:{port}/{database}"
+    ))
 }
 
 pub async fn pool() -> Result<PgPool, Box<dyn Error>> {

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use reqwest::blocking::Client;
 use reqwest::{header, redirect};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
@@ -16,7 +16,9 @@ type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 fn lab_database() -> Result<String> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT")
         .map_err(|_| "SCARLETT_PARITY_PG_PORT names the runner's PostgreSQL port")?;
-    Ok(format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_rust_parity"))
+    Ok(format!(
+        "postgres://factory:factory@127.0.0.1:{port}/scarlett_rust_parity"
+    ))
 }
 
 #[path = "../fixtures/project_storage.rs"]

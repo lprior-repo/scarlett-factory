@@ -44,7 +44,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let path = url_path(&req.url);
         let is_favicon = path == "favicon.ico";
         let is_builds_404 = path.ends_with("/environment/builds") && req.status == Some(404);
-        if req.failed || req.status.is_none() || (req.status >= Some(400) && !is_favicon && !is_builds_404) {
+        if req.failed
+            || req.status.is_none()
+            || (req.status >= Some(400) && !is_favicon && !is_builds_404)
+        {
             failed.push(req);
         }
     }
@@ -53,7 +56,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for req in &failed {
         let key = format!("{} {}", req.method, url_path(&req.url));
         let entry = grouped.entry(key).or_insert(RouteGroup {
-            method: req.method.clone(),
             path: url_path(&req.url),
             pages: Vec::new(),
             count: 0,
@@ -65,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut results: Vec<RouteGroup> = grouped.into_values().collect();
-    results.sort_by(|a, b| b.count.cmp(&a.count));
+    results.sort_by_key(|g| std::cmp::Reverse(g.count));
 
     let mut report = String::new();
     report.push_str("# UI Native-Only Smoke Test Report\n\n");
@@ -89,7 +91,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     std::fs::write(output, report)?;
     println!("Report written to {}", output);
-    println!("Captured {} requests, {} failed", requests.len(), failed.len());
+    println!(
+        "Captured {} requests, {} failed",
+        requests.len(),
+        failed.len()
+    );
     Ok(())
 }
 
@@ -103,7 +109,6 @@ fn url_path(url: &str) -> String {
 }
 
 struct RouteGroup {
-    method: String,
     path: String,
     pages: Vec<String>,
     count: u32,

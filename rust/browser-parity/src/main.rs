@@ -28,7 +28,9 @@ type Res<T> = Result<T, Box<dyn Error>>;
 fn lab_database() -> Res<String> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT")
         .map_err(|_| "SCARLETT_PARITY_PG_PORT names the runner's PostgreSQL port")?;
-    Ok(format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_rust_parity"))
+    Ok(format!(
+        "postgres://factory:factory@127.0.0.1:{port}/scarlett_rust_parity"
+    ))
 }
 
 mod fixtures {
