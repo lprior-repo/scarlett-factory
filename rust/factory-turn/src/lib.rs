@@ -13,6 +13,7 @@ pub mod default_model;
 pub mod memory_settings;
 pub mod message_store;
 pub mod model_packs;
+pub mod om_model;
 pub mod ports;
 pub mod provider;
 pub mod provider_ids;
