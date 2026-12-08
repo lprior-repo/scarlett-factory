@@ -65,7 +65,7 @@ pub(super) async fn handle(
         Err(error) => return internal(&error, headers),
     }
     let reset = request.method() == Method::POST;
-    if (key == "review" && reset) || (!reset && key == WORK_BOARD_KEY) {
+    if !reset && key == WORK_BOARD_KEY {
         return original::proxy(State(original), request).await;
     }
     if !valid_board_key(&key) {
@@ -133,7 +133,7 @@ pub(super) async fn handle(
             }
         }
     };
-    if split_requires_original() && (key == "review" || key == WORK_BOARD_KEY) {
+    if !reset && split_requires_original() && (key == "review" || key == WORK_BOARD_KEY) {
         return fallback(parts, bytes).await;
     }
     match replace(pool, &project, &key, edit).await {
