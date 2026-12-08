@@ -1,22 +1,40 @@
 //! Board semantics of `@mastra/factory`: compiled board definitions (`dist/boards/define-board.js`,
 //! `buildBoard`) and the flow roles derived from them (`dist/boards/semantics.js`, `boardFlow`).
+//! Also ports `project-boards.js` helpers: `isUntouchedReviewSeed`, `occupiedPhasesOf`,
+//! `ownReviewBoard`, `toBoardSource`, and `NEW_PROJECT_SEED_ACTOR`.
 //!
 //! See `rust/MAP.md` § factory-boards for the validations that are not ported.
 
 pub mod board;
+pub mod board_definition;
 pub mod decl;
 mod exit_tool;
 pub mod flow;
 mod notices;
 pub mod phase;
+pub mod project_board_cache;
+pub mod project_boards;
+pub mod registry;
+pub mod review_board;
 mod rules;
 pub mod semantics;
+mod skill_problems;
 pub mod stored_board;
 mod work_seed;
 
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
+pub use board_definition::board_definition_of;
 pub use flow::{BoardFlow, PhaseRef, board_flow};
 pub use phase::{Outcome, Phase, PhaseKind};
+pub use project_board_cache::{
+    BoardDescription, BoardDetails, BoardStorage, CodeBoard, ForProject, ProjectBoardCache,
+    ProjectBoardCacheOptions, ProjectSkills, Projects, Scope,
+};
+pub use project_boards::{
+    BoardSource, NEW_PROJECT_SEED_ACTOR, WorkItemLocation, is_untouched_review_seed,
+    occupied_phases_of, own_review_board, to_board_source,
+};
+pub use registry::BoardRegistry;
 pub use stored_board::{
     MergedBoard, StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board,
     merge_code_behaviour, stored_board_config,

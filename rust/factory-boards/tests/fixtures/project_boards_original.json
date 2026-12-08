@@ -1,0 +1,228 @@
+{
+  "constant": "factory:new-project",
+  "isUntouchedReviewSeed": [
+    {
+      "label": "untouched-seed",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done",
+          "canceled"
+        ],
+        "phaseNames": [
+          "Intake",
+          "Reviewing",
+          "Done",
+          "Canceled"
+        ],
+        "phaseKinds": [
+          "resting",
+          "working",
+          "terminal",
+          "terminal"
+        ]
+      },
+      "result": true
+    },
+    {
+      "label": "scrambled-order",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "done",
+          "intake",
+          "canceled",
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "label": "revised",
+      "row": {
+        "revision": 2,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review"
+      },
+      "result": false
+    },
+    {
+      "label": "user-created",
+      "row": {
+        "revision": 1,
+        "createdBy": "user@example.com",
+        "updatedBy": "factory",
+        "name": "Review"
+      },
+      "result": false
+    },
+    {
+      "label": "user-updated",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "user@example.com",
+        "name": "Review"
+      },
+      "result": false
+    },
+    {
+      "label": "different-name",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "My Review Board"
+      },
+      "result": false
+    },
+    {
+      "label": "missing-phase",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done"
+        ]
+      },
+      "result": false
+    },
+    {
+      "label": "extra-phase",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done",
+          "canceled",
+          "archived"
+        ]
+      },
+      "result": false
+    },
+    {
+      "label": "different-phase-name",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done",
+          "canceled"
+        ],
+        "phaseNames": [
+          "Inbox",
+          "Reviewing",
+          "Done",
+          "Canceled"
+        ],
+        "phaseKinds": [
+          "resting",
+          "working",
+          "terminal",
+          "terminal"
+        ]
+      },
+      "result": false
+    },
+    {
+      "label": "different-phase-kind",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done",
+          "canceled"
+        ],
+        "phaseNames": [
+          "Intake",
+          "Reviewing",
+          "Done",
+          "Canceled"
+        ],
+        "phaseKinds": [
+          "working",
+          "working",
+          "terminal",
+          "terminal"
+        ]
+      },
+      "result": false
+    }
+  ],
+  "ownReviewBoard": [
+    {
+      "label": "not-stored-no-review",
+      "stored": false,
+      "hasReview": false,
+      "result": false
+    },
+    {
+      "label": "no-row",
+      "stored": true,
+      "row": null,
+      "result": false
+    },
+    {
+      "label": "untouched-seed",
+      "stored": true,
+      "row": "seed",
+      "result": false
+    },
+    {
+      "label": "revised-board",
+      "stored": true,
+      "row": "revised",
+      "result": true
+    },
+    {
+      "label": "different-name",
+      "stored": true,
+      "row": "different-name",
+      "result": true
+    }
+  ],
+  "toBoardSource": [
+    {
+      "label": "registry",
+      "input": "registry",
+      "hasLoad": true,
+      "hasForProject": true,
+      "codeRegistryIsSame": true
+    },
+    {
+      "label": "board-source",
+      "input": "board-source",
+      "isSame": false
+    },
+    {
+      "label": "null",
+      "input": "null",
+      "hasLoad": true
+    }
+  ]
+}
