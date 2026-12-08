@@ -7,6 +7,9 @@
 
 use serde_json::{Map, Value};
 
+use crate::js::{string_value, truthy};
+use crate::om_packs::OmPackChoice;
+
 /// Object type used for JSON state maps.
 pub type Obj = Map<String, Value>;
 
@@ -44,6 +47,90 @@ pub fn subagent_model_seed(subagent_models: &Obj) -> Obj {
         };
         seed.insert(name, model_id.clone());
     }
+    seed
+}
+
+/// Which observational-memory role a seed entry belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OmRole {
+    Observer,
+    Reflector,
+}
+
+/// JS `resolveOmRoleModel(settings, role, builtinOmPacks)` (`@mastra/code-sdk` dist
+/// `onboarding/settings.js` L866-878). Returns the value the JS returns when it is truthy, else
+/// `None`. A `"auto"` selection, a `null` override with no pack, and an empty pack model all map to
+/// `None`.
+pub fn resolve_om_role_model(models: &Obj, role: OmRole, packs: &[OmPackChoice]) -> Option<Value> {
+    let (selection_key, override_key) = match role {
+        OmRole::Observer => ("observerModelSelection", "observerModelOverride"),
+        OmRole::Reflector => ("reflectorModelSelection", "reflectorModelOverride"),
+    };
+    let selection = models.get(selection_key);
+    if string_value(selection) == Some("auto") {
+        return None;
+    }
+    if truthy(selection) {
+        return selection.cloned();
+    }
+    let role_override = models.get(override_key);
+    if truthy(role_override) {
+        return role_override.cloned();
+    }
+    let om_override = models.get("omModelOverride").filter(|value| truthy(Some(*value)));
+    let active = models.get("activeOmPackId");
+    if !truthy(active) || string_value(active) == Some("custom") {
+        return om_override.cloned();
+    }
+    match packs
+        .iter()
+        .find(|pack| Some(pack.id) == string_value(active))
+    {
+        Some(pack) if !pack.model_id.is_empty() => Some(Value::String(pack.model_id.clone())),
+        Some(_) => None,
+        None => om_override.cloned(),
+    }
+}
+
+/// The OM keys JS `createMastraCodeAgentController` puts in `globalInitialState` (`index.js`
+/// L959-977) from the global settings. `disable_settings_om_seed` is `config.disableSettingsOmSeed`,
+/// which skips every key. `packs` is the `getAvailableOmPacks` result for the startup provider
+/// access.
+pub fn om_global_seed(models: &Obj, packs: &[OmPackChoice], disable_settings_om_seed: bool) -> Obj {
+    let mut seed = Obj::new();
+    if disable_settings_om_seed {
+        return seed;
+    }
+    for role in [OmRole::Observer, OmRole::Reflector] {
+        let (selection_key, model_key) = match role {
+            OmRole::Observer => ("observerModelSelection", "observerModelId"),
+            OmRole::Reflector => ("reflectorModelSelection", "reflectorModelId"),
+        };
+        match resolve_om_role_model(models, role, packs) {
+            Some(model) => {
+                seed.insert(model_key.to_owned(), model.clone());
+                seed.insert(selection_key.to_owned(), model);
+            }
+            None => {
+                seed.insert(selection_key.to_owned(), Value::String("auto".to_owned()));
+            }
+        }
+    }
+    for (source, target) in [
+        ("omObservationThreshold", "observationThreshold"),
+        ("omReflectionThreshold", "reflectionThreshold"),
+        ("omCavemanObservations", "cavemanObservations"),
+    ] {
+        if let Some(value) = models.get(source).filter(|value| !value.is_null()) {
+            seed.insert(target.to_owned(), value.clone());
+        }
+    }
+    let attachments = models
+        .get("omObserveAttachments")
+        .filter(|value| !value.is_null())
+        .cloned()
+        .unwrap_or_else(|| Value::String("auto".to_owned()));
+    seed.insert("observeAttachments".to_owned(), attachments);
     seed
 }
 
