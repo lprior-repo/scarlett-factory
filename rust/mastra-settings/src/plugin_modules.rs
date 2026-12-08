@@ -13,8 +13,31 @@ use serde_json::{Map, Value};
 use super::plugin_entry::normalize;
 use super::plugin_transform::strip_types;
 use super::plugin_url::{FILE_PREFIX, file_href, module_path};
+use super::node_host::{HOST_MODULE, NodeHost};
 
 const PATH_SPECIFIER: &str = "node:path";
+const INTERNAL_PREFIX: &str = "scarlett-internal:";
+const LOADER_MODULE: &str = "scarlett-internal:node-loader";
+const NODE_LOADER_SOURCE: &str = include_str!("plugin_node_loader.js");
+const EVENTS_SPECIFIER: &str = "node:events";
+/// Named exports of `node:events` in Node 24.14.0: its ES namespace keys besides `default`.
+const EVENTS_EXPORTS: [&str; 15] = [
+    "EventEmitter",
+    "EventEmitterAsyncResource",
+    "addAbortListener",
+    "captureRejectionSymbol",
+    "captureRejections",
+    "defaultMaxListeners",
+    "errorMonitor",
+    "getEventListeners",
+    "getMaxListeners",
+    "init",
+    "listenerCount",
+    "on",
+    "once",
+    "setMaxListeners",
+    "usingDomains",
+];
 /// Built-in modules Node 24.14.0 resolves without a scheme: `module.builtinModules` minus its
 /// literal `node:` entries. Each is also importable as `node:<name>`.
 const BUILTIN_MODULES: [&str; 68] = [
@@ -45,6 +68,17 @@ const CONDITIONS: [&str; 4] = ["node", "import", "module-sync", "default"];
 /// Extensions Node probes for legacy `main` and subpath hints.
 const MODULE_EXTENSIONS: [&str; 3] = ["js", "json", "node"];
 
+/// Facade for a vendored Node built-in: `module.exports` as `default`, plus one named export per key.
+fn node_facade_source(id: &str, names: &[&str]) -> String {
+    let mut source = format!(
+        "import {{ loadNodeBuiltin }} from \"{LOADER_MODULE}\";\nconst builtin = loadNodeBuiltin(\"{id}\");\nexport default builtin;\n"
+    );
+    for name in names {
+        source.push_str(&format!("export const {name} = builtin.{name};\n"));
+    }
+    source
+}
+
 struct NodeResolver;
 
 impl Resolver for NodeResolver {
@@ -55,6 +89,10 @@ impl Resolver for NodeResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
+        // Internal modules are imported only by the Node facades, never by plugin files.
+        if name.starts_with(INTERNAL_PREFIX) && (base.starts_with("node:") || base.starts_with(INTERNAL_PREFIX)) {
+            return Ok(name.to_owned());
+        }
         let base = module_path(base).to_string_lossy().into_owned();
         resolve_specifier(&base, name).map_err(|message| Exception::throw_message(ctx, &message))
     }
@@ -69,6 +107,15 @@ impl Loader for NodeLoader {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
+        if name == LOADER_MODULE {
+            return Module::declare(ctx.clone(), name, NODE_LOADER_SOURCE);
+        }
+        if name == HOST_MODULE {
+            return Module::declare_def::<NodeHost, _>(ctx.clone(), name);
+        }
+        if name == EVENTS_SPECIFIER {
+            return Module::declare(ctx.clone(), name, node_facade_source("events", &EVENTS_EXPORTS));
+        }
         if name == PATH_SPECIFIER {
             return Module::declare(ctx.clone(), name, PATH_SOURCE);
         }

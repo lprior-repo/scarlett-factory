@@ -1,0 +1,313 @@
+// Runs the vendored Node 24.14.0 built-in sources (`node-lib/`, byte-identical upstream files) inside
+// the plugin runtime. Node's own wrapper parameters are supplied here: `primordials` from
+// `internal/per_context/primordials`, `internalBinding` from the table below. Plugin code cannot
+// import this module; `plugin_modules` only hands its exports to the `node:*` facades.
+import * as host from "scarlett-internal:node-host";
+
+// Captured before any plugin code runs, so later edits to built-in prototypes cannot change what
+// the brand probes below report.
+const ObjectToString = Object.prototype.toString;
+const ObjectGetPrototypeOf = Object.getPrototypeOf;
+const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const ObjectPrototypeHasOwn = Object.prototype.hasOwnProperty;
+const ReflectApply = Reflect.apply;
+const dateGetTime = Date.prototype.getTime;
+const mapHas = Map.prototype.has;
+const setHas = Set.prototype.has;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const mapForEach = Map.prototype.forEach;
+const setForEach = Set.prototype.forEach;
+const numberValueOf = Number.prototype.valueOf;
+const stringValueOf = String.prototype.valueOf;
+const booleanValueOf = Boolean.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const bigintValueOf = BigInt.prototype.valueOf;
+const regexpSourceGet = ObjectGetOwnPropertyDescriptor(RegExp.prototype, "source").get;
+const arrayBufferByteLength = ObjectGetOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+const sharedArrayBufferByteLength = ObjectGetOwnPropertyDescriptor(
+  globalThis.SharedArrayBuffer.prototype,
+  "byteLength",
+).get;
+const dataViewByteLength = ObjectGetOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
+const asyncFunctionPrototype = ObjectGetPrototypeOf(async function () {});
+const generatorFunctionPrototype = ObjectGetPrototypeOf(function* () {});
+const generatorPrototype = generatorFunctionPrototype.prototype;
+const mapIteratorPrototype = ObjectGetPrototypeOf(new Map().entries());
+const setIteratorPrototype = ObjectGetPrototypeOf(new Set().values());
+const booleanPrototype = Boolean.prototype;
+
+const PROPERTY_ONLY_ENUMERABLE = 2;
+const PROMISE_PENDING = 0;
+const PROMISE_FULFILLED = 1;
+const PROMISE_REJECTED = 2;
+
+const privateSymbols = {
+  arrow_message_private_symbol: Symbol("node:arrowMessage"),
+  decorated_private_symbol: Symbol("node:decorated"),
+};
+const perIsolateSymbols = {};
+
+function succeeds(fn, value) {
+  try {
+    ReflectApply(fn, undefined, [value]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isBoxed(value, valueOf) {
+  if (typeof value !== "object" || value === null) return false;
+  try {
+    ReflectApply(valueOf, value, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const types = {
+  isExternal: () => false,
+  isDate: (value) => typeof value === "object" && value !== null && succeeds(dateGetTime, value),
+  isArgumentsObject: (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    ObjectToString.call(value) === "[object Arguments]" &&
+    !ObjectPrototypeHasOwn.call(value, Symbol.toStringTag),
+  isBigIntObject: (value) => isBoxed(value, bigintValueOf),
+  isBooleanObject: (value) => isBoxed(value, booleanValueOf),
+  isNumberObject: (value) => isBoxed(value, numberValueOf),
+  isStringObject: (value) => isBoxed(value, stringValueOf),
+  isSymbolObject: (value) => isBoxed(value, symbolValueOf),
+  isBoxedPrimitive: (value) =>
+    types.isBigIntObject(value) ||
+    types.isBooleanObject(value) ||
+    types.isNumberObject(value) ||
+    types.isStringObject(value) ||
+    types.isSymbolObject(value),
+  isNativeError: (value) => host.isNativeError(value),
+  isRegExp: (value) => typeof value === "object" && value !== null && succeeds(regexpSourceGet, value),
+  isAsyncFunction: (value) =>
+    typeof value === "function" && ObjectGetPrototypeOf(value) === asyncFunctionPrototype,
+  isGeneratorFunction: (value) =>
+    typeof value === "function" && ObjectGetPrototypeOf(value) === generatorFunctionPrototype,
+  isGeneratorObject: (value) => {
+    if (typeof value !== "object" || value === null) return false;
+    const proto = ObjectGetPrototypeOf(value);
+    return proto !== null && ObjectGetPrototypeOf(proto) === generatorPrototype;
+  },
+  isPromise: (value) => host.isPromise(value),
+  isProxy: (value) => host.isProxy(value),
+  isMap: (value) => typeof value === "object" && value !== null && succeeds(mapHasProbe, value),
+  isSet: (value) => typeof value === "object" && value !== null && succeeds(setHasProbe, value),
+  isWeakMap: (value) => typeof value === "object" && value !== null && succeeds(weakMapHasProbe, value),
+  isWeakSet: (value) => typeof value === "object" && value !== null && succeeds(weakSetHasProbe, value),
+  isMapIterator: (value) =>
+    typeof value === "object" && value !== null && ObjectGetPrototypeOf(value) === mapIteratorPrototype,
+  isSetIterator: (value) =>
+    typeof value === "object" && value !== null && ObjectGetPrototypeOf(value) === setIteratorPrototype,
+  isArrayBuffer: (value) =>
+    typeof value === "object" && value !== null && succeeds(arrayBufferByteLength, value),
+  isSharedArrayBuffer: (value) =>
+    typeof value === "object" && value !== null && succeeds(sharedArrayBufferByteLength, value),
+  isAnyArrayBuffer: (value) => types.isArrayBuffer(value) || types.isSharedArrayBuffer(value),
+  isDataView: (value) => typeof value === "object" && value !== null && succeeds(dataViewByteLength, value),
+  isModuleNamespaceObject: (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    ObjectGetPrototypeOf(value) === null &&
+    ObjectToString.call(value) === "[object Module]",
+};
+
+// Probes for the four keyed collections: `has` only throws when `this` is not that collection.
+function mapHasProbe(value) {
+  ReflectApply(mapHas, value, [undefined]);
+}
+function setHasProbe(value) {
+  ReflectApply(setHas, value, [undefined]);
+}
+function weakMapHasProbe(value) {
+  ReflectApply(weakMapHas, value, [undefined]);
+}
+function weakSetHasProbe(value) {
+  ReflectApply(weakSetHas, value, [undefined]);
+}
+
+function ownKeysFiltered(object, filter) {
+  const keys = Reflect.ownKeys(object).filter((key) => typeof key !== "string" || !isArrayIndex(key));
+  if ((filter & PROPERTY_ONLY_ENUMERABLE) === 0) return keys;
+  return keys.filter((key) => ObjectGetOwnPropertyDescriptor(object, key)?.enumerable);
+}
+
+function isArrayIndex(key) {
+  const index = Number(key);
+  return String(index >>> 0) === key && index >>> 0 !== 4294967295;
+}
+
+function previewEntries(value, isKeyValue) {
+  let flat = [];
+  let pairs = false;
+  if (typeof value === "object" && value !== null) {
+    if (succeeds(mapHasProbe, value) === true) {
+      ReflectApply(mapForEach, value, [(v, k) => flat.push(k, v)]);
+      pairs = true;
+    } else if (succeeds(setHasProbe, value) === true) {
+      ReflectApply(setForEach, value, [(v) => flat.push(v)]);
+    }
+  }
+  return isKeyValue ? [flat, pairs] : flat;
+}
+
+function getConstructorName(object) {
+  for (let current = object; current !== null; current = ObjectGetPrototypeOf(current)) {
+    const descriptor = ObjectGetOwnPropertyDescriptor(current, "constructor");
+    if (descriptor && typeof descriptor.value === "function" && descriptor.value.name !== "") {
+      return descriptor.value.name;
+    }
+  }
+  return "";
+}
+
+function getPromiseDetails(promise) {
+  const details = host.promiseDetails(promise);
+  if (details === undefined) return undefined;
+  return details[0] === PROMISE_PENDING ? [PROMISE_PENDING] : details;
+}
+
+const signals = {
+  SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGIOT: 6, SIGBUS: 7,
+  SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14,
+  SIGTERM: 15, SIGCHLD: 17, SIGSTKFLT: 16, SIGCONT: 18, SIGSTOP: 19, SIGTSTP: 20, SIGTTIN: 21,
+  SIGTTOU: 22, SIGURG: 23, SIGXCPU: 24, SIGXFSZ: 25, SIGVTALRM: 26, SIGPROF: 27, SIGWINCH: 28,
+  SIGIO: 29, SIGPOLL: 29, SIGPWR: 30, SIGSYS: 31,
+};
+
+const cliOptions = {
+  "--pending-deprecation": false,
+  "--no-deprecation": false,
+};
+
+const bindings = {
+  constants: () => ({ os: { signals }, fs: {}, crypto: {}, zlib: {}, trace: {} }),
+  config: () => ({ hasIntl: false, hasInspector: false, noBrowserGlobals: false, bits: 64 }),
+  options: () => ({
+    getCLIOptionsValues: () => cliOptions,
+    getCLIOptionsInfo: () => ({ options: new Map(), aliases: new Map() }),
+    getOptionsAsFlags: () => [],
+    getEmbedderOptions: () => ({}),
+    getEnvOptionsInputType: () => new Map(),
+    getNamespaceOptionsInputType: () => new Map(),
+  }),
+  string_decoder: () => ({
+    encodings: ["ascii", "utf8", "base64", "utf16le", "latin1", "hex", "buffer", "base64url"],
+  }),
+  types: () => types,
+  util: () => ({
+    constants: {
+      ALL_PROPERTIES: 0,
+      ONLY_ENUMERABLE: PROPERTY_ONLY_ENUMERABLE,
+      kPending: PROMISE_PENDING,
+      kFulfilled: PROMISE_FULFILLED,
+      kRejected: PROMISE_REJECTED,
+    },
+    privateSymbols,
+    getOwnNonIndexProperties: ownKeysFiltered,
+    getPromiseDetails,
+    getProxyDetails: () => undefined,
+    previewEntries,
+    getConstructorName,
+    constructSharedArrayBuffer: (size) => new SharedArrayBuffer(size),
+    defineLazyProperties,
+    sleep: () => {},
+    guessHandleType: () => "UNKNOWN",
+  }),
+};
+
+function internalBinding(name) {
+  const make = bindings[name];
+  if (make === undefined) {
+    throw new Error(`No such binding: ${name}`);
+  }
+  return (cache[name] ??= make());
+}
+const cache = {};
+
+// `defineLazyProperties(target, id, keys, enumerable)`: each key resolves its builtin on first read.
+function defineLazyProperties(target, id, keys, enumerable = true) {
+  for (const key of keys) {
+    let value;
+    let loaded = false;
+    Object.defineProperty(target, key, {
+      __proto__: null,
+      enumerable,
+      configurable: true,
+      get() {
+        if (!loaded) {
+          value = requireBuiltin(id)[key];
+          loaded = true;
+        }
+        return value;
+      },
+      set(next) {
+        value = next;
+        loaded = true;
+      },
+    });
+  }
+}
+
+const process = {
+  versions: { node: "24.14.0" },
+  env: {},
+  platform: "linux",
+  argv: [],
+  execArgv: [],
+  emitWarning() {},
+};
+
+const modules = new Map();
+let primordials;
+
+function compileWrapper(params, source) {
+  return (0, globalThis.eval)(`(function (${params}) {${source}\n})`);
+}
+
+function primordialsObject() {
+  if (primordials === undefined) {
+    primordials = {};
+    const source = host.builtinSource("internal/per_context/primordials");
+    const run = compileWrapper("exports, primordials, privateSymbols, perIsolateSymbols", source);
+    run({}, primordials, privateSymbols, perIsolateSymbols);
+  }
+  return primordials;
+}
+
+// `internal/bootstrap/realm` is Node's module registry; the loader only answers `exists`.
+const realm = {
+  BuiltinModule: {
+    exists: (id) => host.builtinSource(id) !== undefined,
+  },
+};
+
+function requireBuiltin(id) {
+  if (id === "internal/bootstrap/realm") return realm;
+  const cached = modules.get(id);
+  if (cached !== undefined) return cached.exports;
+  const source = host.builtinSource(id);
+  if (source === undefined) {
+    throw new Error(`Cannot find module '${id}'`);
+  }
+  const module = { exports: {}, id };
+  modules.set(id, module);
+  const run = compileWrapper(
+    "exports, require, module, process, internalBinding, primordials",
+    source,
+  );
+  run(module.exports, requireBuiltin, module, process, internalBinding, primordialsObject());
+  return module.exports;
+}
+
+export function loadNodeBuiltin(id) {
+  return requireBuiltin(id);
+}
