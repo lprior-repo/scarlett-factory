@@ -26,6 +26,11 @@ const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;
 
+/// getScorerById over the embedded scorer registry (resolveTarget, manager-BUIpgltB.js L58).
+pub(super) fn scorer_is_registered(scorer_id: &str) -> bool {
+    serde_json::from_str::<Value>(SCORERS).is_ok_and(|registry| registry.get(scorer_id).is_some())
+}
+
 #[derive(Clone, Copy)]
 enum Filter<'a> {
     Run(&'a str),

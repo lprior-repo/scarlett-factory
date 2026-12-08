@@ -94,6 +94,11 @@ fn workflow_map() -> Result<Value, serde_json::Error> {
     serde_json::from_str(WORKFLOWS)
 }
 
+/// getWorkflowById over the native workflow registry (resolveTarget, manager-BUIpgltB.js L58).
+pub(super) fn workflow_is_registered(workflow_id: &str) -> bool {
+    workflow_map().is_ok_and(|map| map.get(workflow_id).is_some())
+}
+
 fn iso_time(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
