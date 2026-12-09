@@ -50,6 +50,9 @@ mod goal_view;
 #[path = "factory-controller-thread-owner-glm.rs"]
 mod thread_owner;
 
+#[path = "factory-controller-resource-view-glm.rs"]
+mod resource_view;
+
 #[path = "factory-mastra-api-agent-controller-steer.rs"]
 mod steer;
 
@@ -491,6 +494,19 @@ pub(super) async fn handle(
                 original_state,
                 storage,
                 &registry,
+                controller,
+                session,
+                request,
+            )
+            .await;
+        }
+        if *leaf == "resources" {
+            let live_thread = registry.thread_for(session).await;
+            return resource_view::handle(
+                original_state,
+                &storage,
+                &registry,
+                live_thread,
                 controller,
                 session,
                 request,
