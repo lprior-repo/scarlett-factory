@@ -42,9 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut failed = Vec::new();
     for req in &requests {
         let path = url_path(&req.url);
-        let is_favicon = path == "favicon.ico";
-        let is_builds_404 = path.ends_with("/environment/builds") && req.status == Some(404);
-        if req.failed || req.status.is_none() || (req.status >= Some(400) && !is_favicon && !is_builds_404) {
+        let is_missing_favicon = path == "favicon.ico" && req.status == Some(404);
+        if !is_missing_favicon && (req.failed || req.status.is_none() || req.status >= Some(400)) {
             failed.push(req);
         }
     }
@@ -65,7 +64,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut results: Vec<RouteGroup> = grouped.into_values().collect();
-    results.sort_by(|a, b| b.count.cmp(&a.count));
+    results.sort_unstable_by(|left, right| {
+        right
+            .count
+            .cmp(&left.count)
+            .then_with(|| left.path.cmp(&right.path))
+            .then_with(|| left.method.cmp(&right.method))
+    });
 
     let mut report = String::new();
     report.push_str("# UI Native-Only Smoke Test Report\n\n");
@@ -78,8 +83,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         report.push_str("|---|-------|-------|-------|\n");
         for (i, g) in results.iter().enumerate() {
             report.push_str(&format!(
-                "| {} | `{}` | {} | {} |\n",
+                "| {} | `{} {}` | {} | {} |\n",
                 i + 1,
+                g.method,
                 g.path,
                 g.pages.join("<br>"),
                 g.count
@@ -89,7 +95,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     std::fs::write(output, report)?;
     println!("Report written to {}", output);
-    println!("Captured {} requests, {} failed", requests.len(), failed.len());
+    println!(
+        "Captured {} requests, {} failed",
+        requests.len(),
+        failed.len()
+    );
+    if requests.is_empty() {
+        return Err("no browser requests recorded".into());
+    }
+    if !failed.is_empty() {
+        return Err(format!("{} browser requests failed", failed.len()).into());
+    }
     Ok(())
 }
 

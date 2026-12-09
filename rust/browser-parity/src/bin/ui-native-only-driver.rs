@@ -216,6 +216,63 @@ fn clear_fixture_board(project: &str) -> Res<()> {
     Ok(())
 }
 
+fn record_requests(
+    driver: &ChromeDriver,
+    client: &Client,
+    session_id: &str,
+    name: &str,
+    output: &mut impl std::io::Write,
+) -> Res<()> {
+    let logs = driver_call(
+        driver,
+        client,
+        Method::POST,
+        &format!("/session/{session_id}/log"),
+        Some(json!({"type": "performance"})),
+    )?;
+    let entries = logs.as_array().ok_or("missing browser performance log")?;
+    let mut statuses = HashMap::<String, (Option<u64>, bool)>::new();
+    let mut requests = Vec::new();
+    for entry in entries {
+        let message = entry
+            .get("message")
+            .and_then(Value::as_str)
+            .ok_or("missing browser performance log message")?;
+        let perf: Value = serde_json::from_str(message)?;
+        let cdp = &perf["message"];
+        let params = &cdp["params"];
+        let Some(request_id) = params["requestId"].as_str() else {
+            continue;
+        };
+        match cdp["method"].as_str() {
+            Some("Network.requestWillBeSent") => requests.push(json!({
+                "requestId": request_id,
+                "method": params["request"]["method"],
+                "url": params["request"]["url"],
+            })),
+            Some("Network.responseReceived") => {
+                statuses.entry(request_id.to_owned()).or_default().0 =
+                    params["response"]["status"].as_u64();
+            }
+            Some("Network.loadingFailed") => {
+                statuses.entry(request_id.to_owned()).or_default().1 = true;
+            }
+            _ => {}
+        }
+    }
+    for mut row in requests {
+        let (status, failed) = row["requestId"]
+            .as_str()
+            .and_then(|id| statuses.get(id).copied())
+            .unwrap_or_default();
+        row["page"] = json!(name);
+        row["status"] = json!(status);
+        row["failed"] = json!(failed);
+        writeln!(output, "{row}")?;
+    }
+    Ok(())
+}
+
 fn main() -> Res<()> {
     let args: Vec<String> = env::args().collect();
     let port: u16 = args[1].parse()?;
@@ -288,54 +345,7 @@ fn main() -> Res<()> {
             std::thread::sleep(Duration::from_secs(2));
         }
 
-        let logs = driver_call(
-            &driver,
-            &client,
-            Method::POST,
-            &format!("/session/{}/log", session_id),
-            Some(json!({"type": "performance"})),
-        )?;
-
-        if let Some(entries) = logs.as_array() {
-            let mut statuses: HashMap<String, (Option<u64>, bool)> = HashMap::new();
-            let mut requests: Vec<Value> = Vec::new();
-            for entry in entries {
-                let Some(message) = entry.get("message").and_then(|m| m.as_str()) else {
-                    continue;
-                };
-                let Ok(perf) = serde_json::from_str::<Value>(message) else {
-                    continue;
-                };
-                let cdp = &perf["message"];
-                let params = &cdp["params"];
-                let request_id = params["requestId"].as_str().unwrap_or_default().to_string();
-                match cdp["method"].as_str() {
-                    Some("Network.requestWillBeSent") => requests.push(json!({
-                        "requestId": request_id,
-                        "method": params["request"]["method"],
-                        "url": params["request"]["url"],
-                    })),
-                    Some("Network.responseReceived") => {
-                        statuses.entry(request_id).or_insert((None, false)).0 =
-                            params["response"]["status"].as_u64();
-                    }
-                    Some("Network.loadingFailed") => {
-                        statuses.entry(request_id).or_insert((None, false)).1 = true;
-                    }
-                    _ => {}
-                }
-            }
-            for mut row in requests {
-                let (status, failed) = statuses
-                    .get(row["requestId"].as_str().unwrap_or_default())
-                    .copied()
-                    .unwrap_or((None, false));
-                row["page"] = json!(name);
-                row["status"] = json!(status);
-                row["failed"] = json!(failed);
-                writeln!(output_file, "{}", row)?;
-            }
-        }
+        record_requests(&driver, &client, session_id, name, &mut output_file)?;
     }
 
     let projects_url = format!("{base}/web/factory/projects");
@@ -372,9 +382,9 @@ fn main() -> Res<()> {
         &driver,
         &client,
         session_id,
-        "return location.pathname === arguments[0];",
+        "return location.pathname === arguments[0] && document.querySelector('aside.session-sidebar .muted')?.textContent?.trim() === 'No sessions yet.';",
         json!([format!("/factories/{first}/work")]),
-        "first factory Work board",
+        "first factory Work board with an empty Sessions sidebar",
     )?;
     println!("Populated settings entry /settings/models opened the first factory Work board");
     capture_page(
@@ -382,6 +392,13 @@ fn main() -> Res<()> {
         &client,
         session_id,
         &std::path::Path::new(output).with_extension("populated.png"),
+    )?;
+    record_requests(
+        &driver,
+        &client,
+        session_id,
+        "populated-factory",
+        &mut output_file,
     )?;
 
     clear_fixture_board(first)?;
@@ -392,6 +409,22 @@ fn main() -> Res<()> {
         .json()?;
     if !catalog["boards"].as_array().is_some_and(Vec::is_empty) {
         return Err("native board fixture did not produce an empty catalog".into());
+    }
+    let activity: Value = client
+        .get(format!("{projects_url}/{first}/session-activity"))
+        .send()?
+        .error_for_status()?
+        .json()?;
+    if activity
+        != json!({
+            "runningSessionIds": [],
+            "parkedSessionIds": [],
+            "cardStatuses": {},
+            "sessionHeldCardIds": [],
+            "cards": { "working": 0, "waiting": 0 }
+        })
+    {
+        return Err(format!("unexpected empty factory session activity: {activity}").into());
     }
     driver_call(
         &driver,
@@ -404,15 +437,22 @@ fn main() -> Res<()> {
         &driver,
         &client,
         session_id,
-        "return location.pathname === arguments[0] && document.querySelector('main h1')?.textContent?.trim() === 'No boards installed.' && !!document.querySelector('aside nav[aria-label=Boards]') && ![...document.querySelectorAll('aside a')].some(a => ['Routing', 'Board settings'].includes(a.textContent.trim()));",
+        "return location.pathname === arguments[0] && document.querySelector('main h1')?.textContent?.trim() === 'No boards installed.' && !!document.querySelector('aside nav[aria-label=Boards]') && ![...document.querySelectorAll('aside a')].some(a => ['Routing', 'Board settings'].includes(a.textContent.trim())) && document.querySelector('aside.session-sidebar .muted')?.textContent?.trim() === 'No sessions yet.';",
         json!([format!("/factories/{first}")]),
-        "empty factory index with the factory navigation",
+        "empty factory index with factory navigation and an empty Sessions sidebar",
     )?;
     capture_page(
         &driver,
         &client,
         session_id,
         &std::path::Path::new(output).with_extension("index.png"),
+    )?;
+    record_requests(
+        &driver,
+        &client,
+        session_id,
+        "empty-factory",
+        &mut output_file,
     )?;
     println!(
         "Empty settings entry /settings/models opened /factories/{first} with no boards installed"

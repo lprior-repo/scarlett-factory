@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool};
 
 use super::factory_card_decisions::{CardDecision, waiting_cards};
+use super::factory_intake_registry::{RegistryError, ready_registry_snapshot};
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
@@ -67,6 +68,8 @@ pub(super) enum ReadError {
     Storage(#[from] sqlx::Error),
     #[error(transparent)]
     Cards(#[from] WorkItemReadError),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
     #[error(transparent)]
     Wire(#[from] serde_json::Error),
 }
@@ -266,10 +269,8 @@ pub(super) async fn get(
             ))?));
         }
     }
-    match require_seeded_work(&mut *tx, LOCAL, project_id).await {
-        Ok(()) => {}
-        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-        Err(_) => return Ok(Read::Delegate),
+    if !supported_board_scope(&mut tx, project_id).await? {
+        return Ok(Read::Delegate);
     }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     let Some(cards) = project_cards(&mut tx, LOCAL, project_id).await? else {
@@ -315,10 +316,8 @@ pub(super) async fn activity(
     if !exists {
         return Ok(Read::ProjectNotFound);
     }
-    match require_seeded_work(&mut *tx, LOCAL, project_id).await {
-        Ok(()) => {}
-        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-        Err(_) => return Ok(Read::Delegate),
+    if !supported_board_scope(&mut tx, project_id).await? {
+        return Ok(Read::Delegate);
     }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.ready) {
@@ -333,6 +332,32 @@ pub(super) async fn activity(
         return Ok(Read::Delegate);
     };
     Ok(Read::Native(serde_json::to_string(&activity)?))
+}
+
+async fn supported_board_scope(
+    connection: &mut PgConnection,
+    project_id: &str,
+) -> Result<bool, ReadError> {
+    match require_seeded_work(&mut *connection, LOCAL, project_id).await {
+        Ok(()) => return Ok(true),
+        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
+        Err(MetricsStorageError::UnsupportedBoard) => {}
+        Err(_) => return Ok(false),
+    }
+    let Some(registry) = ready_registry_snapshot(connection, LOCAL, project_id).await? else {
+        return Ok(false);
+    };
+    if registry.work.is_some() || registry.retired_review_in_use || !registry.stored.is_empty() {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM factory_board_items \
+         WHERE org_id = $1 AND factory_project_id = $2)",
+    )
+    .bind(LOCAL)
+    .bind(project_id)
+    .fetch_one(connection)
+    .await?)
 }
 
 async fn visible_sessions(
