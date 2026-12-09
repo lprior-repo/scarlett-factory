@@ -9,6 +9,7 @@ mod phase_outcome;
 mod ports;
 pub mod start_coordinator;
 mod states;
+pub mod terminal_cleanup;
 pub mod transition;
 
 pub use board::Board;
