@@ -1,0 +1,46 @@
+Wiring for factory-controller-workspace-glm.rs (integrator applies; the parent module is
+integration-owned). Verified live: 17/17 HTTP cases matched the shipped original with this
+wiring and the static "/api/agent-controller/code/workspace" arms removed.
+
+In rust/parity/factory-mastra-api-agent-controller.rs:
+
+1. Remove the arm
+       "/api/agent-controller/code/workspace" => Some(json!({"hasWorkspace":true,"isReady":true})),
+   from static_body, and "| "/api/agent-controller/code/workspace"" from static_route.
+
+2. Add, next to the other child modules:
+
+   #[path = "factory-controller-workspace-glm.rs"]
+   mod workspace_glm;
+
+3. First statement of handle(...) (before `let path = ...`):
+
+    if let Some(controller) = workspace_glm::route_controller(request.uri().path()) {
+        let init = match sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&storage.pool).await {
+            Ok(_) => workspace_glm::Init::Complete,
+            Err(_) => workspace_glm::Init::Failed { message: None, status: None },
+        };
+        let controllers = std::collections::HashMap::from([(
+            controller.to_owned(),
+            workspace_glm::Controller { workspace: workspace_glm::WorkspaceBinding::Factory },
+        )]);
+        if let Some(answer) = workspace_glm::try_handle(&controllers, &init, request) {
+            return answer;
+        }
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not Found"}),
+            &axum::http::HeaderMap::new(),
+        );
+    }
+
+Notes:
+- Scarlett registers one controller, `code`, with createWorkspaceFactory(...) (a function), so
+  its binding is always Factory: hasWorkspace true, isReady true. The storage probe stands in
+  for controller.init(), whose only observable failure here is storage init.
+- try_handle returns None for POST/PUT/DELETE/OPTIONS on the route path; the caller answers
+  those (the shipped original: plain-text 404, or 204 for the CORS preflight). The fall-back
+  above returns a bare 404 and loses CORS headers for those methods; route them through the
+  existing static fallthrough instead if headers matter.
+- WorkspaceStatus::Static bindings are only reachable once a static-workspace host exists;
+  until then rustc reports the unused variants as dead code in non-test builds.

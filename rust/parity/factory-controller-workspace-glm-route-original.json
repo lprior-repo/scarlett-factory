@@ -1,0 +1,116 @@
+{
+  "rows": [
+    {
+      "name": "factory_binding",
+      "controllerId": "code",
+      "status": 200,
+      "body": {
+        "hasWorkspace": true,
+        "isReady": true
+      }
+    },
+    {
+      "name": "unconfigured",
+      "controllerId": "code",
+      "status": 200,
+      "body": {
+        "hasWorkspace": false,
+        "isReady": false
+      }
+    },
+    {
+      "name": "static_pending",
+      "controllerId": "code",
+      "status": 200,
+      "body": {
+        "hasWorkspace": true,
+        "isReady": false
+      }
+    },
+    {
+      "name": "static_ready",
+      "controllerId": "code",
+      "status": 200,
+      "body": {
+        "hasWorkspace": true,
+        "isReady": true
+      }
+    },
+    {
+      "name": "static_error",
+      "controllerId": "code",
+      "status": 200,
+      "body": {
+        "hasWorkspace": true,
+        "isReady": false
+      }
+    },
+    {
+      "name": "static_initializing",
+      "controllerId": "code",
+      "status": 200,
+      "body": {
+        "hasWorkspace": true,
+        "isReady": false
+      }
+    },
+    {
+      "name": "static_destroying",
+      "controllerId": "code",
+      "status": 200,
+      "body": {
+        "hasWorkspace": true,
+        "isReady": false
+      }
+    },
+    {
+      "name": "static_destroyed",
+      "controllerId": "code",
+      "status": 200,
+      "body": {
+        "hasWorkspace": true,
+        "isReady": false
+      }
+    },
+    {
+      "name": "init_rejects",
+      "controllerId": "code",
+      "status": 500,
+      "body": {
+        "error": "storage down"
+      }
+    },
+    {
+      "name": "init_rejects_plain",
+      "controllerId": "code",
+      "status": 500,
+      "body": {
+        "error": "error reading controller workspace status"
+      }
+    },
+    {
+      "name": "init_rejects_with_status",
+      "controllerId": "code",
+      "status": 410,
+      "body": {
+        "error": "gone"
+      }
+    },
+    {
+      "name": "missing_controller",
+      "controllerId": "missing",
+      "status": 404,
+      "body": {
+        "error": "agent controller \"missing\" not found"
+      }
+    },
+    {
+      "name": "empty_controller_id",
+      "controllerId": "",
+      "status": 404,
+      "body": {
+        "error": "agent controller \"\" not found"
+      }
+    }
+  ]
+}
