@@ -1,0 +1,290 @@
+{
+  "requests": [
+    {
+      "name": "cold_state",
+      "status": 404,
+      "body": "404 Not Found"
+    },
+    {
+      "name": "create_explicit",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "lifecycle-host",
+        "resourceId": "local",
+        "threadId": "lifecycle-first"
+      }
+    },
+    {
+      "name": "idempotent_host",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "lifecycle-host",
+        "resourceId": "local",
+        "threadId": "lifecycle-first"
+      }
+    },
+    {
+      "name": "explicit_state",
+      "status": 404,
+      "body": "404 Not Found"
+    },
+    {
+      "name": "explicit_resource",
+      "status": 404,
+      "body": "404 Not Found"
+    },
+    {
+      "name": "switch_exact_thread",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "lifecycle-host",
+        "resourceId": "local",
+        "threadId": "lifecycle-second"
+      }
+    },
+    {
+      "name": "resume_by_thread",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "lifecycle-first",
+        "resourceId": "local",
+        "threadId": "lifecycle-second"
+      }
+    },
+    {
+      "name": "reuse_resource",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "local",
+        "resourceId": "local",
+        "threadId": "lifecycle-second"
+      }
+    },
+    {
+      "name": "mismatched_resource",
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "unauthorized_explicit_resource",
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "malformed_fields",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "resourceId",
+            "message": "Invalid input: expected string, received boolean"
+          },
+          {
+            "field": "sessionId",
+            "message": "Invalid input: expected string, received number"
+          },
+          {
+            "field": "tags.team",
+            "message": "Invalid input: expected string, received number"
+          },
+          {
+            "field": "threadId",
+            "message": "Invalid input: expected string, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "body_scope_removed",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "query_scope_removed",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing_ids",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "resourceId or sessionId is required"
+          }
+        ]
+      }
+    },
+    {
+      "name": "collision_foreign_thread",
+      "status": 500,
+      "body": {
+        "error": "Thread not found: lifecycle-foreign-thread"
+      }
+    },
+    {
+      "name": "session_only_new_resource",
+      "status": 500,
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "existing_own_thread_keeps_tags",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "lifecycle-host",
+        "resourceId": "local",
+        "threadId": "lifecycle-first"
+      }
+    },
+    {
+      "name": "empty_session_id",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "",
+        "resourceId": "local",
+        "threadId": "lifecycle-empty-session"
+      }
+    },
+    {
+      "name": "empty_resource_id",
+      "status": 500,
+      "body": {
+        "error": "Session  belongs to another resource"
+      }
+    },
+    {
+      "name": "non_object_tags",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "tags",
+            "message": "Invalid input: expected record, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown_fields",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "local",
+        "resourceId": "local",
+        "threadId": "lifecycle-second"
+      }
+    },
+    {
+      "name": "both_scopes",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bad_body_and_foreign_resource",
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      }
+    }
+  ],
+  "threads": [
+    {
+      "id": "lifecycle-empty-session",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      }
+    },
+    {
+      "id": "lifecycle-first",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      }
+    },
+    {
+      "id": "lifecycle-foreign-thread",
+      "resourceId": "foreign-synthetic",
+      "title": "Private synthetic",
+      "metadata": {}
+    },
+    {
+      "id": "lifecycle-new-thread",
+      "resourceId": "lifecycle-new",
+      "title": "",
+      "metadata": {
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      }
+    },
+    {
+      "id": "lifecycle-second",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "lifecycle-host",
+        "modelPersistenceVersion": 2
+      }
+    }
+  ]
+}

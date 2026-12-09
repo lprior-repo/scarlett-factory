@@ -1682,6 +1682,9 @@ pub fn router(
             factory_mastra_api_stored_extra::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_agent_controller::Registry::new(),
+        )))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(Extension(projects))

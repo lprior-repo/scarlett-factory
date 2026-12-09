@@ -1,25 +1,16 @@
-//! Native AgentController no-session contract.
-//!
-//! Scarlett fixes the controller id to `code` (`@mastra/factory/dist/factory.js:164`)
-//! and configures `modes: false`; Code SDK turns that into its single Build mode
-//! (`@mastra/code-sdk/dist/index.js:943`, `agents/modes/build.js:3-4`).
-//! The list handler serializes these configured modes
-//! (`agent-controller-iTmSe1qY.js:1290-1316`).
-//!
-//! Native-only Scarlett has no live Mastra session. This module reproduces
-//! controller initialization reads, request validation, and the original
-//! not-started/not-found error branches. Successful operations
-//! against an existing live session remain on Mastra: session recovery maps
-//! SESSION_NOT_STARTED to 404 in `agent-controller-iTmSe1qY.js:211-233`, with
-//! callers at `600-767,916-1206,1394-1614,1698-1978`. The special code transcript
-//! endpoint remains the separate native route in `factory-router.rs`.
+#[path = "factory-mastra-api-agent-controller-lifecycle.rs"]
+mod lifecycle;
+
+pub(super) use lifecycle::Registry;
 
 #[path = "factory-mastra-api-agent-controller-threads.rs"]
 mod threads;
 
+use std::sync::Arc;
+
 use axum::{
     Extension,
-    body::{Body, to_bytes},
+    body::to_bytes,
     extract::{Request, State},
     http::{Method, StatusCode},
     response::Response,
@@ -34,14 +25,12 @@ const BODY_LIMIT: usize = 1_048_576;
 
 #[derive(Clone, Copy)]
 enum BodyContract {
-    SessionCreate,
     Required(&'static [&'static str]),
     Object,
 }
 
 fn body_contract(method: &Method, path: &str) -> Option<BodyContract> {
     match (method, path) {
-        (&Method::POST, p) if p.ends_with("/sessions") => Some(BodyContract::SessionCreate),
         (&Method::POST, p)
             if p.ends_with("/messages") || p.ends_with("/steer") || p.ends_with("/follow-up") =>
         {
@@ -87,14 +76,6 @@ fn validation_failure(contract: BodyContract, body: Option<&Value>) -> Option<Va
         ));
     };
     match contract {
-        BodyContract::SessionCreate
-            if !object.contains_key("resourceId") && !object.contains_key("sessionId") =>
-        {
-            Some(issue(
-                "root",
-                "resourceId or sessionId is required".to_owned(),
-            ))
-        }
         BodyContract::Required(fields) => fields.iter().find_map(|field| {
             let valid = object.get(*field).is_some_and(|value| match *field {
                 "approved" => value.is_boolean(),
@@ -114,7 +95,7 @@ fn validation_failure(contract: BodyContract, body: Option<&Value>) -> Option<Va
                 )
             })
         }),
-        BodyContract::SessionCreate | BodyContract::Object => None,
+        BodyContract::Object => None,
     }
 }
 
@@ -209,10 +190,19 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
 pub(super) async fn handle(
     State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<Registry>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
     let segments = path.split('/').collect::<Vec<_>>();
+    let create_controller = match segments.as_slice() {
+        ["", "api", "agent-controller", controller, "sessions"]
+            if request.method() == Method::POST =>
+        {
+            Some(*controller)
+        }
+        _ => None,
+    };
     if request.method() == Method::GET
         && let [
             "",
@@ -260,6 +250,25 @@ pub(super) async fn handle(
                 parameter.split_once('=').map_or(parameter, |(key, _)| key) == "sessionScope"
             })
         });
+    if let Some(controller) = create_controller {
+        if !matches!(&original_state, Original::Disabled) {
+            return original::proxy(State(original_state), request).await;
+        }
+        let (parts, body) = request.into_parts();
+        let parsed = to_bytes(body, BODY_LIMIT)
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        return lifecycle::handle(
+            &registry,
+            &storage,
+            controller,
+            parsed.as_ref(),
+            removed_session_scope,
+            &parts.headers,
+        )
+        .await;
+    }
     if removed_session_scope {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -267,7 +276,7 @@ pub(super) async fn handle(
                 "error":"Invalid query parameters",
                 "issues":[{
                     "field":"sessionScope",
-                    "message":"sessionScope was removed; address the session by sessionId"
+                    "message":lifecycle::REMOVED_SCOPE
                 }]
             }),
             request.headers(),
@@ -315,10 +324,6 @@ pub(super) async fn handle(
             controller_not_found(id),
             &parts.headers,
         );
-    }
-    if path.ends_with("/sessions") {
-        let body = raw_body.map_or_else(Body::empty, Body::from);
-        return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
     }
     let session_id = segments.get(5).copied().map_or("", |value| value);
     let (status, error) = if path.ends_with("/owner") {

@@ -86,13 +86,36 @@ enum Authority<'a> {
     Personal(Cow<'a, str>),
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(super) enum PolicyDenial {
+    #[error("Factory session is not available to the current user.")]
+    SessionUnavailable,
+    #[error("Factory session ownership is unavailable.")]
+    OwnershipUnavailable,
+    #[error("Factory model policy is unavailable.")]
+    ModelUnavailable,
+    #[error("Factory session has ambiguous run bindings.")]
+    AmbiguousBinding,
+}
+
+pub(super) async fn check_authority(
+    pool: &PgPool,
+    principal: &str,
+    address: Address<'_>,
+    integrations: &[&str],
+) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
+    Ok(authority(pool, principal, address, integrations)
+        .await?
+        .map(|_| ()))
+}
+
 pub(super) async fn resolve<'a>(
     pool: &PgPool,
     principal: &'a str,
     address: Address<'_>,
     integrations: &[&str],
 ) -> Result<Option<Policy<'a>>, sqlx::Error> {
-    let Some(authority) = authority(pool, principal, address, integrations).await? else {
+    let Ok(authority) = authority(pool, principal, address, integrations).await? else {
         return Ok(None);
     };
     let (owner, scope, packs, default_model, personal_thinking) = match authority {
@@ -140,7 +163,7 @@ async fn authority<'a>(
     principal: &'a str,
     address: Address<'_>,
     integrations: &[&str],
-) -> Result<Option<Authority<'a>>, sqlx::Error> {
+) -> Result<Result<Authority<'a>, PolicyDenial>, sqlx::Error> {
     let source: Option<SourceSession> = sqlx::query_as(
         "SELECT s.org_id, s.user_id, s.visibility, s.factory_project_id \
          FROM source_control_sessions s \
@@ -167,29 +190,29 @@ async fn authority<'a>(
     let binding = match bindings.as_slice() {
         [] => None,
         [id] => Some(id.as_str()),
-        _ => return Ok(None),
+        _ => return Ok(Err(PolicyDenial::AmbiguousBinding)),
     };
     let selected_id = match source.as_ref() {
         Some(source) => {
             if source.org_id != principal
                 || (source.visibility.as_deref() == Some("private") && source.user_id != principal)
             {
-                return Ok(None);
+                return Ok(Err(PolicyDenial::SessionUnavailable));
             }
             let Some(project_id) = source.factory_project_id.as_deref() else {
-                return Ok(None);
+                return Ok(Err(PolicyDenial::OwnershipUnavailable));
             };
             binding.unwrap_or(project_id)
         }
-        None if binding.is_some() => return Ok(None),
+        None if binding.is_some() => return Ok(Err(PolicyDenial::OwnershipUnavailable)),
         None if address.resource == principal || address.resource.starts_with("channel:") => {
-            return Ok(Some(Authority::Personal(principal.into())));
+            return Ok(Ok(Authority::Personal(principal.into())));
         }
         None if address.resource == address.session => address.resource,
-        None => return Ok(None),
+        None => return Ok(Err(PolicyDenial::OwnershipUnavailable)),
     };
     if !is_uuid(selected_id) {
-        return Ok(None);
+        return Ok(Err(PolicyDenial::OwnershipUnavailable));
     }
     let project: Option<Project> = sqlx::query_as(
         "SELECT model_scope, default_thinking_level, default_model_id, model_packs, default_model_pack_id \
@@ -199,7 +222,14 @@ async fn authority<'a>(
     .bind(selected_id)
     .fetch_optional(pool)
     .await?;
-    Ok(project.map(|project| {
+    let Some(project) = project else {
+        return Ok(Err(if source.is_some() {
+            PolicyDenial::ModelUnavailable
+        } else {
+            PolicyDenial::OwnershipUnavailable
+        }));
+    };
+    Ok(Ok({
         let scope = match project.model_scope.as_deref() {
             Some("factory") => ProjectModelScope::Factory,
             Some("user") => ProjectModelScope::User,

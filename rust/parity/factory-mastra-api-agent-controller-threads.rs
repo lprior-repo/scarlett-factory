@@ -128,7 +128,7 @@ enum Parameter<'a> {
     Repeated,
 }
 
-fn safe_key(key: &str) -> bool {
+pub(super) fn safe_key(key: &str) -> bool {
     !matches!(key, "__proto__" | "prototype" | "constructor")
 }
 
@@ -223,7 +223,7 @@ fn invalid_type(field: &str, expected: &str, received: &str) -> Value {
     json!({"field":field,"message":format!("Invalid input: expected {expected}, received {received}")})
 }
 
-fn reserved(key: &str) -> bool {
+pub(super) fn reserved(key: &str) -> bool {
     key.starts_with("modeModelId_")
         || matches!(
             key,

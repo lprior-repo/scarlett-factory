@@ -1,0 +1,472 @@
+use std::{
+    collections::{HashMap, hash_map::RandomState},
+    hash::BuildHasher,
+};
+
+use axum::{
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
+use factory_live_sessions::session_attach::{
+    self, Adjust, Attach, AttachError, AttachRequest, ThreadRow,
+};
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::Mutex;
+
+use super::{controller_not_found, json_kind, native_json};
+use crate::units::{
+    ProjectReads, factory_session_model_policy as model_context,
+    factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
+    hono_decode_component,
+};
+
+const LOCK_STRIPES: usize = 64;
+const DEFAULT_BUILD_MODEL: &str = "openai/gpt-5.6-sol";
+const LOCAL: &str = "local";
+pub(super) const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
+
+pub(in crate::units) struct Registry {
+    shards: [Mutex<HashMap<String, Session>>; LOCK_STRIPES],
+    hash: RandomState,
+    build_model: String,
+}
+
+struct Session {
+    resource: String,
+    thread: String,
+    tags: Map<String, Value>,
+}
+
+impl Registry {
+    pub(in crate::units) fn new() -> Self {
+        let build_model = crate::catalog_environment::app_data_dir()
+            .and_then(|dir| std::fs::read(dir.join("settings.json")).ok())
+            .and_then(|contents| serde_json::from_slice::<Value>(&contents).ok())
+            .and_then(|value| {
+                value
+                    .pointer("/models/modeDefaults/build")?
+                    .as_str()
+                    .filter(|model| !model.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| DEFAULT_BUILD_MODEL.to_owned());
+        Self {
+            shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
+            hash: RandomState::new(),
+            build_model,
+        }
+    }
+
+    fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
+        let index = (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize;
+        &self.shards[index]
+    }
+}
+
+struct Create<'a> {
+    id: &'a str,
+    resource: Option<&'a str>,
+    thread: Option<&'a str>,
+    tags: Map<String, Value>,
+}
+
+impl<'a> Create<'a> {
+    fn parse(body: Option<&'a Value>) -> Result<Self, Vec<Value>> {
+        let Some(Value::Object(body)) = body else {
+            return Err(vec![type_issue("root", "object", body)]);
+        };
+        let mut issues = Vec::new();
+        let resource = optional_string(body, "resourceId", &mut issues);
+        let session = optional_string(body, "sessionId", &mut issues);
+        if body.contains_key("sessionScope") {
+            issues.push(json!({"field":"sessionScope","message":REMOVED_SCOPE}));
+        }
+        let mut tags = Map::new();
+        match body.get("tags") {
+            Some(Value::Object(fields)) => {
+                for (key, value) in fields {
+                    if !value.is_string() {
+                        issues.push(type_issue(&format!("tags.{key}"), "string", Some(value)));
+                    } else if !super::threads::reserved(key) && super::threads::safe_key(key) {
+                        tags.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            Some(other) => issues.push(type_issue("tags", "record", Some(other))),
+            None => {}
+        }
+        let thread = optional_string(body, "threadId", &mut issues).filter(|id| !id.is_empty());
+        if !issues.is_empty() {
+            return Err(issues);
+        }
+        let id = session.or(resource).ok_or_else(|| {
+            vec![json!({
+                "field":"root","message":"resourceId or sessionId is required"
+            })]
+        })?;
+        Ok(Self {
+            id,
+            resource,
+            thread,
+            tags,
+        })
+    }
+}
+
+fn optional_string<'a>(
+    body: &'a Map<String, Value>,
+    field: &str,
+    issues: &mut Vec<Value>,
+) -> Option<&'a str> {
+    let value = body.get(field)?;
+    match value.as_str() {
+        Some(text) => Some(text),
+        None => {
+            issues.push(type_issue(field, "string", Some(value)));
+            None
+        }
+    }
+}
+
+fn type_issue(field: &str, expected: &str, value: Option<&Value>) -> Value {
+    let received = value.map_or("undefined", json_kind);
+    json!({"field":field,"message":format!("Invalid input: expected {expected}, received {received}")})
+}
+
+#[derive(Debug, thiserror::Error)]
+enum CreateError {
+    #[error("Session not found")]
+    Denied,
+    #[error("Thread not found: {0}")]
+    ForeignThread(String),
+    #[error("Session {0} belongs to another resource")]
+    ResourceChanged(String),
+    #[error(transparent)]
+    Policy(#[from] model_context::PolicyDenial),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+impl From<AttachError> for CreateError {
+    fn from(error: AttachError) -> Self {
+        match error {
+            AttachError::ThreadNotFound { thread_id } => Self::ForeignThread(thread_id),
+            AttachError::SessionOtherResource { session_id } => Self::ResourceChanged(session_id),
+            AttachError::SessionNotStarted { .. } => Self::Denied,
+        }
+    }
+}
+
+fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
+    let status = match &error {
+        CreateError::Denied => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    let message = match error {
+        CreateError::Database(_) => {
+            tracing::error!(%error, "controller session storage failed");
+            "error creating controller session".to_owned()
+        }
+        _ => error.to_string(),
+    };
+    native_json(status, json!({"error":message}), headers)
+}
+
+fn body_field<'a>(body: Option<&'a Value>, field: &str) -> Option<&'a str> {
+    body?.get(field)?.as_str().filter(|text| !text.is_empty())
+}
+
+pub(super) async fn handle(
+    registry: &Registry,
+    storage: &ProjectReads,
+    controller: &str,
+    body: Option<&Value>,
+    removed_scope: bool,
+    headers: &HeaderMap,
+) -> Response {
+    let requested_resource = body_field(body, "resourceId");
+    let addressed = body_field(body, "sessionId").or(requested_resource);
+    let controller = hono_decode_component(controller);
+    let integrations = if storage.integrations.contains(&"gitlab") {
+        &["github", "gitlab"][..]
+    } else {
+        &["github"][..]
+    };
+    let binding_key = body
+        .and_then(|body| body.get("sessionId"))
+        .and_then(Value::as_str)
+        .or(requested_resource)
+        .unwrap_or_default();
+    let mut sessions = registry.shard(binding_key).lock().await;
+    let resolved = match authorize(
+        &storage.pool,
+        integrations,
+        addressed,
+        requested_resource,
+        (controller == "code" && addressed == Some(binding_key))
+            .then(|| sessions.get(binding_key))
+            .flatten(),
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(error) => return error_response(error, headers),
+    };
+    if removed_scope {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error":"Invalid query parameters",
+                "issues":[{"field":"sessionScope","message":REMOVED_SCOPE}]
+            }),
+            headers,
+        );
+    }
+    let create = match Create::parse(body) {
+        Ok(create) => create,
+        Err(issues) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":issues}),
+                headers,
+            );
+        }
+    };
+    if controller != "code" {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            controller_not_found(&controller),
+            headers,
+        );
+    }
+    let id = create.id;
+    let live = sessions.get(id);
+    let resource = create
+        .resource
+        .or_else(|| live.map(|session| session.resource.as_str()))
+        .or(resolved.as_deref())
+        .unwrap_or(id);
+    let thread = match attach(
+        &storage.pool,
+        &create,
+        live,
+        resource,
+        &registry.build_model,
+        integrations,
+    )
+    .await
+    {
+        Ok(thread) => thread,
+        Err(error) => return error_response(error, headers),
+    };
+    let body =
+        json!({"controllerId":"code","sessionId":id,"resourceId":resource,"threadId":thread});
+    if let Some(resource) = live.is_none().then(|| resource.to_owned()) {
+        sessions.insert(
+            id.to_owned(),
+            Session {
+                resource,
+                thread,
+                tags: create.tags,
+            },
+        );
+    } else if let Some(session) = sessions.get_mut(id) {
+        session.thread = thread;
+    }
+    native_json(StatusCode::OK, body, headers)
+}
+
+async fn authorize(
+    pool: &PgPool,
+    integrations: &[&str],
+    addressed: Option<&str>,
+    resource: Option<&str>,
+    live: Option<&Session>,
+) -> Result<Option<String>, CreateError> {
+    let resolved = match addressed {
+        Some(id) => Some(
+            guarded_session_resource_with_live(
+                pool,
+                id,
+                integrations,
+                live.map(|session| session.resource.as_str()),
+            )
+            .await?
+            .ok_or(CreateError::Denied)?,
+        ),
+        None => None,
+    };
+    if let Some(resource) = resource
+        && !reaches_resource(pool, resource, integrations).await?
+    {
+        return Err(CreateError::Denied);
+    }
+    Ok(resolved)
+}
+
+async fn attach(
+    pool: &PgPool,
+    create: &Create<'_>,
+    live: Option<&Session>,
+    resource: &str,
+    model: &str,
+    integrations: &[&str],
+) -> Result<String, CreateError> {
+    if let Some(session) = live {
+        session_attach::check_session_resource(&session.resource, create.id, create.resource)?;
+    }
+    let tags = live.map_or(&create.tags, |session| &session.tags);
+    let mut tx = pool.begin().await?;
+    let lookup = create
+        .thread
+        .or_else(|| live.map(|session| session.thread.as_str()));
+    let candidate = match lookup {
+        Some(thread) => lookup_thread(&mut tx, thread, resource).await?,
+        None => latest_thread(&mut tx, resource, tags).await?,
+    };
+    let candidates = candidate.as_slice();
+    let (thread, create_thread) = match live {
+        Some(session) => {
+            let request = AttachRequest {
+                thread_id: create.thread,
+                create_initial_thread: true,
+                resume_only: false,
+                scope: &[],
+            };
+            match session_attach::plan_existing(
+                candidates,
+                resource,
+                Some(&session.thread),
+                request,
+            )? {
+                Adjust::Keep => {
+                    if !candidate
+                        .as_ref()
+                        .is_some_and(|row| row.resource_id == resource)
+                    {
+                        return Err(CreateError::ForeignThread(session.thread.clone()));
+                    }
+                    (Some(session.thread.clone()), false)
+                }
+                Adjust::Switch { thread_id } => (Some(thread_id), false),
+                Adjust::Create { thread_id } => (thread_id, true),
+            }
+        }
+        None => {
+            let request = AttachRequest {
+                thread_id: create.thread,
+                create_initial_thread: true,
+                resume_only: false,
+                scope: &[],
+            };
+            match session_attach::plan_fresh(candidates, resource, request)? {
+                Attach::Bind { thread_id } => (Some(thread_id), false),
+                Attach::Create { thread_id } => (thread_id, true),
+                Attach::Unbound => return Err(CreateError::Denied),
+            }
+        }
+    };
+    let thread = if create_thread {
+        let mut metadata = tags.clone();
+        metadata.insert("ownerId".to_owned(), json!("mastra-code"));
+        metadata.insert("createdBy".to_owned(), json!("mastra-code"));
+        metadata.insert("currentModeId".to_owned(), json!("build"));
+        metadata.insert("currentModelId".to_owned(), json!(model));
+        metadata.insert("modelPersistenceVersion".to_owned(), json!(2));
+        if live.is_some() {
+            metadata.insert("factorySessionId".to_owned(), json!(create.id));
+        }
+        insert_thread(&mut tx, thread.as_deref(), resource, metadata).await?
+    } else {
+        thread.ok_or(CreateError::Denied)?
+    };
+    tx.commit().await?;
+    if live.is_none() && !create.id.is_empty() && !resource.is_empty() {
+        model_context::check_authority(
+            pool,
+            LOCAL,
+            model_context::Address {
+                session: create.id,
+                resource,
+                thread: &thread,
+            },
+            integrations,
+        )
+        .await??;
+    }
+    Ok(thread)
+}
+
+#[derive(sqlx::FromRow)]
+struct StoredThread {
+    id: String,
+    resource_id: String,
+    metadata: Option<Value>,
+    updated_at_ms: i64,
+}
+
+impl From<StoredThread> for ThreadRow {
+    fn from(row: StoredThread) -> Self {
+        let metadata = match row.metadata {
+            Some(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        Self {
+            id: row.id,
+            resource_id: row.resource_id,
+            metadata,
+            updated_at_ms: row.updated_at_ms,
+        }
+    }
+}
+
+async fn lookup_thread(
+    conn: &mut PgConnection,
+    thread: &str,
+    resource: &str,
+) -> Result<Option<ThreadRow>, sqlx::Error> {
+    sqlx::query_as::<_, StoredThread>(r#"SELECT id, "resourceId" AS resource_id,
+        CASE WHEN "resourceId" = $2 THEN metadata ELSE NULL END AS metadata,
+        CAST(EXTRACT(EPOCH FROM date_trunc('milliseconds', COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC'))) * 1000 AS bigint) AS updated_at_ms
+        FROM mastra_threads WHERE id = $1 FOR SHARE"#)
+        .bind(thread).bind(resource).fetch_optional(conn).await.map(|row| row.map(ThreadRow::from))
+}
+
+async fn latest_thread(
+    conn: &mut PgConnection,
+    resource: &str,
+    scope: &Map<String, Value>,
+) -> Result<Option<ThreadRow>, sqlx::Error> {
+    sqlx::query_as::<_, StoredThread>(r#"SELECT id, "resourceId" AS resource_id, metadata,
+        CAST(EXTRACT(EPOCH FROM date_trunc('milliseconds', COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC'))) * 1000 AS bigint) AS updated_at_ms
+        FROM mastra_threads WHERE "resourceId" = $1
+        AND COALESCE(metadata, '{}'::jsonb) @> $2::jsonb
+        AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
+        ORDER BY "updatedAt" DESC, id DESC LIMIT 1 FOR SHARE"#)
+        .bind(resource).bind(sqlx::types::Json(scope)).fetch_optional(conn).await.map(|row| row.map(ThreadRow::from))
+}
+
+async fn insert_thread(
+    conn: &mut PgConnection,
+    thread: Option<&str>,
+    resource: &str,
+    metadata: Map<String, Value>,
+) -> Result<String, CreateError> {
+    let inserted = sqlx::query_scalar::<_, String>(r#"WITH stamp AS (
+        SELECT date_trunc('milliseconds', clock_timestamp()) AS at
+    ) INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+        SELECT COALESCE($1, gen_random_uuid()::text), $2, '', $3, at AT TIME ZONE 'UTC', at AT TIME ZONE 'UTC', at, at
+        FROM stamp ON CONFLICT (id) DO NOTHING RETURNING id"#)
+        .bind(thread).bind(resource).bind(Value::Object(metadata)).fetch_optional(&mut *conn).await?;
+    if let Some(id) = inserted {
+        return Ok(id);
+    }
+    let Some(id) = thread else {
+        return Err(CreateError::Database(sqlx::Error::RowNotFound));
+    };
+    match lookup_thread(conn, id, resource).await? {
+        Some(row) if row.resource_id == resource => Ok(row.id),
+        _ => Err(CreateError::ForeignThread(id.to_owned())),
+    }
+}

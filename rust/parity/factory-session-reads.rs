@@ -236,16 +236,28 @@ pub(super) async fn guarded_session_resource(
     session_id: &str,
     integrations: &[&str],
 ) -> Result<Option<String>, sqlx::Error> {
+    guarded_session_resource_with_live(pool, session_id, integrations, None).await
+}
+
+pub(super) async fn guarded_session_resource_with_live(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+) -> Result<Option<String>, sqlx::Error> {
     if session_row(pool, session_id, integrations)
         .await?
         .is_some_and(|session| !can_view(&session))
     {
         return Ok(None);
     }
-    let resource = thread_row(pool, session_id)
-        .await?
-        .and_then(|thread| thread.resource_id)
-        .unwrap_or_else(|| session_id.to_owned());
+    let resource = match live_resource {
+        Some(resource) => resource.to_owned(),
+        None => thread_row(pool, session_id)
+            .await?
+            .and_then(|thread| thread.resource_id)
+            .unwrap_or_else(|| session_id.to_owned()),
+    };
     if !resource.is_empty()
         && resource != session_id
         && !reaches_resource(pool, &resource, integrations).await?
@@ -263,7 +275,7 @@ fn can_view(session: &Session) -> bool {
 
 /// The guard's `canReachResource`: the viewer's own user id, a session viewable by the viewer,
 /// or a Factory project of the viewer's organization.
-async fn reaches_resource(
+pub(super) async fn reaches_resource(
     pool: &PgPool,
     resource: &str,
     integrations: &[&str],
