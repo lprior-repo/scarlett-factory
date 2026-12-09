@@ -18,8 +18,8 @@ use factory_turn::approval_park::{ApprovalHub, ParkWait, ParkingApprovalGate, Re
 use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
     ApprovalDecision, ApprovalGate, AuthenticatedTurn, AuthorId, Clock, IdSource, RowSink,
-    ToolRunner, TurnConfig, TurnDeps, TurnRecord, send, send_authenticated_streaming,
-    send_streaming,
+    ToolRunner, TurnConfig, TurnDeps, TurnRecord, rfc3339_epoch_millis, send,
+    send_authenticated_streaming, send_streaming,
 };
 use factory_turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -100,14 +100,18 @@ impl IdSource for QueueIds {
     }
 }
 
+/// A clock that always answers `2026-01-01T00:00:00.000Z`.
 struct FixedClock;
 
 impl Clock for FixedClock {
     fn now(&self) -> String {
         CLOCK.to_owned()
     }
-}
 
+    fn now_millis(&self) -> u64 {
+        rfc3339_epoch_millis(CLOCK).unwrap_or_default()
+    }
+}
 /// Runs the capture's `echo` tool: `{ "echoed": text }`, counting its runs.
 #[derive(Default)]
 struct EchoTools {
@@ -741,56 +745,124 @@ fn replays_every_captured_turn() -> TestResult {
     Ok(())
 }
 
+/// A clock that answers the capture's signal-message instant, so the replayed
+/// rows carry the same stored timestamps as the original turn.
 struct CapturedClock<'a>(&'a str);
 
 impl Clock for CapturedClock<'_> {
     fn now(&self) -> String {
         self.0.to_owned()
     }
+
+    fn now_millis(&self) -> u64 {
+        rfc3339_epoch_millis(self.0).unwrap_or_default()
+    }
 }
 
+/// The replayed capture's observable results: streamed frames, stored rows,
+/// and the provider request bodies the replay produced.
+type AuthoredCapture = (Vec<Value>, SavedRows, Vec<Value>);
+
+/// Re-runs the live capture through `send_authenticated_streaming`: the real
+/// signal-message instant, the capture's ids and thread, the capture's
+/// command, and one streamed assistant reply carrying the capture's text.
 fn capture_authored_turn(
-    fixture: &Value,
-    captured_signal: &Value,
-) -> Result<(Vec<Value>, SavedRows), Box<dyn Error>> {
+    live_http: &Value,
+) -> Result<AuthoredCapture, Box<dyn Error>> {
     let turn_fixture: Value = serde_json::from_str(FIXTURE)?;
     let plain = &turn_fixture["cases"][0];
-    let config = turn_config(&turn_fixture);
-    let now = captured_signal["createdAt"]
-        .as_str()
-        .ok_or("missing capture time")?;
-    let authenticated = AuthenticatedTurn {
-        author: AuthorId::new("local").ok_or("missing local principal")?,
-        accepted_at: captured_signal["acceptedAt"]
+    let stored_rows = live_http["storedRows"]
+        .as_array()
+        .ok_or("live capture stores no rows")?;
+    let signal = stored_rows
+        .first()
+        .ok_or("live capture stores no signal row")?;
+    let assistant = stored_rows
+        .get(1)
+        .ok_or("live capture stores no assistant row")?;
+    let frames = live_http["frames"]
+        .as_array()
+        .ok_or("live capture records no frames")?;
+    let reply_text = frames
+        .iter()
+        .filter_map(|frame| frame["event"]["delta"].as_str().map(str::to_owned))
+        .next()
+        .ok_or("live capture streams no reply text")?;
+    let config = TurnConfig {
+        model: assistant["content"]["metadata"]["modelId"]
             .as_str()
-            .ok_or("missing acceptance time")?,
+            .map(str::to_owned)
+            .ok_or("live capture records no model id")?,
+        provider: assistant["content"]["metadata"]["provider"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or("live capture records no provider")?,
+        thread_id: signal["threadId"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or("live capture records no thread id")?,
+        resource_id: signal["resourceId"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or("live capture records no resource id")?,
+        ..turn_config(&turn_fixture)
     };
-    let clock = CapturedClock(now);
+    let accepted_at = frames
+        .get(1)
+        .and_then(|frame| {
+            frame["message"]["content"]["metadata"]["signal"]["acceptedAt"].as_str()
+        })
+        .ok_or("live capture records no acceptance time")?;
+    let created_at = frames
+        .get(1)
+        .and_then(|frame| {
+            frame["message"]["content"]["metadata"]["signal"]["createdAt"].as_str()
+        })
+        .ok_or("live capture records no signal instant")?;
     let mut ids = QueueIds {
         queue: vec![
-            captured_signal["id"]
+            signal["id"]
                 .as_str()
-                .ok_or("missing signal id")?
-                .to_owned(),
-            "assistant".to_owned(),
+                .map(str::to_owned)
+                .ok_or("live capture records no signal id")?,
+            assistant["id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or("live capture records no assistant id")?,
         ],
         next: 0,
     };
     let cancel = Arc::new(AtomicBool::new(false));
     let provider = ScriptedProvider {
-        steps: plain["steps"]
-            .as_array()
-            .cloned()
-            .ok_or("missing provider steps")?,
+        steps: vec![json!({
+            "kind": "stream",
+            "chunks": [{
+                "id": "chatcmpl-1",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": config.model,
+                "choices": [{
+                    "index": 0,
+                    "delta": { "role": "assistant", "content": reply_text },
+                    "finish_reason": Value::Null
+                }]
+            }]
+        })],
         next: Cell::new(0),
         bodies: RefCell::new(Vec::new()),
         abort: Arc::clone(&cancel),
     };
     let mut events = Vec::new();
     let mut sink = SavedRows::default();
-    let text = fixture["command"]["message"]
+    let text = live_http["command"]["message"]
         .as_str()
-        .ok_or("missing captured input")?;
+        .ok_or("live capture records no command message")?;
+    let authenticated = AuthenticatedTurn {
+        author: AuthorId::new("local").ok_or("missing local principal")?,
+        accepted_at,
+    };
+    let clock = CapturedClock(created_at);
+    let history = StoredRows(Vec::new());
     run_gated(plain, |approval| {
         send_authenticated_streaming(
             &config,
@@ -803,28 +875,36 @@ fn capture_authored_turn(
                 tools: &mut EchoTools::default(),
                 approval,
                 cancel,
-                history: &StoredRows(Vec::new()),
+                history: &history,
                 sink: &mut sink,
             },
             &mut |event| events.push(event),
         )
         .map(drop)
     })?;
-    Ok((events, sink))
+    Ok((events, sink, provider.bodies.into_inner()))
 }
 
 #[test]
 fn authenticated_signal_matches_live_http_capture() -> TestResult {
-    let fixture: Value = serde_json::from_str(LIVE_HTTP_FIXTURE)?;
-    let captured_event = &fixture["frames"][1];
-    let captured_signal = &captured_event["message"]["content"]["metadata"]["signal"];
-    let captured_row = &fixture["storedRows"][0];
-    let (events, sink) = capture_authored_turn(&fixture, captured_signal)?;
+    let live_http: Value = serde_json::from_str(LIVE_HTTP_FIXTURE)?;
+    let (events, sink, requests) = capture_authored_turn(&live_http)?;
+    let captured_event = &live_http["frames"][1];
+    let captured_row = &live_http["storedRows"][0];
+    let expected_assistant = live_http["storedRows"]
+        .get(1)
+        .ok_or("live capture stores no assistant row")?;
     let streamed = events.get(1).ok_or("missing signal start")?;
     if serde_json::to_vec(streamed)? != serde_json::to_vec(captured_event)? {
         return Err(format!("authored signal frame differs from the recording: {streamed}").into());
     }
     let stored = sink.0.first().ok_or("missing stored signal")?;
+    let mut actual = stored.clone();
+    actual
+        .as_object_mut()
+        .ok_or("signal row is not an object")?
+        .shift_remove("createdAt");
+    assert_eq_json(&actual, captured_row)?;
     assert_eq_json(
         &stored["content"]["metadata"],
         &captured_row["content"]["metadata"],
@@ -836,6 +916,95 @@ fn authenticated_signal_matches_live_http_capture() -> TestResult {
     if stored.get("author").is_some() {
         return Err("the author must not be a top-level row field".into());
     }
+    assert!(
+        is_iso_time(stored["createdAt"].as_str().ok_or("signal row has no createdAt")?),
+        "signal row createdAt must stay an RFC 3339 instant"
+    );
+    let expected_part = captured_row["content"]["parts"]
+        .get(0)
+        .ok_or("live capture stores no signal part")?;
+    assert_eq_json(
+        &stored["content"]["parts"][0]["createdAt"],
+        &expected_part["createdAt"],
+    )?;
+
+    let replayed_assistant = sink.0.get(1).ok_or("replay stores no assistant row")?;
+    assert_eq_json(&replayed_assistant["id"], &expected_assistant["id"])?;
+    assert_eq_json(&replayed_assistant["type"], &expected_assistant["type"])?;
+    assert_eq_json(
+        &replayed_assistant["content"]["content"],
+        &expected_assistant["content"]["content"],
+    )?;
+    assert_eq_json(
+        &replayed_assistant["content"]["metadata"],
+        &expected_assistant["content"]["metadata"],
+    )?;
+    let replayed_part = replayed_assistant["content"]["parts"]
+        .as_array()
+        .and_then(|parts| parts.last())
+        .ok_or("replayed assistant stores no last part")?;
+    let captured_part = expected_assistant["content"]["parts"]
+        .as_array()
+        .and_then(|parts| parts.last())
+        .ok_or("live capture assistant stores no last part")?;
+    assert_eq_json(&replayed_part["text"], &captured_part["text"])?;
+    assert_eq_json(
+        &replayed_part["providerMetadata"],
+        &captured_part["providerMetadata"],
+    )?;
+    let assistant_instant = replayed_assistant["createdAt"]
+        .as_str()
+        .ok_or("assistant row has no createdAt")?;
+    assert!(
+        is_iso_time(assistant_instant),
+        "assistant row createdAt must stay an RFC 3339 instant"
+    );
+    assert_eq_json(
+        &replayed_part["createdAt"],
+        &json!(rfc3339_epoch_millis(assistant_instant)
+            .ok_or("assistant row createdAt is not an RFC 3339 instant")?),
+    )?;
+    assert!(
+        captured_part["createdAt"].as_u64().is_some(),
+        "live capture assistant part createdAt must stay numeric epoch milliseconds"
+    );
+
+    let transcript = &live_http["transcript"]["messages"];
+    let signal_message = transcript
+        .as_array()
+        .and_then(|messages| {
+            messages
+                .iter()
+                .find(|message| message["role"] == json!("signal"))
+        })
+        .ok_or("live capture transcript stores no signal message")?;
+    let assistant_message = transcript
+        .as_array()
+        .and_then(|messages| {
+            messages
+                .iter()
+                .find(|message| message["role"] == json!("assistant"))
+        })
+        .ok_or("live capture transcript stores no assistant message")?;
+    for (stored_row, message) in [
+        (stored, signal_message),
+        (replayed_assistant, assistant_message),
+    ] {
+        assert_eq_json(&stored_row["id"], &message["id"])?;
+        assert_eq_json(&stored_row["role"], &message["role"])?;
+        assert_eq_json(&stored_row["threadId"], &message["threadId"])?;
+        assert_eq_json(&stored_row["resourceId"], &message["resourceId"])?;
+    }
+    assert_eq_json(&stored["createdAt"], &signal_message["createdAt"])?;
+    assert_eq_json(&live_http["transcript"]["total"], &json!(sink.0.len()))?;
+    assert_eq_json(&live_http["transcript"]["hasMore"], &json!(false))?;
+
+    assert!(
+        requests
+            .iter()
+            .all(|body| body.get("model").is_some() && body.get("messages").is_some()),
+        "the replayed provider request must keep the chat envelope"
+    );
     Ok(())
 }
 

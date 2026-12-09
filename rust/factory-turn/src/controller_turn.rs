@@ -14,8 +14,8 @@ use crate::controller_chat::{
 };
 use crate::controller_rows::{
     UserSignal, assistant_metadata, assistant_start, call_part, denied_call_part, denied_tool_part,
-    empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
-    text_part,
+    empty_text_part, error_part, finalize_row, result_part, step_start_part, stored_assistant,
+    stored_tool_part, text_part,
 };
 use crate::retry::is_retryable;
 use crate::thread_history::{ThreadHistory, chat_history};
@@ -30,6 +30,64 @@ pub trait IdSource {
 /// The turn's clock, as the timestamp string stored on rows and events.
 pub trait Clock {
     fn now(&self) -> String;
+    /// The epoch milliseconds the original stage stamps part timestamps with.
+    fn now_millis(&self) -> u64;
+}
+
+/// The epoch milliseconds of an RFC 3339 timestamp of the shape the turn's
+/// clock stores (`dddd-dd-ddTdd:dd:dd.dddZ`), the instant the original stage
+/// stamps part timestamps with.
+pub fn rfc3339_epoch_millis(stamp: &str) -> Option<u64> {
+    const SHAPE: &[u8] = b"dddd-dd-ddTdd:dd:dd.dddZ";
+    let bytes = stamp.as_bytes();
+    if bytes.len() != SHAPE.len() {
+        return None;
+    }
+    for (byte, shape) in bytes.iter().zip(SHAPE) {
+        if *shape == b'd' {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+        } else if byte != shape {
+            return None;
+        }
+    }
+    let parse = |start: usize, end: usize| stamp.get(start..end)?.parse::<i64>().ok();
+    let (year, month, day, hour, minute, second, millis) = (
+        parse(0, 4)?,
+        parse(5, 7)?,
+        parse(8, 10)?,
+        parse(11, 13)?,
+        parse(14, 16)?,
+        parse(17, 19)?,
+        parse(20, 23)?,
+    );
+    if month == 0 || month > 12 || day == 0 || day > 31 || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day)?;
+    let total = days
+        .checked_mul(86_400_000)?
+        .checked_add(hour * 3_600_000 + minute * 60_000 + second * 1_000 + millis)?;
+    u64::try_from(total).ok()
+}
+
+/// Days from the Unix epoch to `year-month-day` (the Hinnant civil algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    let (year, month) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = (year - 399 * i64::from(year < 0)) / 400;
+    let year_of_era = year - era * 400;
+    let day_of_era = (153 * month + 2) / 5
+        + day
+        - 1
+        + year_of_era * 365
+        + year_of_era / 4
+        - year_of_era / 100;
+    Some(era * 146_097 + day_of_era - 719_468)
 }
 
 /// Runs one tool call. An `Err` ends the turn with that error.
@@ -127,7 +185,7 @@ pub fn send_streaming<'a>(
 pub fn send_authenticated_streaming<'a>(
     config: &'a TurnConfig,
     text: &str,
-    authenticated: AuthenticatedTurn<'_>,
+    authenticated: AuthenticatedTurn<'a>,
     deps: TurnDeps<'a>,
     emit: &mut dyn FnMut(Value),
 ) -> Result<Vec<Value>, FactoryError> {
@@ -137,7 +195,7 @@ pub fn send_authenticated_streaming<'a>(
 fn stream_turn<'a>(
     config: &'a TurnConfig,
     text: &str,
-    authenticated: Option<AuthenticatedTurn<'_>>,
+    authenticated: Option<AuthenticatedTurn<'a>>,
     deps: TurnDeps<'a>,
     emit: &mut dyn FnMut(Value),
 ) -> Result<Vec<Value>, FactoryError> {
@@ -145,10 +203,11 @@ fn stream_turn<'a>(
         config,
         deps,
         emit,
+        authenticated,
         rows: Vec::new(),
         open: None,
     }
-    .run(text, authenticated)
+    .run(text)
 }
 
 /// A tool call being streamed, keyed by its index in the step.
@@ -177,6 +236,7 @@ struct Turn<'a, 'sink> {
     config: &'a TurnConfig,
     deps: TurnDeps<'a>,
     emit: &'sink mut dyn FnMut(Value),
+    authenticated: Option<AuthenticatedTurn<'a>>,
     rows: Vec<Value>,
     /// The assistant message a yolo turn leaves open across tool steps.
     open: Option<Open>,
@@ -191,23 +251,24 @@ struct Open {
 }
 
 impl Turn<'_, '_> {
-    fn start_user(&mut self, text: &str, authenticated: Option<AuthenticatedTurn<'_>>) {
+    fn start_user(
+        &mut self,
+        text: &str,
+        authenticated: Option<AuthenticatedTurn<'_>>,
+    ) -> Result<(), FactoryError> {
         let user_id = self.deps.ids.next_id();
         let now = self.now();
         let signal = UserSignal::new(&user_id, text, &now, authenticated);
         (self.emit)(json!({"type": "agent_start"}));
         (self.emit)(json!({"type": "message_start", "message": signal.start()}));
         (self.emit)(json!({"type": "message_end", "id": user_id}));
-        self.rows
-            .push(signal.row(&self.config.thread_id, &self.config.resource_id));
+        let row = signal.row(&self.config.thread_id, &self.config.resource_id);
+        self.rows.push(self.finalize_row(row)?);
+        Ok(())
     }
 
-    fn run(
-        mut self,
-        text: &str,
-        authenticated: Option<AuthenticatedTurn<'_>>,
-    ) -> Result<Vec<Value>, FactoryError> {
-        self.start_user(text, authenticated);
+    fn run(mut self, text: &str) -> Result<Vec<Value>, FactoryError> {
+        self.start_user(text, self.authenticated)?;
         let mut chat = vec![json!({"role": "system", "content": self.config.instructions})];
         chat.extend(chat_history(&self.deps.history.stored_rows()?)?);
         chat.push(json!({"role": "user", "content": text}));
@@ -221,7 +282,7 @@ impl Turn<'_, '_> {
                     headers,
                     body,
                 } => {
-                    self.provider_error(status, &url, &request, &headers, &body);
+                    self.provider_error(status, &url, &request, &headers, &body)?;
                     break "error";
                 }
                 ChatReply::Stream(chunks) => match self.step(chunks, &mut chat)? {
@@ -237,7 +298,7 @@ impl Turn<'_, '_> {
                 },
             }
         };
-        self.close_open();
+        self.close_open()?;
         (self.emit)(json!({"type": "agent_end", "reason": reason}));
         self.persist_rows()
     }
@@ -248,6 +309,16 @@ impl Turn<'_, '_> {
 
     fn assistant_meta(&self) -> Value {
         assistant_metadata(&self.config.model, &self.config.provider)
+    }
+
+    /// The row the turn persists. An authenticated turn stores the original
+    /// stage's stored shape; an unauthenticated turn stores the row as built.
+    fn finalize_row(&self, row: Value) -> Result<Value, FactoryError> {
+        if self.authenticated.is_none() {
+            return Ok(row);
+        }
+        let millis = self.deps.clock.now_millis();
+        finalize_row(row, millis).map_err(|error| FactoryError::new(error.to_string()))
     }
 
     /// Streams one step. Text ends the turn; tool calls run and the loop
@@ -294,7 +365,7 @@ impl Turn<'_, '_> {
                 Some(&text),
                 Some(self.assistant_meta()),
             );
-            self.rows.push(row);
+            self.rows.push(self.finalize_row(row)?);
         }
         Ok(Next::Finish("complete"))
     }
@@ -396,7 +467,7 @@ impl Turn<'_, '_> {
             let partial = self.deps.ids.next_id();
             let mut parts = self.take_open_parts();
             parts.push(text_part(text, &now));
-            self.rows.push(stored_assistant(
+            let row = stored_assistant(
                 &partial,
                 &self.config.thread_id,
                 &self.config.resource_id,
@@ -404,7 +475,8 @@ impl Turn<'_, '_> {
                 parts,
                 Some(text),
                 None,
-            ));
+            );
+            self.rows.push(self.finalize_row(row)?);
         }
         Ok(Next::Finish("aborted"))
     }
@@ -456,7 +528,7 @@ impl Turn<'_, '_> {
         let content = (!text.is_empty()).then_some(text);
         chat.push(json!({"role": "assistant", "content": content, "tool_calls": wire_calls}));
         chat.extend(tool_rows);
-        self.store_step(mid, &now, stored_parts, content, base + ready.len());
+        self.store_step(mid, &now, stored_parts, content, base + ready.len())?;
         Ok(Next::Tools)
     }
 
@@ -474,14 +546,14 @@ impl Turn<'_, '_> {
         mut parts: Vec<Value>,
         content: Option<&str>,
         live: usize,
-    ) {
+    ) -> Result<(), FactoryError> {
         if self.config.yolo {
             self.open = Some(Open {
                 mid: mid.to_owned(),
                 parts,
                 live,
             });
-            return;
+            return Ok(());
         }
         (self.emit)(json!({"type": "message_end", "id": mid}));
         parts.push(step_start_part(now));
@@ -490,7 +562,7 @@ impl Turn<'_, '_> {
             "provider": self.config.provider,
             "mastra": {"responseBoundary": true},
         });
-        self.rows.push(stored_assistant(
+        let row = stored_assistant(
             mid,
             &self.config.thread_id,
             &self.config.resource_id,
@@ -498,7 +570,9 @@ impl Turn<'_, '_> {
             parts,
             content,
             Some(metadata),
-        ));
+        );
+        self.rows.push(self.finalize_row(row)?);
+        Ok(())
     }
 
     /// Announces a message's start; its only part is an empty text part.
@@ -546,13 +620,13 @@ impl Turn<'_, '_> {
     }
 
     /// Ends the open message, if any, with the parts it has so far.
-    fn close_open(&mut self) {
+    fn close_open(&mut self) -> Result<(), FactoryError> {
         let Some(open) = self.open.take() else {
-            return;
+            return Ok(());
         };
         let now = self.now();
         (self.emit)(json!({"type": "message_end", "id": open.mid}));
-        self.rows.push(stored_assistant(
+        let row = stored_assistant(
             &open.mid,
             &self.config.thread_id,
             &self.config.resource_id,
@@ -560,7 +634,9 @@ impl Turn<'_, '_> {
             open.parts,
             None,
             Some(self.assistant_meta()),
-        ));
+        );
+        self.rows.push(self.finalize_row(row)?);
+        Ok(())
     }
 
     /// Takes the open message's parts for the message that ends it.
@@ -739,7 +815,7 @@ impl Turn<'_, '_> {
         request: &Value,
         headers: &BTreeMap<String, String>,
         raw: &str,
-    ) {
+    ) -> Result<(), FactoryError> {
         let id = self.deps.ids.next_id();
         let now = self.now();
         let data: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
@@ -781,7 +857,7 @@ impl Turn<'_, '_> {
             "modelId": self.config.model,
             "codes": codes,
         });
-        self.rows.push(stored_assistant(
+        let row = stored_assistant(
             &id,
             &self.config.thread_id,
             &self.config.resource_id,
@@ -789,6 +865,8 @@ impl Turn<'_, '_> {
             vec![error_part(stored, &now)],
             None,
             None,
-        ));
+        );
+        self.rows.push(self.finalize_row(row)?);
+        Ok(())
     }
 }

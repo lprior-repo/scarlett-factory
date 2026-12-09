@@ -5,6 +5,8 @@
 
 use serde_json::{Value, json};
 
+use crate::text_token_estimate::{observational_memory_text_annotation, TextTokenEstimateError};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AuthorId<'a>(&'a str);
 
@@ -236,4 +238,73 @@ pub fn stored_assistant(
         "type": "text",
         "content": content,
     })
+}
+
+/// The stored-capture row key order, with the row timestamp last.
+const ROW_KEYS: [&str; 7] = [
+    "id",
+    "role",
+    "type",
+    "content",
+    "resourceId",
+    "threadId",
+    "createdAt",
+];
+
+/// Finalizes one row as the authenticated turn stores it, at the original
+/// stage: every part timestamp becomes the epoch milliseconds the original
+/// stage stamps with, each real text part carries its token estimate beside
+/// any provider metadata already on the part, an assistant row takes the
+/// storage default type, and the row's keys take the stored-capture order
+/// with the row timestamp last.
+pub(crate) fn finalize_row(row: Value, millis: u64) -> Result<Value, TextTokenEstimateError> {
+    let mut object = row;
+    if let Some(parts) = object
+        .get_mut("content")
+        .and_then(|content| content.get_mut("parts"))
+        .and_then(Value::as_array_mut)
+    {
+        for part in parts.iter_mut() {
+            part["createdAt"] = json!(millis);
+            if part.get("type").and_then(Value::as_str) != Some("text") {
+                continue;
+            }
+            let Some(text) = part.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            let estimate = observational_memory_text_annotation(text)?.to_json_value();
+            let Some(map) = part.as_object_mut() else {
+                continue;
+            };
+            let metadata = map
+                .entry("providerMetadata".to_owned())
+                .or_insert_with(|| json!({"mastra": {}}));
+            let Some(mastra) = metadata
+                .as_object_mut()
+                .and_then(|provider| provider.get_mut("mastra"))
+                .and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            mastra
+                .entry("tokenEstimate".to_owned())
+                .or_insert(estimate);
+        }
+    }
+    if object.get("role").and_then(Value::as_str) == Some("assistant") {
+        object["type"] = json!("v2");
+    }
+    let Value::Object(mut map) = object else {
+        return Ok(object);
+    };
+    let mut stored = serde_json::Map::new();
+    for key in ROW_KEYS {
+        if let Some(value) = map.shift_remove(key) {
+            stored.insert(key.to_owned(), value);
+        }
+    }
+    for (key, value) in map {
+        stored.insert(key, value);
+    }
+    Ok(Value::Object(stored))
 }
