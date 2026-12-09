@@ -1,4 +1,4 @@
-{"name":"get_goal_missing_session","method":"GET","path":"/api/agent-controller/code/sessions/goal-missing/goal"}
+{"name":"get_goal_missing_session","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/goal"}
 {"name":"create_session","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"goal-parity\",\"resourceId\":\"local\",\"threadId\":\"goal-thread\"}"}
 {"name":"get_goal_empty","method":"GET","path":"/api/agent-controller/code/sessions/goal-parity/goal"}
 {"name":"set_goal","method":"POST","path":"/api/agent-controller/code/sessions/goal-parity/goal","body":"{\"objective\":\"Build a working parity test\"}"}

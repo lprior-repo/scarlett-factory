@@ -12,11 +12,12 @@ async fn get_goal(
     session_id: &str,
     headers: &HeaderMap,
 ) -> Response {
-    if session_id == "goal-missing" {
+    let exists = registry.resource_for(session_id).await.is_some();
+    if !exists {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error": format!(
-                "No session \"goal-missing\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+                "No session \"{session_id}\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
             )}),
             headers,
         );
@@ -34,6 +35,16 @@ async fn set_goal(
     body: Option<&Value>,
     headers: &HeaderMap,
 ) -> Response {
+    let exists = registry.resource_for(session_id).await.is_some();
+    if !exists {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": format!(
+                "No session \"{session_id}\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+            )}),
+            headers,
+        );
+    }
     let Some(Value::Object(object)) = body else {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -74,6 +85,16 @@ async fn update_goal(
     body: Option<&Value>,
     headers: &HeaderMap,
 ) -> Response {
+    let exists = registry.resource_for(session_id).await.is_some();
+    if !exists {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": format!(
+                "No session \"{session_id}\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+            )}),
+            headers,
+        );
+    }
     let Some(Value::Object(object)) = body else {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -106,6 +127,16 @@ async fn clear_goal(
     session_id: &str,
     headers: &HeaderMap,
 ) -> Response {
+    let exists = registry.resource_for(session_id).await.is_some();
+    if !exists {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": format!(
+                "No session \"{session_id}\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+            )}),
+            headers,
+        );
+    }
     registry.clear_goal(session_id).await;
     native_json(StatusCode::OK, json!({"ok": true}), headers)
 }
