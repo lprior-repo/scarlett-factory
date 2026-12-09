@@ -11,6 +11,7 @@ use super::{
 use crate::units::hono_decode_component;
 use factory_turn::approval_park::{ApprovalHub, Response as ApprovalResponse};
 
+#[derive(Clone)]
 struct Parsed {
     tool_call_id: String,
     approved: bool,
@@ -237,21 +238,7 @@ fn approval_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value) 
             ),
         }
     } else {
-        let any = match hub.with_state(|state| state.is_armed(None, None, None)) {
-            Ok(any) => any,
-            Err(error) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":error.to_string()}),
-                );
-            }
-        };
-        let reason = if any {
-            "stale_tool_call"
-        } else {
-            "not_pending"
-        };
-        (StatusCode::OK, json!({"ok":false,"reason":reason}))
+        (StatusCode::OK, json!({"ok":false,"reason":"not_pending"}))
     }
 }
 
@@ -282,5 +269,97 @@ fn suspension_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":error.to_string()}),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PIN: &[u8] = include_bytes!("factory-controller-approval-original.json");
+
+    fn recorded(name: &str) -> (StatusCode, Value) {
+        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
+        let request = pin["requests"]
+            .as_array()
+            .expect("requests")
+            .iter()
+            .find(|request| request["name"] == name)
+            .expect("recorded request");
+        let status = u16::try_from(request["status"].as_u64().expect("status"))
+            .expect("status fits")
+            .try_into()
+            .expect("status is valid");
+        (status, request["response"].clone())
+    }
+
+    fn parked_hub() -> ApprovalHub {
+        let hub = ApprovalHub::default();
+        hub.with_state(|state| {
+            state.arm(
+                "call_parked",
+                "create-workflow",
+                "session",
+                "run",
+                &json!({"request":"oracle:"}),
+            );
+            state.register_suspension("call_suspended", "session", "run");
+        })
+        .expect("hub parks");
+        hub
+    }
+
+    #[test]
+    fn pending_decisions_match_the_recorded_original() {
+        let hub = parked_hub();
+        let approve = Parsed {
+            tool_call_id: "call_parked".to_owned(),
+            approved: true,
+            always_allow: false,
+            run_id: None,
+            resume_data: Value::Null,
+        };
+        let stale = Parsed {
+            tool_call_id: "call_unknown".to_owned(),
+            ..approve.clone()
+        };
+        assert_eq!(
+            approval_response(&hub, &stale),
+            recorded("toolApprovalUnknown")
+        );
+        assert_eq!(
+            approval_response(&hub, &approve),
+            recorded("toolApprovalApprove")
+        );
+        let resume = Parsed {
+            tool_call_id: "call_suspended".to_owned(),
+            approved: false,
+            always_allow: false,
+            run_id: Some("run".to_owned()),
+            resume_data: json!("yes"),
+        };
+        assert_eq!(
+            suspension_response(&hub, &resume),
+            recorded("toolSuspensionResume")
+        );
+        let unknown = Parsed {
+            tool_call_id: "call_unknown".to_owned(),
+            resume_data: json!({}),
+            run_id: None,
+            ..resume.clone()
+        };
+        assert_eq!(
+            suspension_response(&hub, &unknown),
+            recorded("toolSuspensionUnknown")
+        );
+        let empty = ApprovalHub::default();
+        assert_eq!(
+            approval_response(&empty, &approve),
+            recorded("notPendingToolApproval")
+        );
+        assert_eq!(
+            suspension_response(&empty, &unknown),
+            recorded("notPendingToolSuspension")
+        );
     }
 }
