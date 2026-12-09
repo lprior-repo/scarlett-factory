@@ -18,6 +18,9 @@ mod workspace;
 #[path = "factory-controller-om-read-glm.rs"]
 mod om_read;
 
+#[path = "factory-controller-permissions-read-glm.rs"]
+mod permissions_read;
+
 use std::sync::Arc;
 
 use axum::{
@@ -351,35 +354,37 @@ pub(super) async fn handle(
             controller,
             "sessions",
             session,
-            "stream",
+            leaf,
         ] = segments.as_slice()
         && matches!(&original_state, Original::Disabled)
     {
-        return stream::handle(&registry, &storage, controller, session, request).await;
-    }
-    if request.method() == Method::GET
-        && let [
-            "",
-            "api",
-            "agent-controller",
-            controller,
-            "sessions",
-            session,
-            "om",
-        ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
-    {
-        let live_thread = registry.thread_for(session).await;
-        return om_read::handle(
-            original_state,
-            &storage,
-            &registry,
-            live_thread,
-            controller,
-            session,
-            request,
-        )
-        .await;
+        if *leaf == "stream" {
+            return stream::handle(&registry, &storage, controller, session, request).await;
+        }
+        if *leaf == "om" {
+            let live_thread = registry.thread_for(session).await;
+            return om_read::handle(
+                original_state,
+                &storage,
+                &registry,
+                live_thread,
+                controller,
+                session,
+                request,
+            )
+            .await;
+        }
+        if *leaf == "permissions" {
+            return permissions_read::handle(
+                original_state,
+                storage,
+                &registry,
+                controller,
+                session,
+                request,
+            )
+            .await;
+        }
     }
     let (parts, body) = request.into_parts();
     let contract = body_contract(&parts.method, &path);
