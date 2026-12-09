@@ -5,12 +5,34 @@
 
 use serde_json::{Value, json};
 
+/// Typed nonempty authenticated author id from request context.
+/// Satisfies Mastra's `typeof id === "string" && id` check.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthorId(String);
+
+impl AuthorId {
+    pub fn new(value: String) -> Option<Self> {
+        if value.is_empty() || value.contains('\0') {
+            None
+        } else {
+            Some(AuthorId(value))
+        }
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The user's signal message as the stream opens it.
-pub fn user_signal_start(id: &str, text: &str, now: &str) -> Value {
-    let signal = json!({
+/// `author` is attached when the request context carries an authenticated user.
+pub fn user_signal_start(id: &str, text: &str, now: &str, author: Option<&AuthorId>) -> Value {
+    let mut signal = json!({
         "id": id, "type": "user", "tagName": "user",
         "contents": text, "createdAt": now, "acceptedAt": now,
     });
+    if let Some(author) = author {
+        signal["author"] = json!({"id": author.as_str()});
+    }
     json!({
         "id": id,
         "role": "signal",
@@ -24,8 +46,9 @@ pub fn user_signal_start(id: &str, text: &str, now: &str) -> Value {
 }
 
 /// The user's signal message as stored.
-pub fn user_signal_row(id: &str, text: &str, now: &str, thread: &str, resource: &str) -> Value {
-    json!({
+/// `author` is attached when the request context carries an authenticated user.
+pub fn user_signal_row(id: &str, text: &str, now: &str, thread: &str, resource: &str, author: Option<&AuthorId>) -> Value {
+    let mut row = json!({
         "id": id,
         "role": "signal",
         "createdAt": now,
@@ -40,7 +63,11 @@ pub fn user_signal_row(id: &str, text: &str, now: &str, thread: &str, resource: 
                 "createdAt": now, "acceptedAt": now,
             }},
         },
-    })
+    });
+    if let Some(author) = author {
+        row["author"] = json!({"id": author.as_str()});
+    }
+    row
 }
 
 /// The assistant message's metadata: model and provider labels.

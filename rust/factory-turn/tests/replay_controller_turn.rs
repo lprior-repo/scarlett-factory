@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use factory_turn::FactoryError;
 use factory_turn::approval_park::{ApprovalHub, ParkWait, ParkingApprovalGate, Response};
 use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
+use factory_turn::controller_rows::AuthorId;
 use factory_turn::controller_turn::{
     ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps,
     TurnRecord, send, send_streaming,
@@ -1094,5 +1095,159 @@ fn expect_rejected(label: &str, result: TestResult) -> TestResult {
     match result {
         Err(_) => Ok(()),
         Ok(()) => Err(format!("{label} should fail").into()),
+    }
+}
+
+/// BDD witness: authenticated user attribution on the user signal.
+///
+/// When the turn config carries an authenticated author (as read from request
+/// context by `readMessageAuthor` in the pinned Mastra controller), the user
+/// signal message emitted by `send` must carry the author on the same key
+/// the original uses (`author.id` on the signal object).
+#[test]
+fn authenticated_turn_attaches_author_to_signal() -> TestResult {
+    let mut config = TurnConfig {
+        model: "gpt-4".to_string(),
+        provider: "openai".to_string(),
+        instructions: "You are a helpful assistant.".to_string(),
+        thread_id: "thread-1".to_string(),
+        resource_id: "resource-1".to_string(),
+        tools: vec![],
+        max_steps: 1,
+        yolo: true,
+        author: Some(AuthorId::new("lewis".to_string()).unwrap()),
+    };
+    let provider = ScriptedProvider {
+        steps: vec![json!({"kind": "stream", "chunks": [
+            {"type": "delta", "text": "Hi"},
+            {"type": "done"}
+        ]})],
+        next: Cell::new(0),
+        bodies: RefCell::new(Vec::new()),
+        abort: Arc::new(AtomicBool::new(false)),
+    };
+    let history = StoredRows(vec![]);
+    let mut ids = CountingIds::default();
+    let mut tools = EchoTools::default();
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let mut sink = SavedRows::default();
+    let record = send(
+        &config,
+        "Hello",
+        TurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &FixedClock,
+            tools: &mut tools,
+            approval: &mut NullApproval,
+            cancel,
+            history: &history,
+            sink: &mut sink,
+        },
+    )?;
+    let signal_event = record.events.iter().find(|e| e["type"] == json!("message_start"));
+    match signal_event {
+        Some(event) => {
+            let author = &event["message"]["author"];
+            if author["id"] != json!("lewis") {
+                return Err(format!("signal author.id must be 'lewis', got {:?}", author["id"]).into());
+            }
+        }
+        None => {
+            return Err("no message_start event found".into());
+        }
+    }
+    let signal_row = sink.0.iter().find(|r| r["role"] == json!("signal"));
+    match signal_row {
+        Some(row) => {
+            let author = &row["author"];
+            if author["id"] != json!("lewis") {
+                return Err(format!("stored row author.id must be 'lewis', got {:?}", author["id"]).into());
+            }
+        }
+        None => {
+            return Err("no signal row found".into());
+        }
+    }
+    Ok(())
+}
+
+/// BDD witness: absent author leaves no author fields.
+///
+/// When the turn config has no authenticated author, the user signal message
+/// and stored row must not carry author fields, matching the original's
+/// behavior when `readMessageAuthor` returns undefined.
+#[test]
+fn unauthenticated_turn_omits_author() -> TestResult {
+    let mut config = TurnConfig {
+        model: "gpt-4".to_string(),
+        provider: "openai".to_string(),
+        instructions: "You are a helpful assistant.".to_string(),
+        thread_id: "thread-1".to_string(),
+        resource_id: "resource-1".to_string(),
+        tools: vec![],
+        max_steps: 1,
+        yolo: true,
+        author: None,
+    };
+    let provider = ScriptedProvider {
+        steps: vec![json!({"kind": "stream", "chunks": [
+            {"type": "delta", "text": "Hi"},
+            {"type": "done"}
+        ]})],
+        next: Cell::new(0),
+        bodies: RefCell::new(Vec::new()),
+        abort: Arc::new(AtomicBool::new(false)),
+    };
+    let history = StoredRows(vec![]);
+    let mut ids = CountingIds::default();
+    let mut tools = EchoTools::default();
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let mut sink = SavedRows::default();
+    let record = send(
+        &config,
+        "Hello",
+        TurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &FixedClock,
+            tools: &mut tools,
+            approval: &mut NullApproval,
+            cancel,
+            history: &history,
+            sink: &mut sink,
+        },
+    )?;
+    let signal_event = record.events.iter().find(|e| e["type"] == json!("message_start"));
+    match signal_event {
+        Some(event) => {
+            if event["message"]["author"].is_object() {
+                return Err("signal author must be absent when unauthenticated".into());
+            }
+        }
+        None => {
+            return Err("no message_start event found".into());
+        }
+    }
+    let signal_row = sink.0.iter().find(|r| r["role"] == json!("signal"));
+    match signal_row {
+        Some(row) => {
+            if row["author"].is_object() {
+                return Err("stored row author must be absent when unauthenticated".into());
+            }
+        }
+        None => {
+            return Err("no signal row found".into());
+        }
+    }
+    Ok(())
+}
+
+/// A no-op approval gate that approves everything.
+struct NullApproval;
+
+impl ApprovalGate for NullApproval {
+    fn request(&mut self, _name: &str, _args: &Value) -> Result<ApprovalDecision, FactoryError> {
+        Ok(ApprovalDecision::Approve)
     }
 }

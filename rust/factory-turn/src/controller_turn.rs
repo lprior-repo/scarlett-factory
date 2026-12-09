@@ -15,7 +15,7 @@ use crate::controller_chat::{
 use crate::controller_rows::{
     assistant_metadata, assistant_start, call_part, denied_call_part, denied_tool_part,
     empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
-    text_part, user_signal_row, user_signal_start,
+    text_part, user_signal_row, user_signal_start, AuthorId,
 };
 use crate::retry::is_retryable;
 use crate::thread_history::{ThreadHistory, chat_history};
@@ -81,6 +81,8 @@ pub struct TurnConfig {
     pub max_steps: usize,
     /// Runs every tool without asking, as the JS `yolo` session state does.
     pub yolo: bool,
+    /// The authenticated user who sent this turn, when present.
+    pub author: Option<crate::controller_rows::AuthorId>,
 }
 
 /// The dependencies a turn draws on.
@@ -175,7 +177,7 @@ impl Turn<'_, '_> {
         (self.emit)(json!({"type": "agent_start"}));
         (self.emit)(json!({
             "type": "message_start",
-            "message": user_signal_start(&user_id, text, &now),
+            "message": user_signal_start(&user_id, text, &now, self.config.author.as_ref()),
         }));
         (self.emit)(json!({"type": "message_end", "id": user_id}));
         self.rows.push(user_signal_row(
@@ -184,6 +186,7 @@ impl Turn<'_, '_> {
             &now,
             &self.config.thread_id,
             &self.config.resource_id,
+            self.config.author.as_ref(),
         ));
         let mut chat = vec![json!({"role": "system", "content": self.config.instructions})];
         chat.extend(chat_history(&self.deps.history.stored_rows()?)?);
