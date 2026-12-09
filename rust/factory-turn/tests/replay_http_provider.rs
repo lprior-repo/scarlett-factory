@@ -7,7 +7,7 @@
 
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
@@ -21,6 +21,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 const FIXTURE: &str = include_str!("fixtures/controller_turn.json");
 const RETRY_FIXTURE: &str = include_str!("fixtures/http_retry.json");
 const API_KEY: &str = "test-key";
+const SSE_EVENT_LIMIT: usize = 4 * 1024 * 1024;
 
 fn idle() -> CancelFlag {
     Arc::new(AtomicBool::new(false))
@@ -435,4 +436,152 @@ fn cancel_ends_a_stream_blocked_on_the_network() -> TestResult {
         "cancel waited {waited:?}"
     );
     Ok(())
+}
+#[test]
+fn sse_event_limit_accepts_max_and_rejects_max_plus_one() -> TestResult {
+    for (size, is_over) in [(SSE_EVENT_LIMIT, false), (SSE_EVENT_LIMIT + 1, true)] {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let base = format!("http://{}/v1", listener.local_addr()?);
+        let server = serve_once(
+            listener,
+            "HTTP/1.1 200 OK",
+            "text/event-stream",
+            whitespace_event(size),
+        );
+        let provider = HttpChatProvider::new(&base, API_KEY);
+        let reply = provider
+            .stream(&json!({"model": "m"}), &idle())
+            .map_err(|error| format!("{error:?}"))?;
+        let ChatReply::Stream(mut chunks) = reply else {
+            return Err("expected a stream reply".into());
+        };
+        let first = chunks.next().ok_or("SSE event was not returned")?;
+        if is_over {
+            let error = first.err().ok_or("oversized SSE event was accepted")?;
+            assert!(error.to_string().contains("SSE event exceeds"));
+        } else {
+            assert_eq!(first?, json!({}));
+        }
+        let server_result = server.join().map_err(|_| "stub thread panicked")?;
+        match server_result {
+            Ok(_) => {}
+            Err(error)
+                if is_over
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+                    ) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cancellation_before_response_headers_returns_an_empty_stream() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let (request_seen, request_seen_rx) = std::sync::mpsc::sync_channel(1);
+    let server = thread::spawn(move || hold_until_client_closes(listener, request_seen));
+    let cancel = idle();
+    let cancel_for_thread = Arc::clone(&cancel);
+    let cancellation = thread::spawn(move || -> std::io::Result<()> {
+        request_seen_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .map_err(std::io::Error::other)?;
+        cancel_for_thread.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    });
+    let provider = HttpChatProvider::new(&base, API_KEY);
+    let reply = provider
+        .stream(&json!({"model": "m"}), &cancel)
+        .map_err(|error| format!("{error:?}"))?;
+    let ChatReply::Stream(mut chunks) = reply else {
+        return Err("cancelled pre-header request did not return a stream".into());
+    };
+    assert!(chunks.next().is_none());
+    cancellation
+        .join()
+        .map_err(|_| "cancellation thread panicked")??;
+    server.join().map_err(|_| "stub thread panicked")??;
+    Ok(())
+}
+
+fn whitespace_event(size: usize) -> String {
+    let opening = "data: {\n";
+    let closing = "data: }\n\n";
+    let line_size = 200_007;
+    let mut event = String::with_capacity(size);
+    event.push_str(opening);
+    let mut remaining = size - opening.len() - closing.len();
+    while remaining > 0 {
+        let padding_line_size = if remaining >= line_size && remaining - line_size >= 7 {
+            line_size
+        } else {
+            remaining
+        };
+        if padding_line_size < 7 {
+            return String::new();
+        }
+        event.push_str("data: ");
+        event.extend(std::iter::repeat_n(' ', padding_line_size - 7));
+        event.push('\n');
+        remaining -= padding_line_size;
+    }
+    event.push_str(closing);
+    event
+}
+
+fn hold_until_client_closes(
+    listener: TcpListener,
+    request_seen: std::sync::mpsc::SyncSender<()>,
+) -> std::io::Result<()> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    drain_request(&mut reader)?;
+    request_seen.send(()).map_err(std::io::Error::other)?;
+    let mut stream = reader.into_inner();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(2)))?;
+    let mut byte = [0_u8; 1];
+    match stream.read(&mut byte) {
+        Ok(0) => Ok(()),
+        Ok(_) => Err(std::io::Error::other("client wrote after request body")),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn drain_request(reader: &mut BufReader<TcpStream>) -> std::io::Result<()> {
+    let mut content_length = 0_usize;
+    loop {
+        let mut line = String::new();
+        let read = reader.read_line(&mut line)?;
+        if read == 0 {
+            return Err(std::io::Error::other(
+                "client closed before request headers",
+            ));
+        }
+        if line.trim_end().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            content_length = value
+                .trim()
+                .parse::<usize>()
+                .map_err(std::io::Error::other)?;
+        }
+    }
+    let mut body = vec![0_u8; content_length];
+    reader.read_exact(&mut body)
 }

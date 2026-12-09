@@ -1,0 +1,433 @@
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::{
+    HttpTransport, MAX_BUFFERED_BODY_BYTES, MAX_SSE_LINE_BYTES, RequestDeadline, ResponseBody,
+    StubClock, TransportError,
+};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+#[test]
+fn streaming_backpressure_and_cancel_close_the_peer() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let peer = thread::spawn(move || stalled_event_peer(listener));
+    let transport = HttpTransport::new();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let response = transport.post(&url, &BTreeMap::new(), "{}", Some(Arc::clone(&cancel)))?;
+    let ResponseBody::Stream(stream) = response.body else {
+        return Err("expected stream response".into());
+    };
+    if !wait_until_blocked(&stream.control.blocked_sends) {
+        return Err("stream producer did not reach bounded backpressure".into());
+    }
+    assert_eq!(stream.control.peak_outstanding.load(Ordering::Relaxed), 2);
+    cancel.store(true, Ordering::Relaxed);
+    peer.join().map_err(|_| "peer thread panicked")??;
+    drop(stream);
+    drop(transport);
+    Ok(())
+}
+
+#[test]
+fn request_from_tokio_scope_uses_owned_worker() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let peer = thread::spawn(move || one_reply_peer(listener));
+    let transport = HttpTransport::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let response =
+        runtime.block_on(async { transport.post(&url, &BTreeMap::new(), "{}", None) })?;
+    let ResponseBody::Text(body) = response.body else {
+        return Err("expected buffered response".into());
+    };
+    assert_eq!(response.status, 200);
+    assert_eq!(body, "ok");
+    peer.join().map_err(|_| "peer thread panicked")??;
+    drop(transport);
+    Ok(())
+}
+
+#[test]
+fn buffered_response_at_limit_is_preserved() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let payload = vec![b'x'; MAX_BUFFERED_BODY_BYTES];
+    let peer = thread::spawn(move || {
+        buffered_reply_peer(listener, "401 Unauthorized", "application/json", payload)
+    });
+    let transport = HttpTransport::new();
+    let response = transport.post(&url, &BTreeMap::new(), "{}", None)?;
+    let ResponseBody::Text(body) = response.body else {
+        return Err("expected buffered response".into());
+    };
+    assert_eq!(response.status, 401);
+    assert_eq!(body.len(), MAX_BUFFERED_BODY_BYTES);
+    peer.join().map_err(|_| "peer thread panicked")??;
+    Ok(())
+}
+
+#[test]
+fn buffered_response_over_limit_is_rejected() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let payload = vec![b'x'; MAX_BUFFERED_BODY_BYTES + 1];
+    let peer = thread::spawn(move || {
+        buffered_reply_peer(listener, "401 Unauthorized", "application/json", payload)
+    });
+    let transport = HttpTransport::new();
+    let result = transport.post(&url, &BTreeMap::new(), "{}", None);
+    let error = match result {
+        Err(TransportError::Failure(error)) => error,
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err("oversized buffered response was accepted".into()),
+    };
+    assert!(error.to_string().contains("response body exceeds"));
+    peer.join().map_err(|_| "peer thread panicked")??;
+    Ok(())
+}
+
+#[test]
+fn streaming_line_at_limit_is_accepted() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let mut payload = vec![b'x'; MAX_SSE_LINE_BYTES - 1];
+    payload.push(b'\n');
+    let peer = thread::spawn(move || {
+        buffered_reply_peer(listener, "200 OK", "text/event-stream", payload)
+    });
+    let transport = HttpTransport::new();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let response = transport.post(&url, &BTreeMap::new(), "{}", Some(cancel))?;
+    let ResponseBody::Stream(stream) = response.body else {
+        return Err("expected stream response".into());
+    };
+    let line = match stream.recv_timeout(Duration::from_secs(2))? {
+        Ok(line) => line,
+        Err(error) => return Err(error.into()),
+    };
+    assert_eq!(line.len(), MAX_SSE_LINE_BYTES);
+    peer.join().map_err(|_| "peer thread panicked")??;
+    Ok(())
+}
+
+#[test]
+fn streaming_line_over_limit_is_rejected() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let payload = vec![b'x'; MAX_SSE_LINE_BYTES + 1];
+    let peer = thread::spawn(move || {
+        buffered_reply_peer(listener, "200 OK", "text/event-stream", payload)
+    });
+    let transport = HttpTransport::new();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let response = transport.post(&url, &BTreeMap::new(), "{}", Some(cancel))?;
+    let ResponseBody::Stream(stream) = response.body else {
+        return Err("expected stream response".into());
+    };
+    let error = match stream.recv_timeout(Duration::from_secs(2))? {
+        Err(error) => error,
+        Ok(_) => return Err("oversized SSE line was accepted".into()),
+    };
+    assert!(error.contains("SSE line exceeds"));
+    peer.join().map_err(|_| "peer thread panicked")??;
+    Ok(())
+}
+
+#[test]
+fn cancelling_a_queued_post_prevents_its_network_request() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let (first_seen, first_seen_rx) = mpsc::sync_channel(1);
+    let (release, release_rx) = mpsc::channel();
+    let peer = thread::spawn(move || queued_cancel_peer(listener, first_seen, release_rx));
+    let transport = Arc::new(HttpTransport::new());
+    let worker = match &transport.worker {
+        Ok(worker) => Arc::clone(worker),
+        Err(error) => return Err(std::io::Error::other(error.clone()).into()),
+    };
+    let first_transport = Arc::clone(&transport);
+    let first_url = url.clone();
+    let first =
+        thread::spawn(move || first_transport.post(&first_url, &BTreeMap::new(), "{}", None));
+    first_seen_rx.recv_timeout(Duration::from_secs(2))?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let second_transport = Arc::clone(&transport);
+    let second_url = url.clone();
+    let second_cancel = Arc::clone(&cancel);
+    let second = thread::spawn(move || {
+        second_transport.post(&second_url, &BTreeMap::new(), "{}", Some(second_cancel))
+    });
+    if !wait_for_count(&worker.submitted, 2) {
+        return Err("second request was not queued".into());
+    }
+    cancel.store(true, Ordering::Relaxed);
+    match second
+        .join()
+        .map_err(|_| "second request thread panicked")?
+    {
+        Err(TransportError::Cancelled) => {}
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err("cancelled queued request returned a response".into()),
+    }
+    release.send(())?;
+    let first_response = first
+        .join()
+        .map_err(|_| "first request thread panicked")??;
+    let ResponseBody::Text(body) = first_response.body else {
+        return Err("expected buffered response".into());
+    };
+    assert_eq!(body, "ok");
+    assert!(!peer.join().map_err(|_| "peer thread panicked")??);
+    if !wait_for_count(&worker.completed, 2) {
+        return Err("worker did not finish the cancelled queued request".into());
+    }
+    drop(worker);
+    drop(transport);
+    Ok(())
+}
+
+#[test]
+fn given_backpressure_when_deadline_expires_then_queued_request_never_reaches_peer() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let (finish, finish_rx) = mpsc::channel();
+    let peer = thread::spawn(move || queued_expiry_peer(listener, finish_rx));
+    let transport = Arc::new(HttpTransport::new());
+    let worker = match &transport.worker {
+        Ok(worker) => Arc::clone(worker),
+        Err(error) => return Err(std::io::Error::other(error.clone()).into()),
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let response = transport.post(&url, &BTreeMap::new(), "{}", Some(Arc::clone(&cancel)))?;
+    let ResponseBody::Stream(stream) = response.body else {
+        return Err("expected the first response to be a stream".into());
+    };
+    if !wait_until_blocked(&stream.control.blocked_sends) {
+        return Err("stream producer did not reach bounded backpressure".into());
+    }
+
+    let clock = Arc::new(StubClock::default());
+    let deadline = RequestDeadline::with_stub_clock(Arc::clone(&clock))?;
+    let second_transport = Arc::clone(&transport);
+    let second_url = url.clone();
+    let second = thread::spawn(move || {
+        second_transport.post_with_deadline(&second_url, &BTreeMap::new(), "{}", None, deadline)
+    });
+    if !wait_for_count(&worker.submitted, 2) {
+        return Err("second request was not admitted behind the stalled SSE".into());
+    }
+    clock.expire();
+    match second
+        .join()
+        .map_err(|_| "second request thread panicked")?
+    {
+        Err(TransportError::Timeout("request/response")) => {}
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err("expired queued request returned a response".into()),
+    }
+
+    stream.stop();
+    drop(stream);
+    if !wait_for_count(&worker.completed, 2) {
+        return Err("worker did not finish the expired queued request".into());
+    }
+    finish.send(())?;
+    assert!(!peer.join().map_err(|_| "peer thread panicked")??);
+    drop(worker);
+    drop(transport);
+    Ok(())
+}
+
+fn wait_for_count(counter: &AtomicUsize, target: usize) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while counter.load(Ordering::Relaxed) < target && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+    counter.load(Ordering::Relaxed) >= target
+}
+
+fn wait_until_blocked(blocked_sends: &AtomicUsize) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while blocked_sends.load(Ordering::Relaxed) == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+    blocked_sends.load(Ordering::Relaxed) > 0
+}
+
+fn stalled_event_peer(listener: TcpListener) -> std::io::Result<()> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    read_request(&mut reader)?;
+    let mut stream = reader.into_inner();
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let payload = b"data: {\"id\":\"one\"}\n\ndata: {\"id\":\"two\"}\n\n";
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: keep-alive\r\n\r\n{:X}\r\n",
+        payload.len()
+    )?;
+    stream.write_all(payload)?;
+    stream.write_all(b"\r\n")?;
+    stream.flush()?;
+    let mut byte = [0_u8; 1];
+    match stream.read(&mut byte) {
+        Ok(0) => Ok(()),
+        Ok(_) => Err(std::io::Error::other("client sent unexpected request data")),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn one_reply_peer(listener: TcpListener) -> std::io::Result<()> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    read_request(&mut reader)?;
+    let mut stream = reader.into_inner();
+    stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")?;
+    stream.flush()
+}
+
+fn buffered_reply_peer(
+    listener: TcpListener,
+    status: &str,
+    content_type: &str,
+    payload: Vec<u8>,
+) -> std::io::Result<()> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    read_request(&mut reader)?;
+    let mut stream = reader.into_inner();
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        payload.len()
+    )?;
+    stream.write_all(&payload)?;
+    stream.flush()
+}
+
+fn queued_cancel_peer(
+    listener: TcpListener,
+    first_seen: mpsc::SyncSender<()>,
+    release: mpsc::Receiver<()>,
+) -> std::io::Result<bool> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    read_request(&mut reader)?;
+    let mut stream = reader.into_inner();
+    first_seen.send(()).map_err(std::io::Error::other)?;
+    release
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(std::io::Error::other)?;
+    stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")?;
+    stream.flush()?;
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let mut reader = BufReader::new(stream);
+                read_request(&mut reader)?;
+                let mut stream = reader.into_inner();
+                stream.write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                )?;
+                stream.flush()?;
+                return Ok(true);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
+fn queued_expiry_peer(listener: TcpListener, finish: mpsc::Receiver<()>) -> std::io::Result<bool> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    read_request(&mut reader)?;
+    let mut stream = reader.into_inner();
+    let payload = b"data: {\"id\":\"one\"}\n\ndata: {\"id\":\"two\"}\n\n";
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: keep-alive\r\n\r\n{:X}\r\n",
+        payload.len()
+    )?;
+    stream.write_all(payload)?;
+    stream.write_all(b"\r\n")?;
+    stream.flush()?;
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut second_seen = false;
+    loop {
+        match finish.try_recv() {
+            Ok(()) | Err(mpsc::TryRecvError::Disconnected) => return Ok(second_seen),
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                second_seen = true;
+                let mut reader = BufReader::new(stream);
+                read_request(&mut reader)?;
+                let mut stream = reader.into_inner();
+                stream.write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                )?;
+                stream.flush()?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::other("test did not signal peer completion"));
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn read_request(reader: &mut BufReader<TcpStream>) -> std::io::Result<()> {
+    let mut content_length = 0_usize;
+    loop {
+        let mut line = String::new();
+        let read = reader.read_line(&mut line)?;
+        if read == 0 {
+            return Err(std::io::Error::other(
+                "client closed before request headers",
+            ));
+        }
+        if line.trim_end().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            content_length = value
+                .trim()
+                .parse::<usize>()
+                .map_err(std::io::Error::other)?;
+        }
+    }
+    let mut body = vec![0_u8; content_length];
+    reader.read_exact(&mut body)
+}
