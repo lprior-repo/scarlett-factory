@@ -78,6 +78,17 @@ impl Registry {
             .get(session_id)
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
+    pub(super) async fn set_resource(&self, session_id: &str, resource: String) -> bool {
+        let mut sessions = self.shard(session_id).lock().await;
+        match sessions.get_mut(session_id) {
+            Some(session) => {
+                session.resource = resource;
+                session.thread.clear();
+                true
+            }
+            None => false,
+        }
+    }
 
     pub(super) async fn stream_for(&self, session_id: &str) -> Option<Arc<Events>> {
         self.shard(session_id)
@@ -730,7 +741,6 @@ async fn insert_thread(
         _ => Err(CreateError::ForeignThread(id.to_owned())),
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -775,5 +785,28 @@ mod tests {
                 .clear_thread_binding("td-glm-live", "td-glm-live")
                 .await
         );
+    }
+
+    #[tokio::test]
+    async fn set_resource_clears_live_thread_and_ignores_unknown_sessions() {
+        let (shutdown, receiver) = watch::channel(false);
+        drop(shutdown);
+        let registry = Registry::new(receiver);
+        registry.shard("session").lock().await.insert(
+            "session".to_owned(),
+            Session {
+                resource: "old".to_owned(),
+                thread: "thread".to_owned(),
+                tags: Map::<String, Value>::new(),
+                stream: None,
+            },
+        );
+        assert!(registry.set_resource("session", "new".to_owned()).await);
+        assert_eq!(
+            registry.resource_for("session").await.as_deref(),
+            Some("new")
+        );
+        assert_eq!(registry.thread_for("session").await, None);
+        assert!(!registry.set_resource("missing", "new".to_owned()).await);
     }
 }
