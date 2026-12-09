@@ -1,0 +1,1283 @@
+{
+  "first": [
+    {
+      "name": "create_live",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "keys": [
+        "controllerId",
+        "sessionId",
+        "resourceId",
+        "threadId"
+      ],
+      "body": {
+        "controllerId": "code",
+        "sessionId": "perm-write-live",
+        "resourceId": "local",
+        "threadId": "perm-write-live"
+      }
+    },
+    {
+      "name": "put_tool_live",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "get_after_tool",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {
+          "factory_list_work_items": "allow"
+        }
+      }
+    },
+    {
+      "name": "put_category_live",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "get_after_category",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "deny"
+        },
+        "tools": {
+          "factory_list_work_items": "allow"
+        }
+      }
+    },
+    {
+      "name": "put_tool_overwrite_live",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "get_after_tool_overwrite",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "deny"
+        },
+        "tools": {
+          "factory_list_work_items": "deny"
+        }
+      }
+    },
+    {
+      "name": "put_category_overwrite_live",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "get_after_category_overwrite",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "allow"
+        },
+        "tools": {
+          "factory_list_work_items": "deny"
+        }
+      }
+    },
+    {
+      "name": "put_tool_cold",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-cold/permissions/tool",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "get_after_cold",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-cold/permissions",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "put_category_cold",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-cold/permissions/category",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "get_after_cold_category",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-cold/permissions",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "put_tool_project",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-project/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "get_after_project",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-project/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "execute": "deny"
+        },
+        "tools": {
+          "project_tool": "allow",
+          "factory_list_work_items": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_attention": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_create_work_item": "deny",
+          "factory_update_work_item": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_retry_decision": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow",
+          "factory_signal_session": "allow",
+          "factory_message_origin": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_start_session": "allow",
+          "factory_answer_approval": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_sandbox_port_url": "allow"
+        }
+      }
+    },
+    {
+      "name": "put_tool_invalid_type",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "toolName",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_invalid_policy",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "policy",
+            "message": "Invalid option: expected one of \"allow\"|\"ask\"|\"deny\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_category_invalid_category",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "category",
+            "message": "Invalid option: expected one of \"read\"|\"edit\"|\"execute\"|\"mcp\"|\"other\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_category_missing_policy",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "policy",
+            "message": "Invalid option: expected one of \"allow\"|\"ask\"|\"deny\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_missing_session",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/missing-session/permissions/tool",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"missing-session\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "put_tool_unreachable",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-unreachable/permissions/tool",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "put_tool_unknown_controller",
+      "method": "PUT",
+      "path": "/api/agent-controller/unknown/sessions/perm-write-live/permissions/tool",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "put_tool_foreign_origin",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_tool_removed_scope",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool?sessionScope=legacy",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_encoded_session",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write%2Dcold/permissions/tool",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "put_tool_malformed_json",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Unexpected end of JSON input"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_category_malformed_json",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_malformed_removed_scope",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool?sessionScope=legacy",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_missing_toolname",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "toolName",
+            "message": "Invalid input: expected string, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_category_removed_scope",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category?sessionScope=legacy",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_no_body",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received undefined"
+          }
+        ]
+      }
+    }
+  ],
+  "restarted": [
+    {
+      "name": "restarted_put_tool_cold",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-cold/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "restarted_get_after_cold",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-cold/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "edit": "deny"
+        },
+        "tools": {
+          "alpha_tool": "allow",
+          "factory_list_work_items": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_attention": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_create_work_item": "allow",
+          "factory_update_work_item": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_retry_decision": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow",
+          "factory_signal_session": "allow",
+          "factory_message_origin": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_start_session": "allow",
+          "factory_answer_approval": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_sandbox_port_url": "allow",
+          "gamma_tool": "ask"
+        }
+      }
+    }
+  ],
+  "seeded": [
+    {
+      "id": "perm-write-cold",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "alpha_tool": "allow"
+          },
+          "categories": {
+            "edit": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-write-live",
+      "metadata": {}
+    },
+    {
+      "id": "perm-write-project",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow"
+          },
+          "categories": {
+            "execute": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-write-unreachable",
+      "metadata": {}
+    }
+  ],
+  "persisted": [
+    {
+      "id": "perm-write-cold",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "alpha_tool": "allow",
+            "gamma_tool": "ask",
+            "factory_start_session": "allow",
+            "factory_list_attention": "allow",
+            "factory_message_origin": "allow",
+            "factory_retry_decision": "allow",
+            "factory_signal_session": "allow",
+            "factory_answer_approval": "allow",
+            "factory_list_work_items": "allow",
+            "factory_create_work_item": "allow",
+            "factory_dismiss_decision": "allow",
+            "factory_recreate_sandbox": "allow",
+            "factory_resolve_proposal": "allow",
+            "factory_sandbox_port_url": "allow",
+            "factory_update_work_item": "allow",
+            "factory_inspect_work_item": "allow",
+            "factory_list_audit_events": "allow",
+            "factory_subscribe_session": "allow",
+            "factory_list_side_sessions": "allow",
+            "factory_subscribe_work_item": "allow",
+            "factory_unsubscribe_session": "allow",
+            "factory_switch_session_model": "allow",
+            "factory_transition_work_item": "allow",
+            "factory_unsubscribe_work_item": "allow"
+          },
+          "categories": {
+            "edit": "deny"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-write-live",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "factory_list_work_items": "allow"
+          },
+          "categories": {
+            "mcp": "allow"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-write-project",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow",
+            "factory_start_session": "allow",
+            "factory_list_attention": "allow",
+            "factory_message_origin": "allow",
+            "factory_retry_decision": "allow",
+            "factory_signal_session": "allow",
+            "factory_answer_approval": "allow",
+            "factory_list_work_items": "allow",
+            "factory_create_work_item": "deny",
+            "factory_dismiss_decision": "allow",
+            "factory_recreate_sandbox": "allow",
+            "factory_resolve_proposal": "allow",
+            "factory_sandbox_port_url": "allow",
+            "factory_update_work_item": "allow",
+            "factory_inspect_work_item": "allow",
+            "factory_list_audit_events": "allow",
+            "factory_subscribe_session": "allow",
+            "factory_list_side_sessions": "allow",
+            "factory_subscribe_work_item": "allow",
+            "factory_unsubscribe_session": "allow",
+            "factory_switch_session_model": "allow",
+            "factory_transition_work_item": "allow",
+            "factory_unsubscribe_work_item": "allow"
+          },
+          "categories": {
+            "execute": "deny"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-write-unreachable",
+      "metadata": {}
+    }
+  ],
+  "native": [
+    {
+      "name": "create_live",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "keys": [
+        "controllerId",
+        "sessionId",
+        "resourceId",
+        "threadId"
+      ],
+      "body": {
+        "controllerId": "code",
+        "sessionId": "perm-write-live",
+        "resourceId": "local",
+        "threadId": "perm-write-live"
+      }
+    },
+    {
+      "name": "put_tool_live",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_category_live",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_tool_overwrite_live",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "get_after_tool_overwrite",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "deny"
+        },
+        "tools": {
+          "factory_list_work_items": "deny"
+        }
+      }
+    },
+    {
+      "name": "put_category_overwrite_live",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "get_after_category_overwrite",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "allow"
+        },
+        "tools": {
+          "factory_list_work_items": "deny"
+        }
+      }
+    },
+    {
+      "name": "put_tool_cold",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-cold/permissions/tool",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "put_category_cold",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-cold/permissions/category",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "put_tool_project",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-project/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_tool_invalid_type",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "toolName",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_invalid_policy",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "policy",
+            "message": "Invalid option: expected one of \"allow\"|\"ask\"|\"deny\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_category_invalid_category",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "category",
+            "message": "Invalid option: expected one of \"read\"|\"edit\"|\"execute\"|\"mcp\"|\"other\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_category_missing_policy",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "policy",
+            "message": "Invalid option: expected one of \"allow\"|\"ask\"|\"deny\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_missing_session",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/missing-session/permissions/tool",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"missing-session\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "put_tool_unreachable",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-unreachable/permissions/tool",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "put_tool_unknown_controller",
+      "method": "PUT",
+      "path": "/api/agent-controller/unknown/sessions/perm-write-live/permissions/tool",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "put_tool_foreign_origin",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 200,
+      "keys": [
+        "ok"
+      ],
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_tool_removed_scope",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool?sessionScope=legacy",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_encoded_session",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write%2Dcold/permissions/tool",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "put_tool_malformed_json",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Unexpected end of JSON input"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_category_malformed_json",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_malformed_removed_scope",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool?sessionScope=legacy",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_missing_toolname",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "toolName",
+            "message": "Invalid input: expected string, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_category_removed_scope",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/category?sessionScope=legacy",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_tool_no_body",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received undefined"
+          }
+        ]
+      }
+    }
+  ],
+  "mismatches": [],
+  "rulesMismatches": [],
+  "firstRules": [
+    {
+      "id": "perm-write-cold",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "alpha_tool": "allow"
+          },
+          "categories": {
+            "edit": "deny"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-write-live",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "factory_list_work_items": "allow"
+          },
+          "categories": {
+            "mcp": "allow"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-write-project",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow",
+            "factory_start_session": "allow",
+            "factory_list_attention": "allow",
+            "factory_message_origin": "allow",
+            "factory_retry_decision": "allow",
+            "factory_signal_session": "allow",
+            "factory_answer_approval": "allow",
+            "factory_list_work_items": "allow",
+            "factory_create_work_item": "deny",
+            "factory_dismiss_decision": "allow",
+            "factory_recreate_sandbox": "allow",
+            "factory_resolve_proposal": "allow",
+            "factory_sandbox_port_url": "allow",
+            "factory_update_work_item": "allow",
+            "factory_inspect_work_item": "allow",
+            "factory_list_audit_events": "allow",
+            "factory_subscribe_session": "allow",
+            "factory_list_side_sessions": "allow",
+            "factory_subscribe_work_item": "allow",
+            "factory_unsubscribe_session": "allow",
+            "factory_switch_session_model": "allow",
+            "factory_transition_work_item": "allow",
+            "factory_unsubscribe_work_item": "allow"
+          },
+          "categories": {
+            "execute": "deny"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-write-unreachable",
+      "metadata": {}
+    }
+  ],
+  "nativeRules": [
+    {
+      "id": "perm-write-cold",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "alpha_tool": "allow"
+          },
+          "categories": {
+            "edit": "deny"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-write-live",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "factory_list_work_items": "allow"
+          },
+          "categories": {
+            "mcp": "allow"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-write-project",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow",
+            "factory_start_session": "allow",
+            "factory_list_attention": "allow",
+            "factory_message_origin": "allow",
+            "factory_retry_decision": "allow",
+            "factory_signal_session": "allow",
+            "factory_answer_approval": "allow",
+            "factory_list_work_items": "allow",
+            "factory_create_work_item": "deny",
+            "factory_dismiss_decision": "allow",
+            "factory_recreate_sandbox": "allow",
+            "factory_resolve_proposal": "allow",
+            "factory_sandbox_port_url": "allow",
+            "factory_update_work_item": "allow",
+            "factory_inspect_work_item": "allow",
+            "factory_list_audit_events": "allow",
+            "factory_subscribe_session": "allow",
+            "factory_list_side_sessions": "allow",
+            "factory_subscribe_work_item": "allow",
+            "factory_unsubscribe_session": "allow",
+            "factory_switch_session_model": "allow",
+            "factory_transition_work_item": "allow",
+            "factory_unsubscribe_work_item": "allow"
+          },
+          "categories": {
+            "execute": "deny"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-write-unreachable",
+      "metadata": {}
+    }
+  ],
+  "seededSessions": [
+    {
+      "session_id": "perm-write-cold",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": null,
+      "org_id": "local",
+      "user_id": "local",
+      "visibility": "org"
+    },
+    {
+      "session_id": "perm-write-project",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": "a1000000-0000-4000-8000-000000000001",
+      "org_id": "local",
+      "user_id": "local",
+      "visibility": "org"
+    }
+  ],
+  "persistedSessions": [
+    {
+      "session_id": "perm-write-cold",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": "a1000000-0000-4000-8000-000000000001",
+      "org_id": "local",
+      "user_id": "local",
+      "visibility": "private"
+    },
+    {
+      "session_id": "perm-write-project",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": "a1000000-0000-4000-8000-000000000001",
+      "org_id": "local",
+      "user_id": "local",
+      "visibility": "org"
+    }
+  ]
+}

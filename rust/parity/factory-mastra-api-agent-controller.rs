@@ -30,6 +30,8 @@ mod thread_rename;
 
 #[path = "factory-controller-permissions-read-glm.rs"]
 mod permissions_read;
+#[path = "factory-controller-permissions-write-5090.rs"]
+mod permissions_write;
 
 #[path = "factory-controller-abort-glm.rs"]
 mod abort;
@@ -86,12 +88,6 @@ fn body_contract(method: &Method, path: &str) -> Option<BodyContract> {
         }
         (&Method::POST, p) if p.ends_with("/goal") => Some(BodyContract::Required(&["objective"])),
         (&Method::PUT, p) if p.ends_with("/goal") => Some(BodyContract::Object),
-        (&Method::PUT, p) if p.ends_with("/permissions/category") => {
-            Some(BodyContract::Required(&["category", "policy"]))
-        }
-        (&Method::PUT, p) if p.ends_with("/permissions/tool") => {
-            Some(BodyContract::Required(&["toolName", "policy"]))
-        }
         (&Method::PUT, p) if p.ends_with("/state") => Some(BodyContract::Required(&["state"])),
         (&Method::POST, p) if p.ends_with("/threads/clone") => Some(BodyContract::Object),
         (&Method::POST, p) if p.ends_with("/threads") => Some(BodyContract::Object),
@@ -214,9 +210,6 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
             8 => {
                 ((*method == Method::DELETE || *method == Method::PUT) && segments[6] == "threads")
                     || (*method == Method::POST && matches!(segments[6], "threads" | "permissions"))
-                    || (*method == Method::PUT
-                        && segments[6] == "permissions"
-                        && matches!(segments[7], "category" | "tool"))
             }
             9 => *method == Method::POST && segments[6] == "threads" && segments[8] == "owner",
             _ => false,
@@ -281,6 +274,34 @@ pub(super) async fn handle(
             session_id,
             thread_id,
             request,
+        )
+        .await;
+    }
+    if request.method() == Method::PUT
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "permissions",
+            kind,
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+        && matches!(*kind, "category" | "tool")
+    {
+        let query = request.uri().query().map(str::to_owned);
+        let (parts, body) = request.into_parts();
+        return permissions_write::handle(
+            &storage,
+            &registry,
+            controller,
+            session,
+            kind,
+            query.as_deref(),
+            body,
+            &parts.headers,
         )
         .await;
     }
