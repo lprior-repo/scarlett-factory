@@ -11,6 +11,7 @@ use std::fmt;
 pub mod approval_park;
 pub mod controller_chat;
 pub mod controller_rows;
+pub mod controller_title;
 pub mod controller_turn;
 pub mod credential_policy;
 pub mod default_model;
