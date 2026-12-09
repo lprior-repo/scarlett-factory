@@ -44,6 +44,11 @@ pub(super) struct Session {
     pub(super) hub: Arc<ApprovalHub>,
 }
 
+pub(super) struct CloneCtx {
+    pub(super) resource: String,
+    pub(super) bound_thread: Option<String>,
+}
+
 impl Registry {
     pub(in crate::units) fn new(shutdown: watch::Receiver<bool>) -> Self {
         let build_model = crate::catalog_environment::app_data_dir()
@@ -111,6 +116,21 @@ impl Registry {
         } else {
             false
         }
+    }
+
+    pub(super) async fn resolve_clone(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+    ) -> Result<Option<CloneCtx>, CreateError> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(CloneCtx {
+            resource: session.resource.clone(),
+            bound_thread: (!session.thread.is_empty()).then(|| session.thread.clone()),
+        }))
     }
 
     pub(super) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
