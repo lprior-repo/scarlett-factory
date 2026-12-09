@@ -25,6 +25,9 @@ mod om_read;
 #[path = "factory-controller-state-write-glm.rs"]
 mod state_write;
 
+#[path = "factory-controller-thread-rename-glm.rs"]
+mod thread_rename;
+
 #[path = "factory-controller-permissions-read-glm.rs"]
 mod permissions_read;
 
@@ -553,6 +556,30 @@ pub(super) async fn handle(
     let parsed_body = raw_body
         .as_ref()
         .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
+    if parts.method == Method::PUT
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "threads",
+            thread,
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return thread_rename::handle(
+            &storage,
+            &registry,
+            controller,
+            session,
+            thread,
+            raw_body.as_deref(),
+            &parts.headers,
+        )
+        .await;
+    }
     if parts.method == Method::POST
         && let [
             "",

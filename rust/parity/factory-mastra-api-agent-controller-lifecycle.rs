@@ -180,6 +180,46 @@ impl Registry {
         Ok(true)
     }
 
+    pub(super) async fn bind_thread(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+        thread: &str,
+    ) -> Result<BindOutcome, CreateError> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
+            return Ok(BindOutcome::NotStarted);
+        };
+        if session.thread == thread {
+            return Ok(BindOutcome::Bound {
+                resource: session.resource.clone(),
+                events: session.stream.clone(),
+            });
+        }
+        let owned = sqlx::query_scalar::<_, String>(
+            r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#,
+        )
+        .bind(thread)
+        .fetch_optional(&storage.pool)
+        .await?;
+        if !matches!(&owned, Some(row) if *row == session.resource) {
+            return Err(CreateError::ForeignThread(thread.to_owned()));
+        }
+        let previous = std::mem::replace(&mut session.thread, thread.to_owned());
+        if let Some(events) = &session.stream {
+            match Snapshot::load(&storage.pool, &session.resource, thread).await {
+                Ok(Some(snapshot)) => stream::rebind(events, snapshot),
+                Ok(None) => {}
+                Err(error) => tracing::error!(%error, "controller stream thread rebind failed"),
+            }
+        }
+        Ok(BindOutcome::Switched {
+            resource: session.resource.clone(),
+            previous,
+            events: session.stream.clone(),
+        })
+    }
+
     pub(super) fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
         let index = (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize;
         &self.shards[index]
@@ -357,6 +397,19 @@ impl From<AttachError> for CreateError {
             AttachError::SessionNotStarted { .. } => Self::Denied,
         }
     }
+}
+
+pub(super) enum BindOutcome {
+    NotStarted,
+    Bound {
+        resource: String,
+        events: Option<Arc<Events>>,
+    },
+    Switched {
+        resource: String,
+        previous: String,
+        events: Option<Arc<Events>>,
+    },
 }
 
 fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
