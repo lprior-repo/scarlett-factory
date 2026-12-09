@@ -84,6 +84,13 @@ load_delete_fixtures() {
   # The board card holds a session reference that the original clears on delete.
   pg <<'SQL' >/dev/null
 UPDATE factory_board_items SET sessions = sessions || '{"review":{"sessionId":"parity-title-main","threadId":"parity-title-main"}}'::jsonb WHERE id = '72100000-0000-4000-8000-000000000001';
+INSERT INTO source_control_session_repositories (
+  id, session_id, project_repository_id, branch, pushed_at, created_at, updated_at
+)
+SELECT '76600000-0000-4000-8000-000000000005', session_id, project_repository_id, branch,
+  '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+FROM source_control_sessions WHERE session_id = 'parity-title-main'
+ON CONFLICT (session_id, project_repository_id) DO NOTHING;
 SQL
 }
 snapshot() {
@@ -274,12 +281,14 @@ load_delete_fixtures
 set_sandbox_fixture
 mention_state >"$root/delete-sandbox-before.tsv"
 [[ $(grep -c '^source_control_sessions|' "$root/delete-sandbox-before.tsv") == 1 ]]
+[[ $(grep -c '^source_control_session_repositories|' "$root/delete-sandbox-before.tsv") == 1 ]]
 grep -Fq 'parity-sandbox-main' "$root/delete-sandbox-before.tsv"
 original_delete delete-sandbox -H 'host: 127.0.0.1'
 [[ $original_status == 200 ]]
 [[ $(<"$root/original-delete-sandbox.body") == '{"removed":true}' ]]
 mention_state >"$root/original-delete-sandbox-after.tsv"
 [[ $(grep -c '^source_control_sessions|' "$root/original-delete-sandbox-after.tsv") == 0 ]]
+[[ $(grep -c '^source_control_session_repositories|' "$root/original-delete-sandbox-after.tsv") == 0 ]]
 load_delete_fixtures
 set_sandbox_fixture
 start_native

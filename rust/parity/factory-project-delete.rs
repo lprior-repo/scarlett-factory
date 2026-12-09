@@ -10,6 +10,7 @@ use sqlx::PgPool;
 
 use crate::original::{self, Original};
 
+use super::factory_session_mutations::retire_session;
 use super::{ProjectReads, add_cors, factory_projects::is_uuid, native_json};
 
 const LOCAL: &str = "local";
@@ -109,39 +110,11 @@ async fn delete_connections(pool: &PgPool, connections: &[String]) -> Result<(),
             .fetch_all(pool)
             .await?;
         for (id, session_id) in &sessions {
-            retire_session(pool, id, session_id).await?;
+            retire_session(pool, LOCAL, id, session_id).await?;
         }
         remove_connection(pool, connection).await?;
     }
     Ok(())
-}
-
-// Mirrors SessionRetirementCoordinator with deleteSession. The lab's sandbox
-// teardown is a no-op (no in-process memo, LocalSandbox.destroy without mounts),
-// so the remaining effects are the board references and the session rows.
-async fn retire_session(pool: &PgPool, id: &str, session_id: &str) -> Result<(), sqlx::Error> {
-    let mut transaction = pool.begin().await?;
-    sqlx::query(
-        "UPDATE factory_board_items SET \
-         sessions = (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
-         FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' <> $2), \
-         revision = revision + 1, updated_at = now() \
-         WHERE org_id = $1 AND EXISTS \
-         (SELECT 1 FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' = $2)",
-    )
-    .bind(LOCAL)
-    .bind(session_id)
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query("DELETE FROM source_control_session_repositories WHERE session_id = $1")
-        .bind(session_id)
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::query("DELETE FROM source_control_sessions WHERE id = $1::uuid")
-        .bind(id)
-        .execute(&mut *transaction)
-        .await?;
-    transaction.commit().await
 }
 
 // Mirrors SourceControlStorage connections.delete: session links and sessions of

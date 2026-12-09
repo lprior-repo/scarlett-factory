@@ -13,7 +13,7 @@ use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
-const SESSION: &str = "SELECT s.org_id, s.user_id, s.factory_project_id, s.branch, \
+const SESSION: &str = "SELECT s.id::text AS id, s.org_id, s.user_id, s.factory_project_id, s.branch, \
     s.origin_session_id, CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END AS visibility, \
     json_build_object( \
       'id', s.id, 'sessionId', s.session_id, 'projectRepositoryId', s.project_repository_id, \
@@ -36,6 +36,7 @@ const SESSION: &str = "SELECT s.org_id, s.user_id, s.factory_project_id, s.branc
 
 #[derive(sqlx::FromRow)]
 struct Session {
+    id: String,
     org_id: String,
     user_id: String,
     factory_project_id: Option<String>,
@@ -301,10 +302,11 @@ async fn read_json(
 // can exist there and this retirement is complete. Once sandbox start is ported natively, this
 // path must also destroy the session's tracked process group and directories, as the original's
 // reclaimDeletedSessionSandbox does; until then, comparison mode can leave an original-held VM.
-async fn retire_local_session(
+pub(super) async fn retire_session(
     pool: &PgPool,
+    org_id: &str,
+    id: &str,
     session_id: &str,
-    session: &Session,
 ) -> Result<(), sqlx::Error> {
     let mut transaction = pool.begin().await?;
     sqlx::query(
@@ -315,13 +317,17 @@ async fn retire_local_session(
          WHERE org_id = $1 AND EXISTS \
          (SELECT 1 FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' = $2)",
     )
-    .bind(&session.org_id)
+    .bind(org_id)
     .bind(session_id)
     .execute(&mut *transaction)
     .await?;
-    sqlx::query("DELETE FROM source_control_sessions WHERE session_id = $1 AND org_id = $2")
+    sqlx::query("DELETE FROM source_control_session_repositories WHERE session_id = $1")
         .bind(session_id)
-        .bind(&session.org_id)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query("DELETE FROM source_control_sessions WHERE id = $1::uuid AND org_id = $2")
+        .bind(id)
+        .bind(org_id)
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await
@@ -337,7 +343,7 @@ async fn delete_preflight(
     };
     match find_session(&storage.pool, storage.integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
-            match retire_local_session(&storage.pool, &session_id, &session).await {
+            match retire_session(&storage.pool, &session.org_id, &session.id, &session_id).await {
                 Ok(()) => native_json(StatusCode::OK, json!({"removed": true}), request.headers()),
                 Err(error) => {
                     internal_error(request.headers(), "Native session deletion failed", &error)
