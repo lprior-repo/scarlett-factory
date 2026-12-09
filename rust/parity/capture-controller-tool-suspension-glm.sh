@@ -110,9 +110,9 @@ if [[ ${1:-} == --inner ]]; then
     diff -u \
       <(jq -cS . "$LAB/original.json") \
       <(jq -cS . "$LAB/native-full.json") || diff_status=$?
+    if (( diff_status != 0 )); then exit "$diff_status"; fi
     printf "Matched %s controller tool suspension cases against the original.\n" \
       "$(jq '.requests | length' "$LAB/native.json")"
-    exit "$diff_status"
   fi
   exit
 fi
@@ -135,11 +135,13 @@ tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.b
   -cf - -C "$app" . | tar -xf - -C "$lab/app"
 ln -s "$app/node_modules" "$lab/app/node_modules"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
+status=0
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
   --setenv LAB "$lab" --setenv BINARY "$binary" \
   --setenv CAPTURE_PG_PORT "${CAPTURE_PG_PORT:-54339}" --setenv CAPTURE_HTTP_PORT "${CAPTURE_HTTP_PORT:-4127}" \
   /bin/bash "$root/capture-controller-tool-suspension-glm.sh" --inner || status=$?
+if (( status != 0 )); then exit "$status"; fi
 cp "$lab/original.json" "$root/rust-controller-tool-suspension-glm-original.json"
 [[ -n $binary && -f "$lab/native-full.json" ]] && cp "$lab/native-full.json" "$root/rust-controller-tool-suspension-glm-native.json"
 exit "${status:-0}"
