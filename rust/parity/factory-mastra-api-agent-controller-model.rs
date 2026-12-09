@@ -245,6 +245,7 @@ mod tests {
         let registry = registry();
         let storage = storage();
         let json = "application/json";
+        #[allow(clippy::type_complexity)]
         let cases: [(&str, &str, &str, Option<&[u8]>, Option<&str>); 28] = [
             (
                 "select_empty_object",

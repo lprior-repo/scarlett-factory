@@ -33,13 +33,6 @@ pub(super) async fn switch(
             headers,
         );
     };
-    if !MODES.contains(&mode_id) {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":format!("Mode not found: {mode_id}")}),
-            headers,
-        );
-    }
     let controller = hono_decode_component(controller);
     if controller != "code" {
         return native_json(
@@ -73,6 +66,30 @@ pub(super) async fn switch(
         Some(thread) => thread,
         None => session_id.as_ref(),
     };
+    let stored_thread =
+        sqlx::query("SELECT 1 FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2")
+            .bind(thread_id)
+            .bind(&resource)
+            .fetch_optional(&storage.pool)
+            .await;
+    match stored_thread {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                session_not_started(&session_id),
+                headers,
+            );
+        }
+        Err(_) => return storage_failure(headers),
+    }
+    if !MODES.contains(&mode_id) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":format!("Mode not found: {mode_id}")}),
+            headers,
+        );
+    }
     let changed = match persist_mode(&storage.pool, thread_id, &resource, mode_id).await {
         Ok(previous) => mode_event(mode_id, &previous),
         Err(sqlx::Error::RowNotFound) => {
