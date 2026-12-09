@@ -85,6 +85,12 @@ impl Registry {
             .get(session_id)
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
+
+    pub(super) async fn set_thread(&self, session_id: &str, thread_id: &str) -> Option<String> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let session = sessions.get_mut(session_id)?;
+        Some(std::mem::replace(&mut session.thread, thread_id.to_owned()))
+    }
     pub(super) async fn set_resource(&self, session_id: &str, resource: String) -> bool {
         let mut sessions = self.shard(session_id).lock().await;
         match sessions.get_mut(session_id) {
@@ -840,5 +846,36 @@ mod tests {
         );
         assert_eq!(registry.thread_for("session").await, None);
         assert!(!registry.set_resource("missing", "new".to_owned()).await);
+    }
+
+    #[tokio::test]
+    async fn set_thread_returns_previous_and_rebinds() {
+        let (_shutdown, receiver) = tokio::sync::watch::channel(false);
+        let registry = Registry::new(receiver);
+        let session = "thread-switch-unit-session";
+        registry.shard(session).lock().await.insert(
+            session.to_owned(),
+            Session {
+                resource: LOCAL.to_owned(),
+                thread: "previous-thread".to_owned(),
+                tags: Map::new(),
+                stream: None,
+                hub: Arc::new(ApprovalHub::default()),
+            },
+        );
+        assert_eq!(
+            registry.set_thread(session, "next-thread").await.as_deref(),
+            Some("previous-thread")
+        );
+        assert_eq!(
+            registry.thread_for(session).await.as_deref(),
+            Some("next-thread")
+        );
+        assert!(
+            registry
+                .set_thread("absent-session", "next-thread")
+                .await
+                .is_none()
+        );
     }
 }
