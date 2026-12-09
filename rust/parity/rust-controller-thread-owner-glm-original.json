@@ -1,0 +1,336 @@
+{
+  "requests": [
+    {
+      "name": "owner_setup_live_session",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "owner-glm-live",
+        "resourceId": "local",
+        "threadId": "owner-glm-live"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_same_org",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_other_org",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_unknown_owner",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_empty_metadata",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_already_local",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_foreign_thread",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "Thread not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_unknown_thread",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "Thread not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_never_started",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "Thread not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_unknown_controller",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_missing_body",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_malformed_body",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_malformed_unknown_controller",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_plain_content_type",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_empty_body",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_wellformed_body_ignored",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_removed_scope",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_remote_origin",
+      "status": 401,
+      "contentType": "application/json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "raw": null
+    },
+    {
+      "name": "owner_resume_thread",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      },
+      "raw": null
+    }
+  ],
+  "after": [
+    {
+      "id": "owner-glm-t-already-local",
+      "resourceId": "local",
+      "title": "Already local synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-empty",
+      "resourceId": "local",
+      "title": "Empty body synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-empty-meta",
+      "resourceId": "local",
+      "title": "Empty metadata synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-foreign",
+      "resourceId": "foreign-resource",
+      "title": "Foreign resource synthetic",
+      "metadata": {
+        "ownerId": "code"
+      }
+    },
+    {
+      "id": "owner-glm-t-malformed",
+      "resourceId": "local",
+      "title": "Malformed body synthetic",
+      "metadata": {
+        "ownerId": "code"
+      }
+    },
+    {
+      "id": "owner-glm-t-missing-body",
+      "resourceId": "local",
+      "title": "Missing body synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-never-thread",
+      "resourceId": "local",
+      "title": "Never started thread synthetic",
+      "metadata": {
+        "ownerId": "code"
+      }
+    },
+    {
+      "id": "owner-glm-t-no-meta",
+      "resourceId": "local",
+      "title": "No metadata synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-origin",
+      "resourceId": "local",
+      "title": "Remote origin synthetic",
+      "metadata": {
+        "ownerId": "code"
+      }
+    },
+    {
+      "id": "owner-glm-t-orphan",
+      "resourceId": "owner-glm-orphan-sess",
+      "title": "Orphan thread synthetic",
+      "metadata": {
+        "ownerId": "code"
+      }
+    },
+    {
+      "id": "owner-glm-t-other-org",
+      "resourceId": "local",
+      "title": "Other org synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-plain",
+      "resourceId": "local",
+      "title": "Plain content type synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-resume-sess",
+      "resourceId": "local",
+      "title": "Resume thread synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-same-org",
+      "resourceId": "local",
+      "title": "Same org synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    },
+    {
+      "id": "owner-glm-t-scope",
+      "resourceId": "local",
+      "title": "Removed scope synthetic",
+      "metadata": {
+        "ownerId": "code"
+      }
+    },
+    {
+      "id": "owner-glm-t-wellformed",
+      "resourceId": "local",
+      "title": "Well formed body synthetic",
+      "metadata": {
+        "ownerId": "local"
+      }
+    }
+  ]
+}

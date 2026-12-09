@@ -47,6 +47,9 @@ mod thread_delete;
 #[path = "factory-controller-goal-view-glm.rs"]
 mod goal_view;
 
+#[path = "factory-controller-thread-owner-glm.rs"]
+mod thread_owner;
+
 #[path = "factory-mastra-api-agent-controller-steer.rs"]
 mod steer;
 
@@ -598,6 +601,31 @@ pub(super) async fn handle(
             controller,
             session,
             thread,
+            &parts.headers,
+        )
+        .await;
+    }
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "threads",
+            thread,
+            "owner",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return thread_owner::handle(
+            &registry,
+            &storage,
+            controller,
+            session,
+            thread,
+            body,
             &parts.headers,
         )
         .await;
