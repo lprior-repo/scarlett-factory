@@ -11,8 +11,20 @@ const requests = [];
 const events = [];
 const storedRows = [];
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function mask(value) {
-  return typeof value === "string" && value.startsWith("call_") ? "call_<masked>" : value;
+  if (typeof value === "string") {
+    if (value.startsWith("call_")) return "call_<masked>";
+    return UUID_PATTERN.test(value) ? "<uuid>" : value;
+  }
+  if (Array.isArray(value)) return value.map(mask);
+  if (value !== null && typeof value === "object") {
+    const masked = {};
+    for (const [key, entry] of Object.entries(value)) masked[key] = mask(entry);
+    return masked;
+  }
+  return value;
 }
 
 function record(name, method, path, status, body, response) {
