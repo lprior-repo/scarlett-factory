@@ -47,6 +47,8 @@ mod steer;
 
 #[path = "factory-controller-active-run-glm.rs"]
 mod active_run;
+#[path = "factory-mastra-api-agent-controller-approval.rs"]
+mod approval;
 
 use std::sync::Arc;
 
@@ -658,6 +660,30 @@ pub(super) async fn handle(
             &storage,
             controller,
             session,
+            parsed_body.as_ref(),
+            &parts.headers,
+        )
+        .await;
+    }
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            route,
+        ] = segments.as_slice()
+        && matches!(*route, "tool-approval" | "tool-suspension")
+        && matches!(&original_state, Original::Disabled)
+    {
+        return approval::handle(
+            &registry,
+            &storage,
+            controller,
+            session,
+            route,
             parsed_body.as_ref(),
             &parts.headers,
         )

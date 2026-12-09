@@ -68,6 +68,16 @@ fn canonical_json(value: &Value) -> String {
 // Deterministic structured output: a json_schema text format yields a JSON value
 // that satisfies the schema (one element per array, strings name their path).
 fn schema_value(schema: &Value, path: &str) -> Value {
+    if let Some(enumerated) = schema["enum"].as_array() {
+        if let Some(first) = enumerated.first() {
+            return first.clone();
+        }
+    }
+    if let Some(variants) = schema["anyOf"].as_array().or_else(|| schema["oneOf"].as_array()) {
+        if let Some(first) = variants.first() {
+            return schema_value(first, path);
+        }
+    }
     if schema["type"] == "object" {
         let mut value = serde_json::Map::new();
         if let Some(properties) = schema["properties"].as_object() {
@@ -240,22 +250,59 @@ fn response_text(request: &Value) -> String {
     "oracle:".to_string()
 }
 
+fn schema_arg(schema: &Value) -> Value {
+    schema_value(schema, "")
+}
+
+fn tool_args(schema: &Value) -> Value {
+    let mut value = serde_json::Map::new();
+    let Some(required) = schema["required"].as_array() else {
+        return Value::Object(value);
+    };
+    let Some(properties) = schema["properties"].as_object() else {
+        return Value::Object(value);
+    };
+    for key in required {
+        let Some(key) = key.as_str() else {
+            continue;
+        };
+        if let Some(child) = properties.get(key) {
+            value.insert(key.to_string(), schema_arg(child));
+        }
+    }
+    Value::Object(value)
+}
+
 fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
     if !text.contains("[tool]") {
         return None;
     }
     let tools = request["tools"].as_array()?;
-    let tool = tools.iter().find(|t| t["type"] == "function" || t["function"].is_object())?;
+    let forced = env::var("FAKE_PROVIDER_TOOL").ok();
+    let tool = match forced.as_deref() {
+        Some(name) => tools.iter().find(|candidate| {
+            let candidate_fn = if candidate["function"].is_object() {
+                &candidate["function"]
+            } else {
+                candidate
+            };
+            candidate_fn["name"].as_str() == Some(name)
+        })?,
+        None => tools
+            .iter()
+            .find(|candidate| candidate["type"] == "function" || candidate["function"].is_object())?,
+    };
     let fn_obj = if tool["function"].is_object() {
         &tool["function"]
     } else {
         tool
     };
     let name = fn_obj["name"].as_str().unwrap_or("oracle_tool");
+    let arguments = tool_args(&fn_obj["parameters"]);
     Some(json!({
         "id": format!("call_{request_id}"),
         "name": name,
-        "arguments": json!({"input": text}).to_string(),
+        "arguments": arguments.to_string(),
     }))
 }
 

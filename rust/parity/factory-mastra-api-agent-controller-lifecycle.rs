@@ -11,6 +11,7 @@ use axum::{
 use factory_live_sessions::session_attach::{
     self, Adjust, Attach, AttachError, AttachRequest, ThreadRow,
 };
+use factory_turn::approval_park::ApprovalHub;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::{Mutex, watch};
@@ -40,6 +41,7 @@ pub(super) struct Session {
     pub(super) thread: String,
     pub(super) tags: Map<String, Value>,
     pub(super) stream: Option<Arc<Events>>,
+    pub(super) hub: Arc<ApprovalHub>,
 }
 
 impl Registry {
@@ -133,6 +135,18 @@ impl Registry {
         let events = stream::events(snapshot);
         session.stream = Some(Arc::clone(&events));
         Ok(Some(events))
+    }
+
+    pub(super) async fn session_hub(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+    ) -> Result<Option<Arc<ApprovalHub>>, CreateError> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(Arc::clone(&session.hub)))
     }
 
     pub(super) async fn select_model(
@@ -285,6 +299,7 @@ pub(super) async fn resume_session<'a>(
                 thread,
                 tags: Map::new(),
                 stream: None,
+                hub: Arc::new(ApprovalHub::default()),
             },
         );
     }
@@ -531,6 +546,7 @@ pub(super) async fn handle(
                 thread,
                 tags: create.tags,
                 stream: None,
+                hub: Arc::new(ApprovalHub::default()),
             },
         );
     } else if let Some(session) = sessions.get_mut(id) {
