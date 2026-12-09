@@ -79,6 +79,12 @@ impl Registry {
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
 
+    pub(super) async fn set_thread(&self, session_id: &str, thread_id: &str) -> Option<String> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let session = sessions.get_mut(session_id)?;
+        Some(std::mem::replace(&mut session.thread, thread_id.to_owned()))
+    }
+
     pub(super) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
         self.shutdown.clone()
     }
@@ -654,5 +660,40 @@ async fn insert_thread(
     match lookup_thread(conn, id, resource).await? {
         Some(row) if row.resource_id == resource => Ok(row.id),
         _ => Err(CreateError::ForeignThread(id.to_owned())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn set_thread_returns_previous_and_rebinds() {
+        let (_shutdown, receiver) = tokio::sync::watch::channel(false);
+        let registry = Registry::new(receiver);
+        let session = "thread-switch-unit-session";
+        registry.shard(session).lock().await.insert(
+            session.to_owned(),
+            Session {
+                resource: LOCAL.to_owned(),
+                thread: "previous-thread".to_owned(),
+                tags: Map::new(),
+                stream: None,
+            },
+        );
+        assert_eq!(
+            registry.set_thread(session, "next-thread").await.as_deref(),
+            Some("previous-thread")
+        );
+        assert_eq!(
+            registry.thread_for(session).await.as_deref(),
+            Some("next-thread")
+        );
+        assert!(
+            registry
+                .set_thread("absent-session", "next-thread")
+                .await
+                .is_none()
+        );
     }
 }
