@@ -39,4 +39,80 @@ if (process.argv[2] === "thread-lists") {
   await record("resource_thread_list", sessions+"/local/threads", undefined, withoutDates);
   await record("foreign_thread_list", sessions+"/lifecycle-foreign-thread/threads", undefined);
 }
+if (process.argv[2] === "streams") {
+  const path = sessions+"/lifecycle-host/stream";
+  const stream = async (name, url, frames) => {
+    const response = await fetch(base + url, {
+      headers:{accept:"text/event-stream",origin:base},
+      signal:AbortSignal.timeout(5000),
+    });
+    if (response.status !== 200) {
+      const body = await response.json();
+      rows.push({name,status:response.status,body});
+      return;
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    const headers = Object.fromEntries(["content-type","cache-control","connection","x-accel-buffering"]
+      .map((key) => [key,response.headers.get(key)]));
+    let pending = "";
+    const body = [];
+    try {
+      while (body.length < frames) {
+        const end = pending.indexOf("\n\n");
+        if (end === -1) {
+          const {done,value} = await reader.read();
+          if (done) throw new Error(`${name}: stream ended before bootstrap`);
+          pending += value;
+          continue;
+        }
+        const frame = pending.slice(0,end);
+        pending = pending.slice(end+2);
+        body.push(frame.startsWith("data: ") ? JSON.parse(frame.slice(6)) : frame);
+      }
+    } finally {
+      await reader.cancel();
+    }
+    rows.push({name,status:response.status,headers,body});
+  };
+  await stream("stream_default", path, 2);
+  await stream("stream_full", path+"?displayState=true", 2);
+  await stream("stream_lean", path+"?displayState=false", 1);
+  await stream("stream_duplicate", path+"?displayState=false&displayState=true", 1);
+  await stream("stream_invalid", path+"?displayState=wat", 1);
+  await stream("stream_removed_scope", path+"?sessionScope=retired", 1);
+  await stream("stream_cold_exact_thread", sessions+"/lifecycle-recovery/stream", 2);
+  await stream("stream_restored_full", sessions+"/lifecycle-retained/stream", 2);
+  await stream("stream_restored_lean", sessions+"/lifecycle-retained/stream?displayState=false", 2);
+  await stream("stream_cold_absent", sessions+"/lifecycle-missing/stream", 1);
+  await stream("stream_foreign", sessions+"/lifecycle-foreign-thread/stream", 1);
+  await stream("stream_unknown_controller", "/api/agent-controller/unknown/sessions/lifecycle-host/stream", 1);
+  if (process.env.SCARLETT_SSE_LAB_PID) {
+    const connect = async () => {
+      const response = await fetch(base+path+"?displayState=false", {signal:AbortSignal.timeout(5000)});
+      if (response.status !== 200) throw new Error(`shutdown stream rejected: ${response.status}`);
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let pending = "";
+      while (!pending.includes("\n\n")) {
+        const {done,value} = await reader.read();
+        if (done) throw new Error("shutdown stream did not start");
+        pending += value;
+      }
+      return async () => {
+        let received = pending;
+        for (;;) {
+          const {done,value} = await reader.read();
+          if (done) break;
+          received += value;
+        }
+        if (received !== ": connected\n\ndata: [DONE]\n\n") {
+          throw new Error(`unexpected shutdown stream: ${JSON.stringify(received)}`);
+        }
+      };
+    };
+    const finish = await Promise.all([connect(),connect()]);
+    process.kill(Number(process.env.SCARLETT_SSE_LAB_PID), "SIGTERM");
+    await Promise.all(finish.map((read) => read()));
+    process.stderr.write("Native SIGTERM drained both live SSE connections through [DONE] and EOF\n");
+  }
+}
 process.stdout.write(JSON.stringify(rows));

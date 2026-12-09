@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, hash_map::RandomState},
     hash::BuildHasher,
+    sync::Arc,
 };
 
 use axum::{
@@ -12,8 +13,9 @@ use factory_live_sessions::session_attach::{
 };
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
+use super::stream::{self, Events, Snapshot};
 use super::{controller_not_found, json_kind, native_json};
 use crate::units::{
     ProjectReads, factory_session_model_policy as model_context,
@@ -30,16 +32,18 @@ pub(in crate::units) struct Registry {
     shards: [Mutex<HashMap<String, Session>>; LOCK_STRIPES],
     hash: RandomState,
     build_model: String,
+    shutdown: watch::Receiver<bool>,
 }
 
 struct Session {
     resource: String,
     thread: String,
     tags: Map<String, Value>,
+    stream: Option<Arc<Events>>,
 }
 
 impl Registry {
-    pub(in crate::units) fn new() -> Self {
+    pub(in crate::units) fn new(shutdown: watch::Receiver<bool>) -> Self {
         let build_model = crate::catalog_environment::app_data_dir()
             .and_then(|dir| std::fs::read(dir.join("settings.json")).ok())
             .and_then(|contents| serde_json::from_slice::<Value>(&contents).ok())
@@ -55,6 +59,7 @@ impl Registry {
             shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
             hash: RandomState::new(),
             build_model,
+            shutdown,
         }
     }
 
@@ -66,9 +71,82 @@ impl Registry {
             .map(|session| session.resource.clone())
     }
 
+    pub(super) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
+        self.shutdown.clone()
+    }
+
+    pub(super) async fn open_stream(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+    ) -> Result<Option<Arc<Events>>, CreateError> {
+        let pool = &storage.pool;
+        let integrations = integrations(storage);
+        let mut sessions = self.shard(session_id).lock().await;
+        let live = sessions.get_mut(session_id);
+        let resource = authorize(pool, integrations, Some(session_id), None, live.as_deref())
+            .await?
+            .ok_or(CreateError::Denied)?;
+        if let Some(live) = live {
+            if let Some(events) = &live.stream {
+                return Ok(Some(Arc::clone(events)));
+            }
+            let snapshot = Snapshot::load(pool, &resource, &live.thread)
+                .await?
+                .ok_or(CreateError::Denied)?;
+            let events = stream::events(snapshot);
+            live.stream = Some(Arc::clone(&events));
+            return Ok(Some(events));
+        }
+        let mut connection = pool.acquire().await?;
+        let row = match lookup_thread(&mut connection, session_id, &resource).await? {
+            Some(row) => Some(row),
+            None => latest_thread(&mut connection, &resource, &Map::new()).await?,
+        };
+        drop(connection);
+        let Some(row) = row else { return Ok(None) };
+        if row.resource_id != resource {
+            return Err(CreateError::Denied);
+        }
+        let thread = row.id;
+        model_context::check_authority(
+            pool,
+            LOCAL,
+            model_context::Address {
+                session: session_id,
+                resource: &resource,
+                thread: &thread,
+            },
+            integrations,
+        )
+        .await??;
+        let snapshot = Snapshot::load(pool, &resource, &thread)
+            .await?
+            .ok_or(CreateError::Denied)?;
+        let events = stream::events(snapshot);
+        sessions.insert(
+            session_id.to_owned(),
+            Session {
+                resource,
+                thread,
+                tags: Map::new(),
+                stream: Some(Arc::clone(&events)),
+            },
+        );
+        Ok(Some(events))
+    }
+
     fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
         let index = (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize;
         &self.shards[index]
+    }
+}
+
+fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
+    if storage.integrations.contains(&"gitlab") {
+        &["github", "gitlab"]
+    } else {
+        &["github"]
     }
 }
 
@@ -143,7 +221,7 @@ fn type_issue(field: &str, expected: &str, value: Option<&Value>) -> Value {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum CreateError {
+pub(super) enum CreateError {
     #[error("Session not found")]
     Denied,
     #[error("Thread not found: {0}")]
@@ -154,6 +232,23 @@ enum CreateError {
     Policy(#[from] model_context::PolicyDenial),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+}
+
+impl CreateError {
+    pub(super) fn stream_response(self, headers: &HeaderMap) -> Response {
+        let (status, message) = match self {
+            Self::Denied => (StatusCode::NOT_FOUND, "Session not found".to_owned()),
+            Self::Database(_) => {
+                tracing::error!(%self, "controller stream storage failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "error streaming controller session".to_owned(),
+                )
+            }
+            _ => (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()),
+        };
+        native_json(status, json!({"error":message}), headers)
+    }
 }
 
 impl From<AttachError> for CreateError {
@@ -196,11 +291,7 @@ pub(super) async fn handle(
     let requested_resource = body_field(body, "resourceId");
     let addressed = body_field(body, "sessionId").or(requested_resource);
     let controller = hono_decode_component(controller);
-    let integrations = if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"][..]
-    } else {
-        &["github"][..]
-    };
+    let integrations = integrations(storage);
     let binding_key = body
         .and_then(|body| body.get("sessionId"))
         .and_then(Value::as_str)
@@ -277,9 +368,19 @@ pub(super) async fn handle(
                 resource,
                 thread,
                 tags: create.tags,
+                stream: None,
             },
         );
     } else if let Some(session) = sessions.get_mut(id) {
+        if session.thread != thread
+            && let Some(events) = &session.stream
+        {
+            match Snapshot::load(&storage.pool, &session.resource, &thread).await {
+                Ok(Some(snapshot)) => stream::rebind(events, snapshot),
+                Ok(None) => {}
+                Err(error) => tracing::error!(%error, "controller stream thread rebind failed"),
+            }
+        }
         session.thread = thread;
     }
     native_json(StatusCode::OK, body, headers)

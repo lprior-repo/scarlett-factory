@@ -47,9 +47,33 @@ if [[ ${1:-} == --inner ]]; then
 INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES ('lifecycle-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now());
 SQL
-  if ! node "$root/capture-controller-lifecycle.mjs" "$CASE_SET" >"$LAB/http.json"; then
+  if [[ $CASE_SET == streams ]]; then
+    psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
+INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+VALUES
+  ('lifecycle-recovery','local','Owned synthetic','{}',now(),now()),
+  ('lifecycle-retained','local','Retained progress synthetic','{"tokenUsage":{"promptTokens":9,"completionTokens":3,"totalTokens":12}}',now(),now());
+INSERT INTO mastra_observational_memory
+  (id,"lookupKey",scope,"resourceId","threadId","activeObservations","originType",config,
+  "generationCount","pendingMessageTokens","totalTokensObserved","observationTokenCount","isObserving",
+  "isReflecting","bufferedObservationChunks","bufferedReflection","bufferedReflectionTokens",
+  "bufferedReflectionInputTokens","isBufferingObservation","isBufferingReflection","lastBufferedAtTokens","createdAt","updatedAt")
+VALUES ('lifecycle-om','thread:lifecycle-retained','thread','local','lifecycle-retained','Synthetic notes','initial',
+  '{"observation":{"messageTokens":100},"reflection":{"observationTokens":{"max":200}}}',
+  2,24,31,10,false,false,'[{"messageTokens":8,"tokenCount":3}]','Synthetic reflection',4,5,true,false,0,now(),now());
+SQL
+  fi
+  shutdown_pid=
+  if [[ $CASE_SET == streams && -n $BINARY ]]; then
+    shutdown_pid=$server
+  fi
+  if ! SCARLETT_SSE_LAB_PID=$shutdown_pid node "$root/capture-controller-lifecycle.mjs" "$CASE_SET" >"$LAB/http.json"; then
     cat "$log" >&2
     exit 1
+  fi
+  if [[ -n $shutdown_pid ]]; then
+    wait "$server"
+    server=
   fi
   psql -XqAt -v ON_ERROR_STOP=1 "$db" >"$LAB/rows.json" <<'SQL'
 SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata) ORDER BY id),'[]'::json)
@@ -59,7 +83,7 @@ SQL
   exit
 fi
 
-app=$(realpath -e -- "${1:?usage: capture-controller-lifecycle.sh SHIPPED_FACTORY_APP [NATIVE_BINARY] [thread-lists]}")
+app=$(realpath -e -- "${1:?usage: capture-controller-lifecycle.sh SHIPPED_FACTORY_APP [NATIVE_BINARY] [thread-lists|streams]}")
 binary=${2:-}
 case_set=${3:-}
 if [[ -n $binary ]]; then

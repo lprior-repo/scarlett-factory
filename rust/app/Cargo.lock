@@ -510,6 +510,7 @@ dependencies = [
  "cron",
  "factory-github",
  "factory-live-sessions",
+ "factory-stream",
  "flate2",
  "form_urlencoded",
  "futures-util",
@@ -648,6 +649,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-feed"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
@@ -673,6 +681,15 @@ dependencies = [
  "mastra-contracts",
  "mastra-sessions",
  "mastra-workspace",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-stream"
+version = "0.1.0"
+dependencies = [
+ "factory-feed",
+ "mastra-sessions",
  "serde_json",
 ]
 

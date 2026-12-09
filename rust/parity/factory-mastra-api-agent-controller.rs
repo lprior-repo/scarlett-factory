@@ -6,6 +6,9 @@ pub(super) use lifecycle::Registry;
 #[path = "factory-mastra-api-agent-controller-threads.rs"]
 mod threads;
 
+#[path = "factory-mastra-api-agent-controller-stream.rs"]
+mod stream;
+
 use std::sync::Arc;
 
 use axum::{
@@ -310,6 +313,20 @@ pub(super) async fn handle(
     }
     if !no_session_route {
         return original::proxy(State(original_state), request).await;
+    }
+    if request.method() == Method::GET
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "stream",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return stream::handle(&registry, &storage, controller, session, request).await;
     }
     let (parts, body) = request.into_parts();
     let contract = body_contract(&parts.method, &path);

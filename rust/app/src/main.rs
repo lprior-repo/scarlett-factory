@@ -420,6 +420,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         feed,
         stage_wake,
         original.clone(),
+        stop.subscribe(),
     )
     .layer(axum::Extension(route_again_wake))
     .layer(axum::Extension(Arc::clone(&custom_providers)));

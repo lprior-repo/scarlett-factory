@@ -816,6 +816,7 @@ pub fn router(
     feed: Arc<Feed>,
     stage_wake: Arc<Notify>,
     original: Original,
+    shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> Router {
     let boards = factory_board_routes::router(original.clone());
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
@@ -1683,7 +1684,7 @@ pub fn router(
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(Arc::new(
-            factory_mastra_api_agent_controller::Registry::new(),
+            factory_mastra_api_agent_controller::Registry::new(shutdown),
         )))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
