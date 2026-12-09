@@ -34,6 +34,9 @@ mod abort;
 #[path = "factory-mastra-api-agent-controller-steer.rs"]
 mod steer;
 
+#[path = "factory-controller-active-run-glm.rs"]
+mod active_run;
+
 use std::sync::Arc;
 
 use axum::{
@@ -203,6 +206,10 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
                         ))
                     || (*method == Method::PUT && matches!(segments[6], "goal" | "state"))
                     || (*method == Method::DELETE && segments[6] == "goal")
+                    || (matches!(
+                        *method,
+                        Method::GET | Method::POST | Method::PUT | Method::DELETE | Method::PATCH
+                    ) && segments[6] == "active")
             }
             8 => {
                 ((*method == Method::DELETE || *method == Method::PUT) && segments[6] == "threads")
@@ -306,6 +313,7 @@ pub(super) async fn handle(
         );
     }
     let removed_session_scope = no_session_route
+        && !segments.get(6).is_some_and(|leaf| *leaf == "active")
         && request.uri().query().is_some_and(|query| {
             query.split('&').any(|parameter| {
                 parameter.split_once('=').map_or(parameter, |(key, _)| key) == "sessionScope"
@@ -432,6 +440,9 @@ pub(super) async fn handle(
                 request,
             )
             .await;
+        }
+        if *leaf == "active" {
+            return active_run::handle(original_state, request).await;
         }
     }
     if request.method() == Method::POST
@@ -577,6 +588,14 @@ pub(super) async fn handle(
             &parts.headers,
         )
         .await;
+    }
+    if matches!(
+        parts.method,
+        Method::POST | Method::PUT | Method::DELETE | Method::PATCH
+    ) && let ["", "api", "agent-controller", _, "sessions", _, "active"] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return active_run::handle_write(&parts.headers).await;
     }
     if segments.get(3).is_some_and(|id| *id != "code") {
         let id = segments.get(3).copied().map_or("", |value| value);
