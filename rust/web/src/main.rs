@@ -194,6 +194,8 @@ enum Route {
     },
     #[route("/settings/connections")]
     FirstFactoryConnections {},
+    #[route("/settings/:section")]
+    GlobalSettings { section: String },
     #[route("/threads/:thread_id")]
     ChannelThread { thread_id: String },
     // Draft session creation (UNPROVEN against the native server; see new_session.rs)
@@ -263,6 +265,12 @@ fn Home() -> Element {
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         None => rsx! { p { role: "status", "Loading factories…" } },
     }
+}
+
+#[component]
+fn GlobalSettings(section: String) -> Element {
+    let _ = section;
+    rsx! { Redirect { to: Route::Home {} } }
 }
 
 #[component]
@@ -825,6 +833,14 @@ mod tests {
         assert!(matches!(
             route("/factories/f1/settings/models"),
             Route::Settings { section, .. } if section == "models"
+        ));
+        assert!(matches!(
+            route("/settings/models"),
+            Route::GlobalSettings { section } if section == "models"
+        ));
+        assert!(matches!(
+            route("/settings/connections"),
+            Route::FirstFactoryConnections {}
         ));
         assert!(matches!(
             route("/factories/f1/work/config"),

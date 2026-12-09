@@ -9,8 +9,8 @@ use reqwest::{blocking::Client, Method};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::env;
-use std::net::TcpListener;
 use std::io::Write as _;
+use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -74,6 +74,24 @@ fn driver_call(
 }
 
 fn verify_onboarding(driver: &ChromeDriver, client: &Client, session_id: &str) -> Res<()> {
+    wait_for_page(
+        driver,
+        client,
+        session_id,
+        "return location.pathname === '/onboarding' && document.querySelector('[data-testid=onboarding]')?.innerText.includes('Create a factory');",
+        json!([]),
+        "Factory onboarding",
+    )
+}
+
+fn wait_for_page(
+    driver: &ChromeDriver,
+    client: &Client,
+    session_id: &str,
+    script: &str,
+    args: Value,
+    destination: &str,
+) -> Res<()> {
     let endpoint = format!("/session/{session_id}/execute/sync");
     let until = Instant::now() + Duration::from_secs(5);
     loop {
@@ -83,8 +101,8 @@ fn verify_onboarding(driver: &ChromeDriver, client: &Client, session_id: &str) -
             Method::POST,
             &endpoint,
             Some(json!({
-                "script": "return location.pathname === '/onboarding' && document.querySelector('[data-testid=onboarding]')?.innerText.includes('Create a factory');",
-                "args": [],
+                "script": script,
+                "args": args,
             })),
         )?;
         if ready.as_bool() == Some(true) {
@@ -98,7 +116,7 @@ fn verify_onboarding(driver: &ChromeDriver, client: &Client, session_id: &str) -
                 &format!("/session/{session_id}/log"),
                 Some(json!({"type": "browser"})),
             )?;
-            return Err(format!("Factory onboarding did not render: {errors}").into());
+            return Err(format!("{destination} did not render: {errors}").into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -219,6 +237,9 @@ fn main() -> Res<()> {
             let path = std::path::Path::new(output).with_extension("png");
             std::fs::write(&path, png)?;
             println!("Onboarding rendered: {}", path.display());
+        } else if path.starts_with("/settings/") {
+            verify_onboarding(&driver, &client, session_id)?;
+            println!("Empty settings entry {path} opened onboarding");
         } else {
             std::thread::sleep(Duration::from_secs(2));
         }
@@ -235,8 +256,12 @@ fn main() -> Res<()> {
             let mut statuses: HashMap<String, (Option<u64>, bool)> = HashMap::new();
             let mut requests: Vec<Value> = Vec::new();
             for entry in entries {
-                let Some(message) = entry.get("message").and_then(|m| m.as_str()) else { continue };
-                let Ok(perf) = serde_json::from_str::<Value>(message) else { continue };
+                let Some(message) = entry.get("message").and_then(|m| m.as_str()) else {
+                    continue;
+                };
+                let Ok(perf) = serde_json::from_str::<Value>(message) else {
+                    continue;
+                };
                 let cdp = &perf["message"];
                 let params = &cdp["params"];
                 let request_id = params["requestId"].as_str().unwrap_or_default().to_string();
@@ -247,7 +272,8 @@ fn main() -> Res<()> {
                         "url": params["request"]["url"],
                     })),
                     Some("Network.responseReceived") => {
-                        statuses.entry(request_id).or_insert((None, false)).0 = params["response"]["status"].as_u64();
+                        statuses.entry(request_id).or_insert((None, false)).0 =
+                            params["response"]["status"].as_u64();
                     }
                     Some("Network.loadingFailed") => {
                         statuses.entry(request_id).or_insert((None, false)).1 = true;
@@ -256,7 +282,10 @@ fn main() -> Res<()> {
                 }
             }
             for mut row in requests {
-                let (status, failed) = statuses.get(row["requestId"].as_str().unwrap_or_default()).copied().unwrap_or((None, false));
+                let (status, failed) = statuses
+                    .get(row["requestId"].as_str().unwrap_or_default())
+                    .copied()
+                    .unwrap_or((None, false));
                 row["page"] = json!(name);
                 row["status"] = json!(status);
                 row["failed"] = json!(failed);
@@ -265,7 +294,53 @@ fn main() -> Res<()> {
         }
     }
 
-    driver_call(&driver, &client, Method::DELETE, &format!("/session/{}", session_id), None)?;
+    let projects_url = format!("{base}/web/factory/projects");
+    for name in ["Settings parity Alpha", "Settings parity Beta"] {
+        client
+            .post(&projects_url)
+            .json(&json!({ "name": name }))
+            .send()?
+            .error_for_status()?;
+    }
+    let projects: Value = client
+        .get(&projects_url)
+        .send()?
+        .error_for_status()?
+        .json()?;
+    let listed = projects["projects"]
+        .as_array()
+        .ok_or("missing project list")?;
+    if listed.len() != 2 {
+        return Err("settings redirect fixture did not create two projects".into());
+    }
+    let first = listed
+        .first()
+        .and_then(|project| project["id"].as_str())
+        .ok_or("missing first factory id")?;
+    driver_call(
+        &driver,
+        &client,
+        Method::POST,
+        &format!("/session/{session_id}/url"),
+        Some(json!({ "url": format!("{base}/settings/models") })),
+    )?;
+    wait_for_page(
+        &driver,
+        &client,
+        session_id,
+        "return location.pathname === arguments[0];",
+        json!([format!("/factories/{first}/work")]),
+        "first factory Work board",
+    )?;
+    println!("Populated settings entry /settings/models opened the first factory Work board");
+
+    driver_call(
+        &driver,
+        &client,
+        Method::DELETE,
+        &format!("/session/{}", session_id),
+        None,
+    )?;
     println!("Captured requests written to {}", output);
     Ok(())
 }
