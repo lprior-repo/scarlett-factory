@@ -1,13 +1,11 @@
-#[path = "../src/session_work.rs"]
-mod session_work;
-
 use std::error::Error;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use session_work::{
-    AdmissionError, CancelFlag, DrainReport, TurnWorkCompletion, TurnWorkConfig, bounded_turn_work,
+use factory_stream::session_work::{
+    AdmissionError, CancelFlag, DrainReport, JoinFailureKind, TurnSupervisorFailure,
+    TurnWorkCompletion, TurnWorkConfig, bounded_turn_work,
 };
 use tokio::task::JoinHandle;
 
@@ -25,7 +23,7 @@ async fn pass_barrier(barrier: Arc<Barrier>) -> Result<(), Box<dyn Error>> {
 }
 
 async fn join_supervisor(
-    supervisor: JoinHandle<Result<DrainReport, session_work::TurnSupervisorFailure>>,
+    supervisor: JoinHandle<Result<DrainReport, TurnSupervisorFailure>>,
 ) -> Result<DrainReport, Box<dyn Error>> {
     let result = supervisor
         .await
@@ -145,5 +143,60 @@ async fn given_two_worker_slots_when_two_finite_jobs_are_admitted_then_both_fini
     assert_eq!(report.failed, 0);
     assert_eq!(report.cancelled, 0);
     assert_eq!(report.remaining, 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn given_a_panicking_worker_when_it_joins_then_siblings_are_cancelled_and_the_drain_fails()
+-> Result<(), Box<dyn Error>> {
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let sibling_entered = Arc::clone(&entered);
+    let sibling_release = Arc::clone(&release);
+    let config = TurnWorkConfig::new(2, 2)?;
+    let (admission, supervisor) = bounded_turn_work(config, move |value: usize, _: CancelFlag| {
+        if value == 1 {
+            #[allow(clippy::panic)]
+            {
+                panic!("worker {value} failed");
+            }
+        }
+        sibling_entered.wait();
+        sibling_release.wait();
+        Ok::<usize, ()>(value)
+    })?;
+    let supervisor = tokio::spawn(supervisor.run());
+    let panicking = admission.try_submit(1, cancel_flag())?;
+    let sibling_cancellation = cancel_flag();
+    let sibling = admission.try_submit(2, Arc::clone(&sibling_cancellation))?;
+    pass_barrier(entered).await?;
+    assert_eq!(
+        panicking.finished().await?,
+        TurnWorkCompletion::JoinFailure(JoinFailureKind::Panicked)
+    );
+    admission.wait_for_shutdown_started().await?;
+    assert!(sibling_cancellation.load(Ordering::Acquire));
+    assert!(matches!(
+        admission.try_submit(3, cancel_flag()),
+        Err(AdmissionError::Closing)
+    ));
+    pass_barrier(release).await?;
+    assert_eq!(
+        sibling.finished().await?,
+        TurnWorkCompletion::Completed(Ok(2))
+    );
+    let failure = match supervisor
+        .await
+        .map_err(|error| io::Error::other(error.to_string()))?
+    {
+        Ok(report) => {
+            return Err(format!("a panicked worker must fail the drain, got {report:?}").into());
+        }
+        Err(failure) => failure,
+    };
+    assert_eq!(failure.join_errors.len(), 1);
+    assert_eq!(failure.report.panicked, 1);
+    assert_eq!(failure.report.completed, 1);
+    assert_eq!(failure.report.remaining, 0);
     Ok(())
 }
