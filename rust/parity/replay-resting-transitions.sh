@@ -27,7 +27,7 @@ project=a1000000-0000-4000-8000-000000000091
 ids=72000000-0000-4000-8000-00000000009
 requests=87000000-0000-4000-8000-00000000009
 path=/web/factory/projects/$project
-port=43896 base=http://127.0.0.1:43896
+port=43896 record_port=43898 base=http://127.0.0.1:43896
 pid= watcher= blocker=
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 stop() {
@@ -63,6 +63,12 @@ VALUES (gen_random_uuid(),'local','$project','triage-lab','Triage Lab',0,1,'loca
 INSERT INTO factory_board_phases (id,org_id,factory_project_id,board_key,phase_key,position,name,kind,next_phases,auto_start)
 VALUES (gen_random_uuid(),'local','$project','triage-lab','queued',0,'Queued','resting','["held"]',false),
        (gen_random_uuid(),'local','$project','triage-lab','held',1,'Held','resting',NULL,false);
+INSERT INTO factory_boards (id,org_id,factory_project_id,board_key,name,position,revision,created_by,created_at,updated_by,updated_at)
+VALUES (gen_random_uuid(),'local','$project','work','Work',1,1,'local',now(),'local',now());
+INSERT INTO factory_board_phases (id,org_id,factory_project_id,board_key,phase_key,position,name,kind,next_phases,auto_start)
+VALUES (gen_random_uuid(),'local','$project','work','intake',0,'Intake','resting','["done"]',false),
+       (gen_random_uuid(),'local','$project','work','done',1,'Done','terminal',NULL,false),
+       (gen_random_uuid(),'local','$project','work','canceled',2,'Canceled','terminal',NULL,false);
 SQL
 cards() {
     sql <<SQL
@@ -105,7 +111,7 @@ jq -cn --arg p "$path" --arg card "${ids}1" --arg id "${requests}1" '
   post("unsafe-revision";$url;($valid+{expectedRevision:9007199254740992}|tojson)),
   post("long-unicode-cause";$url;($valid+{cause:("😀"*257)}|tojson))
 ' >"$root/refusals.jsonl"
-PORT="$port" "$recorder" app record "$root/recording" --name resting-move-refusals --http --no-traps \
+PORT="$record_port" "$recorder" app record "$root/recording" --name resting-move-refusals --http --no-traps \
     --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json >"$root/tool-replay.json" || { cat "$root/tool-replay.json"; exit 1; }
 jq -e '.total==10 and .passed==.total and .fallback.names==[]' "$root/tool-replay.json"
@@ -226,6 +232,32 @@ assert_legacy_snapshot() {
     ' "$1" >/dev/null
 }
 
+terminal_transition() {
+    sql <<SQL
+INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at)
+VALUES ('71000000-0000-4000-8000-000000000097', 'local', '$project', 'Terminal move fixture', 5, '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z');
+INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history,
+    sessions, revision, created_by, created_at, updated_at, changed_at)
+VALUES ('${ids}7', 'local', '$project', '71000000-0000-4000-8000-000000000097', 'work', '["intake"]',
+    '[{"stage":"intake","enteredAt":"2026-01-02T00:00:00.000Z","by":"fixture"}]',
+    '{}', 5, 'local', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z');
+SQL
+    post terminal-stale 7 409 "$(body done 900 7 terminal-stale null work)"
+    [[ $(sql -c "SELECT count(*) FROM factory_deferred_decisions WHERE work_item_id='${ids}7'") == 0 ]]
+    local request
+    request=$(body done 5 8 terminal-accepted null work)
+    post terminal-accepted 7 200 "$request"
+    post terminal-replay 7 200 "$request"
+    diff -u <(jq -cS . "$root/$mode.terminal-accepted.json") <(jq -cS . "$root/$mode.terminal-replay.json")
+    jq -e '.result.status == "accepted" and .result.stage == "done" and .result.revision == 6 and [.result.decisions[].type] == ["sendMessage"]' \
+        "$root/$mode.terminal-accepted.json" >/dev/null
+    [[ $(sql -c "SELECT stages::jsonb::text || ':' || revision::text FROM factory_board_items WHERE id='${ids}7'") == '["done"]:6' ]]
+    [[ $(sql -c "SELECT count(*) FROM factory_deferred_decisions WHERE work_item_id='${ids}7'") == 1 ]]
+    [[ $(sql -c "SELECT count(*) FROM factory_deferred_decisions d JOIN factory_rule_evaluations e ON d.evaluation_id=e.id::text
+        JOIN factory_rule_ingress i ON e.ingress_id=i.id::text WHERE i.identity='human:local:${requests}8'
+        AND d.work_item_id='${ids}7' AND d.decision=i.result->'decisions'->0 AND d.idempotency_key=(i.result->'decisions'->0->>'idempotencyKey')") == 1 ]]
+}
+
 for mode in original native; do
     if [[ $mode == original ]]; then
         start "$mode" env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
@@ -284,10 +316,11 @@ SQL
     post legacy-replay 6 200 "$legacy_move"
     snapshot >"$root/$mode.legacy-snapshot.json"
     assert_legacy_snapshot "$root/$mode.legacy-snapshot.json"
+    terminal_transition
     stop
 done
 [[ ! -s $root/native.journal ]]
-for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay; do
+for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay terminal-stale terminal-accepted; do
     for mode in original native; do
         transition=$(jq -er '.result.transitionId | select(test("^[0-9a-f-]{36}$"))' "$root/$mode.$label.json")
         sed "s/$transition/<transition>/g" "$root/$mode.$label.json" >"$root/$mode.$label.normalized"

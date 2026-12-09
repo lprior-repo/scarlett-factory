@@ -202,7 +202,6 @@ pub(super) async fn handle(
         expected: input.expected,
         ingress: &identity,
         cause: input.cause,
-        queue_stage_move: is_resting(input.stage),
     };
     match commit(pool, &request, |from| {
         is_resting(from) && allowed(&board.definition, from, input.stage)
