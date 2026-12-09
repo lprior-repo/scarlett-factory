@@ -41,7 +41,17 @@ UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object
     || jsonb_build_object('permissionRules', $1::jsonb),
     "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
 FROM stamp WHERE id = $2 AND "resourceId" = $3"#;
+const HYDRATE_THRESHOLDS_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
+UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
+    THEN metadata ELSE '{}'::jsonb END)
+    || (CASE WHEN jsonb_typeof(metadata->'observationThreshold') IS DISTINCT FROM 'number'
+        THEN '{"observationThreshold":30000}'::jsonb ELSE '{}'::jsonb END)
+    || (CASE WHEN jsonb_typeof(metadata->'reflectionThreshold') IS DISTINCT FROM 'number'
+        THEN '{"reflectionThreshold":40000}'::jsonb ELSE '{}'::jsonb END),
+    "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
+FROM stamp WHERE id = $1 AND "resourceId" = $2"#;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn handle(
     storage: &ProjectReads,
     registry: &Registry,
@@ -244,6 +254,7 @@ enum WriteError {
 }
 
 #[allow(clippy::result_large_err)]
+#[allow(clippy::too_many_arguments)]
 async fn write(
     pool: &PgPool,
     session_id: &str,
@@ -254,6 +265,14 @@ async fn write(
     body: Option<&Value>,
     hydrate: bool,
 ) -> Result<(), WriteError> {
+    if hydrate {
+        sqlx::query(HYDRATE_THRESHOLDS_SQL)
+            .bind(thread)
+            .bind(resource)
+            .execute(pool)
+            .await?;
+    }
+
     let address = model_context::Address {
         session: session_id,
         resource,
@@ -323,18 +342,16 @@ fn merged_rules(
             })
         })
         .and_then(Value::as_str)
-    {
-        if let Some(policy) = body
+        && let Some(policy) = body
             .and_then(|body| body.get("policy"))
             .and_then(Value::as_str)
-        {
-            match kind {
-                "tool" => {
-                    tools.insert(field.to_owned(), json!(policy));
-                }
-                _ => {
-                    categories.insert(field.to_owned(), json!(policy));
-                }
+    {
+        match kind {
+            "tool" => {
+                tools.insert(field.to_owned(), json!(policy));
+            }
+            _ => {
+                categories.insert(field.to_owned(), json!(policy));
             }
         }
     }
