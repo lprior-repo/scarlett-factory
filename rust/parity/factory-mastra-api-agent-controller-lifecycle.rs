@@ -40,6 +40,7 @@ struct Session {
     thread: String,
     tags: Map<String, Value>,
     stream: Option<Arc<Events>>,
+    goal: Option<Map<String, Value>>,
 }
 
 impl Registry {
@@ -73,6 +74,103 @@ impl Registry {
 
     pub(super) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
         self.shutdown.clone()
+    }
+
+    pub(super) async fn goal_for_session(&self, session_id: &str) -> Option<Map<String, Value>> {
+        self.shard(session_id)
+            .lock()
+            .await
+            .get(session_id)
+            .and_then(|session| session.goal.clone())
+    }
+
+    pub(super) async fn set_goal(
+        &self,
+        session_id: &str,
+        thread: &ThreadRow,
+        objective: &str,
+        judge_model_id: Option<&str>,
+        max_runs: Option<i64>,
+    ) -> Map<String, Value> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let session = sessions
+            .entry(session_id.to_owned())
+            .or_insert_with(|| Session {
+                resource: thread.resource_id.clone(),
+                thread: thread.id.clone(),
+                tags: Map::new(),
+                stream: None,
+                goal: None,
+            });
+        let now = tokio::time::Instant::now()
+            .elapsed()
+            .as_millis() as i64;
+        let goal = Map::from_iter([
+            ("id".to_owned(), Value::String(ulid::Ulid::new().to_string())),
+            ("objective".to_owned(), Value::String(objective.to_owned())),
+            ("status".to_owned(), Value::String("active".to_owned())),
+            ("runsUsed".to_owned(), Value::Number(serde_json::Number::from(0))),
+            ("activeDurationMs".to_owned(), Value::Number(serde_json::Number::from(0))),
+            ("startedAt".to_owned(), Value::Number(serde_json::Number::from(now))),
+            ("updatedAt".to_owned(), Value::Number(serde_json::Number::from(now))),
+        ]);
+        let mut goal = goal;
+        if let Some(model_id) = judge_model_id {
+            goal.insert(
+                "judgeModelId".to_owned(),
+                Value::String(model_id.to_owned()),
+            );
+        }
+        if let Some(max) = max_runs {
+            goal.insert(
+                "maxRuns".to_owned(),
+                Value::Number(serde_json::Number::from(max)),
+            );
+        }
+        session.goal = Some(goal.clone());
+        goal
+    }
+
+    pub(super) async fn update_goal_options(
+        &self,
+        session_id: &str,
+        judge_model_id: Option<&str>,
+        max_runs: Option<i64>,
+        status: Option<&str>,
+    ) -> Map<String, Value> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let session = sessions.get_mut(session_id).unwrap();
+        let goal = session.goal.as_mut().unwrap();
+        let now = tokio::time::Instant::now()
+            .elapsed()
+            .as_millis() as i64;
+        if let Some(model_id) = judge_model_id {
+            goal.insert(
+                "judgeModelId".to_owned(),
+                Value::String(model_id.to_owned()),
+            );
+        }
+        if let Some(max) = max_runs {
+            goal.insert(
+                "maxRuns".to_owned(),
+                Value::Number(serde_json::Number::from(max)),
+            );
+        }
+        if let Some(s) = status {
+            goal.insert("status".to_owned(), Value::String(s.to_owned()));
+        }
+        goal.insert(
+            "updatedAt".to_owned(),
+            Value::Number(serde_json::Number::from(now)),
+        );
+        goal.clone()
+    }
+
+    pub(super) async fn clear_goal(&self, session_id: &str) {
+        let mut sessions = self.shard(session_id).lock().await;
+        if let Some(session) = sessions.get_mut(session_id) {
+            session.goal = None;
+        }
     }
 
     pub(super) async fn open_stream(
@@ -205,6 +303,7 @@ async fn resume_session<'a>(
                 thread,
                 tags: Map::new(),
                 stream: None,
+                goal: None,
             },
         );
     }
@@ -438,6 +537,7 @@ pub(super) async fn handle(
                 thread,
                 tags: create.tags,
                 stream: None,
+                goal: None,
             },
         );
     } else if let Some(session) = sessions.get_mut(id) {

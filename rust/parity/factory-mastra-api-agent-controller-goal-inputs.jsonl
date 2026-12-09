@@ -1,0 +1,15 @@
+{"name":"get_goal_missing_session","method":"GET","path":"/api/agent-controller/code/sessions/goal-missing/goal"}
+{"name":"create_session","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"goal-parity\",\"resourceId\":\"local\",\"threadId\":\"goal-thread\"}"}
+{"name":"get_goal_empty","method":"GET","path":"/api/agent-controller/code/sessions/goal-parity/goal"}
+{"name":"set_goal","method":"POST","path":"/api/agent-controller/code/sessions/goal-parity/goal","body":"{\"objective\":\"Build a working parity test\"}"}
+{"name":"get_goal_after_set","method":"GET","path":"/api/agent-controller/code/sessions/goal-parity/goal"}
+{"name":"update_goal_status","method":"PUT","path":"/api/agent-controller/code/sessions/goal-parity/goal","body":"{\"status\":\"paused\"}"}
+{"name":"get_goal_paused","method":"GET","path":"/api/agent-controller/code/sessions/goal-parity/goal"}
+{"name":"clear_goal","method":"DELETE","path":"/api/agent-controller/code/sessions/goal-parity/goal"}
+{"name":"get_goal_after_clear","method":"GET","path":"/api/agent-controller/code/sessions/goal-parity/goal"}
+{"name":"set_goal_with_options","method":"POST","path":"/api/agent-controller/code/sessions/goal-parity/goal","body":"{\"objective\":\"Build again\",\"judgeModelId\":\"synthetic/judge\",\"maxRuns\":3}"}
+{"name":"get_goal_with_options","method":"GET","path":"/api/agent-controller/code/sessions/goal-parity/goal"}
+{"name":"update_goal_judge","method":"PUT","path":"/api/agent-controller/code/sessions/goal-parity/goal","body":"{\"judgeModelId\":\"synthetic/judge-v2\"}"}
+{"name":"get_goal_judge_updated","method":"GET","path":"/api/agent-controller/code/sessions/goal-parity/goal"}
+{"name":"invalid_post_no_objective","method":"POST","path":"/api/agent-controller/code/sessions/goal-parity/goal","body":"{\"judgeModelId\":\"x\"}"}
+{"name":"invalid_put_bad_status","method":"PUT","path":"/api/agent-controller/code/sessions/goal-parity/goal","body":"{\"status\":\"invalid\"}"}

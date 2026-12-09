@@ -12,6 +12,9 @@ mod stream;
 #[path = "factory-mastra-api-agent-controller-model.rs"]
 mod model;
 
+#[path = "factory-mastra-api-agent-controller-goal.rs"]
+mod goal;
+
 use std::sync::Arc;
 
 use axum::{
@@ -357,6 +360,25 @@ pub(super) async fn handle(
             &storage,
             controller,
             session,
+            parsed_body.as_ref(),
+            &parts.headers,
+        )
+        .await;
+    }
+    if matches!(&original_state, Original::Disabled)
+        && segments.len() == 7
+        && segments[1..3] == ["api", "agent-controller"]
+        && segments[4] == "sessions"
+        && segments[6] == "goal"
+    {
+        let controller = segments[3];
+        let session = segments[5];
+        return goal::handle(
+            original_state,
+            &registry,
+            controller,
+            session,
+            parts.method,
             parsed_body.as_ref(),
             &parts.headers,
         )
