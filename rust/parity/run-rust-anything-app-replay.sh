@@ -111,6 +111,12 @@ initdb -D "$case_dir/pgdata" --auth=trust --username=factory >/dev/null
 replay_args=(--port "$port" --timeout "$timeout" --json)
 [[ -z $case_name ]] || replay_args+=(--case "$case_name")
 
+case $case_name in
+  ''|luna-gitlab-access-token-base-url-token-type)
+    rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$case_dir/gitlab-status-fixture"
+    ;;
+esac
+
 node_free_path=()
 IFS=: read -ra path_dirs <<<"$PATH"
 for dir in "${path_dirs[@]}"; do
@@ -148,6 +154,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv LAB "$case_dir" --setenv CASES_REPO "$case_dir/repo" \
   --setenv CANDIDATE "$shim" --setenv RECORDER "$recorder" \
   --setenv PORT "$port" \
+  --setenv REPLAY_CASE "$case_name" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT "$database_port" --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv DATABASE_URL "$database_url" \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes \
@@ -163,7 +170,54 @@ if ! pg_ctl -D "$LAB/pgdata" -w -t 15 \
   cat "$LAB/pg.log" >&2
   exit 1
 fi
-cleanup() { pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true; }
+fixture_pid=
+cleanup() {
+  if [[ -n $fixture_pid ]]; then
+    kill -TERM "$fixture_pid" 2>/dev/null || true
+    wait "$fixture_pid" 2>/dev/null || true
+  fi
+  pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
+
+case $REPLAY_CASE in
+  ''|luna-github-webhook-secret-rejects-invalid-signature)
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 >"$LAB/github-app-key.pem" 2>"$LAB/github-app-key.log" || {
+      cat "$LAB/github-app-key.log" >&2
+      exit 1
+    }
+    GITHUB_APP_PRIVATE_KEY=$(<"$LAB/github-app-key.pem")
+    export GITHUB_APP_PRIVATE_KEY GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=app-replay
+    export GITHUB_APP_CLIENT_SECRET=app-replay-client-secret GITHUB_APP_SLUG=app-replay
+    export GITHUB_APP_WEBHOOK_SECRET=app-replay-github-webhook
+    ;;
+esac
+case $REPLAY_CASE in
+  ''|luna-gitlab-access-token-base-url-token-type|luna-gitlab-webhook-secret-rejects-invalid-token)
+    export GITLAB_ACCESS_TOKEN=synthetic-gitlab-token GITLAB_ACCESS_TOKEN_TYPE=group
+    export GITLAB_BASE_URL=http://127.0.0.1:43933/success
+    export GITLAB_WEBHOOK_SECRET=app-replay-gitlab-webhook SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes
+    ;;
+esac
+case $REPLAY_CASE in
+  ''|luna-mcp-public-url)
+    export MASTRACODE_PUBLIC_URL=https://factory.example.test/base
+    export MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=https://auth.example.test
+    ;;
+esac
+if [[ -x $LAB/gitlab-status-fixture ]]; then
+  "$LAB/gitlab-status-fixture" "$LAB/gitlab-status.requests.jsonl" >"$LAB/gitlab-status.log" 2>&1 &
+  fixture_pid=$!
+  for ((attempt=0; ; attempt++)); do
+    if curl -fsS --max-time 1 http://127.0.0.1:43933/health >/dev/null 2>&1; then break; fi
+    if ((attempt >= 50)) || ! kill -0 "$fixture_pid" 2>/dev/null; then
+      cat "$LAB/gitlab-status.log" >&2
+      printf 'GitLab status fixture did not become ready.\n' >&2
+      exit 1
+    fi
+    sleep .1
+  done
+fi
+
 "$RECORDER" app replay "$CASES_REPO" --build "$CANDIDATE" "$@"
 INNER

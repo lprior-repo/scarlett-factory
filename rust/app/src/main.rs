@@ -316,7 +316,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         catalog_environment::CatalogState::Unavailable
     };
     let gitlab = (native_only
-        && native_features
         && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
         && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
     .then(|| {
