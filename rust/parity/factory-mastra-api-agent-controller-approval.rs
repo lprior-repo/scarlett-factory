@@ -1,5 +1,5 @@
 use axum::{
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::Response,
 };
 use serde_json::{Value, json};
@@ -9,7 +9,12 @@ use super::{
     session_not_started,
 };
 use crate::units::hono_decode_component;
+use factory_stream::session_sse::{EventFrames, SseFrame};
 use factory_turn::approval_park::{ApprovalHub, Response as ApprovalResponse};
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
+use sqlx::Row;
+use std::sync::Arc;
+use std::time::Instant;
 
 #[derive(Clone)]
 struct Parsed {
@@ -20,13 +25,45 @@ struct Parsed {
     resume_data: Value,
 }
 
-fn root_issue() -> Value {
-    json!({"field":"root","message":"Invalid input: expected object, received undefined"})
+fn root_issue(body: Option<&Value>) -> Value {
+    let received = body.map_or("undefined", json_kind);
+    json!({"field":"root","message":format!("Invalid input: expected object, received {received}")})
+}
+
+enum BodyGate {
+    TooLarge,
+    ParseError(String),
+    Parsed(Option<Value>),
+}
+
+fn gate_body(raw_body: Option<&[u8]>, headers: &HeaderMap) -> BodyGate {
+    let Some(raw_body) = raw_body else {
+        return BodyGate::TooLarge;
+    };
+    let Some(content_type) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return BodyGate::Parsed(None);
+    };
+    if !content_type.contains("application/json") {
+        return BodyGate::Parsed(None);
+    }
+    let source = String::from_utf8_lossy(raw_body);
+    if source.trim().is_empty() {
+        return BodyGate::Parsed(None);
+    }
+    match serde_json::from_slice::<Value>(raw_body) {
+        Ok(value) => BodyGate::Parsed(Some(value)),
+        Err(_) => BodyGate::ParseError(
+            json_parse_error(&source).unwrap_or_else(|| String::from("Unexpected token")),
+        ),
+    }
 }
 
 fn parse_approval(body: Option<&Value>) -> Result<Parsed, Vec<Value>> {
     let Some(Value::Object(body)) = body else {
-        return Err(vec![root_issue()]);
+        return Err(vec![root_issue(body)]);
     };
     let mut issues = Vec::new();
     let tool_call_id = body.get("toolCallId");
@@ -71,7 +108,7 @@ fn parse_approval(body: Option<&Value>) -> Result<Parsed, Vec<Value>> {
 
 fn parse_suspension(body: Option<&Value>) -> Result<Parsed, Vec<Value>> {
     let Some(Value::Object(body)) = body else {
-        return Err(vec![root_issue()]);
+        return Err(vec![root_issue(body)]);
     };
     let mut issues = Vec::new();
     let tool_call_id = body.get("toolCallId");
@@ -125,12 +162,29 @@ pub(super) async fn handle(
     controller: &str,
     session_id: &str,
     route: &str,
-    body: Option<&Value>,
+    raw_body: Option<&[u8]>,
     headers: &HeaderMap,
 ) -> Response {
+    let parsed_body = match gate_body(raw_body, headers) {
+        BodyGate::TooLarge => {
+            return native_json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error":"Request body too large"}),
+                headers,
+            );
+        }
+        BodyGate::ParseError(message) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]}),
+                headers,
+            );
+        }
+        BodyGate::Parsed(value) => value,
+    };
     let parsed = match route {
-        "tool-approval" => parse_approval(body),
-        _ => parse_suspension(body),
+        "tool-approval" => parse_approval(parsed_body.as_ref()),
+        _ => parse_suspension(parsed_body.as_ref()),
     };
     let parsed = match parsed {
         Ok(parsed) => parsed,
@@ -188,11 +242,26 @@ pub(super) async fn handle(
             );
         }
     };
-    let (status, body) = if route == "tool-approval" {
-        approval_response(&hub, &parsed)
+    let (status, body, suspension_error) = if route == "tool-approval" {
+        let (status, body) = approval_response(&hub, &parsed);
+        (status, body, None)
     } else {
+        let parked = hub
+            .with_state(|state| {
+                state.has_pending_suspension(
+                    Some(parsed.tool_call_id.as_str()),
+                    parsed.run_id.as_deref(),
+                )
+            })
+            .unwrap_or(false);
+        if !parked {
+            restore_suspension(registry, storage, &hub, &session_id, &parsed).await;
+        }
         suspension_response(&hub, &parsed)
     };
+    if let Some(message) = suspension_error {
+        emit_resume_error(registry, storage, &hub, &session_id, &parsed, message).await;
+    }
     native_json(status, body, headers)
 }
 
@@ -242,7 +311,7 @@ fn approval_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value) 
     }
 }
 
-fn suspension_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value) {
+fn suspension_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value, Option<String>) {
     let run_id = parsed.run_id.as_deref();
     let claim = match hub
         .with_state(|state| state.claim_suspension(Some(parsed.tool_call_id.as_str()), run_id))
@@ -252,24 +321,284 @@ fn suspension_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":error.to_string()}),
+                None,
             );
         }
     };
     if claim.get("accepted").and_then(Value::as_bool) != Some(true) {
         let reason = claim.get("reason").cloned().unwrap_or(Value::Null);
-        return (StatusCode::OK, json!({"ok":false,"reason":reason}));
+        return (StatusCode::OK, json!({"ok":false,"reason":reason}), None);
+    }
+    let tool_name = hub
+        .with_state(|state| state.suspension_tool_name(Some(parsed.tool_call_id.as_str()), run_id))
+        .ok()
+        .flatten();
+    if tool_name.as_deref() == Some("ask_user") && !resume_valid(&parsed.resume_data) {
+        return (
+            StatusCode::OK,
+            json!({"ok":true}),
+            Some(resume_error_message(&parsed.resume_data)),
+        );
     }
     match hub.respond_to_suspension(
         parsed.resume_data.clone(),
         Some(parsed.tool_call_id.as_str()),
         run_id,
     ) {
-        Ok(_) => (StatusCode::OK, json!({"ok":true})),
+        Ok(_) => (StatusCode::OK, json!({"ok":true}), None),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":error.to_string()}),
+            None,
         ),
     }
+}
+
+async fn restore_suspension(
+    registry: &Registry,
+    storage: &ProjectReads,
+    hub: &ApprovalHub,
+    session_id: &str,
+    parsed: &Parsed,
+) {
+    let Some(thread) = registry.thread_for(session_id).await else {
+        return;
+    };
+    let resource = registry.resource_for(session_id).await;
+    let rows = sqlx::query(
+        r#"SELECT run_id, snapshot, "resourceId" FROM mastra_workflow_snapshot WHERE workflow_name = ANY($1)"#,
+    )
+    .bind(vec!["agentic-loop", "durable-agentic-loop"])
+    .fetch_all(&storage.pool)
+    .await;
+    let Ok(rows) = rows else {
+        return;
+    };
+    let mut matches: Vec<(String, String)> = Vec::new();
+    for row in rows {
+        let Ok(run_id) = row.try_get::<String, _>("run_id") else {
+            continue;
+        };
+        let Ok(snapshot) = row.try_get::<Value, _>("snapshot") else {
+            continue;
+        };
+        let stored_resource: Option<String> = row.try_get("resourceId").ok().flatten();
+        if snapshot.get("status").and_then(Value::as_str) != Some("suspended") {
+            continue;
+        }
+        if snapshot_agent_id(&snapshot) != Some("code-agent") {
+            continue;
+        }
+        let memory = snapshot_memory_info(&snapshot);
+        if memory
+            .and_then(|memory| memory.get("threadId"))
+            .and_then(Value::as_str)
+            != Some(thread.as_str())
+        {
+            continue;
+        }
+        if resource
+            .as_ref()
+            .is_some_and(|resource| stored_resource.as_deref() != Some(resource.as_str()))
+        {
+            continue;
+        }
+        if let Some(expected) = parsed.run_id.as_deref()
+            && expected != run_id.as_str()
+        {
+            continue;
+        }
+        collect_suspended_calls(&snapshot, |call, tool_name, requires_approval| {
+            if !requires_approval
+                && !tool_name.is_empty()
+                && call == Some(parsed.tool_call_id.as_str())
+            {
+                matches.push((run_id.clone(), tool_name.to_owned()));
+            }
+        });
+    }
+    if matches.len() != 1 {
+        return;
+    }
+    let (run_id, tool_name) = matches.swap_remove(0);
+    let _ = hub.with_state(|state| {
+        state.register_suspension_named(parsed.tool_call_id.as_str(), &thread, &run_id, &tool_name)
+    });
+}
+
+async fn emit_resume_error(
+    registry: &Registry,
+    storage: &ProjectReads,
+    hub: &Arc<ApprovalHub>,
+    session_id: &str,
+    parsed: &Parsed,
+    message: String,
+) {
+    let Ok(Some(events)) = registry.open_stream(storage, session_id).await else {
+        return;
+    };
+    let event = json!({
+        "type": "error",
+        "error": {
+            "name": "Error",
+            "message": message
+        }
+    });
+    let frame = EventFrames::shared(SseFrame::new(format!("data: {event}\n\n")));
+    let hub = Arc::clone(hub);
+    let tool_call_id = parsed.tool_call_id.clone();
+    let run_id = parsed.run_id.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        if let Err(error) = events.publish_with(
+            &None,
+            |snapshot| vec![frame, EventFrames::with_views(snapshot.full(), None)],
+            Instant::now(),
+        ) {
+            tracing::debug!(%error, "controller resume error not delivered");
+        }
+        let _ = hub.with_state(|state| {
+            state.release_suspension_claim(Some(tool_call_id.as_str()), run_id.as_deref())
+        });
+    });
+}
+
+fn snapshot_agent_id(snapshot: &Value) -> Option<&str> {
+    let context = snapshot.get("context")?;
+    if let Some(steps) = context.as_object() {
+        for step in steps.values() {
+            if step.get("status").and_then(Value::as_str) == Some("suspended") {
+                let agent_id = step
+                    .pointer("/suspendPayload/__agentId")
+                    .and_then(Value::as_str);
+                if agent_id.is_some() {
+                    return agent_id;
+                }
+            }
+        }
+    }
+    context.pointer("/input/agentId").and_then(Value::as_str)
+}
+
+fn snapshot_memory_info(snapshot: &Value) -> Option<&Value> {
+    let context = snapshot.get("context")?;
+    if let Some(steps) = context.as_object() {
+        for step in steps.values() {
+            if step.get("status").and_then(Value::as_str) == Some("suspended")
+                && step.pointer("/suspendPayload/__streamState").is_some()
+            {
+                return step.pointer("/suspendPayload/__streamState/messageList/memoryInfo");
+            }
+        }
+    }
+    context
+        .pointer("/input/messageListState/memoryInfo")
+        .filter(|memory| memory.is_object())
+}
+
+fn is_suspended_iteration(entry: &Value) -> bool {
+    entry.get("status").and_then(Value::as_str) == Some("suspended")
+        && entry.get("suspendPayload").is_some()
+}
+
+fn collect_suspended_calls(snapshot: &Value, mut emit: impl FnMut(Option<&str>, &str, bool)) {
+    let Some(context) = snapshot.get("context").and_then(Value::as_object) else {
+        return;
+    };
+    for step in context.values() {
+        if step.get("status").and_then(Value::as_str) != Some("suspended") {
+            continue;
+        }
+        let Some(payload) = step.get("suspendPayload") else {
+            continue;
+        };
+        let iterations: Vec<&Value> = match payload.pointer("/__workflow_meta/foreachOutput") {
+            Some(Value::Array(entries)) => entries
+                .iter()
+                .filter(|entry| is_suspended_iteration(entry))
+                .collect(),
+            Some(Value::Object(entries)) => entries
+                .values()
+                .filter(|entry| is_suspended_iteration(entry))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if iterations.is_empty() {
+            collect_from_payload(payload, &mut emit);
+        } else {
+            for iteration in iterations {
+                if let Some(inner) = iteration.get("suspendPayload") {
+                    collect_from_payload(inner, &mut emit);
+                }
+            }
+        }
+    }
+}
+
+fn collect_from_payload(payload: &Value, emit: &mut impl FnMut(Option<&str>, &str, bool)) {
+    if let Some(approval) = payload.get("requireToolApproval") {
+        emit(
+            approval.get("toolCallId").and_then(Value::as_str),
+            approval
+                .get("toolName")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            true,
+        );
+        return;
+    }
+    if payload.get("type").and_then(Value::as_str) == Some("approval")
+        && payload.get("toolCallId").is_some()
+    {
+        emit(
+            payload.get("toolCallId").and_then(Value::as_str),
+            payload
+                .get("toolName")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            true,
+        );
+        return;
+    }
+    if payload.get("toolCallSuspended").is_some()
+        || payload.get("toolName").is_some()
+        || payload.get("toolCallId").is_some()
+    {
+        emit(
+            payload.get("toolCallId").and_then(Value::as_str),
+            payload
+                .get("toolName")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            false,
+        );
+    }
+}
+
+fn resume_valid(data: &Value) -> bool {
+    data.is_string()
+        || data
+            .as_array()
+            .is_some_and(|items| items.iter().all(Value::is_string))
+}
+
+fn resume_error_message(data: &Value) -> String {
+    format!(
+        "Agent \"Code Agent\" resumeStream() received resume data that does not match the resumeSchema of tool \"ask_user\". The run is still suspended. Tool input validation failed for ask_user. Please fix the following errors and try again:\n- root: Invalid input\n\nProvided arguments: {}",
+        truncate_for_logging(data)
+    )
+}
+
+fn truncate_for_logging(data: &Value) -> String {
+    let Ok(stringified) = serde_json::to_string_pretty(data) else {
+        return "[Unable to serialize data]".to_owned();
+    };
+    if stringified.len() <= 200 {
+        return stringified;
+    }
+    let mut truncated: String = stringified.chars().take(200).collect();
+    truncated.push_str("... (truncated)");
+    truncated
 }
 
 #[cfg(test)]
@@ -344,29 +673,24 @@ mod tests {
             run_id: None,
             ..resume.clone()
         };
+        let (status, body, _) = suspension_response(&hub, &unknown);
         assert_eq!(
-            suspension_response(&hub, &unknown),
+            (status, body),
             (
                 StatusCode::OK,
                 json!({"ok":false,"reason":"no_pending_suspension"})
             )
         );
-        assert_eq!(
-            suspension_response(&hub, &resume),
-            recorded("toolSuspensionResume")
-        );
-        assert_eq!(
-            suspension_response(&hub, &unknown),
-            recorded("toolSuspensionUnknown")
-        );
+        let (status, body, _) = suspension_response(&hub, &resume);
+        assert_eq!((status, body), recorded("toolSuspensionResume"));
+        let (status, body, _) = suspension_response(&hub, &unknown);
+        assert_eq!((status, body), recorded("toolSuspensionUnknown"));
         let empty = ApprovalHub::default();
         assert_eq!(
             approval_response(&empty, &approve),
             recorded("notPendingToolApproval")
         );
-        assert_eq!(
-            suspension_response(&empty, &unknown),
-            recorded("notPendingToolSuspension")
-        );
+        let (status, body, _) = suspension_response(&empty, &unknown);
+        assert_eq!((status, body), recorded("notPendingToolSuspension"));
     }
 }

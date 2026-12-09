@@ -108,6 +108,7 @@ struct Gate {
 /// A parked tool suspension awaiting a resume.
 struct Suspension {
     owner: Owner,
+    tool_name: String,
     claimed: bool,
 }
 
@@ -328,12 +329,23 @@ impl ApprovalRegistry {
 
     /// Parks a tool suspension.
     pub fn register_suspension(&mut self, call: &str, thread: &str, run: &str) {
+        self.register_suspension_named(call, thread, run, "");
+    }
+
+    pub fn register_suspension_named(
+        &mut self,
+        call: &str,
+        thread: &str,
+        run: &str,
+        tool_name: &str,
+    ) {
         let owner = owner(call, Some(thread), Some(run));
         if self.suspensions.iter().any(|s| s.owner == owner) {
             return;
         }
         self.suspensions.push(Suspension {
             owner,
+            tool_name: tool_name.to_owned(),
             claimed: false,
         });
     }
@@ -400,6 +412,21 @@ impl ApprovalRegistry {
         };
         self.resumes.push(resume.clone());
         Some(resume)
+    }
+
+    pub fn has_pending_suspension(&self, call: Option<&str>, run: Option<&str>) -> bool {
+        self.resolve_suspension(call, run).is_some()
+    }
+
+    pub fn suspension_tool_name(&self, call: Option<&str>, run: Option<&str>) -> Option<String> {
+        let index = self.resolve_suspension(call, run)?;
+        Some(self.suspensions[index].tool_name.clone())
+    }
+
+    pub fn release_suspension_claim(&mut self, call: Option<&str>, run: Option<&str>) {
+        if let Some(index) = self.resolve_suspension(call, run) {
+            self.suspensions[index].claimed = false;
+        }
     }
 
     /// Every resume delivered so far, in order.
