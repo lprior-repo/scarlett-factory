@@ -41,3 +41,19 @@
 {"name":"unknown-controller-invalid-session-body","method":"POST","path":"/api/agent-controller/missing/sessions/missing-session/mode","body":"{}"}
 {"name":"session-scope-invalid-query","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/resources?sessionScope=legacy"}
 {"name":"thread-list-invalid-limit","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/threads?limit=nope"}
+{"name":"resource-session-create","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"resource-write-live-session\",\"resourceId\":\"local\",\"threadId\":\"resource-write-live-session\"}"}
+{"name":"resource-session-set-owned-resource","method":"POST","path":"/api/agent-controller/code/sessions/resource-write-live-session/resource","body":"{\"newResourceId\":\"local\"}"}
+{"name":"resource-session-threads-after-set","method":"GET","path":"/api/agent-controller/code/sessions/resource-write-live-session/threads"}
+{"name":"session-set-resource-invalid-body","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/resource","body":"{}"}
+{"name":"resource-session-set-foreign-extra-property","method":"POST","path":"/api/agent-controller/code/sessions/resource-write-live-session/resource","body":"{\"newResourceId\":\"foreign-to-resource-write-owner\",\"unexpected\":true}"}
+{"name":"resource-session-set-foreign-target-invalid-body","method":"POST","path":"/api/agent-controller/code/sessions/resource-write-live-session/resource","headers":{"Content-Type":"multipart/form-data; boundary=ResourceBoundary"},"body":"--ResourceBoundary\r\nContent-Disposition: form-data; name=\"newResourceId\"\r\n\r\nforeign-to-resource-write-owner\r\n--ResourceBoundary\r\nContent-Disposition: form-data; name=\"unexpected\"\r\n\r\ntrue\r\n--ResourceBoundary--\r\n"}
+{"name":"resource-session-set-target-invalid-type","method":"POST","path":"/api/agent-controller/code/sessions/resource-write-live-session/resource","body":"{\"newResourceId\":123}"}
+{"name":"resource-session-threads-after-refused","method":"GET","path":"/api/agent-controller/code/sessions/resource-write-live-session/threads"}
+{"name":"resource-session-set-visible-source","method":"POST","path":"/api/agent-controller/code/sessions/resource-write-live-session/resource","body":"{\"newResourceId\":\"perm-view-glm-project\"}"}
+{"name":"resource-session-threads-after-source-set","method":"GET","path":"/api/agent-controller/code/sessions/resource-write-live-session/threads"}
+{"name":"resource-session-set-private-source","method":"POST","path":"/api/agent-controller/code/sessions/resource-write-live-session/resource","body":"{\"newResourceId\":\"perm-view-glm-peer-private\"}"}
+{"name":"resource-session-threads-after-source-refused","method":"GET","path":"/api/agent-controller/code/sessions/resource-write-live-session/threads"}
+{"name":"resource-session-set-local-project","method":"POST","path":"/api/agent-controller/code/sessions/resource-write-live-session/resource","body":"{\"newResourceId\":\"a1000000-0000-4000-8000-000000000001\"}"}
+{"name":"resource-session-threads-after-project-set","method":"GET","path":"/api/agent-controller/code/sessions/resource-write-live-session/threads"}
+{"name":"resource-session-set-other-org-project","method":"POST","path":"/api/agent-controller/code/sessions/resource-write-live-session/resource","body":"{\"newResourceId\":\"a1000000-0000-4000-8000-000000000007\"}"}
+{"name":"resource-session-threads-after-project-refused","method":"GET","path":"/api/agent-controller/code/sessions/resource-write-live-session/threads"}
