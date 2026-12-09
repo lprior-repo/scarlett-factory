@@ -12,4 +12,5 @@ pub mod consent;
 pub mod decision;
 mod js_compat;
 pub mod js_date;
+pub mod public_failure_reason;
 pub mod query;

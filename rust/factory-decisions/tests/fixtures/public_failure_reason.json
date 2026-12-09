@@ -1,0 +1,1478 @@
+{
+  "factoryErrorNames": [
+    "BoardDefinitionError",
+    "BoardWriteError",
+    "FactoryProjectNotFoundError",
+    "FactoryRuleValidationError",
+    "FactoryRunBindingSupersededError",
+    "FactorySecretDecryptionError",
+    "FactorySourceControlConflictError",
+    "FactorySourceSessionResolutionError",
+    "FactoryStartTransitionError",
+    "GitLabApiError",
+    "IncidentioApiError",
+    "JiraApiError",
+    "LinearGraphqlError",
+    "LinearReauthRequiredError",
+    "MastraGatewayError",
+    "MaterializeError",
+    "PlatformConnectionNotConnectedError",
+    "PullRequestClosedError",
+    "RealtimeSessionError",
+    "ReviewBoardInUseError",
+    "SessionBranchHeldError",
+    "SessionOwnershipMismatchError",
+    "SetupCommandError",
+    "SkillInvocationError",
+    "SlackSessionStartError",
+    "SourceControlConnectionNotFoundError",
+    "StoredBoardError",
+    "UntrustedSharedSessionError",
+    "WorkItemRelationError",
+    "WorkItemRepositoryError",
+    "WorkItemSourceConflictError",
+    "WorkItemSplitModeError",
+    "WorkItemUpdateConflictError"
+  ],
+  "cases": [
+    {
+      "name": "label_null",
+      "code": null,
+      "error": null,
+      "result": "Factory automation failed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_session_unavailable",
+      "code": "session_unavailable",
+      "error": null,
+      "result": "Factory session unavailable",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_source_control_missing",
+      "code": "source_control_missing",
+      "error": null,
+      "result": "Source-control connection unavailable",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_source_repository_missing",
+      "code": "source_repository_missing",
+      "error": null,
+      "result": "Source repository unavailable",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_source_repository_ambiguous",
+      "code": "source_repository_ambiguous",
+      "error": null,
+      "result": "Work item repository unresolved",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_unsupported_provider_item",
+      "code": "unsupported_provider_item",
+      "error": null,
+      "result": "Unsupported provider work item",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_notification_delivery_failed",
+      "code": "notification_delivery_failed",
+      "error": null,
+      "result": "Factory message delivery failed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_run_terminal_event_missing",
+      "code": "run_terminal_event_missing",
+      "error": null,
+      "result": "Agent run terminal event was not observed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_run_incomplete",
+      "code": "run_incomplete",
+      "error": null,
+      "result": "Agent run ended before completing the working phase",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_skill_delivery_ambiguous",
+      "code": "skill_delivery_ambiguous",
+      "error": null,
+      "result": "Factory skill delivery could not be confirmed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_run_overdue",
+      "code": "run_overdue",
+      "error": null,
+      "result": "Agent run is overdue",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_plan_approval_limit",
+      "code": "plan_approval_limit",
+      "error": null,
+      "result": "Agent kept resubmitting its plan past the approval limit",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_git_missing",
+      "code": "repository_git_missing",
+      "error": null,
+      "result": "Git is unavailable in the workspace",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_sandbox_unresponsive",
+      "code": "repository_sandbox_unresponsive",
+      "error": null,
+      "result": "Workspace sandbox stopped responding",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_egress_blocked",
+      "code": "repository_egress_blocked",
+      "error": null,
+      "result": "Repository network access is blocked",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_clone_failed",
+      "code": "repository_clone_failed",
+      "error": null,
+      "result": "Repository clone failed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_pull_failed",
+      "code": "repository_pull_failed",
+      "error": null,
+      "result": "Repository update failed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_push_failed",
+      "code": "repository_push_failed",
+      "error": null,
+      "result": "Repository push failed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_commit_failed",
+      "code": "repository_commit_failed",
+      "error": null,
+      "result": "Repository commit failed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_cli_missing",
+      "code": "repository_cli_missing",
+      "error": null,
+      "result": "GitHub CLI is unavailable in the workspace",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_repository_pr_failed",
+      "code": "repository_pr_failed",
+      "error": null,
+      "result": "Pull request creation failed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_run_configuration_invalid",
+      "code": "run_configuration_invalid",
+      "error": null,
+      "result": "Run configuration rejected by provider",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_run_credentials_unavailable",
+      "code": "run_credentials_unavailable",
+      "error": null,
+      "result": "Model credentials unavailable for the run",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_run_user_unauthenticated",
+      "code": "run_user_unauthenticated",
+      "error": null,
+      "result": "Run started without an authenticated user",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_factory_org_key_missing",
+      "code": "factory_org_key_missing",
+      "error": null,
+      "result": "Add an organization model key to run this automatically",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_run_failed",
+      "code": "run_failed",
+      "error": null,
+      "result": "Agent run ended in error",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_unknown",
+      "code": "unknown",
+      "error": null,
+      "result": "Factory automation failed",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_plan_awaiting_approval",
+      "code": "plan_awaiting_approval",
+      "error": null,
+      "result": "Plan waiting for review",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "label_run_awaiting_input",
+      "code": "run_awaiting_input",
+      "error": null,
+      "result": "Agent is waiting for an answer",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_BoardDefinitionError",
+      "code": "run_failed",
+      "error": {
+        "name": "BoardDefinitionError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (BoardDefinitionError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_BoardWriteError",
+      "code": "run_failed",
+      "error": {
+        "name": "BoardWriteError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (BoardWriteError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_FactoryProjectNotFoundError",
+      "code": "run_failed",
+      "error": {
+        "name": "FactoryProjectNotFoundError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (FactoryProjectNotFoundError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_FactoryRuleValidationError",
+      "code": "run_failed",
+      "error": {
+        "name": "FactoryRuleValidationError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (FactoryRuleValidationError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_FactoryRunBindingSupersededError",
+      "code": "run_failed",
+      "error": {
+        "name": "FactoryRunBindingSupersededError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (FactoryRunBindingSupersededError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_FactorySecretDecryptionError",
+      "code": "run_failed",
+      "error": {
+        "name": "FactorySecretDecryptionError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (FactorySecretDecryptionError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_FactorySourceControlConflictError",
+      "code": "run_failed",
+      "error": {
+        "name": "FactorySourceControlConflictError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (FactorySourceControlConflictError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_FactorySourceSessionResolutionError",
+      "code": "run_failed",
+      "error": {
+        "name": "FactorySourceSessionResolutionError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (FactorySourceSessionResolutionError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_FactoryStartTransitionError",
+      "code": "run_failed",
+      "error": {
+        "name": "FactoryStartTransitionError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (FactoryStartTransitionError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_GitLabApiError",
+      "code": "run_failed",
+      "error": {
+        "name": "GitLabApiError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (GitLabApiError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_IncidentioApiError",
+      "code": "run_failed",
+      "error": {
+        "name": "IncidentioApiError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (IncidentioApiError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_JiraApiError",
+      "code": "run_failed",
+      "error": {
+        "name": "JiraApiError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (JiraApiError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_LinearGraphqlError",
+      "code": "run_failed",
+      "error": {
+        "name": "LinearGraphqlError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (LinearGraphqlError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_LinearReauthRequiredError",
+      "code": "run_failed",
+      "error": {
+        "name": "LinearReauthRequiredError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (LinearReauthRequiredError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_MastraGatewayError",
+      "code": "run_failed",
+      "error": {
+        "name": "MastraGatewayError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (MastraGatewayError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_MaterializeError",
+      "code": "run_failed",
+      "error": {
+        "name": "MaterializeError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (MaterializeError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_PlatformConnectionNotConnectedError",
+      "code": "run_failed",
+      "error": {
+        "name": "PlatformConnectionNotConnectedError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (PlatformConnectionNotConnectedError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_PullRequestClosedError",
+      "code": "run_failed",
+      "error": {
+        "name": "PullRequestClosedError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (PullRequestClosedError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_RealtimeSessionError",
+      "code": "run_failed",
+      "error": {
+        "name": "RealtimeSessionError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (RealtimeSessionError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_ReviewBoardInUseError",
+      "code": "run_failed",
+      "error": {
+        "name": "ReviewBoardInUseError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (ReviewBoardInUseError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_SessionBranchHeldError",
+      "code": "run_failed",
+      "error": {
+        "name": "SessionBranchHeldError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (SessionBranchHeldError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_SessionOwnershipMismatchError",
+      "code": "run_failed",
+      "error": {
+        "name": "SessionOwnershipMismatchError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (SessionOwnershipMismatchError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_SetupCommandError",
+      "code": "run_failed",
+      "error": {
+        "name": "SetupCommandError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (SetupCommandError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_SkillInvocationError",
+      "code": "run_failed",
+      "error": {
+        "name": "SkillInvocationError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (SkillInvocationError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_SlackSessionStartError",
+      "code": "run_failed",
+      "error": {
+        "name": "SlackSessionStartError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (SlackSessionStartError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_SourceControlConnectionNotFoundError",
+      "code": "run_failed",
+      "error": {
+        "name": "SourceControlConnectionNotFoundError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (SourceControlConnectionNotFoundError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_StoredBoardError",
+      "code": "run_failed",
+      "error": {
+        "name": "StoredBoardError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (StoredBoardError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_UntrustedSharedSessionError",
+      "code": "run_failed",
+      "error": {
+        "name": "UntrustedSharedSessionError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (UntrustedSharedSessionError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_WorkItemRelationError",
+      "code": "run_failed",
+      "error": {
+        "name": "WorkItemRelationError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (WorkItemRelationError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_WorkItemRepositoryError",
+      "code": "run_failed",
+      "error": {
+        "name": "WorkItemRepositoryError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (WorkItemRepositoryError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_WorkItemSourceConflictError",
+      "code": "run_failed",
+      "error": {
+        "name": "WorkItemSourceConflictError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (WorkItemSourceConflictError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_WorkItemSplitModeError",
+      "code": "run_failed",
+      "error": {
+        "name": "WorkItemSplitModeError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (WorkItemSplitModeError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_name_WorkItemUpdateConflictError",
+      "code": "run_failed",
+      "error": {
+        "name": "WorkItemUpdateConflictError",
+        "message": "PRIVATE factory detail"
+      },
+      "result": "Agent run ended in error (WorkItemUpdateConflictError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "nested_provider_auth_private_detail",
+      "code": "run_failed",
+      "error": {
+        "name": "Error",
+        "message": "PRIVATE outer detail",
+        "cause": {
+          "name": "AI_APICallError",
+          "constructorName": "AI_APICallError",
+          "statusCode": 401,
+          "message": "PRIVATE provider key detail",
+          "responseBody": "{\"error\":{\"message\":\"PRIVATE account explanation\"}}"
+        }
+      },
+      "result": "Agent run ended in error (the model provider rejected the credentials, HTTP 401)",
+      "providerCall": false,
+      "providerKind": "auth",
+      "causePresent": true,
+      "causeName": "AI_APICallError"
+    },
+    {
+      "name": "nested_factory_provider_timeout",
+      "code": "run_failed",
+      "error": {
+        "name": "Error",
+        "message": "PRIVATE wrapper detail",
+        "cause": {
+          "name": "BoardWriteError",
+          "constructorName": "BoardWriteError",
+          "cause": {
+            "name": "APICallError",
+            "constructorName": "APICallError",
+            "statusCode": 504,
+            "message": "PRIVATE timeout detail"
+          }
+        }
+      },
+      "result": "Agent run ended in error (BoardWriteError: the model provider timed out, HTTP 504)",
+      "providerCall": false,
+      "providerKind": "timeout",
+      "causePresent": true,
+      "causeName": "BoardWriteError"
+    },
+    {
+      "name": "rule_rejection_public_detail",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "forbidden",
+        "reason": "PRIVATE board refusal detail"
+      },
+      "result": "Agent run ended in error (the board refused the move)",
+      "providerCall": false,
+      "providerKind": "auth",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "same_name_without_rule_rejection_instance",
+      "code": "run_failed",
+      "error": {
+        "name": "FactoryRuleRejectedError",
+        "code": "forbidden",
+        "message": "PRIVATE lookalike detail"
+      },
+      "result": "Agent run ended in error",
+      "providerCall": false,
+      "providerKind": "auth",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "bundler_suffix_constructor_name",
+      "code": "run_failed",
+      "error": {
+        "name": "Error",
+        "constructorName": "WorkItemRepositoryError$3",
+        "message": "PRIVATE constructor detail"
+      },
+      "result": "Agent run ended in error (WorkItemRepositoryError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "built_in_constructor_fallback",
+      "code": "run_failed",
+      "error": {
+        "name": "Error",
+        "constructorName": "TimeoutError",
+        "message": "PRIVATE timeout message"
+      },
+      "result": "Agent run ended in error (TimeoutError)",
+      "providerCall": false,
+      "providerKind": "timeout",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_status_fallback_without_name",
+      "code": "run_failed",
+      "error": {
+        "statusCode": 429,
+        "responseBody": "too many requests",
+        "message": "PRIVATE retry detail"
+      },
+      "result": "Agent run ended in error (the model provider rate-limited the run, HTTP 429)",
+      "providerCall": true,
+      "providerKind": "rate_limited",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_unknown_suppresses_private_message",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "PRIVATE organization and token details"
+      },
+      "result": "Agent run ended in error",
+      "providerCall": true,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_context_overflow_from_response_body",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "statusCode": 503,
+        "responseBody": "{\"error\":{\"message\":\"maximum context length exceeded\"}}"
+      },
+      "result": "Agent run ended in error (the conversation exceeded the model context window, HTTP 503)",
+      "providerCall": true,
+      "providerKind": "context_overflow",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_quota_from_status",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "statusCode": 402,
+        "message": "PRIVATE quota response"
+      },
+      "result": "Agent run ended in error (the model provider quota is exhausted, HTTP 402)",
+      "providerCall": true,
+      "providerKind": "quota",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_rate_limit_from_usage_window",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "statusCode": 429,
+        "responseBody": "weekly limit; retry in 12 seconds"
+      },
+      "result": "Agent run ended in error (the model provider rate-limited the run, HTTP 429)",
+      "providerCall": true,
+      "providerKind": "rate_limited",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_model_rejected_from_message",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "model_not_found"
+      },
+      "result": "Agent run ended in error (the model provider rejected the model)",
+      "providerCall": true,
+      "providerKind": "model_rejected",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_tool_history_rejected_from_message",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "tool_call_ids did not respond"
+      },
+      "result": "Agent run ended in error (the model provider rejected the tool-call history)",
+      "providerCall": true,
+      "providerKind": "tool_history_rejected",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_timeout_from_status",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "statusCode": 504
+      },
+      "result": "Agent run ended in error (the model provider timed out, HTTP 504)",
+      "providerCall": true,
+      "providerKind": "timeout",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_unavailable_from_status",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "statusCode": 503
+      },
+      "result": "Agent run ended in error (the model provider was unavailable, HTTP 503)",
+      "providerCall": true,
+      "providerKind": "unavailable",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_invalid_request_from_status",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "statusCode": 400
+      },
+      "result": "Agent run ended in error (the model provider rejected the request, HTTP 400)",
+      "providerCall": true,
+      "providerKind": "invalid_request",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_http_phrase_fallback",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "Bad Request"
+      },
+      "result": "Agent run ended in error (the model provider rejected the request)",
+      "providerCall": true,
+      "providerKind": "invalid_request",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_http_status_outside_public_range",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "statusCode": 600
+      },
+      "result": "Agent run ended in error (the model provider was unavailable)",
+      "providerCall": true,
+      "providerKind": "unavailable",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "provider_detection_by_property_presence",
+      "code": "run_failed",
+      "error": {
+        "statusCode": null
+      },
+      "result": "Agent run ended in error",
+      "providerCall": true,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "cause_at_depth_eight_is_used",
+      "code": "run_failed",
+      "error": {
+        "name": "Error",
+        "message": "PRIVATE wrapped detail",
+        "cause": {
+          "name": "Error",
+          "message": "PRIVATE wrapped detail",
+          "cause": {
+            "name": "Error",
+            "message": "PRIVATE wrapped detail",
+            "cause": {
+              "name": "Error",
+              "message": "PRIVATE wrapped detail",
+              "cause": {
+                "name": "Error",
+                "message": "PRIVATE wrapped detail",
+                "cause": {
+                  "name": "Error",
+                  "message": "PRIVATE wrapped detail",
+                  "cause": {
+                    "name": "Error",
+                    "message": "PRIVATE wrapped detail",
+                    "cause": {
+                      "name": "TypeError",
+                      "constructorName": "TypeError",
+                      "message": "PRIVATE terminal detail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "result": "Agent run ended in error (TypeError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": true,
+      "causeName": "Error"
+    },
+    {
+      "name": "cause_beyond_depth_eight_is_ignored",
+      "code": "run_failed",
+      "error": {
+        "name": "Error",
+        "message": "PRIVATE wrapped detail",
+        "cause": {
+          "name": "Error",
+          "message": "PRIVATE wrapped detail",
+          "cause": {
+            "name": "Error",
+            "message": "PRIVATE wrapped detail",
+            "cause": {
+              "name": "Error",
+              "message": "PRIVATE wrapped detail",
+              "cause": {
+                "name": "Error",
+                "message": "PRIVATE wrapped detail",
+                "cause": {
+                  "name": "Error",
+                  "message": "PRIVATE wrapped detail",
+                  "cause": {
+                    "name": "Error",
+                    "message": "PRIVATE wrapped detail",
+                    "cause": {
+                      "name": "Error",
+                      "message": "PRIVATE wrapped detail",
+                      "cause": {
+                        "name": "TypeError",
+                        "constructorName": "TypeError",
+                        "message": "PRIVATE terminal detail"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "result": "Agent run ended in error",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": true,
+      "causeName": "Error"
+    },
+    {
+      "name": "primitive_cause_is_returned_but_not_classified",
+      "code": "run_failed",
+      "error": {
+        "name": "Error",
+        "message": "PRIVATE wrapper",
+        "cause": "PRIVATE primitive cause"
+      },
+      "result": "Agent run ended in error",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": true,
+      "causeName": null
+    },
+    {
+      "name": "null_cause_is_present_but_not_classified",
+      "code": "run_failed",
+      "error": {
+        "name": "Error",
+        "cause": null
+      },
+      "result": "Agent run ended in error",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": true,
+      "causeName": null
+    },
+    {
+      "name": "non_provider_builtin_name_fallback",
+      "code": "run_failed",
+      "error": {
+        "name": "TypeError",
+        "message": "PRIVATE type error"
+      },
+      "result": "Agent run ended in error (TypeError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "factory_error_name_only_detail",
+      "code": "run_failed",
+      "error": {
+        "name": "BoardWriteError",
+        "message": "PRIVATE board write detail"
+      },
+      "result": "Agent run ended in error (BoardWriteError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_invalid_transition",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "invalid_transition",
+        "reason": "PRIVATE invalid_transition rejection"
+      },
+      "result": "Agent run ended in error (the board does not allow that move)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_missing_binding",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "missing_binding",
+        "reason": "PRIVATE missing_binding rejection"
+      },
+      "result": "Agent run ended in error (the card has no run binding for that move)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_stale",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "stale",
+        "reason": "PRIVATE stale rejection"
+      },
+      "result": "Agent run ended in error (the card changed while it was being moved)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_timeout",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "timeout",
+        "reason": "PRIVATE timeout rejection"
+      },
+      "result": "Agent run ended in error (a board rule timed out)",
+      "providerCall": false,
+      "providerKind": "timeout",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_rule_error",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "rule_error",
+        "reason": "PRIVATE rule_error rejection"
+      },
+      "result": "Agent run ended in error (a board rule threw an error)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_causal_depth_exceeded",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "causal_depth_exceeded",
+        "reason": "PRIVATE causal_depth_exceeded rejection"
+      },
+      "result": "Agent run ended in error (too many automatic moves chained from one change)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_repeated_transition",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "repeated_transition",
+        "reason": "PRIVATE repeated_transition rejection"
+      },
+      "result": "Agent run ended in error (the same automatic move repeated too often)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_approval_required",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "approval_required",
+        "reason": "PRIVATE approval_required rejection"
+      },
+      "result": "Agent run ended in error (the move needs approval from a person)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "rule_rejection_card_busy",
+      "code": "run_failed",
+      "error": {
+        "$class": "FactoryRuleRejectedError",
+        "code": "card_busy",
+        "reason": "PRIVATE card_busy rejection"
+      },
+      "result": "Agent run ended in error (a run is already in flight on the card)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "builtin_name_AbortError",
+      "code": "run_failed",
+      "error": {
+        "name": "AbortError",
+        "message": "PRIVATE AbortError detail"
+      },
+      "result": "Agent run ended in error (AbortError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "builtin_name_EvalError",
+      "code": "run_failed",
+      "error": {
+        "name": "EvalError",
+        "message": "PRIVATE EvalError detail"
+      },
+      "result": "Agent run ended in error (EvalError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "builtin_name_RangeError",
+      "code": "run_failed",
+      "error": {
+        "name": "RangeError",
+        "message": "PRIVATE RangeError detail"
+      },
+      "result": "Agent run ended in error (RangeError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "builtin_name_ReferenceError",
+      "code": "run_failed",
+      "error": {
+        "name": "ReferenceError",
+        "message": "PRIVATE ReferenceError detail"
+      },
+      "result": "Agent run ended in error (ReferenceError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "builtin_name_SyntaxError",
+      "code": "run_failed",
+      "error": {
+        "name": "SyntaxError",
+        "message": "PRIVATE SyntaxError detail"
+      },
+      "result": "Agent run ended in error (SyntaxError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "builtin_name_TimeoutError",
+      "code": "run_failed",
+      "error": {
+        "name": "TimeoutError",
+        "message": "PRIVATE TimeoutError detail"
+      },
+      "result": "Agent run ended in error (TimeoutError)",
+      "providerCall": false,
+      "providerKind": "timeout",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "builtin_name_TypeError",
+      "code": "run_failed",
+      "error": {
+        "name": "TypeError",
+        "message": "PRIVATE TypeError detail"
+      },
+      "result": "Agent run ended in error (TypeError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "builtin_name_URIError",
+      "code": "run_failed",
+      "error": {
+        "name": "URIError",
+        "message": "PRIVATE URIError detail"
+      },
+      "result": "Agent run ended in error (URIError)",
+      "providerCall": false,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "spaced_access_denied",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "Access denied"
+      },
+      "result": "Agent run ended in error (the model provider rejected the credentials)",
+      "providerCall": true,
+      "providerKind": "auth",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "unsupported_retry_unit",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "Weekly limit; retry in 30 mins"
+      },
+      "result": "Agent run ended in error (the model provider quota is exhausted)",
+      "providerCall": true,
+      "providerKind": "quota",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "retry_requires_word_boundary",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "Weekly limit; pretry in 30s"
+      },
+      "result": "Agent run ended in error (the model provider quota is exhausted)",
+      "providerCall": true,
+      "providerKind": "quota",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "singular_credit_remaining",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "No credit remaining"
+      },
+      "result": "Agent run ended in error",
+      "providerCall": true,
+      "providerKind": "unknown",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "mixed_model_separators",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "No_such model"
+      },
+      "result": "Agent run ended in error (the model provider rejected the model)",
+      "providerCall": true,
+      "providerKind": "model_rejected",
+      "causePresent": false,
+      "causeName": null
+    },
+    {
+      "name": "unseparated_unavailable",
+      "code": "run_failed",
+      "error": {
+        "name": "APICallError",
+        "message": "temporarilyunavailable"
+      },
+      "result": "Agent run ended in error (the model provider was unavailable)",
+      "providerCall": true,
+      "providerKind": "unavailable",
+      "causePresent": false,
+      "causeName": null
+    }
+  ]
+}
