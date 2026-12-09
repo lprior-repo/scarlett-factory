@@ -38,11 +38,15 @@ impl FirstMessageCapture {
             return Ok(None);
         }
         let message = message.ok_or(FirstMessageCaptureError::MissingMessage)?;
-        if !matches!(message.role, Some("user" | "assistant")) {
-            return Ok(None);
+        Ok(self.message_started(message.role))
+    }
+
+    pub fn message_started(&mut self, role: Option<&str>) -> Option<FirstMessageCaptureEffect> {
+        if self.seen || !matches!(role, Some("user" | "assistant")) {
+            return None;
         }
         self.seen = true;
-        Ok(Some(FirstMessageCaptureEffect { _private: () }))
+        Some(FirstMessageCaptureEffect { _private: () })
     }
 }
 

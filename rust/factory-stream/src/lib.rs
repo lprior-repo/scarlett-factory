@@ -9,6 +9,7 @@
 pub mod event;
 pub mod fanout;
 pub mod feed_touch;
+pub mod first_capture;
 pub mod hub;
 pub mod reconnect;
 pub mod run_audit;
