@@ -15,6 +15,7 @@ pub mod internal_thread;
 pub mod js;
 pub mod links;
 pub mod owner_context;
+pub mod run_error_card;
 pub mod signature;
 pub mod slack_channel;
 pub mod slack_dispatch;
