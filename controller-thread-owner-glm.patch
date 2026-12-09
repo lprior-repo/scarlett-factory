@@ -1,0 +1,891 @@
+diff --git a/rust/parity/capture-controller-thread-owner-glm.mjs b/rust/parity/capture-controller-thread-owner-glm.mjs
+new file mode 100644
+index 0000000..f33c9a4
+--- /dev/null
++++ b/rust/parity/capture-controller-thread-owner-glm.mjs
+@@ -0,0 +1,40 @@
++const base = "http://127.0.0.1:4127";
++const sessions = "/api/agent-controller/code/sessions";
++const rows = [];
++async function record(name, method, path, headers = {}) {
++  const started = Date.now();
++  const response = await fetch(base + path, {method, signal:AbortSignal.timeout(60000), headers:{origin:base, ...headers}});
++  const data = await response.text();
++  const body = response.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(data) : data;
++  rows.push({name, status:response.status, ms:Date.now() - started, body});
++}
++async function create(sessionId, resourceId, threadId) {
++  const response = await fetch(base + sessions, {
++    method:"POST", signal:AbortSignal.timeout(5000),
++    headers:{"content-type":"application/json", origin:base},
++    body:JSON.stringify({sessionId, resourceId, threadId}),
++  });
++  const body = await response.text();
++  rows.push({name:"create_" + sessionId + "_" + threadId, status:response.status, body});
++}
++const owner = (session, thread) => `${sessions}/${session}/threads/${thread}/owner`;
++await create("owner-glm-host", "local", "owner-glm-first");
++await record("transfer_active_thread", "POST", owner("owner-glm-host", "owner-glm-first"));
++await record("transfer_repeat_same_owner", "POST", owner("owner-glm-host", "owner-glm-first"));
++await record("transfer_unknown_thread", "POST", owner("owner-glm-host", "owner-glm-missing"));
++await record("transfer_unknown_session", "POST", owner("owner-glm-absent", "owner-glm-first"));
++await record("transfer_unknown_controller", "POST", "/api/agent-controller/unknown/sessions/owner-glm-host/threads/owner-glm-first/owner");
++await record("transfer_thread_of_unstarted_session", "POST", owner("owner-glm-unstarted", "owner-glm-unstarted-thread"));
++await record("transfer_live_session_unrelated_thread", "POST", owner("owner-glm-host", "owner-glm-unstarted-thread"));
++await record("transfer_foreign_thread", "POST", owner("owner-glm-host", "owner-glm-foreign"));
++await record("transfer_removed_scope", "POST", owner("owner-glm-host", "owner-glm-first") + "?sessionScope=retired");
++await record("transfer_unrelated_origin", "POST", owner("owner-glm-host", "owner-glm-first"), {origin:"http://evil.example"});
++await record("transfer_bearer_token", "POST", owner("owner-glm-host", "owner-glm-first"), {authorization:"Bearer synthetic"});
++await create("owner-glm-second", "local", "owner-glm-second-thread");
++await record("transfer_session_thread", "POST", owner("owner-glm-second", "owner-glm-second-thread"));
++await record("transfer_ownerless_thread", "POST", owner("owner-glm-second", "owner-glm-ownerless"));
++await create("owner-glm-switch", "local", "owner-glm-switch-first");
++await create("owner-glm-switch", "local", "owner-glm-switch-second");
++await record("transfer_after_switch", "POST", owner("owner-glm-switch", "owner-glm-switch-second"));
++await record("list_after_transfer", "GET", `${sessions}/owner-glm-host/threads`);
++process.stdout.write(JSON.stringify(rows));
+diff --git a/rust/parity/capture-controller-thread-owner-glm.sh b/rust/parity/capture-controller-thread-owner-glm.sh
+new file mode 100755
+index 0000000..54b87f7
+--- /dev/null
++++ b/rust/parity/capture-controller-thread-owner-glm.sh
+@@ -0,0 +1,77 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
++tcp_db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
++
++if [[ ${1:-} == --inner ]]; then
++  server=
++  cleanup() {
++    if [[ -n $server ]]; then
++      kill -TERM -- "-$server" 2>/dev/null || true
++      wait "$server" 2>/dev/null || true
++    fi
++  }
++  trap cleanup EXIT
++  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
++  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
++  log="$LAB/original.log"
++  setsid env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$tcp_db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
++    MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
++    FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false \
++    npm --prefix "$APP" run dev >"$log" 2>&1 &
++  server=$!
++  deadline=$((SECONDS + 90))
++  until curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; do
++    kill -0 "$server" 2>/dev/null || break
++    (( SECONDS < deadline )) || break
++    sleep .2
++  done
++  curl -fsS --max-time 2 http://127.0.0.1:4127/health >/dev/null || { cat "$log" >&2; exit 1; }
++  psql -XqAt -v ON_ERROR_STOP=1 "$tcp_db" <<'SQL'
++INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt","createdAtZ","updatedAtZ")
++VALUES ('owner-glm-foreign','owner-glm-foreign-resource','Foreign synthetic','{"ownerId":"someone-else"}',now() - interval '1 day',now() - interval '1 day',now() - interval '1 day',now() - interval '1 day');
++INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt","createdAtZ","updatedAtZ")
++VALUES ('owner-glm-ownerless','local','Ownerless synthetic','{"customTag":"kept"}',now() - interval '1 day',now() - interval '1 day',now() - interval '1 day',now() - interval '1 day');
++INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt","createdAtZ","updatedAtZ")
++VALUES ('owner-glm-unstarted-thread','owner-glm-unstarted','Unstarted session thread','{"ownerId":"mastra-code"}',now() - interval '1 day',now() - interval '1 day',now() - interval '1 day',now() - interval '1 day');
++SQL
++  node "$root/capture-controller-thread-owner-glm.mjs" >"$LAB/http.json" || { cat "$log" >&2; exit 1; }
++  psql -XqAt -v ON_ERROR_STOP=1 "$tcp_db" >"$LAB/rows.json" <<'SQL'
++SELECT COALESCE(json_agg(json_build_object(
++  'id', id, 'resourceId', "resourceId", 'title', title, 'metadata', metadata,
++  'updatedAtTouched', "updatedAtZ" > now() - interval '1 minute') ORDER BY id), '[]'::json)
++FROM mastra_threads WHERE id LIKE 'owner-glm-%';
++SQL
++  jq --slurpfile rows "$LAB/rows.json" \
++    '{requests:[.[]|select(.name|startswith("create_")|not)], threads:$rows[0]}' "$LAB/http.json" >"$LAB/original.json"
++  exit
++fi
++
++app=$(realpath -e -- "${1:?usage: capture-controller-thread-owner-glm.sh SHIPPED_FACTORY_APP}")
++for file in "$app"/.env*; do
++  [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
++done
++if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
++  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- \
++    /bin/bash "$root/capture-controller-thread-owner-glm.sh" "$app"
++fi
++for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do
++  command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
++done
++lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
++chmod 700 "$lab"
++stop() {
++  rm -rf -- "$lab"
++}
++trap stop EXIT
++mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
++tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
++  -cf - -C "$app" . | tar -xf - -C "$lab/app"
++ln -s "$app/node_modules" "$lab/app/node_modules"
++initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
++bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" \
++  --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
++  --setenv LAB "$lab" --setenv ROOT "$root" \
++  /bin/bash "$root/capture-controller-thread-owner-glm.sh" --inner
++cat "$lab/original.json"
+diff --git a/rust/parity/factory-controller-thread-owner-glm.rs b/rust/parity/factory-controller-thread-owner-glm.rs
+new file mode 100644
+index 0000000..70c0d4e
+--- /dev/null
++++ b/rust/parity/factory-controller-thread-owner-glm.rs
+@@ -0,0 +1,494 @@
++use serde_json::{Value, json};
++use sqlx::PgConnection;
++
++use crate::units::{
++    ProjectReads, factory_session_model_policy as model_context,
++    factory_session_reads::guarded_session_resource_with_live,
++};
++
++const LOCAL: &str = "local";
++
++pub const CONTROLLER: &str = "code";
++
++#[derive(Debug, PartialEq, Eq)]
++pub enum Effect {
++    Transfer {
++        thread: String,
++        from: String,
++        to: String,
++    },
++    Unchanged {
++        thread: String,
++        owner: String,
++    },
++}
++
++#[derive(Debug, thiserror::Error)]
++pub enum Refusal {
++    #[error("An authenticated user is required to transfer thread ownership")]
++    Unauthenticated,
++    #[error("agent controller \"{0}\" not found")]
++    ControllerNotFound(String),
++    #[error("Thread not found")]
++    ThreadNotFound,
++    #[error(transparent)]
++    Policy(#[from] model_context::PolicyDenial),
++    #[error("error transferring controller thread ownership")]
++    Storage,
++}
++
++impl PartialEq for Refusal {
++    fn eq(&self, other: &Self) -> bool {
++        match (self, other) {
++            (Self::Policy(left), Self::Policy(right)) => left.to_string() == right.to_string(),
++            (Self::ControllerNotFound(left), Self::ControllerNotFound(right)) => left == right,
++            (Self::Unauthenticated, Self::Unauthenticated)
++            | (Self::ThreadNotFound, Self::ThreadNotFound)
++            | (Self::Storage, Self::Storage) => true,
++            _ => false,
++        }
++    }
++}
++
++impl Eq for Refusal {}
++
++impl From<sqlx::Error> for Refusal {
++    fn from(_: sqlx::Error) -> Self {
++        Self::Storage
++    }
++}
++
++impl Refusal {
++    pub fn status(&self) -> u16 {
++        match self {
++            Self::Storage | Self::Policy(_) => 500,
++            Self::Unauthenticated => 401,
++            Self::ControllerNotFound(_) | Self::ThreadNotFound => 404,
++        }
++    }
++
++    pub fn body(&self) -> Value {
++        json!({ "error": self.to_string() })
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Scope<'a> {
++    pub owner: &'a str,
++    pub resource: &'a str,
++    pub host_owner: &'a str,
++}
++
++pub fn recognize(controller: &str) -> Result<(), Refusal> {
++    if controller == CONTROLLER {
++        Ok(())
++    } else {
++        Err(Refusal::ControllerNotFound(controller.to_owned()))
++    }
++}
++
++pub async fn transfer(
++    pool: &sqlx::PgPool,
++    storage: &ProjectReads,
++    session: &str,
++    thread: &str,
++    live_resource: Option<&str>,
++) -> Result<Effect, Refusal> {
++    let integrations = integrations(storage);
++    let resource = guarded_session_resource_with_live(pool, session, integrations, live_resource)
++        .await?
++        .ok_or(Refusal::ThreadNotFound)?;
++    let scope = Scope {
++        owner: LOCAL,
++        resource: &resource,
++        host_owner: CONTROLLER,
++    };
++    model_context::check_authority(
++        pool,
++        LOCAL,
++        model_context::Address {
++            session,
++            resource: &resource,
++            thread,
++        },
++        integrations,
++    )
++    .await??;
++    let mut connection = pool.acquire().await?;
++    let effect = plan(&mut connection, thread, &scope).await?;
++    commit(&mut connection, &scope, &effect).await?;
++    Ok(effect)
++}
++
++fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
++    if storage.integrations.contains(&"gitlab") {
++        &["github", "gitlab"]
++    } else {
++        &["github"]
++    }
++}
++
++pub async fn plan(
++    connection: &mut PgConnection,
++    thread: &str,
++    scope: &Scope<'_>,
++) -> Result<Effect, Refusal> {
++    if scope.owner.is_empty() {
++        return Err(Refusal::Unauthenticated);
++    }
++    let metadata = sqlx::query_scalar::<_, Option<Value>>(
++        r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
++    )
++    .bind(thread)
++    .bind(scope.resource)
++    .fetch_optional(&mut *connection)
++    .await?
++    .flatten();
++    let Some(metadata) = metadata else {
++        return Err(Refusal::ThreadNotFound);
++    };
++    let current = stored_owner(Some(&metadata)).unwrap_or(scope.host_owner);
++    if current == scope.owner {
++        Ok(Effect::Unchanged {
++            thread: thread.to_owned(),
++            owner: current.to_owned(),
++        })
++    } else {
++        Ok(Effect::Transfer {
++            thread: thread.to_owned(),
++            from: current.to_owned(),
++            to: scope.owner.to_owned(),
++        })
++    }
++}
++
++pub async fn commit(
++    connection: &mut PgConnection,
++    scope: &Scope<'_>,
++    effect: &Effect,
++) -> Result<(), Refusal> {
++    let Effect::Transfer { thread, .. } = effect else {
++        return Ok(());
++    };
++    let written = sqlx::query_scalar::<_, Option<Value>>(
++        r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
++        UPDATE mastra_threads SET
++            metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('ownerId', $3::text),
++            "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
++        FROM stamp
++        WHERE id = $1 AND "resourceId" = $2
++          AND COALESCE(metadata->>'ownerId', $4::text) IS DISTINCT FROM $3::text
++        RETURNING metadata"#,
++    )
++    .bind(thread)
++    .bind(scope.resource)
++    .bind(scope.owner)
++    .bind(scope.host_owner)
++    .fetch_optional(&mut *connection)
++    .await?;
++    match written {
++        Some(_) => Ok(()),
++        None => {
++            let exists = sqlx::query_scalar::<_, bool>(
++                r#"SELECT EXISTS (SELECT 1 FROM mastra_threads
++                    WHERE id = $1 AND "resourceId" = $2)"#,
++            )
++            .bind(thread)
++            .bind(scope.resource)
++            .fetch_one(&mut *connection)
++            .await?;
++            if exists {
++                Ok(())
++            } else {
++                Err(Refusal::ThreadNotFound)
++            }
++        }
++    }
++}
++
++fn stored_owner(metadata: Option<&Value>) -> Option<&str> {
++    metadata
++        .and_then(|value| value.get("ownerId"))
++        .and_then(Value::as_str)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use sqlx::Connection;
++
++    const ORIGINAL: &str = include_str!("factory-controller-thread-owner-original.json");
++    const DATABASE: &str = "postgres://factory@127.0.0.1:54339/scarlett_rust_parity";
++    const HOST: &str = "mastra-code";
++    const USER: &str = "local";
++
++    type TestResult = Result<(), Box<dyn std::error::Error>>;
++
++    fn original() -> Result<Value, serde_json::Error> {
++        serde_json::from_str(ORIGINAL)
++    }
++
++    fn captured<'a>(
++        original: &'a Value,
++        name: &str,
++    ) -> Result<&'a Value, Box<dyn std::error::Error>> {
++        original["requests"]
++            .as_array()
++            .and_then(|requests| requests.iter().find(|request| request["name"] == name))
++            .ok_or_else(|| format!("captured request {name} missing").into())
++    }
++
++    fn thread<'a>(original: &'a Value, id: &str) -> Result<&'a Value, Box<dyn std::error::Error>> {
++        original["threads"]
++            .as_array()
++            .and_then(|threads| threads.iter().find(|thread| thread["id"] == id))
++            .ok_or_else(|| format!("captured thread {id} missing").into())
++    }
++
++    fn scope<'a>(owner: &'a str, resource: &'a str) -> Scope<'a> {
++        Scope {
++            owner,
++            resource,
++            host_owner: HOST,
++        }
++    }
++
++    async fn insert(
++        connection: &mut PgConnection,
++        id: &str,
++        resource: &str,
++        metadata: &Value,
++    ) -> Result<(), sqlx::Error> {
++        sqlx::query(
++            r#"INSERT INTO mastra_threads
++                (id, "resourceId", title, metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
++            VALUES ($1, $2, 'Synthetic', $3, now() - interval '1 hour', now() - interval '1 hour',
++                now() - interval '1 hour', now() - interval '1 hour')"#,
++        )
++        .bind(id)
++        .bind(resource)
++        .bind(sqlx::types::Json(metadata))
++        .execute(&mut *connection)
++        .await?;
++        Ok(())
++    }
++
++    async fn stored_row(
++        connection: &mut PgConnection,
++        id: &str,
++    ) -> Result<(Value, bool), sqlx::Error> {
++        let row = sqlx::query_as::<_, (Option<Value>, bool)>(
++            r#"SELECT metadata, "updatedAtZ" > now() - interval '1 minute'
++            FROM mastra_threads WHERE id = $1"#,
++        )
++        .bind(id)
++        .fetch_optional(&mut *connection)
++        .await?;
++        Ok(row
++            .map(|(metadata, touched)| (metadata.unwrap_or(Value::Null), touched))
++            .unwrap_or((Value::Null, false)))
++    }
++
++    async fn transfer(
++        connection: &mut PgConnection,
++        thread: &str,
++        resource: &str,
++    ) -> Result<Effect, Refusal> {
++        let scope = scope(USER, resource);
++        let effect = plan(connection, thread, &scope).await?;
++        commit(connection, &scope, &effect).await?;
++        Ok(effect)
++    }
++
++    #[test]
++    fn stored_owner_reads_only_strings() {
++        assert_eq!(stored_owner(None), None);
++        assert_eq!(stored_owner(Some(&json!({}))), None);
++        assert_eq!(stored_owner(Some(&json!({"ownerId":""}))), Some(""));
++        assert_eq!(stored_owner(Some(&json!({"ownerId":7}))), None);
++        assert_eq!(
++            stored_owner(Some(&json!({"ownerId":"local"}))),
++            Some("local")
++        );
++    }
++
++    #[test]
++    fn refusals_match_the_captured_original_responses() -> TestResult {
++        let original = original()?;
++        for (name, refusal) in [
++            (
++                "transfer_unknown_controller",
++                Refusal::ControllerNotFound("unknown".to_owned()),
++            ),
++            ("transfer_unknown_thread", Refusal::ThreadNotFound),
++            ("transfer_foreign_thread", Refusal::ThreadNotFound),
++            (
++                "transfer_live_session_unrelated_thread",
++                Refusal::ThreadNotFound,
++            ),
++            (
++                "transfer_thread_of_unstarted_session",
++                Refusal::Policy(model_context::PolicyDenial::OwnershipUnavailable),
++            ),
++        ] {
++            let captured = captured(&original, name)?;
++            let status = captured["status"]
++                .as_u64()
++                .and_then(|status| u16::try_from(status).ok())
++                .ok_or("captured status missing")?;
++            assert_eq!(refusal.status(), status);
++            assert_eq!(refusal.body(), captured["body"]);
++        }
++        assert_eq!(
++            recognize("unknown"),
++            Err(Refusal::ControllerNotFound("unknown".to_owned()))
++        );
++        assert_eq!(recognize(CONTROLLER), Ok(()));
++        Ok(())
++    }
++
++    #[tokio::test]
++    #[ignore = "requires the disposable Factory controller replay"]
++    async fn commit_writes_the_rows_the_original_wrote() -> TestResult {
++        assert_eq!(
++            std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
++            Ok("yes")
++        );
++        assert_eq!(std::env::var("DATABASE_URL").as_deref(), Ok(DATABASE));
++        let original = original()?;
++        let untransferred = thread(&original, "owner-glm-switch-first")?["metadata"].clone();
++        let transferred = thread(&original, "owner-glm-first")?["metadata"].clone();
++        let ownerless = thread(&original, "owner-glm-ownerless")?["metadata"].clone();
++        let foreign = thread(&original, "owner-glm-foreign")?["metadata"].clone();
++        let transferred_owner =
++            captured(&original, "transfer_active_thread")?["body"]["ownerId"].clone();
++        let ownerless_owner =
++            captured(&original, "transfer_ownerless_thread")?["body"]["ownerId"].clone();
++        let repeat = captured(&original, "transfer_repeat_same_owner")?["body"].clone();
++        let captured_touched = |id: &str| -> Result<bool, Box<dyn std::error::Error>> {
++            let touched = thread(&original, id)?["updatedAtTouched"]
++                .as_bool()
++                .ok_or("captured updatedAtTouched missing")?;
++            Ok(touched)
++        };
++        let first_touched = captured_touched("owner-glm-first")?;
++        let foreign_touched = captured_touched("owner-glm-foreign")?;
++        let ownerless_touched = captured_touched("owner-glm-ownerless")?;
++
++        let mut connection = PgConnection::connect(DATABASE).await?;
++        sqlx::query("TRUNCATE mastra_threads")
++            .execute(&mut connection)
++            .await?;
++        insert(&mut connection, "owner-glm-first", "local", &untransferred).await?;
++        insert(
++            &mut connection,
++            "owner-glm-ownerless",
++            "local",
++            &json!({"customTag": "kept"}),
++        )
++        .await?;
++        insert(
++            &mut connection,
++            "owner-glm-foreign",
++            "owner-glm-foreign-resource",
++            &foreign,
++        )
++        .await?;
++
++        let effect = transfer(&mut connection, "owner-glm-first", "local").await?;
++        assert_eq!(
++            effect,
++            Effect::Transfer {
++                thread: "owner-glm-first".to_owned(),
++                from: HOST.to_owned(),
++                to: USER.to_owned()
++            }
++        );
++        let (metadata, touched) = stored_row(&mut connection, "owner-glm-first").await?;
++        assert_eq!(metadata, transferred);
++        assert_eq!(metadata["ownerId"], transferred_owner);
++        assert_eq!(touched, first_touched);
++
++        let effect = transfer(&mut connection, "owner-glm-first", "local").await?;
++        assert_eq!(
++            effect,
++            Effect::Unchanged {
++                thread: "owner-glm-first".to_owned(),
++                owner: USER.to_owned()
++            }
++        );
++        assert_eq!(repeat, json!({"ok": true, "ownerId": USER}));
++
++        assert_eq!(
++            transfer(&mut connection, "owner-glm-missing", "local").await,
++            Err(Refusal::ThreadNotFound)
++        );
++        assert_eq!(
++            transfer(&mut connection, "owner-glm-foreign", "local").await,
++            Err(Refusal::ThreadNotFound)
++        );
++        let (metadata, touched) = stored_row(&mut connection, "owner-glm-foreign").await?;
++        assert_eq!(metadata, foreign);
++        assert_eq!(touched, foreign_touched);
++
++        let effect = transfer(&mut connection, "owner-glm-ownerless", "local").await?;
++        assert_eq!(
++            effect,
++            Effect::Transfer {
++                thread: "owner-glm-ownerless".to_owned(),
++                from: HOST.to_owned(),
++                to: USER.to_owned()
++            }
++        );
++        let (metadata, touched) = stored_row(&mut connection, "owner-glm-ownerless").await?;
++        assert_eq!(metadata, ownerless);
++        assert_eq!(metadata["ownerId"], ownerless_owner);
++        assert_eq!(touched, ownerless_touched);
++
++        assert_eq!(
++            plan(&mut connection, "owner-glm-first", &scope("", "local")).await,
++            Err(Refusal::Unauthenticated)
++        );
++        assert_eq!(
++            transfer(
++                &mut connection,
++                "owner-glm-first",
++                "owner-glm-foreign-resource"
++            )
++            .await,
++            Err(Refusal::ThreadNotFound)
++        );
++        let (metadata, _) = stored_row(&mut connection, "owner-glm-first").await?;
++        assert_eq!(metadata, transferred);
++
++        let mut moved = transferred.clone();
++        moved["ownerId"] = json!("someone-else");
++        let moved_scope = scope("someone-else", "local");
++        let moved_effect = Effect::Transfer {
++            thread: "owner-glm-first".to_owned(),
++            from: HOST.to_owned(),
++            to: "someone-else".to_owned(),
++        };
++        commit(&mut connection, &moved_scope, &moved_effect).await?;
++        let (metadata, _) = stored_row(&mut connection, "owner-glm-first").await?;
++        assert_eq!(metadata, moved);
++        commit(&mut connection, &moved_scope, &moved_effect).await?;
++        let (metadata, _) = stored_row(&mut connection, "owner-glm-first").await?;
++        assert_eq!(metadata, moved);
++        assert_eq!(
++            transfer(&mut connection, "owner-glm-first", "local").await?,
++            Effect::Transfer {
++                thread: "owner-glm-first".to_owned(),
++                from: "someone-else".to_owned(),
++                to: USER.to_owned()
++            }
++        );
++        let (metadata, _) = stored_row(&mut connection, "owner-glm-first").await?;
++        assert_eq!(metadata, transferred);
++
++        sqlx::query("DELETE FROM mastra_threads WHERE id LIKE 'owner-glm-%'")
++            .execute(&mut connection)
++            .await?;
++        Ok(())
++    }
++}
+diff --git a/rust/parity/factory-controller-thread-owner-original.json b/rust/parity/factory-controller-thread-owner-original.json
+new file mode 100644
+index 0000000..6125b34
+--- /dev/null
++++ b/rust/parity/factory-controller-thread-owner-original.json
+@@ -0,0 +1,256 @@
++{
++  "requests": [
++    {
++      "name": "transfer_active_thread",
++      "status": 200,
++      "ms": 11,
++      "body": {
++        "ok": true,
++        "ownerId": "local"
++      }
++    },
++    {
++      "name": "transfer_repeat_same_owner",
++      "status": 200,
++      "ms": 4,
++      "body": {
++        "ok": true,
++        "ownerId": "local"
++      }
++    },
++    {
++      "name": "transfer_unknown_thread",
++      "status": 404,
++      "ms": 5,
++      "body": {
++        "error": "Thread not found"
++      }
++    },
++    {
++      "name": "transfer_unknown_session",
++      "status": 404,
++      "ms": 3,
++      "body": {
++        "error": "Thread not found"
++      }
++    },
++    {
++      "name": "transfer_unknown_controller",
++      "status": 404,
++      "ms": 3,
++      "body": {
++        "error": "agent controller \"unknown\" not found"
++      }
++    },
++    {
++      "name": "transfer_thread_of_unstarted_session",
++      "status": 500,
++      "ms": 13,
++      "body": {
++        "error": "Factory session ownership is unavailable."
++      }
++    },
++    {
++      "name": "transfer_live_session_unrelated_thread",
++      "status": 404,
++      "ms": 3,
++      "body": {
++        "error": "Thread not found"
++      }
++    },
++    {
++      "name": "transfer_foreign_thread",
++      "status": 404,
++      "ms": 2,
++      "body": {
++        "error": "Thread not found"
++      }
++    },
++    {
++      "name": "transfer_removed_scope",
++      "status": 400,
++      "ms": 4,
++      "body": {
++        "error": "Invalid query parameters",
++        "issues": [
++          {
++            "field": "sessionScope",
++            "message": "sessionScope was removed; address the session by sessionId"
++          }
++        ]
++      }
++    },
++    {
++      "name": "transfer_unrelated_origin",
++      "status": 401,
++      "ms": 1,
++      "body": {
++        "error": "unauthorized"
++      }
++    },
++    {
++      "name": "transfer_bearer_token",
++      "status": 200,
++      "ms": 5,
++      "body": {
++        "ok": true,
++        "ownerId": "local"
++      }
++    },
++    {
++      "name": "transfer_session_thread",
++      "status": 200,
++      "ms": 9,
++      "body": {
++        "ok": true,
++        "ownerId": "local"
++      }
++    },
++    {
++      "name": "transfer_ownerless_thread",
++      "status": 200,
++      "ms": 5,
++      "body": {
++        "ok": true,
++        "ownerId": "local"
++      }
++    },
++    {
++      "name": "transfer_after_switch",
++      "status": 200,
++      "ms": 10,
++      "body": {
++        "ok": true,
++        "ownerId": "local"
++      }
++    },
++    {
++      "name": "list_after_transfer",
++      "status": 200,
++      "ms": 4,
++      "body": {
++        "threads": [
++          {
++            "id": "owner-glm-switch-second",
++            "title": "",
++            "tags": {
++              "factorySessionId": "owner-glm-switch"
++            },
++            "updatedAt": "2026-12-09T12:16:11.861Z",
++            "state": "idle"
++          },
++          {
++            "id": "owner-glm-switch-first",
++            "title": "",
++            "updatedAt": "2026-12-09T12:16:11.836Z",
++            "state": "idle"
++          },
++          {
++            "id": "owner-glm-ownerless",
++            "title": "Ownerless synthetic",
++            "tags": {
++              "customTag": "kept"
++            },
++            "updatedAt": "2026-12-09T12:16:11.830Z",
++            "state": "idle"
++          },
++          {
++            "id": "owner-glm-second-thread",
++            "title": "",
++            "updatedAt": "2026-12-09T12:16:11.822Z",
++            "state": "idle"
++          },
++          {
++            "id": "owner-glm-first",
++            "title": "",
++            "updatedAt": "2026-12-09T12:16:11.753Z",
++            "state": "idle"
++          }
++        ]
++      }
++    }
++  ],
++  "threads": [
++    {
++      "id": "owner-glm-first",
++      "resourceId": "local",
++      "title": "",
++      "metadata": {
++        "ownerId": "local",
++        "createdBy": "mastra-code",
++        "currentModeId": "build",
++        "currentModelId": "openai/gpt-5.6-sol",
++        "modelPersistenceVersion": 2
++      },
++      "updatedAtTouched": true
++    },
++    {
++      "id": "owner-glm-foreign",
++      "resourceId": "owner-glm-foreign-resource",
++      "title": "Foreign synthetic",
++      "metadata": {
++        "ownerId": "someone-else"
++      },
++      "updatedAtTouched": false
++    },
++    {
++      "id": "owner-glm-ownerless",
++      "resourceId": "local",
++      "title": "Ownerless synthetic",
++      "metadata": {
++        "ownerId": "local",
++        "customTag": "kept"
++      },
++      "updatedAtTouched": true
++    },
++    {
++      "id": "owner-glm-second-thread",
++      "resourceId": "local",
++      "title": "",
++      "metadata": {
++        "ownerId": "local",
++        "createdBy": "mastra-code",
++        "currentModeId": "build",
++        "currentModelId": "openai/gpt-5.6-sol",
++        "modelPersistenceVersion": 2
++      },
++      "updatedAtTouched": true
++    },
++    {
++      "id": "owner-glm-switch-first",
++      "resourceId": "local",
++      "title": "",
++      "metadata": {
++        "ownerId": "mastra-code",
++        "createdBy": "mastra-code",
++        "currentModeId": "build",
++        "currentModelId": "openai/gpt-5.6-sol",
++        "modelPersistenceVersion": 2
++      },
++      "updatedAtTouched": true
++    },
++    {
++      "id": "owner-glm-switch-second",
++      "resourceId": "local",
++      "title": "",
++      "metadata": {
++        "ownerId": "local",
++        "createdBy": "mastra-code",
++        "currentModeId": "build",
++        "currentModelId": "openai/gpt-5.6-sol",
++        "factorySessionId": "owner-glm-switch",
++        "modelPersistenceVersion": 2
++      },
++      "updatedAtTouched": true
++    },
++    {
++      "id": "owner-glm-unstarted-thread",
++      "resourceId": "owner-glm-unstarted",
++      "title": "Unstarted session thread",
++      "metadata": {
++        "ownerId": "mastra-code"
++      },
++      "updatedAtTouched": false
++    }
++  ]
++}

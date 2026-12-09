@@ -1,0 +1,256 @@
+{
+  "requests": [
+    {
+      "name": "transfer_active_thread",
+      "status": 200,
+      "ms": 11,
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      }
+    },
+    {
+      "name": "transfer_repeat_same_owner",
+      "status": 200,
+      "ms": 4,
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      }
+    },
+    {
+      "name": "transfer_unknown_thread",
+      "status": 404,
+      "ms": 5,
+      "body": {
+        "error": "Thread not found"
+      }
+    },
+    {
+      "name": "transfer_unknown_session",
+      "status": 404,
+      "ms": 3,
+      "body": {
+        "error": "Thread not found"
+      }
+    },
+    {
+      "name": "transfer_unknown_controller",
+      "status": 404,
+      "ms": 3,
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "transfer_thread_of_unstarted_session",
+      "status": 500,
+      "ms": 13,
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "transfer_live_session_unrelated_thread",
+      "status": 404,
+      "ms": 3,
+      "body": {
+        "error": "Thread not found"
+      }
+    },
+    {
+      "name": "transfer_foreign_thread",
+      "status": 404,
+      "ms": 2,
+      "body": {
+        "error": "Thread not found"
+      }
+    },
+    {
+      "name": "transfer_removed_scope",
+      "status": 400,
+      "ms": 4,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "transfer_unrelated_origin",
+      "status": 401,
+      "ms": 1,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "transfer_bearer_token",
+      "status": 200,
+      "ms": 5,
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      }
+    },
+    {
+      "name": "transfer_session_thread",
+      "status": 200,
+      "ms": 9,
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      }
+    },
+    {
+      "name": "transfer_ownerless_thread",
+      "status": 200,
+      "ms": 5,
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      }
+    },
+    {
+      "name": "transfer_after_switch",
+      "status": 200,
+      "ms": 10,
+      "body": {
+        "ok": true,
+        "ownerId": "local"
+      }
+    },
+    {
+      "name": "list_after_transfer",
+      "status": 200,
+      "ms": 4,
+      "body": {
+        "threads": [
+          {
+            "id": "owner-glm-switch-second",
+            "title": "",
+            "tags": {
+              "factorySessionId": "owner-glm-switch"
+            },
+            "updatedAt": "2026-12-09T12:16:11.861Z",
+            "state": "idle"
+          },
+          {
+            "id": "owner-glm-switch-first",
+            "title": "",
+            "updatedAt": "2026-12-09T12:16:11.836Z",
+            "state": "idle"
+          },
+          {
+            "id": "owner-glm-ownerless",
+            "title": "Ownerless synthetic",
+            "tags": {
+              "customTag": "kept"
+            },
+            "updatedAt": "2026-12-09T12:16:11.830Z",
+            "state": "idle"
+          },
+          {
+            "id": "owner-glm-second-thread",
+            "title": "",
+            "updatedAt": "2026-12-09T12:16:11.822Z",
+            "state": "idle"
+          },
+          {
+            "id": "owner-glm-first",
+            "title": "",
+            "updatedAt": "2026-12-09T12:16:11.753Z",
+            "state": "idle"
+          }
+        ]
+      }
+    }
+  ],
+  "threads": [
+    {
+      "id": "owner-glm-first",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "local",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      },
+      "updatedAtTouched": true
+    },
+    {
+      "id": "owner-glm-foreign",
+      "resourceId": "owner-glm-foreign-resource",
+      "title": "Foreign synthetic",
+      "metadata": {
+        "ownerId": "someone-else"
+      },
+      "updatedAtTouched": false
+    },
+    {
+      "id": "owner-glm-ownerless",
+      "resourceId": "local",
+      "title": "Ownerless synthetic",
+      "metadata": {
+        "ownerId": "local",
+        "customTag": "kept"
+      },
+      "updatedAtTouched": true
+    },
+    {
+      "id": "owner-glm-second-thread",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "local",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      },
+      "updatedAtTouched": true
+    },
+    {
+      "id": "owner-glm-switch-first",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      },
+      "updatedAtTouched": true
+    },
+    {
+      "id": "owner-glm-switch-second",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "local",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "owner-glm-switch",
+        "modelPersistenceVersion": 2
+      },
+      "updatedAtTouched": true
+    },
+    {
+      "id": "owner-glm-unstarted-thread",
+      "resourceId": "owner-glm-unstarted",
+      "title": "Unstarted session thread",
+      "metadata": {
+        "ownerId": "mastra-code"
+      },
+      "updatedAtTouched": false
+    }
+  ]
+}
