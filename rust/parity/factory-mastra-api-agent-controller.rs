@@ -15,6 +15,8 @@ mod model;
 #[path = "factory-controller-workspace.rs"]
 mod workspace;
 
+#[path = "factory-controller-mode-glm.rs"]
+mod mode;
 #[path = "factory-controller-om-read-glm.rs"]
 mod om_read;
 
@@ -167,7 +169,9 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
             5 => *method == Method::POST,
             6 => *method == Method::GET,
             7 => {
-                (*method == Method::GET && segments[6] == "threads")
+                (*method == Method::GET && segments[6] == "mode")
+                    || (*method == Method::PUT && segments[6] == "mode")
+                    || (*method == Method::GET && segments[6] == "threads")
                     || (*method == Method::POST
                         && matches!(
                             segments[6],
@@ -351,6 +355,11 @@ pub(super) async fn handle(
         return original::proxy(State(original_state), request).await;
     }
     if request.method() == Method::GET
+        && let ["", "api", "agent-controller", _, "sessions", _, "mode"] = segments.as_slice()
+    {
+        return mode::method_not_found();
+    }
+    if request.method() == Method::GET
         && let [
             "",
             "api",
@@ -485,6 +494,31 @@ pub(super) async fn handle(
         && let Some(error) = validation_failure(contract, parsed_body.as_ref())
     {
         return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
+    }
+    if matches!(parts.method, Method::POST | Method::PUT)
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "mode",
+        ] = segments.as_slice()
+    {
+        return if parts.method == Method::POST {
+            mode::switch(
+                &registry,
+                &storage,
+                controller,
+                session,
+                parsed_body.as_ref(),
+                &parts.headers,
+            )
+            .await
+        } else {
+            mode::method_not_found()
+        };
     }
     if segments.get(3).is_some_and(|id| *id != "code") {
         let id = segments.get(3).copied().map_or("", |value| value);
