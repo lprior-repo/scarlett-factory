@@ -6,6 +6,9 @@ pub(super) use lifecycle::Registry;
 #[path = "factory-mastra-api-agent-controller-threads.rs"]
 mod threads;
 
+#[path = "factory-mastra-api-agent-controller-thread-messages.rs"]
+mod thread_messages;
+
 #[path = "factory-mastra-api-agent-controller-stream.rs"]
 mod stream;
 
@@ -246,6 +249,30 @@ pub(super) async fn handle(
             &registry,
             controller_id,
             session_id,
+            request,
+        )
+        .await;
+    }
+    if request.method() == Method::GET
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller_id,
+            "sessions",
+            session_id,
+            "threads",
+            thread_id,
+            "messages",
+        ] = segments.as_slice()
+    {
+        return thread_messages::handle(
+            original_state,
+            storage,
+            &registry,
+            controller_id,
+            session_id,
+            thread_id,
             request,
         )
         .await;
