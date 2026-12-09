@@ -292,6 +292,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "needs the disposable lab started by replay-controller-thread-delete.sh"]
     async fn failures_match_the_pinned_thread_delete() {
         let rows = rows();
         let registry = registry();
@@ -337,6 +338,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "needs the disposable lab started by replay-controller-thread-delete.sh"]
     async fn bound_and_unbound_match_the_pinned_thread_delete() {
         let rows = rows();
         let registry = registry();
