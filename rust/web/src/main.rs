@@ -31,6 +31,7 @@ use new_session::{CardNewSession, NewSession, UserNewSession};
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 enum Route {
+    #[layout(AppShell)]
     #[route("/")]
     Home {},
     #[route("/onboarding")]
@@ -217,6 +218,10 @@ enum Route {
 }
 
 fn main() {
+    #[cfg(target_arch = "wasm32")]
+    std::panic::set_hook(Box::new(|panic| {
+        web_sys::console::error_1(&panic.to_string().into());
+    }));
     settings::apply_stored_theme();
     dioxus::launch(App);
 }
@@ -225,6 +230,14 @@ fn main() {
 fn App() -> Element {
     let features = use_resource(api::features);
     use_context_provider(|| features);
+    rsx! {
+        document::Stylesheet { href: asset!("/assets/factory.css") }
+        Router::<Route> {}
+    }
+}
+
+#[component]
+fn AppShell() -> Element {
     let is_open = use_signal(|| false);
 
     use_effect(move || {
@@ -232,8 +245,7 @@ fn App() -> Element {
     });
 
     rsx! {
-        document::Stylesheet { href: asset!("/assets/factory.css") }
-        Router::<Route> {}
+        Outlet::<Route> {}
         command_palette::CommandPalette { is_open }
     }
 }

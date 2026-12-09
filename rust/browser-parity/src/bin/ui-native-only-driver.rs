@@ -73,6 +73,78 @@ fn driver_call(
     Ok(parsed.get("value").cloned().unwrap_or(parsed))
 }
 
+fn verify_onboarding(driver: &ChromeDriver, client: &Client, session_id: &str) -> Res<()> {
+    let endpoint = format!("/session/{session_id}/execute/sync");
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let ready = driver_call(
+            driver,
+            client,
+            Method::POST,
+            &endpoint,
+            Some(json!({
+                "script": "return location.pathname === '/onboarding' && document.querySelector('[data-testid=onboarding]')?.innerText.includes('Create a factory');",
+                "args": [],
+            })),
+        )?;
+        if ready.as_bool() == Some(true) {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            let errors = driver_call(
+                driver,
+                client,
+                Method::POST,
+                &format!("/session/{session_id}/log"),
+                Some(json!({"type": "browser"})),
+            )?;
+            return Err(format!("Factory onboarding did not render: {errors}").into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn verify_shortcut(driver: &ChromeDriver, client: &Client, session_id: &str) -> Res<()> {
+    let actions = format!("/session/{session_id}/actions");
+    let script = format!("/session/{session_id}/execute/sync");
+    let key = |kind, value| json!({"type": kind, "value": value});
+    let send = |keys: &[Value]| {
+        driver_call(
+            driver,
+            client,
+            Method::POST,
+            &actions,
+            Some(json!({"actions": [{"type": "key", "id": "keyboard", "actions": keys}]})),
+        )
+    };
+    let palette_state = || {
+        driver_call(
+            driver,
+            client,
+            Method::POST,
+            &script,
+            Some(json!({
+                "script": "const dialog = document.querySelector('[role=dialog][aria-label=\"Command palette\"]'); return dialog ? (dialog.contains(document.activeElement) ? 'focused' : 'open') : 'closed';",
+                "args": [],
+            })),
+        )
+    };
+    send(&[
+        key("keyDown", "\u{e009}"),
+        key("keyDown", "k"),
+        key("keyUp", "k"),
+        key("keyUp", "\u{e009}"),
+    ])?;
+    if palette_state()?.as_str() != Some("focused") {
+        return Err("Ctrl+K did not open and focus the command palette".into());
+    }
+    send(&[key("keyDown", "\u{e00c}"), key("keyUp", "\u{e00c}")])?;
+    if palette_state()?.as_str() != Some("closed") {
+        return Err("Escape did not close the command palette".into());
+    }
+    Ok(())
+}
+
 fn main() -> Res<()> {
     let args: Vec<String> = env::args().collect();
     let port: u16 = args[1].parse()?;
@@ -92,7 +164,7 @@ fn main() -> Res<()> {
             "alwaysMatch": {
                 "browserName": "chrome",
                 "acceptInsecureCerts": true,
-                "goog:loggingPrefs": {"performance": "ALL"},
+                "goog:loggingPrefs": {"performance": "ALL", "browser": "ALL"},
                 "goog:chromeOptions": {
                     "binary": CHROMIUM,
                     "args": [
@@ -107,7 +179,7 @@ fn main() -> Res<()> {
         }
     });
     let session = driver_call(&driver, &client, Method::POST, "/session", Some(caps))?;
-    let session_id = session["sessionId"].as_str().expect("session id").to_string();
+    let session_id = session["sessionId"].as_str().ok_or("missing session id")?;
     println!("ChromeDriver session: {}", session_id);
 
     let base = format!("http://127.0.0.1:{}", port);
@@ -132,7 +204,24 @@ fn main() -> Res<()> {
             &format!("/session/{}/url", session_id),
             Some(json!({"url": url})),
         )?;
-        std::thread::sleep(Duration::from_secs(2));
+        if *name == "home" {
+            verify_onboarding(&driver, &client, session_id)?;
+            verify_shortcut(&driver, &client, session_id)?;
+            let screenshot = driver_call(
+                &driver,
+                &client,
+                Method::GET,
+                &format!("/session/{session_id}/screenshot"),
+                None,
+            )?;
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(screenshot.as_str().ok_or("missing onboarding screenshot")?)?;
+            let path = std::path::Path::new(output).with_extension("png");
+            std::fs::write(&path, png)?;
+            println!("Onboarding rendered: {}", path.display());
+        } else {
+            std::thread::sleep(Duration::from_secs(2));
+        }
 
         let logs = driver_call(
             &driver,

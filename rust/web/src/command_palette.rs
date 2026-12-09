@@ -180,7 +180,11 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
                         r#type: "text",
                         placeholder: "Type a command or search...",
                         value: query(),
-                        autofocus: true,
+                        onmounted: move |event: MountedEvent| async move {
+                            if let Err(error) = event.data().set_focus(true).await {
+                                tracing::warn!(?error, "Could not focus command search");
+                            }
+                        },
                         oninput: move |e| {
                             query.set(e.value());
                             active.set(0);
