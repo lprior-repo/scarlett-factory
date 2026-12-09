@@ -16,4 +16,5 @@ pub mod run_audit;
 pub mod run_audit_session;
 pub mod run_ledger;
 pub mod sse;
+pub mod session_sse;
 pub mod transcript;
