@@ -55,7 +55,9 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     }
     let mut response = next.run(request).await;
     if is_head {
-        *response.body_mut() = Body::empty();
+        *response.body_mut() = Body::from_stream(futures_util::stream::empty::<
+            Result<axum::body::Bytes, std::convert::Infallible>,
+        >());
     }
     response
 }

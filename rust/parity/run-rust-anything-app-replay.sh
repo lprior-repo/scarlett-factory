@@ -5,12 +5,13 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 source_cases="$repo/rust/app-cases"
 target_dir=${CARGO_TARGET_DIR:-"$HOME/.cache/scarlett-rust-anything-gate-target"}
 build=${SCARLETT_NATIVE_BINARY:-"$target_dir/debug/dev"}
+ui_dist=${MASTRACODE_UI_DIST:-}
 port=${SCARLETT_REPLAY_PORT:-43119}
 timeout=${SCARLETT_REPLAY_TIMEOUT:-60}
 case_name=
 
 usage() {
-  printf 'Usage: %s [--build PATH] [--port PORT] [--timeout SECONDS] [--case NAME]\n' "$0" >&2
+  printf 'Usage: %s [--build PATH] [--ui-dist DIR] [--port PORT] [--timeout SECONDS] [--case NAME]\n' "$0" >&2
 }
 
 while (($#)); do
@@ -18,6 +19,11 @@ while (($#)); do
     --build)
       (($# >= 2)) || { usage; exit 2; }
       build=$2
+      shift 2
+      ;;
+    --ui-dist)
+      (($# >= 2)) || { usage; exit 2; }
+      ui_dist=$2
       shift 2
       ;;
     --port)
@@ -51,9 +57,24 @@ build=$(realpath -e -- "$build")
 [[ -x $build ]] || { printf 'Native build is not executable: %s\n' "$build" >&2; exit 2; }
 [[ -f $source_cases/rust-anything.json ]] || { printf 'Missing app recording: %s\n' "$source_cases/rust-anything.json" >&2; exit 2; }
 
+ui_env=()
+if [[ -z $ui_dist && ( -z $case_name || $case_name == factory-ui ) ]]; then
+  printf 'Replaying factory-ui requires --ui-dist DIR or MASTRACODE_UI_DIST.\n' >&2
+  exit 2
+fi
+if [[ -n $ui_dist ]]; then
+  ui_dist=$(realpath -e -- "$ui_dist") || exit 2
+  [[ -f $ui_dist/index.html && -s $ui_dist/index.html ]] || {
+    printf 'Missing UI index.html in %s\n' "$ui_dist" >&2
+    exit 2
+  }
+  ui_env=(--setenv MASTRACODE_UI_DIST "$ui_dist")
+fi
+
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   runner_args=(--build "$build" --port "$port" --timeout "$timeout")
   [[ -z $case_name ]] || runner_args+=(--case "$case_name")
+  [[ -z $ui_dist ]] || runner_args+=(--ui-dist "$ui_dist")
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "${runner_args[@]}"
 fi
 
@@ -159,6 +180,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv DATABASE_URL "$database_url" \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes \
   --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
+  "${ui_env[@]}" \
   --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   --setenv FACTORY_STATE_SECRET scarlett-isolated-recording \
   --setenv MASTRA_TELEMETRY_DISABLED 1 \

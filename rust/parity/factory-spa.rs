@@ -209,30 +209,17 @@ impl UiDist {
         {
             let immutable = nested && first == Some(Component::Normal("assets".as_ref()));
             let vite_index = relative == "index.html";
-            return serve_file(file, name, immutable, method, vite_index, false).map(Some);
+            return serve_file(file, name, immutable, method, vite_index).map(Some);
         }
 
         if allow_vite_html_fallback && (raw == "/" || html_navigation) {
-            return self.serve_index(method, true, false).await.map(Some);
+            let file = self
+                .open_file("index.html")
+                .await?
+                .ok_or(AssetError::IndexMissing)?;
+            return serve_file(file, "index.html", false, method, true).map(Some);
         }
         Ok(None)
-    }
-
-    pub async fn serve_fallback_index(&self, method: &Method) -> Result<Response, AssetError> {
-        self.serve_index(method, false, true).await
-    }
-
-    async fn serve_index(
-        &self,
-        method: &Method,
-        vite_index: bool,
-        head_body: bool,
-    ) -> Result<Response, AssetError> {
-        let file = self
-            .open_file("index.html")
-            .await?
-            .ok_or(AssetError::IndexMissing)?;
-        serve_file(file, "index.html", false, method, vite_index, head_body)
     }
 
     async fn open_file(&self, relative: &str) -> Result<Option<OpenedFile>, AssetError> {
@@ -356,9 +343,8 @@ fn serve_file(
     immutable: bool,
     method: &Method,
     vite_index: bool,
-    head_body: bool,
 ) -> Result<Response, AssetError> {
-    let body = if *method == Method::HEAD && !head_body {
+    let body = if *method == Method::HEAD {
         Body::empty()
     } else {
         Body::from_stream(ReaderStream::new(tokio::fs::File::from_std(opened.file)))
@@ -383,12 +369,10 @@ fn serve_file(
     } else {
         response.header(header::CACHE_CONTROL, cache)
     };
-    let response = if *method == Method::HEAD && head_body {
-        response
-    } else {
-        response.header(header::CONTENT_LENGTH, opened.length)
-    };
-    response.body(body).map_err(AssetError::Response)
+    response
+        .header(header::CONTENT_LENGTH, opened.length)
+        .body(body)
+        .map_err(AssetError::Response)
 }
 
 fn bad_request() -> Result<Response, AssetError> {
@@ -568,15 +552,6 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn generic_fallback_index_keeps_hono_catch_all_headers() -> TestResult {
-        let (_tree, dist) = fixture().await?;
-        let response = dist.serve_fallback_index(&Method::GET).await?;
-        assert_eq!(response.headers()[header::CONTENT_TYPE], "text/html");
-        assert!(!response.headers().contains_key(header::CACHE_CONTROL));
-        assert_eq!(body_text(response).await?, "<main>shell</main>");
-        Ok(())
-    }
     #[tokio::test]
     async fn server_owned_paths_pass_through_without_vite_permission() -> TestResult {
         let (_tree, dist) = fixture().await?;

@@ -166,8 +166,6 @@ async fn serve_ui(
     if let Some(response) = units::login_redirect(&request) {
         return response;
     }
-    let allow_spa_fallback =
-        units::should_serve_spa_fallback(request.method(), request.uri().path(), request.headers());
     let allow_vite_html_fallback = if mcp_enabled {
         units::should_serve_vite_html_fallback(
             request.method(),
@@ -191,11 +189,6 @@ async fn serve_ui(
             mcp_enabled,
         )
         .await;
-    let spa_fallback = matches!(&served, Ok(None)) && allow_spa_fallback;
-    let served = match served {
-        Ok(None) if spa_fallback => dist.serve_fallback_index(request.method()).await.map(Some),
-        response => response,
-    };
     match served {
         Ok(Some(mut response)) => {
             if !local_ui_request(&request) {

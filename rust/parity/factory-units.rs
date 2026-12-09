@@ -393,13 +393,6 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::original::{self, Original};
-pub(crate) fn should_serve_spa_fallback(
-    method: &axum::http::Method,
-    path: &str,
-    request_headers: &HeaderMap,
-) -> bool {
-    factory_route_registry::should_serve_spa_fallback(method, path, request_headers)
-}
 pub(crate) fn should_serve_vite_html_fallback(
     method: &axum::http::Method,
     path: &str,

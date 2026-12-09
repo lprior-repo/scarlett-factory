@@ -63,8 +63,8 @@ mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/tmp"
 initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
 status=0
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
-  --proc /proc --dev /dev \
-  --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv TMPDIR "$LAB/tmp" \
+  --bind "$LAB/tmp" /tmp --proc /proc --dev /dev \
+  --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv TMPDIR /tmp \
   --setenv BINARY "$BINARY" --setenv DIST "$DIST" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
   --setenv BP_BIN_DIR "$BP_BIN_DIR" \
   /bin/bash "$ROOT/run-ui-native-only-smoke.sh" --inner || status=$?

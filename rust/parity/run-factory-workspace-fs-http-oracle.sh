@@ -88,17 +88,19 @@ printf '%s\n' \
 
 start_app() {
   local mode=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
+  local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   if [[ $mode == original ]]; then
     env -i PATH="$PATH" HOME="$HOME" TZ=UTC PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
       DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_rust_parity \
       SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
-      FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       FACTORY_STATE_SECRET=workspace-fs-local-only PORT=4127 HOST=127.0.0.1 \
       setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
   else
     setsid env -i PATH=/nonexistent HOME="$HOME" TZ=UTC \
       DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes PORT=4127 \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       "$PROBE" >"$log" 2>&1 &
   fi
   server=$!

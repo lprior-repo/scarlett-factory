@@ -56,7 +56,7 @@ run_inner() {
     case $mode in
       preflight) args+=(-H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: Authorization,Content-Type') ;;
       spa-html|html-no-spa) args+=(-H 'Accept: text/html') ;;
-      spa-json) args+=(-H 'Accept: application/json') ;;
+      spa-json|welcome-json) args+=(-H 'Accept: application/json') ;;
       spa-json-zero) args+=(-H 'Accept: application/json;q=0') ;;
       spa-json-half) args+=(-H 'Accept: application/json;q=0.5') ;;
     esac
@@ -89,7 +89,7 @@ run_inner() {
     capture "knowledge-search-$suffix" GET /web/factory/projects/00000000-0000-4000-8000-000000000001/knowledge/search spa
     capture "knowledge-activity-$suffix" GET /web/factory/projects/00000000-0000-4000-8000-000000000001/knowledge/activity spa
     capture "root-$suffix" GET / spa
-    capture "random-$suffix" GET /__route-registry-absent__ spa
+    capture "random-$suffix" GET /__route-registry-absent__
     capture "api-unknown-$suffix" GET /api/__route-registry-absent__
     capture "api-html-$suffix" GET /api/__route-registry-absent__ html-no-spa
     capture "web-unknown-$suffix" GET /web/__route-registry-absent__ spa
@@ -101,7 +101,7 @@ run_inner() {
     capture "connect-unknown-$suffix" GET /connect/__route-registry-absent__ spa
     capture "health-unknown-$suffix" GET /health/__route-registry-absent__ spa
     capture "accept-html-$suffix" GET /accept-test-missing spa-html
-    capture "accept-json-$suffix" GET /accept-test-missing spa-json
+    capture "accept-json-$suffix" GET /accept-test-missing welcome-json
     capture "dot-js-$suffix" GET /__route-registry-absent__.js
     capture "dot-js-html-$suffix" GET /__route-registry-absent__.js spa-html
     capture "openapi-$suffix" GET /openapi.json
@@ -136,7 +136,7 @@ run_inner() {
   for name in knowledge-tree knowledge-page knowledge-search knowledge-activity random root api-unknown api-html web-unknown web-html web-json web-json-zero web-json-half auth-unknown connect-unknown health-unknown accept-html accept-json dot-js dot-js-html openapi swagger html-extension method-mismatch unknown-delete unknown-post unknown-head trailing-slash api-workflows api-workflows-slash api-vector-indexes api-vector-indexes-slash api-agent-builder api-agent-builder-slash web-root web-root-slash api-boards api-boards-slash encoded options; do
     diff -u "$LAB/$name-original.record" "$LAB/$name-native.record"
     case $name in
-      knowledge-tree|knowledge-page|knowledge-search|knowledge-activity|random|root|web-unknown|web-html|web-json-zero|auth-unknown|connect-unknown|health-unknown|accept-html|accept-json|dot-js-html|html-extension|unknown-head|trailing-slash|web-root|web-root-slash|encoded) ;;
+      knowledge-tree|knowledge-page|knowledge-search|knowledge-activity|root|web-unknown|web-html|web-json-zero|auth-unknown|connect-unknown|health-unknown|accept-html|dot-js-html|html-extension|unknown-head|trailing-slash|web-root|web-root-slash|encoded) ;;
       *) cmp "$LAB/$name-original.body" "$LAB/$name-native.body" ;;
     esac
     printf 'PASS %s\n' "$name"
@@ -167,10 +167,14 @@ else
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
   chmod 700 "$LAB"
   trap 'rm -rf "$LAB"' EXIT
-  mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
+  mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/app"
+  cp -as -- "$APP/." "$LAB/app/"
+  APP="$LAB/app"
+  [[ ! -L $APP/.mastra ]] || unlink "$APP/.mastra"
+  mkdir -p "$APP/.mastra" "$APP/src/mastra/public"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
-    --ro-bind / / --bind "$ROOT" "$ROOT" --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
+    --ro-bind / / --bind "$LAB" "$LAB" \
     --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
     --setenv DIOXUS_UI_DIST "$DIOXUS_UI_DIST" \
