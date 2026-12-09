@@ -1,0 +1,465 @@
+{
+  "requests": [
+    {
+      "name": "create_switch-glm-live_switch-glm-live-first",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "switch-glm-live",
+        "resourceId": "local",
+        "threadId": "switch-glm-live-first"
+      }
+    },
+    {
+      "name": "switch_to_stored",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_repeat_same",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_back_first",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_missing_thread",
+      "status": 500,
+      "body": {
+        "error": "Thread not found: switch-glm-missing"
+      }
+    },
+    {
+      "name": "switch_foreign_thread",
+      "status": 500,
+      "body": {
+        "error": "Thread not found: switch-glm-foreign"
+      }
+    },
+    {
+      "name": "switch_unreachable_thread",
+      "status": 500,
+      "body": {
+        "error": "Thread not found: switch-glm-unreachable"
+      }
+    },
+    {
+      "name": "switch_absent_session",
+      "status": 404,
+      "body": {
+        "error": "No session \"switch-glm-absent\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "switch_cold_session_thread",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_cold_session_foreign",
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "switch_unknown_controller",
+      "status": 404,
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "switch_removed_scope",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "switch_missing_thread_id",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "threadId",
+            "message": "Invalid input: expected string, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "switch_number_thread_id",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "threadId",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "switch_null_thread_id",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "threadId",
+            "message": "Invalid input: expected string, received null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "switch_empty_thread_id",
+      "status": 500,
+      "body": {
+        "error": "Thread not found: "
+      }
+    },
+    {
+      "name": "switch_unknown_fields",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_unrelated_origin",
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "switch_bearer_token",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "state_after_switch",
+      "status": 404,
+      "body": {
+        "error": "No session \"switch-glm-live}\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "create_switch-glm-events_switch-glm-events-a",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "switch-glm-events",
+        "resourceId": "local",
+        "threadId": "switch-glm-events-a"
+      }
+    },
+    {
+      "name": "create_switch-glm-events-sibling_switch-glm-events-b",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "switch-glm-events-sibling",
+        "resourceId": "local",
+        "threadId": "switch-glm-events-b"
+      }
+    },
+    {
+      "name": "seed_model_a",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_a_stored_cold",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_a_back",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "seed_low_again",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_b",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_a",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "switch_stored",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "stream_switch_full",
+      "status": 200,
+      "body": [
+        ": connected",
+        {
+          "type": "follow_up_queued",
+          "count": 0
+        },
+        {
+          "type": "model_changed",
+          "modelId": "openai/gpt-5.6-sol",
+          "thinkingLevel": "low"
+        },
+        {
+          "type": "state_changed",
+          "state": {
+            "projectPath": "",
+            "projectName": "",
+            "factoryOrgUnresolved": true,
+            "skipGlobalInstructions": true,
+            "configDir": ".mastracode",
+            "gitBranch": "",
+            "cavemanObservations": false,
+            "observeAttachments": "auto",
+            "yolo": true,
+            "smartEditing": true,
+            "tasks": [],
+            "sandboxAllowedPaths": [],
+            "pluginSkillPaths": [],
+            "pluginCommandPaths": [],
+            "pluginInstructions": [],
+            "activePlan": null
+          },
+          "changedKeys": [
+            "observerModelSelection",
+            "reflectorModelSelection",
+            "observationThreshold",
+            "reflectionThreshold",
+            "thinkingLevel",
+            "notifications",
+            "permissionRules"
+          ]
+        },
+        {
+          "type": "follow_up_queued",
+          "count": 0
+        },
+        {
+          "type": "thread_changed",
+          "threadId": "switch-glm-events-b",
+          "previousThreadId": "switch-glm-events-a"
+        },
+        {
+          "type": "follow_up_queued",
+          "count": 0
+        },
+        {
+          "type": "follow_up_queued",
+          "count": 0
+        },
+        {
+          "type": "follow_up_queued",
+          "count": 0
+        },
+        {
+          "type": "follow_up_queued",
+          "count": 0
+        },
+        {
+          "type": "state_changed",
+          "state": {
+            "projectPath": "",
+            "projectName": "",
+            "factoryOrgUnresolved": true,
+            "skipGlobalInstructions": true,
+            "configDir": ".mastracode",
+            "gitBranch": "",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "cavemanObservations": false,
+            "observeAttachments": "auto",
+            "yolo": true,
+            "permissionRules": {
+              "categories": {},
+              "tools": {}
+            },
+            "smartEditing": true,
+            "notifications": "off",
+            "tasks": [],
+            "sandboxAllowedPaths": [],
+            "pluginSkillPaths": [],
+            "pluginCommandPaths": [],
+            "pluginInstructions": [],
+            "activePlan": null,
+            "observerModelSelection": "auto",
+            "reflectorModelSelection": "auto"
+          },
+          "changedKeys": [
+            "observationThreshold",
+            "reflectionThreshold"
+          ]
+        },
+        {
+          "type": "state_changed",
+          "state": {
+            "projectPath": "",
+            "projectName": "",
+            "factoryOrgUnresolved": true,
+            "skipGlobalInstructions": true,
+            "configDir": ".mastracode",
+            "gitBranch": "",
+            "observerModelSelection": "auto",
+            "reflectorModelSelection": "auto",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "cavemanObservations": false,
+            "observeAttachments": "auto",
+            "thinkingLevel": "low",
+            "yolo": true,
+            "permissionRules": {
+              "categories": {},
+              "tools": {}
+            },
+            "smartEditing": true,
+            "notifications": "off",
+            "tasks": [],
+            "sandboxAllowedPaths": [],
+            "pluginSkillPaths": [],
+            "pluginCommandPaths": [],
+            "pluginInstructions": [],
+            "activePlan": null
+          },
+          "changedKeys": [
+            "thinkingLevel"
+          ]
+        },
+        {
+          "type": "model_changed",
+          "modelId": "synthetic/before",
+          "thinkingLevel": "low"
+        },
+        {
+          "type": "follow_up_queued",
+          "count": 0
+        }
+      ]
+    }
+  ],
+  "threads": [
+    {
+      "id": "switch-glm-bare",
+      "resourceId": "local",
+      "title": "Bare synthetic",
+      "metadata": {}
+    },
+    {
+      "id": "switch-glm-events-a",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "thinkingLevel": "low",
+        "currentModelId": "synthetic/before",
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000,
+        "modelPersistenceVersion": 2
+      }
+    },
+    {
+      "id": "switch-glm-events-b",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      }
+    },
+    {
+      "id": "switch-glm-foreign",
+      "resourceId": "switch-glm-foreign-resource",
+      "title": "Foreign synthetic",
+      "metadata": {
+        "currentModelId": "synthetic/foreign"
+      }
+    },
+    {
+      "id": "switch-glm-live-first",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      }
+    },
+    {
+      "id": "switch-glm-stored",
+      "resourceId": "local",
+      "title": "Stored synthetic",
+      "metadata": {
+        "customTag": "kept",
+        "currentModeId": "build",
+        "thinkingLevel": "high",
+        "currentModelId": "synthetic/stored",
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000,
+        "modelPersistenceVersion": 2
+      }
+    },
+    {
+      "id": "switch-glm-unreachable",
+      "resourceId": "switch-glm-unreachable-resource",
+      "title": "Unreachable synthetic",
+      "metadata": {
+        "currentModelId": "synthetic/hidden"
+      }
+    }
+  ]
+}
