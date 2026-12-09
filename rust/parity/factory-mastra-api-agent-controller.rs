@@ -358,8 +358,12 @@ pub(super) async fn handle(
     if !no_session_route {
         return original::proxy(State(original_state), request).await;
     }
+    if !matches!(&original_state, Original::Disabled) {
+        return original::proxy(State(original_state), request).await;
+    }
     if request.method() == Method::GET
         && let ["", "api", "agent-controller", _, "sessions", _, "mode"] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
     {
         return mode::method_not_found();
     }
@@ -509,6 +513,7 @@ pub(super) async fn handle(
             session,
             "mode",
         ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
     {
         return if parts.method == Method::POST {
             mode::switch(
