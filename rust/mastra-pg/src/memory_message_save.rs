@@ -63,6 +63,92 @@ pub async fn save_messages(
     echo_saved(messages, &owners)
 }
 
+/// Saves every message of `thread_id`/`resource_id` in one transaction and returns the echo.
+/// The thread row is locked first, so a thread moved to another resource after the lock is
+/// taken cannot receive writes; a message id already stored for any other thread or resource
+/// is left untouched and fails the whole batch.
+pub(crate) async fn save_owned_messages(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+    messages: &[NewMessage<'_>],
+    fence: Option<RunWriteFence<'_>>,
+) -> Result<Vec<SavedMessage>, MemoryThreadError> {
+    let owners = check_inputs(messages)?;
+    let mut tx = pool.begin().await?;
+    if let Some(fence) = fence {
+        assert_claim_fence(&mut tx, FENCES, fence, "saveMessages").await?;
+    }
+    lock_owned_thread(&mut tx, thread_id, resource_id).await?;
+    for (message, (thread_id, resource_id)) in messages.iter().zip(&owners) {
+        upsert_owned_message(&mut tx, message, thread_id, resource_id).await?;
+    }
+    bump_threads(
+        &mut tx,
+        &distinct_threads(owners.iter().map(|(t, _)| (*t).to_owned()).collect()),
+    )
+    .await?;
+    tx.commit().await?;
+    echo_saved(messages, &owners)
+}
+
+/// Fails unless the thread exists and belongs to `resource_id`; holds its row lock.
+async fn lock_owned_thread(
+    tx: &mut Transaction<'_, Postgres>,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<(), MemoryThreadError> {
+    let sql = r#"SELECT 1 FROM public.mastra_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE"#;
+    let owned: Option<i32> = sqlx::query_scalar(&sql)
+        .bind(thread_id)
+        .bind(resource_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    match owned {
+        Some(_) => Ok(()),
+        None => Err(MemoryThreadError::ResourceMismatch {
+            thread_id: thread_id.to_owned(),
+        }),
+    }
+}
+
+/// Like [`upsert_message`], but an existing row is updated only when it already carries the
+/// same thread and resource; otherwise the statement updates nothing and the batch fails.
+async fn upsert_owned_message(
+    tx: &mut Transaction<'_, Postgres>,
+    message: &NewMessage<'_>,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<(), MemoryThreadError> {
+    let sql = format!(
+        r#"INSERT INTO {MESSAGES}
+               (id, thread_id, content, role, type, "resourceId", "createdAt", "createdAtZ")
+           VALUES ($1, $2, $3, $4, $5, $6, ($7::timestamptz AT TIME ZONE 'UTC'), $7::timestamptz)
+           ON CONFLICT (id) DO UPDATE SET
+               thread_id = EXCLUDED.thread_id, content = EXCLUDED.content,
+               role = EXCLUDED.role, type = EXCLUDED.type, "resourceId" = EXCLUDED."resourceId"
+           WHERE {MESSAGES}.thread_id = EXCLUDED.thread_id
+               AND {MESSAGES}."resourceId" IS NOT DISTINCT FROM EXCLUDED."resourceId""#
+    );
+    let saved = sqlx::query(&sql)
+        .bind(message.id)
+        .bind(thread_id)
+        .bind(content_text(&JsValue::from(message.content)))
+        .bind(message.role)
+        .bind(message.msg_type.unwrap_or("v2"))
+        .bind(resource_id)
+        .bind(message.created_at)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+    match saved {
+        1 => Ok(()),
+        _ => Err(MemoryThreadError::MessageOwnedElsewhere {
+            message_id: message.id.to_owned(),
+        }),
+    }
+}
+
 /// Returns each message's `(threadId, resourceId)`. Only the first message may name the
 /// missing thread as "Thread ID is required"; later ones get the generic unexpected-error text.
 fn check_inputs<'a>(
