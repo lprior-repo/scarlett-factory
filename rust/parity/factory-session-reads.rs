@@ -18,6 +18,8 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub(super) enum Read {
     /// The session guard's `404 {"error":"Session not found"}`.
     Denied,
+    /// The handler's `404 {"error":"Thread not found"}` for a missing or foreign thread.
+    ThreadNotFound,
     Native(Value),
     UseOriginal,
 }
@@ -40,7 +42,7 @@ struct MessageRow {
     content: String,
     role: String,
     kind: Option<String>,
-    created_at_z: Option<DateTime<Utc>>,
+    created_at_z: DateTime<Utc>,
     thread_id: String,
     resource_id: String,
     total: i64,
@@ -74,7 +76,8 @@ const PROJECT_SQL: &str =
 // `LIMIT NULL` is no limit, which is `perPage=false`. The scalar subquery is the same total
 // Mastra's `#fetchMessagePage` reads, in the same statement and snapshot as the page.
 const PAGE_SQL: &str = "SELECT id, content::text AS content, role, type AS kind, \
-    \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
+    COALESCE(\"createdAtZ\", \"createdAt\" AT TIME ZONE 'UTC') AS created_at_z, thread_id, \
+    \"resourceId\" AS resource_id, \
     (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
     FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
     ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT $3 OFFSET $4";
@@ -99,14 +102,14 @@ pub(super) async fn get<'a>(
         return Ok(Read::UseOriginal);
     }
     let Some(thread) = thread_row(pool, thread_id).await? else {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     };
     if thread
         .resource_id
         .as_deref()
         .is_some_and(|owner| owner != resource)
     {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     }
 
     let (limit, offset) = match query.per_page {
@@ -140,16 +143,14 @@ pub(super) async fn get<'a>(
 
     // SQL selects the page by createdAt; Mastra sorts the selected page by the
     // effective wire timestamp, which can differ from the SQL sort column.
-    rows.sort_unstable_by_key(|row| Reverse(row.created_at_z.map(|at| at.timestamp_millis())));
+    rows.sort_unstable_by_key(|row| Reverse(row.created_at_z.timestamp_millis()));
     let mut messages = Vec::with_capacity(rows.len());
     let mut previous = None;
     for row in &rows {
-        let Some(created) = row.created_at_z else {
-            return Ok(Read::UseOriginal);
-        };
+        let created = row.created_at_z;
         let millis = created.timestamp_millis();
         // A millisecond tie uses the original's locale-sensitive ID comparison.
-        if previous == Some(millis) || !matches!(row.role.as_str(), "user" | "assistant") {
+        if previous == Some(millis) || !declared_role(&row.role) {
             return Ok(Read::UseOriginal);
         }
         previous = Some(millis);
@@ -296,24 +297,30 @@ pub(super) async fn reaches_resource(
         .await
 }
 
-/// Accept exactly the v2 single-text shape and retain its stored JSON key order.
+/// The original's response role enum; a row whose role falls outside it is left to the original.
+fn declared_role(role: &str) -> bool {
+    matches!(role, "user" | "assistant" | "system" | "tool" | "signal")
+}
+
+/// Accept the v2 message-content shape and retain its stored JSON key order.
 fn canonical_content(raw: &str) -> Option<Value> {
     let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
         return None;
     };
-    if map.len() != 2 || map.get("format") != Some(&json!(2)) {
+    if map.get("format") != Some(&json!(2)) {
         return None;
     }
     let Some(Value::Array(parts)) = map.get("parts") else {
         return None;
     };
-    let [Value::Object(part)] = parts.as_slice() else {
-        return None;
-    };
-    if part.len() != 2 || part.get("type") != Some(&json!("text")) {
-        return None;
+    for part in parts {
+        let Value::Object(part) = part else {
+            return None;
+        };
+        if !matches!(part.get("type"), Some(Value::String(_))) {
+            return None;
+        }
     }
-    part.get("text")?.as_str()?;
     Some(Value::Object(map))
 }
 
