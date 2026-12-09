@@ -47,17 +47,42 @@ pub enum ControllerEvent {
         id: String,
         role: String,
     },
-    /// A text delta for the message `id`. Other update kinds are `Other` on
-    /// the message update; only text is accumulated into the transcript.
     TextDelta {
         id: String,
         delta: String,
+    },
+    ReasoningDelta {
+        id: String,
+        index: u64,
+        delta: String,
+    },
+    MessagePart {
+        id: String,
+        index: u64,
+        part: Value,
     },
     MessageUpdate {
         id: String,
     },
     MessageEnd {
         id: String,
+    },
+    ToolStart {
+        tool_call_id: String,
+        tool_name: String,
+        args: Value,
+    },
+    ToolEnd {
+        tool_call_id: String,
+        result: Value,
+        is_error: bool,
+        denied: bool,
+    },
+    ToolSuspended {
+        tool_call_id: String,
+    },
+    ToolSuspensionCancelled {
+        tool_call_id: String,
     },
     UsageUpdate {
         usage: Vec<(String, f64)>,
@@ -66,7 +91,7 @@ pub enum ControllerEvent {
         message: String,
     },
     AgentEnd {
-        reason: String,
+        reason: Option<String>,
     },
     /// Any other event type, kept by name.
     Other {
@@ -88,19 +113,31 @@ pub fn decode(payload: &Value) -> Result<ControllerEvent, StreamError> {
                 role: str_field(message, "role")?.to_owned(),
             }
         }
-        "message_update" => {
-            let id = str_field(payload, "id")?.to_owned();
-            let inner = object(payload, "event")?;
-            match str_field(inner, "type")? {
-                "text-delta" => ControllerEvent::TextDelta {
-                    id,
-                    delta: str_field(inner, "delta")?.to_owned(),
-                },
-                _ => ControllerEvent::MessageUpdate { id },
-            }
-        }
+        "message_update" => decode_message_update(payload)?,
         "message_end" => ControllerEvent::MessageEnd {
             id: str_field(payload, "id")?.to_owned(),
+        },
+        "tool_start" => ControllerEvent::ToolStart {
+            tool_call_id: str_field(payload, "toolCallId")?.to_owned(),
+            tool_name: str_field(payload, "toolName")?.to_owned(),
+            args: payload.get("args").cloned().unwrap_or(Value::Null),
+        },
+        "tool_end" => ControllerEvent::ToolEnd {
+            tool_call_id: str_field(payload, "toolCallId")?.to_owned(),
+            result: payload.get("result").cloned().unwrap_or(Value::Null),
+            is_error: payload
+                .get("isError")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| {
+                    StreamError::Malformed("missing boolean field isError".to_owned())
+                })?,
+            denied: payload.get("denied").and_then(Value::as_bool) == Some(true),
+        },
+        "tool_suspended" => ControllerEvent::ToolSuspended {
+            tool_call_id: str_field(payload, "toolCallId")?.to_owned(),
+        },
+        "tool_suspension_cancelled" => ControllerEvent::ToolSuspensionCancelled {
+            tool_call_id: str_field(payload, "toolCallId")?.to_owned(),
         },
         "usage_update" => ControllerEvent::UsageUpdate {
             usage: usage_counts(object(payload, "usage")?),
@@ -109,12 +146,45 @@ pub fn decode(payload: &Value) -> Result<ControllerEvent, StreamError> {
             message: error_message(payload)?,
         },
         "agent_end" => ControllerEvent::AgentEnd {
-            reason: str_field(payload, "reason")?.to_owned(),
+            reason: if payload.get("reason").is_some() {
+                Some(str_field(payload, "reason")?.to_owned())
+            } else {
+                None
+            },
         },
         other => ControllerEvent::Other {
             event_type: other.to_owned(),
         },
     })
+}
+
+fn decode_message_update(payload: &Value) -> Result<ControllerEvent, StreamError> {
+    let id = str_field(payload, "id")?.to_owned();
+    let inner = object(payload, "event")?;
+    Ok(match str_field(inner, "type")? {
+        "text-delta" => ControllerEvent::TextDelta {
+            id,
+            delta: str_field(inner, "delta")?.to_owned(),
+        },
+        "reasoning-delta" => ControllerEvent::ReasoningDelta {
+            id,
+            index: index_field(inner)?,
+            delta: str_field(inner, "delta")?.to_owned(),
+        },
+        "part" => ControllerEvent::MessagePart {
+            id,
+            index: index_field(inner)?,
+            part: object(inner, "part")?.clone(),
+        },
+        _ => ControllerEvent::MessageUpdate { id },
+    })
+}
+
+fn index_field(value: &Value) -> Result<u64, StreamError> {
+    value
+        .get("index")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| StreamError::Malformed("missing field index".to_owned()))
 }
 
 /// `error` payloads carry `error: { message }` or a bare string.

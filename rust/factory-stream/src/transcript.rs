@@ -69,7 +69,9 @@ impl RunTranscript {
                 }
             }
             ControllerEvent::Error { message } => self.error = Some(message.clone()),
-            ControllerEvent::AgentEnd { reason } if reason != "suspended" => {
+            ControllerEvent::AgentEnd {
+                reason: Some(reason),
+            } if !reason.is_empty() && reason != "suspended" => {
                 self.terminal = Some(Terminal {
                     reason: reason.clone(),
                     error: self.error.take(),
