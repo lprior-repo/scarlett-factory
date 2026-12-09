@@ -30,6 +30,7 @@ icu_collator = "=2.4.0"
 icu_locale = "=2.4.0"
 indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
+mastra-agent = { path = "../mastra-agent" }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }
 ring = "0.17"
 rustix = { version = "1", features = ["fs"] }
