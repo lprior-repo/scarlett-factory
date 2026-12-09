@@ -1,0 +1,701 @@
+{
+  "window": {
+    "before": "2026-12-09T16:48:08Z",
+    "after": "2026-12-09T16:48:09Z"
+  },
+  "requests": [
+    {
+      "name": "setup_host",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "thread-clone-glm-host",
+        "resourceId": "local",
+        "threadId": "thread-clone-glm-src"
+      }
+    },
+    {
+      "name": "setup_empty",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "thread-clone-glm-empty-host",
+        "resourceId": "local",
+        "threadId": "thread-clone-glm-empty"
+      }
+    },
+    {
+      "name": "clone_default",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Clone of Clone source",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.047Z",
+        "updatedAt": "2026-12-09T16:48:09.047Z"
+      }
+    },
+    {
+      "name": "clone_explicit_source",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Clone of Clone source",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.066Z",
+        "updatedAt": "2026-12-09T16:48:09.066Z"
+      }
+    },
+    {
+      "name": "clone_with_title",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Cloned title",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.079Z",
+        "updatedAt": "2026-12-09T16:48:09.079Z"
+      }
+    },
+    {
+      "name": "clone_empty_title",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Clone of Cloned title",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.091Z",
+        "updatedAt": "2026-12-09T16:48:09.091Z"
+      }
+    },
+    {
+      "name": "clone_source_title",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Combined title",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.103Z",
+        "updatedAt": "2026-12-09T16:48:09.103Z"
+      }
+    },
+    {
+      "name": "clone_unknown_fields",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Clone of Combined title",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.115Z",
+        "updatedAt": "2026-12-09T16:48:09.115Z"
+      }
+    },
+    {
+      "name": "clone_empty_source_default",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Clone of Empty clone source",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.128Z",
+        "updatedAt": "2026-12-09T16:48:09.128Z"
+      }
+    },
+    {
+      "name": "clone_untitled_source",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.138Z",
+        "updatedAt": "2026-12-09T16:48:09.138Z"
+      }
+    },
+    {
+      "name": "clone_foreign_source",
+      "status": 500,
+      "body": {
+        "error": "Thread not found: thread-clone-glm-foreign-src"
+      }
+    },
+    {
+      "name": "clone_source_not_found",
+      "status": 500,
+      "body": {
+        "error": "Thread not found: thread-clone-glm-missing"
+      }
+    },
+    {
+      "name": "clone_missing_session",
+      "status": 404,
+      "body": {
+        "error": "No session \"thread-clone-glm-missing\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "clone_unknown_controller",
+      "status": 404,
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "clone_encoded_controller",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.158Z",
+        "updatedAt": "2026-12-09T16:48:09.158Z"
+      }
+    },
+    {
+      "name": "clone_encoded_session",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T16:48:09.169Z",
+        "updatedAt": "2026-12-09T16:48:09.169Z"
+      }
+    },
+    {
+      "name": "clone_body_array",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_body_string",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_body_null",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_body_number",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_body_boolean",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received boolean"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_source_number",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "sourceThreadId",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_title_null",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_title_number",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_title_array",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_title_object",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received object"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_absent_invalid_body",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_absent_bad_root",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_unknown_invalid_body",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_unknown_bad_root",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clone_offsite_origin",
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "clone_malformed_json",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      }
+    }
+  ],
+  "threads": [
+    {
+      "id": "thread-clone-glm-empty",
+      "resourceId": "local",
+      "title": "Empty clone source",
+      "metadata": {},
+      "createdAtZ": "2026-12-09T16:47:56.167Z",
+      "updatedAtZ": "2026-12-09T16:47:56.167Z",
+      "createdAtIsZ": false,
+      "updatedAtIsZ": false
+    },
+    {
+      "id": "thread-clone-glm-foreign-src",
+      "resourceId": "foreign-synthetic",
+      "title": "Foreign clone source",
+      "metadata": {},
+      "createdAtZ": "2026-12-09T16:47:56.167Z",
+      "updatedAtZ": "2026-12-09T16:47:56.167Z",
+      "createdAtIsZ": false,
+      "updatedAtIsZ": false
+    },
+    {
+      "id": "thread-clone-glm-notitle",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {},
+      "createdAtZ": "2026-12-09T16:47:56.167Z",
+      "updatedAtZ": "2026-12-09T16:47:56.167Z",
+      "createdAtIsZ": false,
+      "updatedAtIsZ": false
+    },
+    {
+      "id": "thread-clone-glm-src",
+      "resourceId": "local",
+      "title": "Clone source",
+      "metadata": {},
+      "createdAtZ": "2026-12-09T16:47:56.167Z",
+      "updatedAtZ": "2026-12-09T16:47:56.167Z",
+      "createdAtIsZ": false,
+      "updatedAtIsZ": false
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Clone of Clone source",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.047Z",
+          "lastMessageId": "thread-clone-glm-src-m2",
+          "sourceThreadId": "thread-clone-glm-src"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.047Z",
+      "updatedAtZ": "2026-12-09T16:48:09.060Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Clone of Clone source",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.066Z",
+          "lastMessageId": "thread-clone-glm-src-m2",
+          "sourceThreadId": "thread-clone-glm-src"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.066Z",
+      "updatedAtZ": "2026-12-09T16:48:09.074Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Cloned title",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.079Z",
+          "lastMessageId": "729299bd-7e3a-46a1-b933-07b57b14c45b",
+          "sourceThreadId": "5fe89db3-3c64-4b6f-964b-5d4644d2edf9"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.079Z",
+      "updatedAtZ": "2026-12-09T16:48:09.087Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Clone of Cloned title",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.091Z",
+          "lastMessageId": "586a668a-eadb-480c-92f6-0eb83eecfabc",
+          "sourceThreadId": "46d508a6-8e5a-4f93-a7f5-03b15d43109a"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.091Z",
+      "updatedAtZ": "2026-12-09T16:48:09.099Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Combined title",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.103Z",
+          "lastMessageId": "thread-clone-glm-src-m2",
+          "sourceThreadId": "thread-clone-glm-src"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.103Z",
+      "updatedAtZ": "2026-12-09T16:48:09.111Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Clone of Combined title",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.115Z",
+          "lastMessageId": "624511bb-f2f3-480f-a23a-708440394441",
+          "sourceThreadId": "9cf0fa58-2ca5-4aee-933f-c890d45b2b8b"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.115Z",
+      "updatedAtZ": "2026-12-09T16:48:09.123Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Clone of Empty clone source",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.128Z",
+          "sourceThreadId": "thread-clone-glm-empty"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-empty-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.128Z",
+      "updatedAtZ": "2026-12-09T16:48:09.134Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.138Z",
+          "sourceThreadId": "thread-clone-glm-notitle"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.138Z",
+      "updatedAtZ": "2026-12-09T16:48:09.144Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.158Z",
+          "sourceThreadId": "7f12f262-0fd9-43a3-9801-065b111a7b4d"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.158Z",
+      "updatedAtZ": "2026-12-09T16:48:09.166Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "clone": {
+          "clonedAt": "2026-12-09T16:48:09.169Z",
+          "sourceThreadId": "c04a6425-e593-4d37-9b1b-4d99919b203e"
+        },
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "factorySessionId": "thread-clone-glm-host"
+      },
+      "createdAtZ": "2026-12-09T16:48:09.169Z",
+      "updatedAtZ": "2026-12-09T16:48:09.177Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    }
+  ],
+  "messages": [
+    {
+      "content": "Source message one",
+      "role": "user",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:00.000Z",
+      "createdAtZ": "2026-03-01T00:00:00.000Z"
+    },
+    {
+      "content": "Source message one",
+      "role": "user",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:00.000Z",
+      "createdAtZ": "2026-03-01T00:00:00.000Z"
+    },
+    {
+      "content": "Source message one",
+      "role": "user",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:00.000Z",
+      "createdAtZ": "2026-03-01T00:00:00.000Z"
+    },
+    {
+      "content": "Source message one",
+      "role": "user",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:00.000Z",
+      "createdAtZ": "2026-03-01T00:00:00.000Z"
+    },
+    {
+      "content": "Source message one",
+      "role": "user",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:00.000Z",
+      "createdAtZ": "2026-03-01T00:00:00.000Z"
+    },
+    {
+      "content": "Source message one",
+      "role": "user",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:00.000Z",
+      "createdAtZ": "2026-03-01T00:00:00.000Z"
+    },
+    {
+      "content": "Source message two",
+      "role": "assistant",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:01.000Z",
+      "createdAtZ": "2026-03-01T00:00:01.000Z"
+    },
+    {
+      "content": "Source message two",
+      "role": "assistant",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:01.000Z",
+      "createdAtZ": "2026-03-01T00:00:01.000Z"
+    },
+    {
+      "content": "Source message two",
+      "role": "assistant",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:01.000Z",
+      "createdAtZ": "2026-03-01T00:00:01.000Z"
+    },
+    {
+      "content": "Source message two",
+      "role": "assistant",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:01.000Z",
+      "createdAtZ": "2026-03-01T00:00:01.000Z"
+    },
+    {
+      "content": "Source message two",
+      "role": "assistant",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:01.000Z",
+      "createdAtZ": "2026-03-01T00:00:01.000Z"
+    },
+    {
+      "content": "Source message two",
+      "role": "assistant",
+      "type": "text",
+      "resourceId": "local",
+      "createdAt": "2026-02-28T18:00:01.000Z",
+      "createdAtZ": "2026-03-01T00:00:01.000Z"
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "thread-clone-glm-peer",
+      "user_id": "peer-user",
+      "org_id": "local"
+    }
+  ]
+}
