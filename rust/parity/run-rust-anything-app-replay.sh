@@ -51,6 +51,11 @@ build=$(realpath -e -- "$build")
 [[ -x $build ]] || { printf 'Native build is not executable: %s\n' "$build" >&2; exit 2; }
 [[ -f $source_cases/rust-anything.json ]] || { printf 'Missing app recording: %s\n' "$source_cases/rust-anything.json" >&2; exit 2; }
 
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  export SCARLETT_NATIVE_BINARY="$build"
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
+
 for tool in bwrap initdb pg_ctl jq realpath; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
@@ -78,7 +83,7 @@ if [[ ! -f $repo/rust/parity/factory-fresh-schema.rs ]] || ! grep -q 'ensure_pub
   printf 'NOTE: native fresh-schema startup is absent; using replay-only whole-schema fallback: %s\n' "${schema_sql:-sql/whole-schema.sh}" >&2
 fi
 
-case_dir=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/scarlett-rust-anything-app-replay.XXXXXX")
+case_dir=$(mktemp -d "$TMPDIR/app-replay.XXXXXX")
 chmod 700 "$case_dir"
 mkdir -p "$case_dir/home" "$case_dir/pgsock" "$case_dir/tmp" "$case_dir/repo/rust"
 cleanup() { rm -rf -- "$case_dir"; }

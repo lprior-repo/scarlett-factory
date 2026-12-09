@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run only after the shipped server has initialized the disposable lab schema.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE (in the disposable lab)\n' "$0" >&2; exit 2
 fi
@@ -13,7 +16,7 @@ for env_file in "$lab"/.env*; do
     [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
 done
 cd "$lab"
-root=$(mktemp -d "$lab/resting-transition-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/resting-transition-replay.XXXXXX")
 printf 'Resting transition replay: %s\n' "$root"
 mkdir "$root/home" "$root/recording"
 export HOME="$root/home" MASTRA_TELEMETRY_DISABLED=1 TZ=UTC

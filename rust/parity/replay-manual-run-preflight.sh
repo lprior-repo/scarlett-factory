@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run after the reference has initialized the disposable PostgreSQL schema and project fixtures.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2; exit 2; fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
     printf 'Refusing a database not explicitly marked disposable.\n' >&2; exit 2
@@ -13,7 +16,7 @@ lab=$(realpath -e -- "$1") recorder=$(realpath -e -- "$2") candidate=$(realpath 
 for env_file in "$lab"/.env*; do
     [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
 done
-root=$(mktemp -d "$lab/manual-run-preflight.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/manual-run-preflight.XXXXXX")
 printf 'Manual run preflight replay: %s\n' "$root"
 mkdir "$root/home" "$root/recording"
 export HOME="$root/home" TZ=UTC MASTRA_TELEMETRY_DISABLED=1

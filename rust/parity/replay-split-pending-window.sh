@@ -10,6 +10,9 @@
 # The replay waits (bounded 30s) for the split marker and a stable dump, then compares HTTP reads and
 # the normalized database state against the original.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 if (($# != 3)); then
     printf 'usage: %s LAB RECORDER CANDIDATE\n' "${0##*/}" >&2
     exit 2
@@ -33,7 +36,7 @@ for env_file in "$lab"/.env*; do
     [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { echo 'Refusing a lab with runtime env files.' >&2; exit 2; }
 done
 cd "$lab"
-root=$(mktemp -d "$lab/split-pending-window.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/split-pending-window.XXXXXX")
 printf 'Split pending window replay artifacts: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
 project=a1000000-0000-4000-8000-000000000001

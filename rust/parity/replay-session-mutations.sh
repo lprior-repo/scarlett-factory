@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare database-only rejection and validation branches of user-session mutations.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -23,7 +26,7 @@ candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env "$lab"/.env.local; do
   [[ ! -e $env_file ]] || { printf 'Refusing a lab with credential files: %s\n' "$env_file" >&2; exit 2; }
 done
-root=$(mktemp -d "$lab/session-mutations.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/session-mutations.XXXXXX")
 mkdir -p "$root/home"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=factory
 export DATABASE_URL="$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes

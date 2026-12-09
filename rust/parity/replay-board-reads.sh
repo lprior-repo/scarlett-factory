@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run inside the network-isolated lab after PostgreSQL starts and project-storage-fixtures.sql loads.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 
@@ -25,7 +28,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-recording=$(mktemp -d "$lab/boards-read-replay.XXXXXX")
+recording=$(mktemp -d "${TMPDIR:-/tmp}/boards-read-replay.XXXXXX")
 printf 'Board recording: %s\n' "$recording"
 base=http://127.0.0.1:4127
 projects=$base/web/factory/projects

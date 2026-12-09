@@ -15,6 +15,10 @@ for executable in "$node" "$merge_bin" "$feeder_bin" "$harness_bin"; do
   [[ -x $executable ]] || { printf 'Not executable: %s\n' "$executable" >&2; exit 2; }
 done
 command -v bwrap >/dev/null || { echo 'bwrap is required' >&2; exit 2; }
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+    run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 lab=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-worker-service.XXXXXX")
 trap 'rm -rf "$lab"' EXIT
 mkdir -p "$lab/source" "$lab/homes" "$lab/work"
@@ -55,7 +59,7 @@ run_case() {
   fi
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
     --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
-    --dev /dev --proc /proc --tmpfs /tmp --dir /tmp/home --dir /lab --dir /runtime \
+    --dev /dev --proc /proc --bind "$home/tmp" /tmp --dir /lab --dir /runtime \
     --ro-bind "$lab/source" /lab/source \
     --ro-bind "$harness_bin" /lab/worker-service-parity \
     --bind "$home" /lab/home --bind "$lab/work" /lab/work \
@@ -81,7 +85,7 @@ for mode in merge merge-default merge-active merge-group-active feeder feeder-de
   for flavor in typescript native; do
     if [[ $mode == feeder* ]]; then binary=$feeder_bin; else binary=$merge_bin; fi
     home="$lab/homes/$mode-$flavor"
-    mkdir -p "$home"
+    mkdir -p "$home/tmp"
     if [[ $flavor == typescript ]]; then
       run_case "$mode" "$flavor" "$node" "$home"
     else

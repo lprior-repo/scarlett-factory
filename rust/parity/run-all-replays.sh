@@ -5,6 +5,9 @@ if (($# != 4)); then
   printf 'Usage: %s LAB NATIVE_RUST_ANYTHING CANDIDATE DIOXUS_PUBLIC_DIR\n' "${0##*/}" >&2
   exit 2
 fi
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 if [[ -n ${SCARLETT_PARITY_REPO:-} ]]; then
   repo=$(realpath -e -- "$SCARLETT_PARITY_REPO")
 else
@@ -39,20 +42,18 @@ if ((node_major < 22 || (node_major == 22 && node_minor < 19))); then
 fi
 node_bin=$(dirname -- "$node_path")
 recorder_bin=$(dirname -- "$recorder")
-host_tmp="$HOME/.cache/tmp"
-mkdir -p -- "$host_tmp"
-export TMPDIR="$host_tmp"
+summary="${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/summary.tsv"
 replay_only=${SCARLETT_REPLAY_ONLY:-}
-run_root=$(mktemp -d "$host_tmp/scarlett-all-replays.XXXXXX")
-chmod 700 "$run_root"
+run_root=$(mktemp -d "$TMPDIR/scarlett-all-replays.XXXXXX")
+: > "$summary"
 mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
-cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks
-feed_checks_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks"
+CARGO_INCREMENTAL=0 cargo build -q --target-dir "$run_root/target" --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks
+feed_checks_bin="$run_root/target/debug/factory-feed-checks"
 lab="$run_root/lab/original"
 mkdir "$lab"
 # A writable directory tree with links to the read-only shipped source files.
@@ -66,15 +67,6 @@ if [[ -d $lab/node_modules/.cache || -L $lab/node_modules/.cache ]]; then
 fi
 mkdir -p "$lab/node_modules/.cache"
 
-cleanup() {
-  if [[ ${SCARLETT_REPLAY_KEEP_TMP:-no} == yes ]]; then
-    printf 'Replay workspace retained: %s\n' "$run_root" >&2
-  else
-    rm -rf -- "$run_root"
-  fi
-}
-trap cleanup EXIT
-
 tmp_mount_args=(--bind "$run_root/tmp" /tmp)
 if [[ $lab_source == /tmp/* ]]; then
   mkdir -p -- "$run_root/tmp/${lab_source#/tmp/}"
@@ -82,8 +74,10 @@ if [[ $lab_source == /tmp/* ]]; then
 fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --bind "$run_root" "$run_root" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
+  --bind "$summary" "$summary" --setenv REPLAY_SUMMARY "$summary" \
   --setenv PATH "$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/home/.cache/tmp" \
+  --setenv TARGET_REAPER_RUN_ROOT "$run_root" \
   --setenv FACTORY_FEED_CHECKS "$feed_checks_bin" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
@@ -107,7 +101,7 @@ passed=0
 failed=0
 invocations=0
 REPLAY_ONLY=${REPLAY_ONLY:-}
-summary="$RUN_ROOT/summary.tsv"
+summary="$REPLAY_SUMMARY"
 : > "$summary"
 
 stop_server() {

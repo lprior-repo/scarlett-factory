@@ -11,7 +11,11 @@ done
 for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
-lab=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-controller.XXXXXX")
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+    run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
+lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
 chmod 700 "$lab"
 trap 'rm -rf -- "$lab"' EXIT
 mkdir -p "$lab/home" "$lab/pgsock" "$lab/mastra"

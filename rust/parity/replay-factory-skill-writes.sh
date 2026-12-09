@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare shipped Factory skill mutations and their PostgreSQL effects in a private lab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -28,7 +31,7 @@ candidate=$(realpath -e -- "$3")
     printf 'Lab must contain the installed Scarlett npm distribution.\n' >&2
     exit 2
 }
-root=$(mktemp -d "$lab/skill-write-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/skill-write-replay.XXXXXX")
 printf 'Skill write replay artifacts: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
 project=a1000000-0000-4000-8000-000000000001

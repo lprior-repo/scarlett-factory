@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Private oracle for the Factory work-item starter-count GET; loopback + disposable DB only.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2; exit 2; fi
@@ -16,7 +19,7 @@ for tool in ss psql curl jq realpath; do command -v "$tool" >/dev/null || { prin
 if ss -Hln 'sport = :4128' | grep -q .; then printf 'TCP port 4128 is occupied.\n' >&2; exit 2; fi
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpath -e -- "$3")
-root=$(mktemp -d "$lab/work-item-starters-oracle.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/work-item-starters-oracle.XXXXXX")
 for env_file in "$lab"/.env*; do
   [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing: original lab contains a runtime env file.\n' >&2; exit 2; }
 done

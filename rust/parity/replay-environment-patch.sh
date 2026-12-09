@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Replay Factory environment PATCH refusals and compare stateful PATCH/GET effects.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 
@@ -25,7 +28,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-root=$(mktemp -d "$lab/environment-patch-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/environment-patch-replay.XXXXXX")
 printf 'Environment PATCH recording: %s\n' "$root"
 wrapper=$root/run-native-only
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab\nexec %q "$@"\n' \

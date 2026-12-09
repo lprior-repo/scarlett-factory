@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare saved board edits, no-ops, refusals and their PostgreSQL effects in the isolated lab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 
@@ -18,7 +21,7 @@ while IFS=: read -r interface _; do
     [[ ${interface//[[:space:]]/} == lo ]] || { printf 'Use a loopback-only namespace.\n' >&2; exit 2; }
 done </proc/net/dev
 lab=$(realpath -e -- "$1") recorder=$(realpath -e -- "$2") candidate=$(realpath -e -- "$3")
-root=$(mktemp -d "$lab/board-replace-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/board-replace-replay.XXXXXX")
 printf 'Board edit recording: %s\n' "$root"
 wrapper=$root/native
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$wrapper"

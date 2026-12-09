@@ -11,7 +11,11 @@ if [[ ${1:-} != --inner ]]; then
   for file in "$APP"/.env*; do
     [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
   done
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-workspace-fs.XXXXXX")
+  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null

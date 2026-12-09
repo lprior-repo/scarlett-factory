@@ -2,6 +2,23 @@
 
 Use a disposable copy of Scarlett with installed dependencies, no `.env*` files, and no credentials. Rust Anything runs the real app. Run the server, recorder, and disposable PostgreSQL (with `pgvector` installed) together in a network namespace with only loopback and a clean environment. Keep the repository and database on the writable scratch mount and use an empty `HOME`; do not mount the real service's database, sandbox, GitHub/JJ state, or sockets into the lab.
 
+On Linux, the full suite, standalone replay scripts, Factory oracle runners,
+and worker and UI smoke runners automatically use
+[Target Reaper scratch](https://github.com/lprior-repo/target-reaper/blob/main/docs/automation.md#linux-capped-scratch-for-heavy-jobs).
+Run the commands below directly; no wrapper prefix is needed. Install the
+launcher at `~/.local/bin/target-reaper-scratch`, or point
+`TARGET_REAPER_SCRATCH_LAUNCHER` at its installed path. If it cannot run, the
+job does not fall back to uncapped storage.
+
+Temporary logs, recordings, database data and build intermediates disappear
+on exit. The suite keeps `summary.tsv`; worker recordings, webhook evidence,
+and the UI gap report are kept at the printed evidence paths. Explicit output
+paths are still honored. If a replay needs a disposable database or a built
+candidate, prepare those inputs as documented below; the launcher does not
+substitute them. If you prepare your own Bubblewrap lab, launch it through
+`target-reaper-scratch run --` and pass the scratch `TMPDIR` and
+`TARGET_REAPER_RUN_ROOT` through the lab's clean environment.
+
 ## Install and discover
 
 ```sh

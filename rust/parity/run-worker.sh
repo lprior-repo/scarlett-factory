@@ -20,11 +20,16 @@ if (($# == 5)); then candidate=$(realpath "$5"); fi
 for executable in "$node" "$recorder" "$driver" ${candidate:+"$candidate"}; do
   test -x "$executable" || { printf 'Not executable: %s\n' "$executable" >&2; exit 2; }
 done
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+    run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 lab=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-$worker-parity.XXXXXX")
-printf '%s recordings: %s/recording/rust/app-cases\n' "$worker" "$lab"
-mkdir -p "$lab/recording"
+trap 'rm -rf -- "$lab"' EXIT
+recording="$lab/recording"
+mkdir -p "$recording" "$lab/tmp/home"
 for file in \
   "scripts/$entry.ts" \
   "rust/parity/$worker-worker-inputs.jsonl"; do
@@ -37,9 +42,9 @@ fi
 bubblewrap=(
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64
-  --dev /dev --proc /proc --tmpfs /tmp --dir /tmp/home
+  --dev /dev --proc /proc --bind "$lab/tmp" /tmp
   --ro-bind "$recorder" /runtime/rust-anything --ro-bind "$driver" /runtime/driver
-  --bind "$lab/recording" /lab/recording --chdir /lab/recording
+  --bind "$recording" /lab/recording --chdir /lab/recording
   --setenv PATH /runtime:/usr/bin --setenv HOME /tmp/home
   --setenv SCARLETT_PARITY_LOCAL_GIT yes --setenv SCARLETT_PARITY_FEEDER yes
 )
@@ -65,3 +70,7 @@ if [[ -n $candidate ]]; then
     rust-anything app replay . --build "/runtime/driver /runtime/worker-candidate"
   '
 fi
+
+evidence=$(mktemp -d "${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/$worker-parity.XXXXXX")
+cp -a -- "$recording/rust/app-cases" "$evidence/app-cases"
+printf '%s recordings: %s/app-cases\n' "$worker" "$evidence"
