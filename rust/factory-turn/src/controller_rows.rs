@@ -5,42 +5,96 @@
 
 use serde_json::{Value, json};
 
-/// The user's signal message as the stream opens it.
-pub fn user_signal_start(id: &str, text: &str, now: &str) -> Value {
-    let signal = json!({
-        "id": id, "type": "user", "tagName": "user",
-        "contents": text, "createdAt": now, "acceptedAt": now,
-    });
-    json!({
-        "id": id,
-        "role": "signal",
-        "content": {
-            "format": 2,
-            "parts": [{"type": "data-user-message", "data": signal.clone()}],
-            "metadata": {"signal": signal},
-        },
-        "createdAt": now,
-    })
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AuthorId<'a>(&'a str);
+
+impl<'a> AuthorId<'a> {
+    pub fn new(id: &'a str) -> Option<Self> {
+        (!id.is_empty()).then_some(Self(id))
+    }
+
+    fn json(self) -> Value {
+        json!({"id": self.0})
+    }
 }
 
-/// The user's signal message as stored.
-pub fn user_signal_row(id: &str, text: &str, now: &str, thread: &str, resource: &str) -> Value {
-    json!({
-        "id": id,
-        "role": "signal",
-        "createdAt": now,
-        "threadId": thread,
-        "resourceId": resource,
-        "type": "user",
-        "content": {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AuthenticatedTurn<'a> {
+    pub author: AuthorId<'a>,
+    pub accepted_at: &'a str,
+}
+
+pub(crate) struct UserSignal<'a> {
+    id: &'a str,
+    text: &'a str,
+    now: &'a str,
+    authenticated: Option<AuthenticatedTurn<'a>>,
+}
+
+impl<'a> UserSignal<'a> {
+    pub(crate) fn new(
+        id: &'a str,
+        text: &'a str,
+        now: &'a str,
+        authenticated: Option<AuthenticatedTurn<'a>>,
+    ) -> Self {
+        Self {
+            id,
+            text,
+            now,
+            authenticated,
+        }
+    }
+
+    fn accepted_at(&self) -> &str {
+        self.authenticated.map_or(self.now, |turn| turn.accepted_at)
+    }
+
+    pub(crate) fn start(&self) -> Value {
+        let mut signal = json!({
+            "id": self.id, "type": "user", "tagName": "user",
+            "contents": self.text, "createdAt": self.now, "acceptedAt": self.accepted_at(),
+        });
+        if let Some(turn) = self.authenticated {
+            signal["author"] = turn.author.json();
+            signal["providerOptions"] = json!({"mastra": {"author": turn.author.json()}});
+        }
+        json!({
+            "id": self.id,
+            "role": "signal",
+            "content": {
+                "format": 2,
+                "parts": [{"type": "data-user-message", "data": signal.clone()}],
+                "metadata": {"signal": signal},
+            },
+            "createdAt": self.now,
+        })
+    }
+
+    pub(crate) fn row(&self, thread: &str, resource: &str) -> Value {
+        let mut content = json!({
             "format": 2,
-            "parts": [{"type": "text", "text": text, "createdAt": now}],
-            "metadata": {"signal": {
-                "id": id, "type": "user", "tagName": "user",
-                "createdAt": now, "acceptedAt": now,
-            }},
-        },
-    })
+            "parts": [{"type": "text", "text": self.text, "createdAt": self.now}],
+        });
+        let mut signal = json!({
+            "id": self.id, "type": "user", "tagName": "user",
+            "createdAt": self.now, "acceptedAt": self.accepted_at(),
+        });
+        if let Some(turn) = self.authenticated {
+            signal["author"] = turn.author.json();
+            content["providerMetadata"] = json!({"mastra": {"author": turn.author.json()}});
+        }
+        content["metadata"] = json!({"signal": signal});
+        json!({
+            "id": self.id,
+            "role": "signal",
+            "createdAt": self.now,
+            "threadId": thread,
+            "resourceId": resource,
+            "type": "user",
+            "content": content,
+        })
+    }
 }
 
 /// The assistant message's metadata: model and provider labels.

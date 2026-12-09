@@ -17,8 +17,9 @@ use factory_turn::FactoryError;
 use factory_turn::approval_park::{ApprovalHub, ParkWait, ParkingApprovalGate, Response};
 use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
-    ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps,
-    TurnRecord, send, send_streaming,
+    ApprovalDecision, ApprovalGate, AuthenticatedTurn, AuthorId, Clock, IdSource, RowSink,
+    ToolRunner, TurnConfig, TurnDeps, TurnRecord, send, send_authenticated_streaming,
+    send_streaming,
 };
 use factory_turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -28,6 +29,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 const FIXTURE: &str = include_str!("fixtures/controller_turn.json");
 const THREAD_FIXTURE: &str = include_str!("fixtures/thread_history.json");
 const APPROVAL_FIXTURE: &str = include_str!("fixtures/approval_turns.json");
+const LIVE_HTTP_FIXTURE: &str =
+    include_str!("../../parity/factory-live-controller-http-original.json");
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
 
 /// Serves the capture's scripted steps in order and records each request body.
@@ -734,6 +737,104 @@ fn replays_every_captured_turn() -> TestResult {
     for case in cases {
         let name = case["name"].as_str().unwrap_or_default();
         replay_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
+    }
+    Ok(())
+}
+
+struct CapturedClock<'a>(&'a str);
+
+impl Clock for CapturedClock<'_> {
+    fn now(&self) -> String {
+        self.0.to_owned()
+    }
+}
+
+fn capture_authored_turn(
+    fixture: &Value,
+    captured_signal: &Value,
+) -> Result<(Vec<Value>, SavedRows), Box<dyn Error>> {
+    let turn_fixture: Value = serde_json::from_str(FIXTURE)?;
+    let plain = &turn_fixture["cases"][0];
+    let config = turn_config(&turn_fixture);
+    let now = captured_signal["createdAt"]
+        .as_str()
+        .ok_or("missing capture time")?;
+    let authenticated = AuthenticatedTurn {
+        author: AuthorId::new("local").ok_or("missing local principal")?,
+        accepted_at: captured_signal["acceptedAt"]
+            .as_str()
+            .ok_or("missing acceptance time")?,
+    };
+    let clock = CapturedClock(now);
+    let mut ids = QueueIds {
+        queue: vec![
+            captured_signal["id"]
+                .as_str()
+                .ok_or("missing signal id")?
+                .to_owned(),
+            "assistant".to_owned(),
+        ],
+        next: 0,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = ScriptedProvider {
+        steps: plain["steps"]
+            .as_array()
+            .cloned()
+            .ok_or("missing provider steps")?,
+        next: Cell::new(0),
+        bodies: RefCell::new(Vec::new()),
+        abort: Arc::clone(&cancel),
+    };
+    let mut events = Vec::new();
+    let mut sink = SavedRows::default();
+    let text = fixture["command"]["message"]
+        .as_str()
+        .ok_or("missing captured input")?;
+    run_gated(plain, |approval| {
+        send_authenticated_streaming(
+            &config,
+            text,
+            authenticated,
+            TurnDeps {
+                provider: &provider,
+                ids: &mut ids,
+                clock: &clock,
+                tools: &mut EchoTools::default(),
+                approval,
+                cancel,
+                history: &StoredRows(Vec::new()),
+                sink: &mut sink,
+            },
+            &mut |event| events.push(event),
+        )
+        .map(drop)
+    })?;
+    Ok((events, sink))
+}
+
+#[test]
+fn authenticated_signal_matches_live_http_capture() -> TestResult {
+    let fixture: Value = serde_json::from_str(LIVE_HTTP_FIXTURE)?;
+    let captured_event = &fixture["frames"][1];
+    let captured_signal = &captured_event["message"]["content"]["metadata"]["signal"];
+    let captured_row = &fixture["storedRows"][0];
+    let (events, sink) = capture_authored_turn(&fixture, captured_signal)?;
+    let streamed = events.get(1).ok_or("missing signal start")?;
+    if serde_json::to_vec(streamed)? != serde_json::to_vec(captured_event)? {
+        return Err(format!("authored signal frame differs from the recording: {streamed}").into());
+    }
+    let stored = sink.0.first().ok_or("missing stored signal")?;
+    assert_eq_json(
+        &stored["content"]["metadata"],
+        &captured_row["content"]["metadata"],
+    )?;
+    assert_eq_json(
+        &stored["content"]["providerMetadata"],
+        &captured_row["content"]["providerMetadata"],
+    )?;
+    if stored.get("author").is_some() {
+        return Err("the author must not be a top-level row field".into());
     }
     Ok(())
 }

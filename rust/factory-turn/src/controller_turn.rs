@@ -13,12 +13,14 @@ use crate::controller_chat::{
     CancelFlag, ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk,
 };
 use crate::controller_rows::{
-    assistant_metadata, assistant_start, call_part, denied_call_part, denied_tool_part,
+    UserSignal, assistant_metadata, assistant_start, call_part, denied_call_part, denied_tool_part,
     empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
-    text_part, user_signal_row, user_signal_start,
+    text_part,
 };
 use crate::retry::is_retryable;
 use crate::thread_history::{ThreadHistory, chat_history};
+
+pub use crate::controller_rows::{AuthenticatedTurn, AuthorId};
 
 /// Draws the next message id.
 pub trait IdSource {
@@ -119,6 +121,26 @@ pub fn send_streaming<'a>(
     deps: TurnDeps<'a>,
     emit: &mut dyn FnMut(Value),
 ) -> Result<Vec<Value>, FactoryError> {
+    stream_turn(config, text, None, deps, emit)
+}
+
+pub fn send_authenticated_streaming<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    authenticated: AuthenticatedTurn<'_>,
+    deps: TurnDeps<'a>,
+    emit: &mut dyn FnMut(Value),
+) -> Result<Vec<Value>, FactoryError> {
+    stream_turn(config, text, Some(authenticated), deps, emit)
+}
+
+fn stream_turn<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    authenticated: Option<AuthenticatedTurn<'_>>,
+    deps: TurnDeps<'a>,
+    emit: &mut dyn FnMut(Value),
+) -> Result<Vec<Value>, FactoryError> {
     Turn {
         config,
         deps,
@@ -126,7 +148,7 @@ pub fn send_streaming<'a>(
         rows: Vec::new(),
         open: None,
     }
-    .run(text)
+    .run(text, authenticated)
 }
 
 /// A tool call being streamed, keyed by its index in the step.
@@ -169,22 +191,23 @@ struct Open {
 }
 
 impl Turn<'_, '_> {
-    fn run(mut self, text: &str) -> Result<Vec<Value>, FactoryError> {
+    fn start_user(&mut self, text: &str, authenticated: Option<AuthenticatedTurn<'_>>) {
         let user_id = self.deps.ids.next_id();
         let now = self.now();
+        let signal = UserSignal::new(&user_id, text, &now, authenticated);
         (self.emit)(json!({"type": "agent_start"}));
-        (self.emit)(json!({
-            "type": "message_start",
-            "message": user_signal_start(&user_id, text, &now),
-        }));
+        (self.emit)(json!({"type": "message_start", "message": signal.start()}));
         (self.emit)(json!({"type": "message_end", "id": user_id}));
-        self.rows.push(user_signal_row(
-            &user_id,
-            text,
-            &now,
-            &self.config.thread_id,
-            &self.config.resource_id,
-        ));
+        self.rows
+            .push(signal.row(&self.config.thread_id, &self.config.resource_id));
+    }
+
+    fn run(
+        mut self,
+        text: &str,
+        authenticated: Option<AuthenticatedTurn<'_>>,
+    ) -> Result<Vec<Value>, FactoryError> {
+        self.start_user(text, authenticated);
         let mut chat = vec![json!({"role": "system", "content": self.config.instructions})];
         chat.extend(chat_history(&self.deps.history.stored_rows()?)?);
         chat.push(json!({"role": "user", "content": text}));
