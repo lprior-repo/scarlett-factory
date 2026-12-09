@@ -177,7 +177,6 @@ impl Registry {
         thinking: Option<&str>,
     ) -> Result<bool, CreateError> {
         let mut sessions = self.shard(session_id).lock().await;
-        let hydrate = !sessions.contains_key(session_id);
         let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
             return Ok(false);
         };
@@ -191,10 +190,6 @@ impl Registry {
             r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
             UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
                 THEN metadata ELSE '{}'::jsonb END)
-                || (CASE WHEN $4 AND jsonb_typeof(metadata->'observationThreshold') IS DISTINCT FROM 'number'
-                    THEN '{"observationThreshold":30000}'::jsonb ELSE '{}'::jsonb END)
-                || (CASE WHEN $4 AND jsonb_typeof(metadata->'reflectionThreshold') IS DISTINCT FROM 'number'
-                    THEN '{"reflectionThreshold":40000}'::jsonb ELSE '{}'::jsonb END)
                 || $3::jsonb,
                 "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
             FROM stamp WHERE id = $1 AND "resourceId" = $2 RETURNING metadata"#,
@@ -202,7 +197,6 @@ impl Registry {
         .bind(&session.thread)
         .bind(&session.resource)
         .bind(fields)
-        .bind(hydrate)
         .fetch_optional(&storage.pool)
         .await?
         .ok_or(CreateError::Denied)?;
