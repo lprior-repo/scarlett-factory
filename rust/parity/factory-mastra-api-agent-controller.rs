@@ -28,6 +28,9 @@ mod permissions_read;
 #[path = "factory-controller-abort-glm.rs"]
 mod abort;
 
+#[path = "factory-controller-goal-view-glm.rs"]
+mod goal_view;
+
 #[path = "factory-mastra-api-agent-controller-steer.rs"]
 mod steer;
 
@@ -397,6 +400,17 @@ pub(super) async fn handle(
         }
         if *leaf == "permissions" {
             return permissions_read::handle(
+                original_state,
+                storage,
+                &registry,
+                controller,
+                session,
+                request,
+            )
+            .await;
+        }
+        if *leaf == "goal" {
+            return goal_view::handle(
                 original_state,
                 storage,
                 &registry,
