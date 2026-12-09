@@ -17,7 +17,8 @@ impl LiveDisplayReducer {
 
     pub fn apply(&mut self, event: &Value) -> bool {
         let event_type = event.get("type").and_then(Value::as_str);
-        let changed = match event_type {
+        
+        match event_type {
             Some("agent_start") => self.handle_agent_start(),
             Some("agent_end") => self.handle_agent_end(event),
             Some("message_start") => self.handle_message_start(event),
@@ -57,8 +58,7 @@ impl LiveDisplayReducer {
             Some("thread_deleted") => false,
             Some("state_changed") => self.handle_state_changed(event),
             _ => false,
-        };
-        changed
+        }
     }
 
     pub fn full_event(&self) -> Value {
@@ -70,26 +70,24 @@ impl LiveDisplayReducer {
 
     pub fn lean_reconnect_events(&self) -> Vec<Value> {
         let mut events = Vec::new();
-        if self.is_running() {
-            if let Some(msg) = self.current_message() {
+        if self.is_running()
+            && let Some(msg) = self.current_message() {
                 events.push(json!({
                     "type": "message_start",
                     "message": msg
                 }));
             }
-        }
         if let Some(om) = self.last_om_status.clone() {
             events.push(om);
         }
-        if let Some(total) = self.token_total.get("totalTokens").and_then(Value::as_f64) {
-            if total > 0.0 {
+        if let Some(total) = self.token_total.get("totalTokens").and_then(Value::as_f64)
+            && total > 0.0 {
                 events.push(json!({
                     "type": "usage_update",
                     "usage": empty_usage(),
                     "total": self.token_total
                 }));
             }
-        }
         events
     }
 
@@ -102,7 +100,9 @@ impl LiveDisplayReducer {
     }
 
     fn current_message(&self) -> Option<Value> {
-        self.state.get("currentMessage").cloned()
+        self.state.get("currentMessage")
+            .filter(|m| !m.is_null())
+            .cloned()
     }
 
     fn handle_agent_start(&mut self) -> bool {
@@ -139,8 +139,9 @@ impl LiveDisplayReducer {
 
     fn handle_message_start(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let message = event.get("message").unwrap();
-        state["currentMessage"] = message.clone();
+        if let Some(message) = event.get("message") {
+            state["currentMessage"] = message.clone();
+        }
         true
     }
 
@@ -153,38 +154,42 @@ impl LiveDisplayReducer {
         if current_id != event_id {
             return false;
         }
-        let msg = state.get_mut("currentMessage").unwrap();
-        let parts = msg.get_mut("content").unwrap().get_mut("parts").unwrap().as_array_mut().unwrap();
-        let inner = event.get("event").unwrap();
-        let inner_type = inner.get("type").and_then(Value::as_str);
-        match inner_type {
-            Some("text-delta") => {
-                let delta = inner.get("delta").and_then(Value::as_str).unwrap_or("");
-                let text_index = parts.iter().rposition(|p| p["type"] == "text");
-                match text_index {
-                    Some(idx) => {
-                        let existing = parts[idx].get("text").and_then(Value::as_str).unwrap_or("");
-                        parts[idx]["text"] = format!("{}{}", existing, delta).into();
-                    }
-                    None => {
-                        parts.push(json!({ "type": "text", "text": delta }));
+        let msg = state.get_mut("currentMessage");
+        let parts = msg.and_then(|m| m.get_mut("content"))
+            .and_then(|c| c.get_mut("parts"))
+            .and_then(Value::as_array_mut);
+        let inner = event.get("event");
+        let inner_type = inner.and_then(|i| i.get("type")).and_then(Value::as_str);
+        if let (Some(parts), Some(inner)) = (parts, inner) {
+            match inner_type {
+                Some("text-delta") => {
+                    let delta = inner.get("delta").and_then(Value::as_str).unwrap_or("");
+                    let text_index = parts.iter().rposition(|p| p["type"] == "text");
+                    match text_index {
+                        Some(idx) => {
+                            let existing = parts[idx].get("text").and_then(Value::as_str).unwrap_or("");
+                            parts[idx]["text"] = format!("{}{}", existing, delta).into();
+                        }
+                        None => {
+                            parts.push(json!({ "type": "text", "text": delta }));
+                        }
                     }
                 }
-            }
-            Some("reasoning-delta") => {
-                let delta = inner.get("delta").and_then(Value::as_str).unwrap_or("");
-                let index = inner.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-                if index < parts.len() && parts[index]["type"] == "reasoning" {
-                    let existing = parts[index].get("reasoning").and_then(Value::as_str).unwrap_or("");
-                    let reasoning = format!("{}{}", existing, delta);
-                    parts[index]["reasoning"] = reasoning.clone().into();
-                    parts[index]["details"] = json!([{ "type": "text", "text": reasoning }]);
+                Some("reasoning-delta") => {
+                    let delta = inner.get("delta").and_then(Value::as_str).unwrap_or("");
+                    let index = inner.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    if index < parts.len() && parts[index]["type"] == "reasoning" {
+                        let existing = parts[index].get("reasoning").and_then(Value::as_str).unwrap_or("");
+                        let reasoning = format!("{}{}", existing, delta);
+                        parts[index]["reasoning"] = reasoning.clone().into();
+                        parts[index]["details"] = json!([{ "type": "text", "text": reasoning }]);
+                    }
                 }
-            }
-            _ => {
-                let index = inner.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-                if index < parts.len() {
-                    parts[index] = inner["part"].clone();
+                _ => {
+                    let index = inner.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    if index < parts.len() {
+                        parts[index] = inner["part"].clone();
+                    }
                 }
             }
         }
@@ -193,135 +198,151 @@ impl LiveDisplayReducer {
 
     fn handle_tool_input_start(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
-        let tool_name = event["toolName"].as_str().unwrap();
-        let buffers = state.get_mut("toolInputBuffers").unwrap().as_object_mut().unwrap();
-        buffers.insert(tool_call_id.to_string(), json!({ "text": "", "toolName": tool_name }));
-        let tools = state.get_mut("activeTools").unwrap().as_object_mut().unwrap();
-        if tools.contains_key(tool_call_id) {
-            tools[tool_call_id]["status"] = "streaming_input".into();
-        } else {
-            tools.insert(tool_call_id.to_string(), json!({
-                "name": tool_name,
-                "args": {},
-                "status": "streaming_input"
-            }));
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
+        let tool_name = event["toolName"].as_str().unwrap_or("");
+        let buffers = state.get_mut("toolInputBuffers").and_then(Value::as_object_mut);
+        if let Some(buffers) = buffers {
+            buffers.insert(tool_call_id.to_string(), json!({ "text": "", "toolName": tool_name }));
+        }
+        let tools = state.get_mut("activeTools").and_then(Value::as_object_mut);
+        if let Some(tools) = tools {
+            if tools.contains_key(tool_call_id) {
+                tools[tool_call_id]["status"] = "streaming_input".into();
+            } else {
+                tools.insert(tool_call_id.to_string(), json!({
+                    "name": tool_name,
+                    "args": {},
+                    "status": "streaming_input"
+                }));
+            }
         }
         true
     }
 
     fn handle_tool_input_delta(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
         let delta = event["argsTextDelta"].as_str().unwrap_or("");
-        let buffers = state.get_mut("toolInputBuffers").unwrap().as_object_mut().unwrap();
-        if let Some(buf) = buffers.get_mut(tool_call_id) {
-            let text = buf["text"].as_str().unwrap_or("");
-            buf["text"] = format!("{}{}", text, delta).into();
-        }
+        let buffers = state.get_mut("toolInputBuffers").and_then(Value::as_object_mut);
+        if let Some(buffers) = buffers
+            && let Some(buf) = buffers.get_mut(tool_call_id) {
+                let text = buf["text"].as_str().unwrap_or("");
+                buf["text"] = format!("{}{}", text, delta).into();
+            }
         true
     }
 
     fn handle_tool_input_end(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
-        let buffers = state.get_mut("toolInputBuffers").unwrap().as_object_mut().unwrap();
-        buffers.remove(tool_call_id);
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
+        let buffers = state.get_mut("toolInputBuffers").and_then(Value::as_object_mut);
+        if let Some(buffers) = buffers {
+            buffers.remove(tool_call_id);
+        }
         true
     }
 
     fn handle_tool_start(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
-        let tools = state.get_mut("activeTools").unwrap().as_object_mut().unwrap();
-        if tools.contains_key(tool_call_id) {
-            tools[tool_call_id]["name"] = event["toolName"].clone();
-            tools[tool_call_id]["args"] = event["args"].clone();
-            tools[tool_call_id]["status"] = "running".into();
-        } else {
-            tools.insert(tool_call_id.to_string(), json!({
-                "name": event["toolName"],
-                "args": event["args"],
-                "status": "running"
-            }));
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
+        let tools = state.get_mut("activeTools").and_then(Value::as_object_mut);
+        if let Some(tools) = tools {
+            if tools.contains_key(tool_call_id) {
+                tools[tool_call_id]["name"] = event["toolName"].clone();
+                tools[tool_call_id]["args"] = event["args"].clone();
+                tools[tool_call_id]["status"] = "running".into();
+            } else {
+                tools.insert(tool_call_id.to_string(), json!({
+                    "name": event["toolName"],
+                    "args": event["args"],
+                    "status": "running"
+                }));
+            }
         }
         true
     }
 
     fn handle_tool_update(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
-        let tools = state.get_mut("activeTools").unwrap().as_object_mut().unwrap();
-        if let Some(tool) = tools.get_mut(tool_call_id) {
-            let partial = event.get("partialResult");
-            if let Some(p) = partial {
-                if p.is_string() {
-                    tool["partialResult"] = p.clone();
-                } else {
-                    tool["partialResult"] = json!({"serialized": serde_json::to_string(p).unwrap_or_default()});
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
+        let tools = state.get_mut("activeTools").and_then(Value::as_object_mut);
+        if let Some(tools) = tools
+            && let Some(tool) = tools.get_mut(tool_call_id) {
+                let partial = event.get("partialResult");
+                if let Some(p) = partial {
+                    if p.is_string() {
+                        tool["partialResult"] = p.clone();
+                    } else {
+                        tool["partialResult"] = json!({"serialized": serde_json::to_string(p).unwrap_or_default()});
+                    }
                 }
             }
-        }
         true
     }
 
     fn handle_tool_end(&mut self, event: &Value) -> bool {
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
         let is_error = event["isError"].as_bool().unwrap_or(false);
         {
-            let tools = self.state.get_mut("activeTools").unwrap().as_object_mut().unwrap();
-            if let Some(tool) = tools.get_mut(tool_call_id) {
-                tool["status"] = if is_error { "error".into() } else { "completed".into() };
-                tool["result"] = event["result"].clone();
-                tool["isError"] = is_error.into();
-            }
+            let tools = self.state.get_mut("activeTools").and_then(Value::as_object_mut);
+            if let Some(tools) = tools
+                && let Some(tool) = tools.get_mut(tool_call_id) {
+                    tool["status"] = if is_error { "error".into() } else { "completed".into() };
+                    tool["result"] = event["result"].clone();
+                    tool["isError"] = is_error.into();
+                }
         }
         if !is_error {
             self.track_file_modification(event);
         }
         {
-            let approvals = self.state.get_mut("pendingApprovals").unwrap().as_object_mut().unwrap();
-            approvals.remove(tool_call_id);
+            let approvals = self.state.get_mut("pendingApprovals").and_then(Value::as_object_mut);
+            if let Some(approvals) = approvals {
+                approvals.remove(tool_call_id);
+            }
         }
         true
     }
 
     fn track_file_modification(&mut self, event: &Value) {
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
         let tools = self.state.get("activeTools").cloned();
-        if let Some(tools) = tools.and_then(|v| v.as_object().cloned()) {
-            if let Some(tool) = tools.get(tool_call_id) {
+        if let Some(tools) = tools.and_then(|v| v.as_object().cloned())
+            && let Some(tool) = tools.get(tool_call_id) {
                 let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
                 let file_tools = ["string_replace_lsp", "write_file", "ast_smart_edit"];
-                if file_tools.contains(&name) {
-                    if let Some(path) = tool.get("args").and_then(|a| a.get("path")).and_then(Value::as_str) {
-                        let modified = self.state.get_mut("modifiedFiles").and_then(Value::as_object_mut).unwrap();
-                        if modified.contains_key(path) {
-                            let ops = modified[path].get_mut("operations").unwrap().as_array_mut().unwrap();
-                            ops.push(tool["name"].clone());
-                        } else {
-                            modified.insert(path.to_string(), json!({
-                                "operations": [tool["name"]],
-                                "firstModified": null
-                            }));
+                if file_tools.contains(&name)
+                    && let Some(path) = tool.get("args").and_then(|a| a.get("path")).and_then(Value::as_str) {
+                        let modified = self.state.get_mut("modifiedFiles").and_then(Value::as_object_mut);
+                        if let Some(modified) = modified {
+                            if modified.contains_key(path) {
+                                let ops = modified[path].get_mut("operations").and_then(Value::as_array_mut);
+                                if let Some(ops) = ops {
+                                    ops.push(tool["name"].clone());
+                                }
+                            } else {
+                                modified.insert(path.to_string(), json!({
+                                    "operations": [tool["name"]],
+                                    "firstModified": null
+                                }));
+                            }
                         }
                     }
-                }
             }
-        }
     }
 
     fn handle_shell_output(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
         let tools = state.get_mut("activeTools").and_then(Value::as_object_mut);
-        if let Some(tools) = tools {
-            if let Some(tool) = tools.get_mut(tool_call_id) {
+        if let Some(tools) = tools
+            && let Some(tool) = tools.get_mut(tool_call_id) {
                 let limit = 1048576;
                 let new_output = event["output"].as_str().unwrap_or("");
                 let existing = tool.get("shellOutput").and_then(Value::as_str).unwrap_or("");
                 let combined = if existing.len() + new_output.len() >= limit {
-                    let mut result = existing.chars().take(limit - new_output.len()).collect::<String>();
+                    let keep = limit.saturating_sub(new_output.len());
+                    let mut result = existing.chars().take(keep).collect::<String>();
                     result.push_str(new_output);
                     result
                 } else {
@@ -329,156 +350,167 @@ impl LiveDisplayReducer {
                 };
                 tool["shellOutput"] = combined.into();
             }
-        }
         true
     }
 
     fn handle_tool_approval_required(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
-        let approvals = state.get_mut("pendingApprovals").unwrap().as_object_mut().unwrap();
-        approvals.insert(tool_call_id.to_string(), json!({
-            "toolCallId": event["toolCallId"],
-            "toolName": event["toolName"],
-            "args": event["args"],
-            "threadId": event["threadId"]
-        }));
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
+        let approvals = state.get_mut("pendingApprovals").and_then(Value::as_object_mut);
+        if let Some(approvals) = approvals {
+            approvals.insert(tool_call_id.to_string(), json!({
+                "toolCallId": event["toolCallId"],
+                "toolName": event["toolName"],
+                "args": event["args"],
+                "threadId": event["threadId"]
+            }));
+        }
         true
     }
 
     fn handle_tool_suspended(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let suspensions = state.get_mut("pendingSuspensions").unwrap().as_object_mut().unwrap();
-        let key = if event["resourceId"].is_string() && event["threadId"].is_string() && event["runId"].is_string() {
-            format!("{}:{}:{}:{}",
-                event["resourceId"], event["threadId"], event["runId"], event["toolCallId"])
-        } else {
-            event["toolCallId"].as_str().unwrap().to_string()
-        };
-        suspensions.insert(key, json!({
-            "toolCallId": event["toolCallId"],
-            "toolName": event["toolName"],
-            "args": event["args"],
-            "suspendPayload": event["suspendPayload"],
-            "resumeSchema": event["resumeSchema"],
-            "resourceId": event["resourceId"],
-            "threadId": event["threadId"],
-            "runId": event["runId"]
-        }));
+        let suspensions = state.get_mut("pendingSuspensions").and_then(Value::as_object_mut);
+        if let Some(suspensions) = suspensions {
+            let key = if event["resourceId"].is_string() && event["threadId"].is_string() && event["runId"].is_string() {
+                format!("{}:{}:{}:{}",
+                    event["resourceId"], event["threadId"], event["runId"], event["toolCallId"])
+            } else {
+                event["toolCallId"].as_str().unwrap_or("").to_string()
+            };
+            suspensions.insert(key, json!({
+                "toolCallId": event["toolCallId"],
+                "toolName": event["toolName"],
+                "args": event["args"],
+                "suspendPayload": event["suspendPayload"],
+                "resumeSchema": event["resumeSchema"],
+                "resourceId": event["resourceId"],
+                "threadId": event["threadId"],
+                "runId": event["runId"]
+            }));
+        }
         true
     }
 
     fn handle_tool_suspension_cancelled(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let suspensions = state.get_mut("pendingSuspensions").unwrap().as_object_mut().unwrap();
-        if event["resourceId"].is_string() && event["threadId"].is_string() && event["runId"].is_string() {
-            let key = format!("{}:{}:{}:{}",
-                event["resourceId"], event["threadId"], event["runId"], event["toolCallId"]);
-            suspensions.remove(&key);
-        } else {
-            suspensions.remove(event["toolCallId"].as_str().unwrap());
+        let suspensions = state.get_mut("pendingSuspensions").and_then(Value::as_object_mut);
+        if let Some(suspensions) = suspensions {
+            if event["resourceId"].is_string() && event["threadId"].is_string() && event["runId"].is_string() {
+                let key = format!("{}:{}:{}:{}",
+                    event["resourceId"], event["threadId"], event["runId"], event["toolCallId"]);
+                suspensions.remove(&key);
+            } else {
+                suspensions.remove(event["toolCallId"].as_str().unwrap_or(""));
+            }
         }
         true
     }
 
     fn handle_subagent_start(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
-        let subagents = state.get_mut("activeSubagents").unwrap().as_object_mut().unwrap();
-        subagents.insert(tool_call_id.to_string(), json!({
-            "agentType": event["agentType"],
-            "task": event["task"],
-            "modelId": event["modelId"],
-            "forked": event["forked"],
-            "toolCalls": [],
-            "textDelta": "",
-            "status": "running",
-            "startedAt": null
-        }));
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
+        let subagents = state.get_mut("activeSubagents").and_then(Value::as_object_mut);
+        if let Some(subagents) = subagents {
+            subagents.insert(tool_call_id.to_string(), json!({
+                "agentType": event["agentType"],
+                "task": event["task"],
+                "modelId": event["modelId"],
+                "forked": event["forked"],
+                "toolCalls": [],
+                "textDelta": "",
+                "status": "running",
+                "startedAt": null
+            }));
+        }
         true
     }
 
     fn handle_subagent_text_delta(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
         let subagents = state.get_mut("activeSubagents").and_then(Value::as_object_mut);
-        if let Some(subagents) = subagents {
-            if let Some(sub) = subagents.get_mut(tool_call_id) {
+        if let Some(subagents) = subagents
+            && let Some(sub) = subagents.get_mut(tool_call_id) {
                 let existing = sub["textDelta"].as_str().unwrap_or("");
                 let delta = event["textDelta"].as_str().unwrap_or("");
                 sub["textDelta"] = format!("{}{}", existing, delta).into();
             }
-        }
         true
     }
 
     fn handle_subagent_tool_start(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
         let subagents = state.get_mut("activeSubagents").and_then(Value::as_object_mut);
-        if let Some(subagents) = subagents {
-            if let Some(sub) = subagents.get_mut(tool_call_id) {
-                let calls = sub.get_mut("toolCalls").unwrap().as_array_mut().unwrap();
-                calls.push(json!({ "name": event["subToolName"], "isError": false }));
+        if let Some(subagents) = subagents
+            && let Some(sub) = subagents.get_mut(tool_call_id) {
+                let calls = sub.get_mut("toolCalls").and_then(Value::as_array_mut);
+                if let Some(calls) = calls {
+                    calls.push(json!({ "name": event["subToolName"], "isError": false }));
+                }
             }
-        }
         true
     }
 
     fn handle_subagent_tool_end(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
         let subagents = state.get_mut("activeSubagents").and_then(Value::as_object_mut);
-        if let Some(subagents) = subagents {
-            if let Some(sub) = subagents.get_mut(tool_call_id) {
-                let calls = sub.get_mut("toolCalls").unwrap().as_array_mut().unwrap();
-                let name = event["subToolName"].as_str().unwrap();
-                let is_error = event["isError"].as_bool().unwrap_or(false);
-                for call in calls {
-                    if call["name"] == name && !call["isError"].as_bool().unwrap_or(false) {
-                        call["isError"] = is_error.into();
-                        break;
+        if let Some(subagents) = subagents
+            && let Some(sub) = subagents.get_mut(tool_call_id) {
+                let calls = sub.get_mut("toolCalls").and_then(Value::as_array_mut);
+                if let Some(calls) = calls {
+                    let name = event["subToolName"].as_str().unwrap_or("");
+                    let is_error = event["isError"].as_bool().unwrap_or(false);
+                    for call in calls {
+                        if call["name"] == name && !call["isError"].as_bool().unwrap_or(false) {
+                            call["isError"] = is_error.into();
+                            break;
+                        }
                     }
                 }
             }
-        }
         true
     }
 
     fn handle_subagent_end(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let tool_call_id = event["toolCallId"].as_str().unwrap();
+        let tool_call_id = event["toolCallId"].as_str().unwrap_or("");
         let subagents = state.get_mut("activeSubagents").and_then(Value::as_object_mut);
-        if let Some(subagents) = subagents {
-            if let Some(sub) = subagents.get_mut(tool_call_id) {
+        if let Some(subagents) = subagents
+            && let Some(sub) = subagents.get_mut(tool_call_id) {
                 let is_error = event["isError"].as_bool().unwrap_or(false);
                 sub["status"] = if is_error { "error".into() } else { "completed".into() };
                 sub["durationMs"] = event["durationMs"].clone();
                 sub["result"] = event["result"].clone();
             }
-        }
         true
     }
 
     fn handle_om_status(&mut self, event: &Value) -> bool {
         let state = &mut self.state;
-        let windows = event["windows"].as_object().unwrap();
-        let active = windows["active"].as_object().unwrap();
-        let messages = active["messages"].as_object().unwrap();
-        let observations = active["observations"].as_object().unwrap();
+        let windows = event["windows"].as_object();
+        let active = windows.and_then(|w| w["active"].as_object());
+        let messages = active.and_then(|a| a["messages"].as_object());
+        let observations = active.and_then(|a| a["observations"].as_object());
         let buffered = event["windows"]["buffered"].clone();
 
         state["omProgress"]["status"] = "idle".into();
-        state["omProgress"]["pendingTokens"] = messages["tokens"].clone();
-        state["omProgress"]["threshold"] = messages["threshold"].clone();
-        let pending = messages["tokens"].as_f64().unwrap_or(0.0);
-        let threshold = messages["threshold"].as_f64().unwrap_or(1.0);
-        state["omProgress"]["thresholdPercent"] = if threshold > 0.0 { (pending / threshold * 100.0).into() } else { 0.into() };
-        state["omProgress"]["observationTokens"] = observations["tokens"].clone();
-        state["omProgress"]["reflectionThreshold"] = observations["threshold"].clone();
-        let obs_tokens = observations["tokens"].as_f64().unwrap_or(0.0);
-        let obs_threshold = observations["threshold"].as_f64().unwrap_or(1.0);
-        state["omProgress"]["reflectionThresholdPercent"] = if obs_threshold > 0.0 { (obs_tokens / obs_threshold * 100.0).into() } else { 0.into() };
+        if let Some(messages) = messages {
+            state["omProgress"]["pendingTokens"] = messages["tokens"].clone();
+            state["omProgress"]["threshold"] = messages["threshold"].clone();
+            let pending = messages["tokens"].as_f64().unwrap_or(0.0);
+            let threshold = messages["threshold"].as_f64().unwrap_or(1.0);
+            state["omProgress"]["thresholdPercent"] = if threshold > 0.0 { (pending / threshold * 100.0).into() } else { 0.into() };
+        }
+        if let Some(observations) = observations {
+            state["omProgress"]["observationTokens"] = observations["tokens"].clone();
+            state["omProgress"]["reflectionThreshold"] = observations["threshold"].clone();
+            let obs_tokens = observations["tokens"].as_f64().unwrap_or(0.0);
+            let obs_threshold = observations["threshold"].as_f64().unwrap_or(1.0);
+            state["omProgress"]["reflectionThresholdPercent"] = if obs_threshold > 0.0 { (obs_tokens / obs_threshold * 100.0).into() } else { 0.into() };
+        }
         state["omProgress"]["buffered"] = buffered.clone();
         state["omProgress"]["generationCount"] = event["generationCount"].clone();
         state["omProgress"]["stepNumber"] = event["stepNumber"].clone();
@@ -589,20 +621,22 @@ impl LiveDisplayReducer {
     }
 
     fn handle_state_changed(&mut self, event: &Value) -> bool {
-        let keys = event.get("changedKeys").and_then(Value::as_array).unwrap();
-        for key in keys {
-            let key_str = key.as_str().unwrap_or("");
-            if key_str == "observationThreshold" {
-                let value = event["state"]["observationThreshold"].as_f64().unwrap_or(0.0);
-                self.state["omProgress"]["threshold"] = value.into();
-                let pending = self.state["omProgress"]["pendingTokens"].as_f64().unwrap_or(0.0);
-                self.state["omProgress"]["thresholdPercent"] = if value > 0.0 { (pending / value * 100.0).into() } else { 0.into() };
-            }
-            if key_str == "reflectionThreshold" {
-                let value = event["state"]["reflectionThreshold"].as_f64().unwrap_or(0.0);
-                self.state["omProgress"]["reflectionThreshold"] = value.into();
-                let obs = self.state["omProgress"]["observationTokens"].as_f64().unwrap_or(0.0);
-                self.state["omProgress"]["reflectionThresholdPercent"] = if value > 0.0 { (obs / value * 100.0).into() } else { 0.into() };
+        let keys = event.get("changedKeys").and_then(Value::as_array);
+        if let Some(keys) = keys {
+            for key in keys {
+                let key_str = key.as_str().unwrap_or("");
+                if key_str == "observationThreshold" {
+                    let value = event["state"]["observationThreshold"].as_f64().unwrap_or(0.0);
+                    self.state["omProgress"]["threshold"] = value.into();
+                    let pending = self.state["omProgress"]["pendingTokens"].as_f64().unwrap_or(0.0);
+                    self.state["omProgress"]["thresholdPercent"] = if value > 0.0 { (pending / value * 100.0).into() } else { 0.into() };
+                }
+                if key_str == "reflectionThreshold" {
+                    let value = event["state"]["reflectionThreshold"].as_f64().unwrap_or(0.0);
+                    self.state["omProgress"]["reflectionThreshold"] = value.into();
+                    let obs = self.state["omProgress"]["observationTokens"].as_f64().unwrap_or(0.0);
+                    self.state["omProgress"]["reflectionThresholdPercent"] = if value > 0.0 { (obs / value * 100.0).into() } else { 0.into() };
+                }
             }
         }
         true
