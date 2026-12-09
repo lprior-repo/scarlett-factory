@@ -658,7 +658,7 @@ pub(super) async fn handle(
             &storage,
             controller,
             session,
-            parsed_body.as_ref(),
+            raw_body.as_deref(),
             &parts.headers,
         )
         .await;
