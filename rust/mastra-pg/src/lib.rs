@@ -7,6 +7,7 @@ pub mod factory_dispatch_leases;
 pub mod factory_dispatch_settle;
 pub mod factory_open_runs;
 pub mod factory_run_bindings;
+pub mod factory_tool_result_cursors;
 pub mod js_json;
 pub mod js_value;
 mod locale_order;

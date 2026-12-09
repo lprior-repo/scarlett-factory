@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use mastra_pg::factory_run_bindings::{
     CardState, RunBinding, RunBindingJudge, RunBindingListRequest, RunBindingRevocation,
-    RunBindingSessionAddress, RunBindingSessionLookup, TerminalDecisionSupersession,
-    TerminalDecisionSupersessionResult, find_run_binding_by_session, list_run_bindings,
-    revoke_run_binding, revoke_run_bindings_for_work_item, revoke_stale_run_bindings,
-    supersede_terminal_decisions_for_work_item,
+    RunBindingSessionAddress, RunBindingSessionLookup, RunBindingWorkItems,
+    TerminalDecisionSupersession, TerminalDecisionSupersessionResult, find_run_binding_by_session,
+    list_run_bindings, revoke_run_binding, revoke_run_bindings_for_work_item,
+    revoke_stale_run_bindings, supersede_terminal_decisions_for_work_item,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -383,10 +383,7 @@ async fn sweep_keeps_live_cards_and_matches_shipped_card_rules() -> TestResult {
     assert_eq!(keep_calls, sorted_strings(&expected["keepCalls"])?);
     assert_expected_rows(&pool, expected).await
 }
-fn optional_string_field<'a>(
-    row: &'a Value,
-    key: &str,
-) -> Result<Option<String>, Box<dyn Error>> {
+fn optional_string_field(row: &Value, key: &str) -> Result<Option<String>, Box<dyn Error>> {
     match &row[key] {
         Value::Null => Ok(None),
         value => value
@@ -398,7 +395,10 @@ fn optional_string_field<'a>(
 }
 
 fn required_time_field(row: &Value, key: &str) -> Result<f64, Box<dyn Error>> {
-    Ok(ms_field(row, key)?.ok_or_else(|| format!("fixture field {key} is not a timestamp"))? as f64)
+    Ok(
+        ms_field(row, key)?.ok_or_else(|| format!("fixture field {key} is not a timestamp"))?
+            as f64,
+    )
 }
 
 fn optional_time_field(row: &Value, key: &str) -> Result<Option<f64>, Box<dyn Error>> {
@@ -509,7 +509,9 @@ async fn seed_terminal_fixture(pool: &PgPool, fixture: &Value) -> TestResult {
     Ok(())
 }
 
-fn terminal_binding_value(binding: &mastra_pg::factory_run_bindings::TerminalRunBindingRecord) -> Value {
+fn terminal_binding_value(
+    binding: &mastra_pg::factory_run_bindings::TerminalRunBindingRecord,
+) -> Value {
     json!({
         "id": binding.id,
         "org_id": binding.org_id,
@@ -588,10 +590,7 @@ fn expected_terminal_decision_rows(fixture: &Value) -> Result<Vec<Value>, Box<dy
             "completed_at_ms".to_owned(),
             update["completed_at_ms"].clone(),
         );
-        object.insert(
-            "updated_at_ms".to_owned(),
-            update["updated_at_ms"].clone(),
-        );
+        object.insert("updated_at_ms".to_owned(), update["updated_at_ms"].clone());
         result.push(expected);
     }
     result.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
@@ -667,26 +666,70 @@ async fn terminal_cleanup_matches_pinned_work_items_storage() -> TestResult {
     let scope = &fixture["input"]["scope"];
     let expected = &fixture["expected"];
 
-    let bindings = list_run_bindings(
-        &pool,
-        RunBindingListRequest {
-            org_id: str_field(scope, "org_id")?,
-            factory_project_id: str_field(scope, "factory_project_id")?,
-            work_item_id: str_field(scope, "work_item_id")?,
-        },
-    )
-    .await?;
-    let binding_list = bindings.iter().map(terminal_binding_value).collect::<Vec<_>>();
+    let request = RunBindingListRequest {
+        org_id: str_field(scope, "org_id")?,
+        factory_project_id: str_field(scope, "factory_project_id")?,
+        work_items: RunBindingWorkItems::One(str_field(scope, "work_item_id")?),
+    };
+    let bindings = list_run_bindings(&pool, request).await?;
+    let binding_list = bindings
+        .iter()
+        .map(terminal_binding_value)
+        .collect::<Vec<_>>();
     assert_eq!(
         binding_list,
-        expected["binding_list"].as_array().ok_or("binding list expected")?.to_vec()
+        expected["binding_list"]
+            .as_array()
+            .ok_or("binding list expected")?
+            .to_vec()
     );
 
-    let active_first = find_run_binding_by_session(
-        &pool,
-        terminal_session_address(&fixture, "active_first")?,
-    )
-    .await?;
+    for (work_items, sessions) in [
+        (
+            RunBindingWorkItems::All,
+            &[
+                "session-item-1",
+                "session-item-2",
+                "session-item-3",
+                "session-item-4",
+                "session-other-item",
+            ][..],
+        ),
+        (
+            RunBindingWorkItems::Many(&["item-other", "item-terminal", "item-other"]),
+            &[
+                "session-item-1",
+                "session-item-2",
+                "session-item-3",
+                "session-item-4",
+                "session-other-item",
+            ][..],
+        ),
+        (
+            RunBindingWorkItems::Many(&["missing", "item-other"]),
+            &["session-other-item"][..],
+        ),
+        (RunBindingWorkItems::Many(&[]), &[][..]),
+    ] {
+        let found = list_run_bindings(
+            &pool,
+            RunBindingListRequest {
+                work_items,
+                ..request
+            },
+        )
+        .await?;
+        assert!(
+            found
+                .iter()
+                .map(|binding| binding.session_id.as_str())
+                .eq(sessions.iter().copied())
+        );
+    }
+
+    let active_first =
+        find_run_binding_by_session(&pool, terminal_session_address(&fixture, "active_first")?)
+            .await?;
     let active_first = match active_first {
         RunBindingSessionLookup::Found(binding) => binding,
         other => return Err(format!("active session lookup was {other:?}").into()),
@@ -696,11 +739,9 @@ async fn terminal_cleanup_matches_pinned_work_items_storage() -> TestResult {
         expected["session_lookups"]["active_first"]
     );
 
-    let foreign_only = find_run_binding_by_session(
-        &pool,
-        terminal_session_address(&fixture, "foreign_only")?,
-    )
-    .await?;
+    let foreign_only =
+        find_run_binding_by_session(&pool, terminal_session_address(&fixture, "foreign_only")?)
+            .await?;
     let foreign_only = match foreign_only {
         RunBindingSessionLookup::Found(binding) => binding,
         other => return Err(format!("single-organization session lookup was {other:?}").into()),
@@ -711,11 +752,8 @@ async fn terminal_cleanup_matches_pinned_work_items_storage() -> TestResult {
     );
 
     assert_eq!(
-        find_run_binding_by_session(
-            &pool,
-            terminal_session_address(&fixture, "not_found")?,
-        )
-        .await?,
+        find_run_binding_by_session(&pool, terminal_session_address(&fixture, "not_found")?,)
+            .await?,
         RunBindingSessionLookup::NotFound
     );
     assert_eq!(
@@ -739,10 +777,16 @@ async fn terminal_cleanup_matches_pinned_work_items_storage() -> TestResult {
         },
     )
     .await?;
-    assert_eq!(revoked, expected["revoke_count"].as_u64().ok_or("revoke_count")?);
+    assert_eq!(
+        revoked,
+        expected["revoke_count"].as_u64().ok_or("revoke_count")?
+    );
     assert_eq!(
         terminal_binding_states(&pool).await?,
-        expected["bindings_after"].as_array().ok_or("binding states")?.to_vec()
+        expected["bindings_after"]
+            .as_array()
+            .ok_or("binding states")?
+            .to_vec()
     );
 
     let superseded = supersede_terminal_decisions_for_work_item(
@@ -854,6 +898,7 @@ async fn terminal_decision_supersession_skips_a_stale_locked_candidate() -> Test
     if !waiting {
         blocker.rollback().await?;
         handle.abort();
+        monitor.close().await;
         return Err("terminal supersession did not wait on the locked candidate".into());
     }
     sqlx::query("UPDATE factory_deferred_decisions SET status = 'failed' WHERE id = $1::uuid")
@@ -879,14 +924,8 @@ async fn terminal_decision_supersession_skips_a_stale_locked_candidate() -> Test
     .bind(decision_id)
     .fetch_one(&pool)
     .await?;
-    assert_eq!(
-        sqlx::Row::try_get::<String, _>(&row, "status")?,
-        "failed"
-    );
-    assert_eq!(
-        sqlx::Row::try_get::<i64, _>(&row, "updated_at_ms")?,
-        1700
-    );
+    assert_eq!(sqlx::Row::try_get::<String, _>(&row, "status")?, "failed");
+    assert_eq!(sqlx::Row::try_get::<i64, _>(&row, "updated_at_ms")?, 1700);
     assert_eq!(
         sqlx::Row::try_get::<Option<i64>, _>(&row, "completed_at_ms")?,
         None

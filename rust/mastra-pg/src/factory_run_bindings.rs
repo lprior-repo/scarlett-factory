@@ -44,10 +44,17 @@ pub struct TerminalRunBindingRecord {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunBindingWorkItems<'a> {
+    All,
+    One(&'a str),
+    Many(&'a [&'a str]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunBindingListRequest<'a> {
     pub org_id: &'a str,
     pub factory_project_id: &'a str,
-    pub work_item_id: &'a str,
+    pub work_items: RunBindingWorkItems<'a>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +69,7 @@ pub struct RunBindingSessionAddress<'a> {
 pub enum RunBindingSessionLookup {
     NotFound,
     Ambiguous { organization_count: usize },
-    Found(TerminalRunBindingRecord),
+    Found(Box<TerminalRunBindingRecord>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,9 +106,7 @@ const TERMINAL_BINDING_COLUMNS: &str = "id::text AS id, org_id, factory_project_
     FLOOR(EXTRACT(EPOCH FROM created_at) * 1000)::bigint AS created_at_ms, \
     FLOOR(EXTRACT(EPOCH FROM revoked_at) * 1000)::bigint AS revoked_at_ms";
 
-fn terminal_binding_from_row(
-    row: &PgRow,
-) -> Result<TerminalRunBindingRecord, sqlx::Error> {
+fn terminal_binding_from_row(row: &PgRow) -> Result<TerminalRunBindingRecord, sqlx::Error> {
     Ok(TerminalRunBindingRecord {
         id: row.try_get("id")?,
         org_id: row.try_get("org_id")?,
@@ -122,14 +127,21 @@ pub async fn list_run_bindings(
     pool: &PgPool,
     request: RunBindingListRequest<'_>,
 ) -> Result<Vec<TerminalRunBindingRecord>, RunBindingError> {
+    let work_items = match &request.work_items {
+        RunBindingWorkItems::All | RunBindingWorkItems::One("") => None,
+        RunBindingWorkItems::One(id) => Some(std::slice::from_ref(id)),
+        RunBindingWorkItems::Many([]) => return Ok(Vec::new()),
+        RunBindingWorkItems::Many(ids) => Some(*ids),
+    };
     let rows = sqlx::query(&format!(
         "SELECT {TERMINAL_BINDING_COLUMNS} FROM factory_run_bindings \
-         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
+         WHERE org_id = $1 AND factory_project_id = $2 \
+           AND ($3::text[] IS NULL OR work_item_id = ANY($3)) \
          ORDER BY created_at ASC"
     ))
     .bind(request.org_id)
     .bind(request.factory_project_id)
-    .bind(request.work_item_id)
+    .bind(work_items)
     .fetch_all(pool)
     .await?;
     rows.iter()
@@ -153,25 +165,21 @@ pub async fn find_run_binding_by_session(
     .bind(address.session_id)
     .fetch_all(pool)
     .await?;
-    let bindings = rows
-        .iter()
-        .map(terminal_binding_from_row)
-        .collect::<Result<Vec<_>, _>>()?;
-    if bindings.is_empty() {
+    let Some(first) = rows.first() else {
         return Ok(RunBindingSessionLookup::NotFound);
+    };
+    let mut organizations = HashSet::new();
+    for row in &rows {
+        organizations.insert(row.try_get::<&str, _>("org_id")?);
     }
-    let organization_count = bindings
-        .iter()
-        .map(|binding| binding.org_id.as_str())
-        .collect::<HashSet<_>>()
-        .len();
-    if organization_count != 1 {
-        return Ok(RunBindingSessionLookup::Ambiguous { organization_count });
+    if organizations.len() != 1 {
+        return Ok(RunBindingSessionLookup::Ambiguous {
+            organization_count: organizations.len(),
+        });
     }
-    match bindings.into_iter().next() {
-        Some(binding) => Ok(RunBindingSessionLookup::Found(binding)),
-        None => Ok(RunBindingSessionLookup::NotFound),
-    }
+    Ok(RunBindingSessionLookup::Found(Box::new(
+        terminal_binding_from_row(first)?,
+    )))
 }
 
 pub async fn revoke_run_bindings_for_work_item(
