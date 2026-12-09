@@ -12,6 +12,7 @@ use crate::FactoryError;
 use crate::controller_chat::{
     CancelFlag, ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk,
 };
+use crate::controller_rows::finalize_stored_row;
 use crate::controller_rows::{
     UserSignal, assistant_metadata, assistant_start, call_part, denied_call_part, denied_tool_part,
     empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
@@ -233,13 +234,13 @@ impl Turn<'_, '_> {
                     }
                     Next::Tools => {}
                     Next::Finish(reason) => break reason,
-                    Next::Detached => return self.persist_rows(),
+                    Next::Detached => return self.persist_rows(authenticated.is_some()),
                 },
             }
         };
         self.close_open();
         (self.emit)(json!({"type": "agent_end", "reason": reason}));
-        self.persist_rows()
+        self.persist_rows(authenticated.is_some())
     }
 
     fn now(&self) -> String {
@@ -460,7 +461,12 @@ impl Turn<'_, '_> {
         Ok(Next::Tools)
     }
 
-    fn persist_rows(self) -> Result<Vec<Value>, FactoryError> {
+    fn persist_rows(mut self, authenticated: bool) -> Result<Vec<Value>, FactoryError> {
+        if authenticated {
+            for row in &mut self.rows {
+                finalize_stored_row(row)?;
+            }
+        }
         self.deps.sink.save(&self.rows)?;
         Ok(self.rows)
     }

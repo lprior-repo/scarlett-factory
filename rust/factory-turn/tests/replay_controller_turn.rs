@@ -741,11 +741,20 @@ fn replays_every_captured_turn() -> TestResult {
     Ok(())
 }
 
-struct CapturedClock<'a>(&'a str);
+struct CapturedClock<'a> {
+    stamps: [&'a str; 3],
+    next: Cell<usize>,
+}
 
 impl Clock for CapturedClock<'_> {
     fn now(&self) -> String {
-        self.0.to_owned()
+        let index = self.next.get();
+        self.next.set(index + 1);
+        self.stamps
+            .get(index)
+            .copied()
+            .unwrap_or_default()
+            .to_owned()
     }
 }
 
@@ -754,8 +763,21 @@ fn capture_authored_turn(
     captured_signal: &Value,
 ) -> Result<(Vec<Value>, SavedRows), Box<dyn Error>> {
     let turn_fixture: Value = serde_json::from_str(FIXTURE)?;
-    let plain = &turn_fixture["cases"][0];
-    let config = turn_config(&turn_fixture);
+    let mut plain = turn_fixture["cases"][0].clone();
+    let assistant = &fixture["storedRows"][1];
+    let assistant_start = &fixture["frames"][4]["message"]["createdAt"];
+    let assistant_end = &fixture["transcript"]["messages"][0]["createdAt"];
+    let reply = fixture["frames"][5]["event"]["delta"]
+        .as_str()
+        .ok_or("missing captured provider text")?;
+    plain["steps"][0]["chunks"][0]["choices"][0]["delta"]["content"] = json!(reply);
+    let config = TurnConfig {
+        thread_id: captured_str(assistant, "threadId")?.to_owned(),
+        resource_id: captured_str(assistant, "resourceId")?.to_owned(),
+        model: captured_str(&assistant["content"]["metadata"], "modelId")?.to_owned(),
+        provider: captured_str(&assistant["content"]["metadata"], "provider")?.to_owned(),
+        ..turn_config(&turn_fixture)
+    };
     let now = captured_signal["createdAt"]
         .as_str()
         .ok_or("missing capture time")?;
@@ -765,14 +787,23 @@ fn capture_authored_turn(
             .as_str()
             .ok_or("missing acceptance time")?,
     };
-    let clock = CapturedClock(now);
+    let clock = CapturedClock {
+        stamps: [
+            now,
+            assistant_start.as_str().ok_or("missing assistant start")?,
+            assistant_end
+                .as_str()
+                .ok_or("missing assistant storage timestamp")?,
+        ],
+        next: Cell::new(0),
+    };
     let mut ids = QueueIds {
         queue: vec![
             captured_signal["id"]
                 .as_str()
                 .ok_or("missing signal id")?
                 .to_owned(),
-            "assistant".to_owned(),
+            captured_str(assistant, "id")?.to_owned(),
         ],
         next: 0,
     };
@@ -791,7 +822,7 @@ fn capture_authored_turn(
     let text = fixture["command"]["message"]
         .as_str()
         .ok_or("missing captured input")?;
-    run_gated(plain, |approval| {
+    run_gated(&plain, |approval| {
         send_authenticated_streaming(
             &config,
             text,
@@ -811,6 +842,12 @@ fn capture_authored_turn(
         .map(drop)
     })?;
     Ok((events, sink))
+}
+
+fn captured_str<'a>(value: &'a Value, field: &str) -> Result<&'a str, Box<dyn Error>> {
+    value[field]
+        .as_str()
+        .ok_or_else(|| format!("missing capture field {field}").into())
 }
 
 #[test]
@@ -836,6 +873,19 @@ fn authenticated_signal_matches_live_http_capture() -> TestResult {
     if stored.get("author").is_some() {
         return Err("the author must not be a top-level row field".into());
     }
+    let mut expected = fixture["storedRows"].clone();
+    let expected = expected.as_array_mut().ok_or("missing captured rows")?;
+    let transcript = fixture["transcript"]["messages"]
+        .as_array()
+        .ok_or("missing captured transcript")?;
+    for row in expected.iter_mut() {
+        let transcript_row = transcript
+            .iter()
+            .find(|entry| entry["id"] == row["id"])
+            .ok_or("stored row missing from transcript")?;
+        row["createdAt"] = transcript_row["createdAt"].clone();
+    }
+    assert_eq_json(&json!(sink.0), &json!(expected))?;
     Ok(())
 }
 
