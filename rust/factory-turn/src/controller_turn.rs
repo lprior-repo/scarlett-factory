@@ -108,10 +108,21 @@ pub fn send<'a>(
     text: &str,
     deps: TurnDeps<'a>,
 ) -> Result<TurnRecord, FactoryError> {
+    let mut events = Vec::new();
+    let rows = send_streaming(config, text, deps, &mut |event| events.push(event))?;
+    Ok(TurnRecord { events, rows })
+}
+
+pub fn send_streaming<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    deps: TurnDeps<'a>,
+    emit: &mut dyn FnMut(Value),
+) -> Result<Vec<Value>, FactoryError> {
     Turn {
         config,
         deps,
-        events: Vec::new(),
+        emit,
         rows: Vec::new(),
         open: None,
     }
@@ -140,10 +151,10 @@ enum Next {
     Detached,
 }
 
-struct Turn<'a> {
+struct Turn<'a, 'sink> {
     config: &'a TurnConfig,
     deps: TurnDeps<'a>,
-    events: Vec<Value>,
+    emit: &'sink mut dyn FnMut(Value),
     rows: Vec<Value>,
     /// The assistant message a yolo turn leaves open across tool steps.
     open: Option<Open>,
@@ -157,17 +168,16 @@ struct Open {
     live: usize,
 }
 
-impl Turn<'_> {
-    fn run(mut self, text: &str) -> Result<TurnRecord, FactoryError> {
+impl Turn<'_, '_> {
+    fn run(mut self, text: &str) -> Result<Vec<Value>, FactoryError> {
         let user_id = self.deps.ids.next_id();
         let now = self.now();
-        self.events.push(json!({"type": "agent_start"}));
-        self.events.push(json!({
+        (self.emit)(json!({"type": "agent_start"}));
+        (self.emit)(json!({
             "type": "message_start",
             "message": user_signal_start(&user_id, text, &now),
         }));
-        self.events
-            .push(json!({"type": "message_end", "id": user_id}));
+        (self.emit)(json!({"type": "message_end", "id": user_id}));
         self.rows.push(user_signal_row(
             &user_id,
             text,
@@ -200,18 +210,13 @@ impl Turn<'_> {
                     }
                     Next::Tools => {}
                     Next::Finish(reason) => break reason,
-                    Next::Detached => return self.detached(),
+                    Next::Detached => return self.persist_rows(),
                 },
             }
         };
         self.close_open();
-        self.events
-            .push(json!({"type": "agent_end", "reason": reason}));
-        self.deps.sink.save(&self.rows)?;
-        Ok(TurnRecord {
-            events: self.events,
-            rows: self.rows,
-        })
+        (self.emit)(json!({"type": "agent_end", "reason": reason}));
+        self.persist_rows()
     }
 
     fn now(&self) -> String {
@@ -254,7 +259,7 @@ impl Turn<'_> {
         }
         if let Some(mid) = message {
             let now = self.now();
-            self.events.push(json!({"type": "message_end", "id": mid}));
+            (self.emit)(json!({"type": "message_end", "id": mid}));
             let mut parts = self.take_open_parts();
             parts.push(text_part(&text, &now));
             let row = stored_assistant(
@@ -293,11 +298,11 @@ impl Turn<'_> {
                 "id": open.mid,
                 "event": {"type": "part", "index": open.live, "part": {"type": "text", "text": ""}},
             });
-            self.events.push(event);
+            (self.emit)(event);
         }
         text.push_str(piece);
         let id = message.as_deref().unwrap_or_default();
-        self.events.push(json!({
+        (self.emit)(json!({
             "type": "message_update",
             "id": id,
             "event": {"type": "text-delta", "delta": piece},
@@ -319,7 +324,7 @@ impl Turn<'_> {
                     let (Some(id), Some(name)) = (call.id.clone(), call.name.clone()) else {
                         return Err(FactoryError::new("tool call delta has no id or name"));
                     };
-                    self.events.push(json!({
+                    (self.emit)(json!({
                         "type": "tool_input_start",
                         "threadId": self.config.thread_id,
                         "toolCallId": id,
@@ -335,7 +340,7 @@ impl Turn<'_> {
             };
             if let Some(fragment) = call.arguments.as_deref().filter(|f| !f.is_empty()) {
                 acc.args.push_str(fragment);
-                self.events.push(json!({
+                (self.emit)(json!({
                     "type": "tool_input_delta",
                     "threadId": self.config.thread_id,
                     "toolCallId": acc.id,
@@ -364,7 +369,7 @@ impl Turn<'_> {
         }
         if let Some(mid) = message {
             let now = self.now();
-            self.events.push(json!({"type": "message_end", "id": mid}));
+            (self.emit)(json!({"type": "message_end", "id": mid}));
             let partial = self.deps.ids.next_id();
             let mut parts = self.take_open_parts();
             parts.push(text_part(text, &now));
@@ -432,15 +437,9 @@ impl Turn<'_> {
         Ok(Next::Tools)
     }
 
-    /// Ends a turn whose run was detached: the rows already completed are
-    /// stored, and no message end or agent end follows.
-    fn detached(mut self) -> Result<TurnRecord, FactoryError> {
+    fn persist_rows(self) -> Result<Vec<Value>, FactoryError> {
         self.deps.sink.save(&self.rows)?;
-        self.open = None;
-        Ok(TurnRecord {
-            events: self.events,
-            rows: self.rows,
-        })
+        Ok(self.rows)
     }
 
     /// Keeps a yolo turn's message open for its next step; otherwise ends the
@@ -461,7 +460,7 @@ impl Turn<'_> {
             });
             return;
         }
-        self.events.push(json!({"type": "message_end", "id": mid}));
+        (self.emit)(json!({"type": "message_end", "id": mid}));
         parts.push(step_start_part(now));
         let metadata = json!({
             "modelId": self.config.model,
@@ -489,8 +488,7 @@ impl Turn<'_> {
             vec![empty_text_part()],
             self.assistant_meta(),
         );
-        self.events
-            .push(json!({"type": "message_start", "message": start}));
+        (self.emit)(json!({"type": "message_start", "message": start}));
     }
 
     /// The step's message id: the one already in `slot`, else the open
@@ -530,8 +528,7 @@ impl Turn<'_> {
             return;
         };
         let now = self.now();
-        self.events
-            .push(json!({"type": "message_end", "id": open.mid}));
+        (self.emit)(json!({"type": "message_end", "id": open.mid}));
         self.rows.push(stored_assistant(
             &open.mid,
             &self.config.thread_id,
@@ -555,14 +552,13 @@ impl Turn<'_> {
             .map(|call| call_part(&call.id, &call.name, &call.args))
             .collect();
         let start = assistant_start(mid, thread, now, parts, self.assistant_meta());
-        self.events
-            .push(json!({"type": "message_start", "message": start}));
+        (self.emit)(json!({"type": "message_start", "message": start}));
     }
 
     /// Announces each call as a part of the message already started by text.
     fn announce_calls(&mut self, mid: &str, base: usize, ready: &[ReadyCall]) {
         for (index, call) in ready.iter().enumerate() {
-            self.events.push(json!({
+            (self.emit)(json!({
                 "type": "message_update",
                 "id": mid,
                 "event": {
@@ -583,7 +579,7 @@ impl Turn<'_> {
     ) -> Result<Vec<ReadyCall>, FactoryError> {
         let mut ready = Vec::with_capacity(calls.len());
         for acc in calls.into_values() {
-            self.events.push(json!({
+            (self.emit)(json!({
                 "type": "tool_input_end",
                 "threadId": thread,
                 "toolCallId": acc.id,
@@ -611,7 +607,7 @@ impl Turn<'_> {
         call: &ReadyCall,
         now: &str,
     ) -> Result<Option<CallDone>, FactoryError> {
-        self.events.push(json!({
+        (self.emit)(json!({
             "type": "tool_start",
             "threadId": thread,
             "toolCallId": call.id,
@@ -623,7 +619,7 @@ impl Turn<'_> {
                 .run_approved(thread, mid, index, call, now, false)
                 .map(Some);
         }
-        self.events.push(json!({
+        (self.emit)(json!({
             "type": "tool_approval_required",
             "threadId": thread,
             "toolCallId": call.id,
@@ -656,7 +652,7 @@ impl Turn<'_> {
         asked: bool,
     ) -> Result<CallDone, FactoryError> {
         let result = self.deps.tools.run(&call.name, &call.args)?;
-        self.events.push(json!({
+        (self.emit)(json!({
             "type": "message_update",
             "id": mid,
             "event": {
@@ -665,7 +661,7 @@ impl Turn<'_> {
                 "part": result_part(&call.id, &call.name, &call.args, &result),
             },
         }));
-        self.events.push(json!({
+        (self.emit)(json!({
             "type": "tool_end",
             "threadId": thread,
             "toolCallId": call.id,
@@ -689,7 +685,7 @@ impl Turn<'_> {
         reason: &str,
         now: &str,
     ) -> CallDone {
-        self.events.push(json!({
+        (self.emit)(json!({
             "type": "message_update",
             "id": mid,
             "event": {
@@ -698,7 +694,7 @@ impl Turn<'_> {
                 "part": denied_call_part(&call.id, &call.name, &call.args, reason),
             },
         }));
-        self.events.push(json!({
+        (self.emit)(json!({
             "type": "tool_end",
             "threadId": thread,
             "toolCallId": call.id,
@@ -742,7 +738,7 @@ impl Turn<'_> {
         let response_headers: serde_json::Map<String, Value> =
             headers.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         let name = "AI_APICallError";
-        self.events.push(json!({"type": "error", "error": {
+        (self.emit)(json!({"type": "error", "error": {
             "message": message,
             "name": name,
             "stack": null,

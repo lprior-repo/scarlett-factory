@@ -17,7 +17,8 @@ use factory_turn::FactoryError;
 use factory_turn::approval_park::{ApprovalHub, ParkWait, ParkingApprovalGate, Response};
 use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
-    Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps, TurnRecord, send,
+    ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps,
+    TurnRecord, send, send_streaming,
 };
 use factory_turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -852,6 +853,30 @@ struct ApprovalRun {
     ids: QueueIds,
 }
 
+struct LiveGate<'a> {
+    events: &'a RefCell<Vec<Value>>,
+    gate: &'a mut dyn ApprovalGate,
+}
+
+impl ApprovalGate for LiveGate<'_> {
+    fn decide(
+        &mut self,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<ApprovalDecision, FactoryError> {
+        let announced = self.events.borrow().last().is_some_and(|event| {
+            event["type"] == "tool_approval_required" && event["toolCallId"] == call_id
+        });
+        if !announced {
+            return Err(FactoryError::new(
+                "approval parked before its request was emitted",
+            ));
+        }
+        self.gate.decide(call_id, name, args)
+    }
+}
+
 /// Runs one captured approval turn with the given history and row sink.
 fn run_approval_case(
     fixture: &Value,
@@ -873,8 +898,9 @@ fn run_approval_case(
         next: 0,
     };
     let mut tools = EchoTools::default();
-    let record = run_gated(case, |gate| {
-        send(
+    let events = RefCell::new(Vec::new());
+    let rows = run_gated(case, |gate| {
+        send_streaming(
             &config,
             input,
             TurnDeps {
@@ -882,15 +908,22 @@ fn run_approval_case(
                 ids: &mut ids,
                 clock: &FixedClock,
                 tools: &mut tools,
-                approval: gate,
+                approval: &mut LiveGate {
+                    events: &events,
+                    gate,
+                },
                 cancel: Arc::clone(&abort_flag),
                 history,
                 sink,
             },
+            &mut |event| events.borrow_mut().push(event),
         )
     })?;
     Ok(ApprovalRun {
-        record,
+        record: TurnRecord {
+            events: events.into_inner(),
+            rows,
+        },
         bodies: provider.bodies.into_inner(),
         runs: tools.runs,
         ids,
