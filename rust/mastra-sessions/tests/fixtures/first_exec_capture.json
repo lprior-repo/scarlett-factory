@@ -1,0 +1,757 @@
+{
+  "source": "session/first-exec-capture.js",
+  "classification": [
+    {
+      "name": null,
+      "meaningful": false
+    },
+    {
+      "name": "",
+      "meaningful": false
+    },
+    {
+      "name": "mastra_workspace_custom",
+      "meaningful": true
+    },
+    {
+      "name": "mastra_workspace_",
+      "meaningful": true
+    },
+    {
+      "name": "mastra_workspace",
+      "meaningful": false
+    },
+    {
+      "name": "mastra_workspaceX_custom",
+      "meaningful": false
+    },
+    {
+      "name": "view",
+      "meaningful": true
+    },
+    {
+      "name": "write_file",
+      "meaningful": true
+    },
+    {
+      "name": "string_replace_lsp",
+      "meaningful": true
+    },
+    {
+      "name": "find_files",
+      "meaningful": true
+    },
+    {
+      "name": "delete_file",
+      "meaningful": true
+    },
+    {
+      "name": "file_stat",
+      "meaningful": true
+    },
+    {
+      "name": "mkdir",
+      "meaningful": true
+    },
+    {
+      "name": "search_content",
+      "meaningful": true
+    },
+    {
+      "name": "ast_smart_edit",
+      "meaningful": true
+    },
+    {
+      "name": "lsp_inspect",
+      "meaningful": true
+    },
+    {
+      "name": "execute_command",
+      "meaningful": true
+    },
+    {
+      "name": "get_process_output",
+      "meaningful": true
+    },
+    {
+      "name": "kill_process",
+      "meaningful": true
+    },
+    {
+      "name": "memory",
+      "meaningful": false
+    },
+    {
+      "name": "notification_inbox",
+      "meaningful": false
+    },
+    {
+      "name": "sandbox.executeCommand",
+      "meaningful": false
+    },
+    {
+      "name": "other_view",
+      "meaningful": false
+    }
+  ],
+  "cases": [
+    {
+      "name": "filters_before_first_workspace_exec",
+      "sessionId": "session-filtered",
+      "auditOutcome": "resolve",
+      "events": [
+        {
+          "type": "tool_start",
+          "toolCallId": "memory",
+          "toolName": "memory"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "memory",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "failed",
+          "toolName": "view"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "failed",
+          "isError": true,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "denied",
+          "toolName": "execute_command"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "denied",
+          "isError": false,
+          "denied": true
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "preflight",
+          "toolName": "sandbox.executeCommand"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "preflight",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "cancelled",
+          "toolName": "delete_file"
+        },
+        {
+          "type": "tool_suspended",
+          "toolCallId": "cancelled"
+        },
+        {
+          "type": "tool_suspension_cancelled",
+          "toolCallId": "cancelled"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "cancelled",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "transient",
+          "toolName": "find_files"
+        },
+        {
+          "type": "agent_end"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "transient",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "workspace",
+          "toolName": "mastra_workspace_custom"
+        },
+        {
+          "type": "tool_suspended",
+          "toolCallId": "workspace"
+        },
+        {
+          "type": "agent_end"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "workspace",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "after",
+          "toolName": "view"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "after",
+          "isError": false,
+          "denied": false
+        }
+      ],
+      "hasUnsubscribe": true,
+      "trace": [
+        {
+          "op": "subscribe"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_suspended"
+        },
+        {
+          "op": "emit",
+          "type": "tool_suspension_cancelled"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "agent_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_suspended"
+        },
+        {
+          "op": "emit",
+          "type": "agent_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        },
+        {
+          "op": "get_id"
+        },
+        {
+          "op": "audit_write",
+          "sessionId": "session-filtered"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        }
+      ],
+      "warnings": [],
+      "activeListeners": 0
+    },
+    {
+      "name": "agent_end_retains_only_suspended_calls",
+      "sessionId": "session-suspended",
+      "auditOutcome": "resolve",
+      "events": [
+        {
+          "type": "tool_start",
+          "toolCallId": "transient",
+          "toolName": "view"
+        },
+        {
+          "type": "agent_end"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "transient",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "parked",
+          "toolName": "write_file"
+        },
+        {
+          "type": "tool_suspended",
+          "toolCallId": "parked"
+        },
+        {
+          "type": "agent_end"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "parked",
+          "isError": false,
+          "denied": false
+        }
+      ],
+      "hasUnsubscribe": true,
+      "trace": [
+        {
+          "op": "subscribe"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "agent_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_suspended"
+        },
+        {
+          "op": "emit",
+          "type": "agent_end"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        },
+        {
+          "op": "get_id"
+        },
+        {
+          "op": "audit_write",
+          "sessionId": "session-suspended"
+        },
+        {
+          "op": "unsubscribe"
+        }
+      ],
+      "warnings": [],
+      "activeListeners": 0
+    },
+    {
+      "name": "cancelled_suspension_drops_tool_name",
+      "sessionId": "session-cancelled",
+      "auditOutcome": "resolve",
+      "events": [
+        {
+          "type": "tool_start",
+          "toolCallId": "cancelled",
+          "toolName": "mkdir"
+        },
+        {
+          "type": "tool_suspended",
+          "toolCallId": "cancelled"
+        },
+        {
+          "type": "tool_suspension_cancelled",
+          "toolCallId": "cancelled"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "cancelled",
+          "isError": false,
+          "denied": false
+        }
+      ],
+      "hasUnsubscribe": true,
+      "trace": [
+        {
+          "op": "subscribe"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_suspended"
+        },
+        {
+          "op": "emit",
+          "type": "tool_suspension_cancelled"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        }
+      ],
+      "warnings": [],
+      "activeListeners": 0
+    },
+    {
+      "name": "audit_rejection_warns_after_unsubscribe",
+      "sessionId": "session-rejected",
+      "auditOutcome": "reject",
+      "auditError": "audit rejected",
+      "events": [
+        {
+          "type": "tool_start",
+          "toolCallId": "first",
+          "toolName": "mastra_workspace_custom"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "first",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "second",
+          "toolName": "view"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "second",
+          "isError": false,
+          "denied": false
+        }
+      ],
+      "hasUnsubscribe": true,
+      "trace": [
+        {
+          "op": "subscribe"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        },
+        {
+          "op": "get_id"
+        },
+        {
+          "op": "audit_write",
+          "sessionId": "session-rejected"
+        },
+        {
+          "op": "warn",
+          "message": "[Factory first-exec capture] Unable to persist first exec time.",
+          "error": "audit rejected"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        }
+      ],
+      "warnings": [
+        {
+          "message": "[Factory first-exec capture] Unable to persist first exec time.",
+          "error": "audit rejected"
+        }
+      ],
+      "activeListeners": 0
+    },
+    {
+      "name": "unsubscribe_error_stops_write_and_duplicate_effect",
+      "sessionId": "session-unsubscribe-error",
+      "auditOutcome": "resolve",
+      "unsubscribeError": "unsubscribe failed",
+      "events": [
+        {
+          "type": "tool_start",
+          "toolCallId": "first",
+          "toolName": "view"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "first",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "second",
+          "toolName": "execute_command"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "second",
+          "isError": false,
+          "denied": false
+        }
+      ],
+      "hasUnsubscribe": true,
+      "trace": [
+        {
+          "op": "subscribe"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        },
+        {
+          "op": "callback_error",
+          "message": "unsubscribe failed"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        }
+      ],
+      "warnings": [],
+      "activeListeners": 0
+    },
+    {
+      "name": "synchronous_audit_error_follows_unsubscribe",
+      "sessionId": "session-sync-error",
+      "auditOutcome": "throw",
+      "auditError": "audit threw",
+      "events": [
+        {
+          "type": "tool_start",
+          "toolCallId": "first",
+          "toolName": "view"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "first",
+          "isError": false,
+          "denied": false
+        },
+        {
+          "type": "tool_start",
+          "toolCallId": "second",
+          "toolName": "view"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "second",
+          "isError": false,
+          "denied": false
+        }
+      ],
+      "hasUnsubscribe": true,
+      "trace": [
+        {
+          "op": "subscribe"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        },
+        {
+          "op": "get_id"
+        },
+        {
+          "op": "audit_write",
+          "sessionId": "session-sync-error"
+        },
+        {
+          "op": "callback_error",
+          "message": "audit threw"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        }
+      ],
+      "warnings": [],
+      "activeListeners": 0
+    },
+    {
+      "name": "subscription_error_propagates",
+      "sessionId": "session-subscribe-error",
+      "auditOutcome": "resolve",
+      "subscribeError": "subscription failed",
+      "events": [
+        {
+          "type": "tool_start",
+          "toolCallId": "first",
+          "toolName": "view"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "first",
+          "isError": false,
+          "denied": false
+        }
+      ],
+      "hasUnsubscribe": false,
+      "trace": [
+        {
+          "op": "subscribe"
+        },
+        {
+          "op": "registration_error",
+          "message": "subscription failed"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        }
+      ],
+      "warnings": [],
+      "activeListeners": 0
+    },
+    {
+      "name": "identity_error_after_unsubscribe",
+      "sessionId": "session-identity-error",
+      "auditOutcome": "resolve",
+      "identityError": "identity failed",
+      "events": [
+        {
+          "type": "tool_start",
+          "toolCallId": "first",
+          "toolName": "view"
+        },
+        {
+          "type": "tool_end",
+          "toolCallId": "first",
+          "isError": false,
+          "denied": false
+        }
+      ],
+      "hasUnsubscribe": true,
+      "trace": [
+        {
+          "op": "subscribe"
+        },
+        {
+          "op": "emit",
+          "type": "tool_start"
+        },
+        {
+          "op": "emit",
+          "type": "tool_end"
+        },
+        {
+          "op": "unsubscribe"
+        },
+        {
+          "op": "get_id"
+        },
+        {
+          "op": "callback_error",
+          "message": "identity failed"
+        },
+        {
+          "op": "unsubscribe"
+        }
+      ],
+      "warnings": [],
+      "activeListeners": 0
+    }
+  ]
+}

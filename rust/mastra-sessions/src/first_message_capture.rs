@@ -58,9 +58,5 @@ where
 {
     unsubscribe();
     let pending_write = mark_first_message(read_session_id());
-    async move {
-        if let Err(error) = pending_write.await {
-            warn(FIRST_MESSAGE_WARNING, error);
-        }
-    }
+    crate::warn_on_persist_failure(pending_write, FIRST_MESSAGE_WARNING, warn)
 }
