@@ -139,6 +139,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --t
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
   --setenv LAB "$lab" --setenv BINARY "$binary" \
   --setenv CAPTURE_PG_PORT "${CAPTURE_PG_PORT:-54339}" --setenv CAPTURE_HTTP_PORT "${CAPTURE_HTTP_PORT:-4127}" \
-  /bin/bash "$root/capture-controller-tool-suspension-glm.sh" --inner || true
+  /bin/bash "$root/capture-controller-tool-suspension-glm.sh" --inner || status=$?
 cp "$lab/original.json" "$root/rust-controller-tool-suspension-glm-original.json"
-[[ -n $binary && -f "$lab/native-full.json" ]] && cp "$lab/native-full.json" "$root/rust-controller-tool-suspension-glm-native.json" || true
+[[ -n $binary && -f "$lab/native-full.json" ]] && cp "$lab/native-full.json" "$root/rust-controller-tool-suspension-glm-native.json"
+exit "${status:-0}"
