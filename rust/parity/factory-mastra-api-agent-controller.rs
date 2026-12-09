@@ -230,6 +230,28 @@ pub(super) async fn handle(
         )
         .await;
     }
+    if request.method() == Method::GET
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller_id,
+            "sessions",
+            session_id,
+            "resources",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return resources::handle(
+            original_state,
+            storage,
+            &registry,
+            controller_id,
+            session_id,
+            request,
+        )
+        .await;
+    }
     let static_route = request.method() == Method::GET
         && (path == "/api/agent-controller"
             || matches!(
@@ -385,3 +407,6 @@ pub(super) async fn handle(
     };
     native_json(status, error, &parts.headers)
 }
+
+#[path = "factory-controller-resources-glm.rs"]
+mod resources;

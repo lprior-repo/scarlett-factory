@@ -1,0 +1,698 @@
+{
+  "first": [
+    {
+      "name": "create_live",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "live_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-live/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"res-view-glm-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "create_live_local",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "keys": [
+        "controllerId",
+        "sessionId",
+        "resourceId",
+        "threadId"
+      ],
+      "body": {
+        "controllerId": "code",
+        "sessionId": "res-view-glm-live-local",
+        "resourceId": "local",
+        "threadId": "res-view-glm-shared"
+      }
+    },
+    {
+      "name": "live_local_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-live-local/resources",
+      "status": 200,
+      "keys": [
+        "resourceIds"
+      ],
+      "body": {
+        "resourceIds": [
+          "a1000000-0000-4000-8000-000000000001",
+          "local",
+          "res-view-glm-user-a",
+          "res-view-glm-user-b"
+        ]
+      }
+    },
+    {
+      "name": "cold_same_id_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "cold_earlier_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a-old/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "cold_other_owner",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-b/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "cold_shared_local",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-shared/resources",
+      "status": 200,
+      "keys": [
+        "resourceIds"
+      ],
+      "body": {
+        "resourceIds": [
+          "a1000000-0000-4000-8000-000000000001",
+          "local",
+          "res-view-glm-user-a",
+          "res-view-glm-user-b"
+        ]
+      }
+    },
+    {
+      "name": "forked_subagent_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-fork/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "fork_only_resource",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-fork-only/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "local_project_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-project/resources",
+      "status": 200,
+      "keys": [
+        "resourceIds"
+      ],
+      "body": {
+        "resourceIds": [
+          "a1000000-0000-4000-8000-000000000001",
+          "local",
+          "res-view-glm-user-a",
+          "res-view-glm-user-b"
+        ]
+      }
+    },
+    {
+      "name": "visible_peer_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-visible-peer/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "private_peer_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-private-peer/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "other_org_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-other-org/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "session_row_without_project",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-no-project/resources",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "never_started",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-never/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"res-view-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "tagged_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-tagged/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "missing_controller",
+      "method": "GET",
+      "path": "/api/agent-controller/missing/sessions/res-view-glm-owner-a/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "removed_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a/resources?sessionScope=legacy",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "encoded_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm%2Downer-a/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "unknown_query",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a/resources?ignored=1",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    }
+  ],
+  "restarted": [
+    {
+      "name": "restarted_live_alias",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-live/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"res-view-glm-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "restarted_local_project",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-project/resources",
+      "status": 200,
+      "keys": [
+        "resourceIds"
+      ],
+      "body": {
+        "resourceIds": [
+          "a1000000-0000-4000-8000-000000000001",
+          "local",
+          "res-view-glm-user-a",
+          "res-view-glm-user-b"
+        ]
+      }
+    },
+    {
+      "name": "restarted_owner",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    }
+  ],
+  "threads": [
+    {
+      "id": "res-view-glm-fork",
+      "resourceId": "res-view-glm-user-a",
+      "metadata": {
+        "forkedSubagent": true
+      }
+    },
+    {
+      "id": "res-view-glm-fork-only",
+      "resourceId": "res-view-glm-fork-resource",
+      "metadata": {
+        "forkedSubagent": true
+      }
+    },
+    {
+      "id": "res-view-glm-no-project",
+      "resourceId": "local",
+      "metadata": {}
+    },
+    {
+      "id": "res-view-glm-owner-a",
+      "resourceId": "res-view-glm-user-a",
+      "metadata": {}
+    },
+    {
+      "id": "res-view-glm-owner-a-old",
+      "resourceId": "res-view-glm-user-a",
+      "metadata": {}
+    },
+    {
+      "id": "res-view-glm-owner-b",
+      "resourceId": "res-view-glm-user-b",
+      "metadata": {}
+    },
+    {
+      "id": "res-view-glm-project",
+      "resourceId": "a1000000-0000-4000-8000-000000000001",
+      "metadata": {
+        "projectPath": "/a"
+      }
+    },
+    {
+      "id": "res-view-glm-shared",
+      "resourceId": "local",
+      "metadata": {}
+    },
+    {
+      "id": "res-view-glm-tagged",
+      "resourceId": "res-view-glm-user-a",
+      "metadata": {
+        "team": "synthetic",
+        "forkedSubagent": false
+      }
+    },
+    {
+      "id": "res-view-glm-visible-peer",
+      "resourceId": "res-view-glm-user-b",
+      "metadata": {}
+    }
+  ],
+  "native": [
+    {
+      "name": "create_live",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "live_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-live/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"res-view-glm-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "create_live_local",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "keys": [
+        "controllerId",
+        "sessionId",
+        "resourceId",
+        "threadId"
+      ],
+      "body": {
+        "controllerId": "code",
+        "sessionId": "res-view-glm-live-local",
+        "resourceId": "local",
+        "threadId": "res-view-glm-shared"
+      }
+    },
+    {
+      "name": "live_local_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-live-local/resources",
+      "status": 200,
+      "keys": [
+        "resourceIds"
+      ],
+      "body": {
+        "resourceIds": [
+          "a1000000-0000-4000-8000-000000000001",
+          "local",
+          "res-view-glm-user-a",
+          "res-view-glm-user-b"
+        ]
+      }
+    },
+    {
+      "name": "cold_same_id_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "cold_earlier_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a-old/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "cold_other_owner",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-b/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "cold_shared_local",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-shared/resources",
+      "status": 200,
+      "keys": [
+        "resourceIds"
+      ],
+      "body": {
+        "resourceIds": [
+          "a1000000-0000-4000-8000-000000000001",
+          "local",
+          "res-view-glm-user-a",
+          "res-view-glm-user-b"
+        ]
+      }
+    },
+    {
+      "name": "forked_subagent_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-fork/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "fork_only_resource",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-fork-only/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "local_project_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-project/resources",
+      "status": 200,
+      "keys": [
+        "resourceIds"
+      ],
+      "body": {
+        "resourceIds": [
+          "a1000000-0000-4000-8000-000000000001",
+          "local",
+          "res-view-glm-user-a",
+          "res-view-glm-user-b"
+        ]
+      }
+    },
+    {
+      "name": "visible_peer_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-visible-peer/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "private_peer_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-private-peer/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "other_org_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-other-org/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "session_row_without_project",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-no-project/resources",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "never_started",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-never/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"res-view-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "tagged_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-tagged/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "missing_controller",
+      "method": "GET",
+      "path": "/api/agent-controller/missing/sessions/res-view-glm-owner-a/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "removed_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a/resources?sessionScope=legacy",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "encoded_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm%2Downer-a/resources",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "unknown_query",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/res-view-glm-owner-a/resources?ignored=1",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "res-view-glm-no-project",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": null,
+      "org_id": "local",
+      "user_id": "local",
+      "visibility": "org"
+    },
+    {
+      "session_id": "res-view-glm-other-org",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": "a1000000-0000-4000-8000-000000000001",
+      "org_id": "other-org",
+      "user_id": "local",
+      "visibility": "org"
+    },
+    {
+      "session_id": "res-view-glm-private-peer",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": "a1000000-0000-4000-8000-000000000001",
+      "org_id": "local",
+      "user_id": "res-view-glm-user-b",
+      "visibility": "private"
+    },
+    {
+      "session_id": "res-view-glm-project",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": "a1000000-0000-4000-8000-000000000001",
+      "org_id": "local",
+      "user_id": "local",
+      "visibility": "org"
+    },
+    {
+      "session_id": "res-view-glm-visible-peer",
+      "project_repository_id": "e1000000-0000-4000-8000-000000000001",
+      "factory_project_id": "a1000000-0000-4000-8000-000000000001",
+      "org_id": "local",
+      "user_id": "res-view-glm-user-b",
+      "visibility": "org"
+    }
+  ]
+}
