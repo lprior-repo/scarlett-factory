@@ -1,0 +1,325 @@
+use std::{borrow::Cow, cmp::Reverse};
+
+use axum::{
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
+use chrono::{DateTime, SecondsFormat, Utc};
+use futures_util::TryStreamExt;
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, types::Json};
+
+use super::{
+    Original, controller_not_found, json_kind, native_json, original, plain_loopback_request,
+};
+use crate::units::{
+    ProjectReads, QueryPairs, decode_uri_component, factory_js_text::js_number,
+    factory_session_reads::guarded_session_resource, query_pairs_lenient,
+};
+
+const THREAD_PAGE_FLOOR: usize = 50;
+const THREADS_SQL: &str = r#"
+    SELECT id, title, metadata,
+           COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC') AS updated_at
+    FROM mastra_threads
+    WHERE "resourceId" = $1 AND ($2::jsonb IS NULL OR metadata @> $2)
+    ORDER BY COALESCE("updatedAtZ", "updatedAt") DESC, id DESC
+"#;
+
+#[derive(sqlx::FromRow)]
+struct Thread {
+    id: String,
+    title: String,
+    metadata: Option<Value>,
+    updated_at: DateTime<Utc>,
+}
+
+struct ThreadQuery {
+    tags: Map<String, Value>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ReadError {
+    #[error(transparent)]
+    Storage(#[from] sqlx::Error),
+    #[error(transparent)]
+    Metadata(#[from] serde_json::Error),
+}
+
+pub(super) async fn handle(
+    original_state: Original,
+    storage: ProjectReads,
+    controller_id: &str,
+    session_id: &str,
+    request: Request,
+) -> Response {
+    if !matches!(original_state, Original::Disabled) {
+        return original::proxy(State(original_state), request).await;
+    }
+    let headers = request.headers();
+    if !plain_loopback_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            headers,
+        );
+    }
+    let controller_id = decode_uri_component(controller_id);
+    let session_id = decode_uri_component(session_id);
+    let integrations = if storage.integrations.contains(&"gitlab") {
+        &["github", "gitlab"][..]
+    } else {
+        &["github"][..]
+    };
+    let resource = match guarded_session_resource(&storage.pool, &session_id, integrations).await {
+        Ok(Some(resource)) if !resource.is_empty() => resource,
+        Ok(_) => return session_not_found(headers),
+        Err(error) => return thread_error(error.into(), headers),
+    };
+    let pairs = query_pairs_lenient(&request);
+    let query = match parse_query(&pairs) {
+        Ok(query) => query,
+        Err(issues) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":issues}),
+                headers,
+            );
+        }
+    };
+    if controller_id != "code" {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            controller_not_found(&controller_id),
+            headers,
+        );
+    }
+    match list(&storage.pool, &resource, query).await {
+        Ok(threads) => native_json(StatusCode::OK, json!({"threads":threads}), headers),
+        Err(error) => thread_error(error, headers),
+    }
+}
+
+fn session_not_found(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error":"Session not found"}),
+        headers,
+    )
+}
+
+fn thread_error(error: ReadError, headers: &HeaderMap) -> Response {
+    eprintln!("Native controller thread list failed: {error}");
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"error listing controller threads"}),
+        headers,
+    )
+}
+
+#[derive(Default)]
+enum Parameter<'a> {
+    #[default]
+    Missing,
+    Single(Cow<'a, str>),
+    Repeated,
+}
+
+fn safe_key(key: &str) -> bool {
+    !matches!(key, "__proto__" | "prototype" | "constructor")
+}
+
+fn parameter<'q>(pairs: &'q QueryPairs<'_>, name: &str) -> Parameter<'q> {
+    let mut exact = pairs.iter().filter(|(key, _)| key == name);
+    if let Some((_, value)) = exact.next() {
+        return if exact.next().is_none() {
+            Parameter::Single(Cow::Borrowed(value.as_ref()))
+        } else {
+            Parameter::Repeated
+        };
+    }
+    let mut children = Map::new();
+    for (key, value) in pairs {
+        let Some(child) = key
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('['))
+            .and_then(|rest| rest.strip_suffix(']'))
+        else {
+            continue;
+        };
+        if !child.is_empty()
+            && !child.contains(']')
+            && safe_key(child)
+            && !children.contains_key(child)
+        {
+            children.insert(child.to_owned(), Value::String(value.to_string()));
+        }
+    }
+    if children.is_empty() {
+        Parameter::Missing
+    } else {
+        Parameter::Single(Cow::Owned(Value::Object(children).to_string()))
+    }
+}
+
+fn parse_query(pairs: &QueryPairs<'_>) -> Result<ThreadQuery, Vec<Value>> {
+    let mut issues = Vec::new();
+    if !matches!(parameter(pairs, "sessionScope"), Parameter::Missing) {
+        issues.push(json!({"field":"sessionScope", "message":"sessionScope was removed; address the session by sessionId"}));
+    }
+    let limit = match parameter(pairs, "limit") {
+        Parameter::Missing => None,
+        Parameter::Single(text) => Some(js_number(Some(&text))),
+        Parameter::Repeated => Some(f64::NAN),
+    };
+    let limit = limit.and_then(|number| {
+        if !number.is_finite() {
+            let received = if number.is_nan() {
+                "NaN"
+            } else if number.is_sign_negative() {
+                "-Infinity"
+            } else {
+                "Infinity"
+            };
+            issues.push(invalid_type("limit", "number", received));
+        }
+        (number.is_finite() && number > 0.0).then(|| number.floor() as usize)
+    });
+    let mut tags = Map::new();
+    if let Parameter::Single(text) = parameter(pairs, "tags") {
+        match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(entries)) => {
+                for (key, value) in entries {
+                    if key == "__proto__" {
+                        continue;
+                    }
+                    if !value.is_string() {
+                        issues.push(invalid_type(
+                            &format!("tags.{key}"),
+                            "string",
+                            json_kind(&value),
+                        ));
+                    } else if !reserved(&key) {
+                        tags.insert(key, value);
+                    }
+                }
+            }
+            Ok(value) => issues.push(invalid_type("tags", "record", json_kind(&value))),
+            Err(_) => {}
+        }
+    }
+    if issues.is_empty() {
+        Ok(ThreadQuery { tags, limit })
+    } else {
+        Err(issues)
+    }
+}
+
+fn invalid_type(field: &str, expected: &str, received: &str) -> Value {
+    json!({"field":field,"message":format!("Invalid input: expected {expected}, received {received}")})
+}
+
+fn reserved(key: &str) -> bool {
+    key.starts_with("modeModelId_")
+        || matches!(
+            key,
+            "currentModelId"
+                | "modelPersistenceVersion"
+                | "currentModeId"
+                | "observerModelId"
+                | "reflectorModelId"
+                | "observerModelSelection"
+                | "reflectorModelSelection"
+                | "observationThreshold"
+                | "reflectionThreshold"
+                | "tokenUsage"
+                | "ownerId"
+                | "createdBy"
+                | "thinkingLevel"
+                | "notifications"
+                | "permissionRules"
+        )
+}
+
+fn storage_key(key: &str) -> bool {
+    let mut bytes = key.bytes();
+    key.len() <= 128
+        && safe_key(key)
+        && bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn metadata(raw: Option<Value>) -> Result<Map<String, Value>, serde_json::Error> {
+    let value = match raw {
+        Some(Value::String(text)) => serde_json::from_str(&text)?,
+        Some(value) => value,
+        None => return Ok(Map::new()),
+    };
+    Ok(match value {
+        Value::Object(object) => object,
+        Value::Array(values) => values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value))
+            .collect(),
+        _ => Map::new(),
+    })
+}
+
+async fn list(pool: &PgPool, resource: &str, query: ThreadQuery) -> Result<Vec<Value>, ReadError> {
+    let can_push_tags = query.tags.keys().all(|key| storage_key(key));
+    let storage_tags = (can_push_tags && !query.tags.is_empty()).then_some(Json(&query.tags));
+    let storage_limit = query.limit.filter(|_| can_push_tags);
+    if storage_limit == Some(0) {
+        return Ok(Vec::new());
+    }
+    let mut page_end = storage_limit.map(|limit| limit.max(THREAD_PAGE_FLOOR));
+    let mut read_count = 0_usize;
+    let mut stream = sqlx::query_as::<_, Thread>(THREADS_SQL)
+        .bind(resource)
+        .bind(storage_tags)
+        .fetch(pool);
+    let mut candidates = Vec::new();
+    while let Some(row) = stream.try_next().await? {
+        let tags = metadata(row.metadata)?;
+        if tags.get("forkedSubagent") != Some(&Value::Bool(true))
+            && query
+                .tags
+                .iter()
+                .all(|(key, value)| tags.get(key) == Some(value))
+            && storage_limit.is_none_or(|limit| candidates.len() < limit)
+        {
+            candidates.push((row.id, row.title, row.updated_at, tags));
+        }
+        if let Some(end) = page_end {
+            read_count += 1;
+            if read_count == end {
+                if storage_limit.is_some_and(|limit| candidates.len() >= limit) {
+                    break;
+                }
+                page_end = Some(end.saturating_mul(2));
+            }
+        }
+    }
+    candidates.sort_by_key(|(_, _, updated_at, _)| Reverse(updated_at.timestamp_millis()));
+    let count = query.limit.unwrap_or(candidates.len());
+    Ok(candidates
+        .into_iter()
+        .take(count)
+        .map(|(id, title, updated_at, mut tags)| {
+            tags.retain(|key, value| key != "__proto__" && !reserved(key) && value.is_string());
+            let mut body = json!({"id":id,"title":title});
+            if !tags.is_empty() {
+                body["tags"] = Value::Object(tags);
+            }
+            body["updatedAt"] =
+                Value::String(updated_at.to_rfc3339_opts(SecondsFormat::Millis, true));
+            body["state"] = Value::String("idle".to_owned());
+            body
+        })
+        .collect())
+}

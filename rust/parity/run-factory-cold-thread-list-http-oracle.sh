@@ -21,7 +21,7 @@ run_inner() {
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
-        SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes \
+        SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes RUST_ANYTHING_FALLBACK_LOG="$LAB/fallback.log" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
         "$BINARY" >"$log" 2>&1 &
     fi
@@ -73,9 +73,10 @@ run_inner() {
     stop_app
     cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" >"$LAB/$kind.jsonl"
   done
-  if [[ ${ORIGINAL_ONLY:-} != yes ]] && ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then
-    printf 'Native cold session thread listing diverged from the shipped original\n' >&2
-    return 1
+  if [[ ${ORIGINAL_ONLY:-} != yes ]]; then
+    diff -u "$ROOT/factory-cold-thread-list-original.jsonl" "$LAB/original.jsonl"
+    diff -u "$LAB/original.jsonl" "$LAB/native.jsonl"
+    [[ -f $LAB/fallback.log && ! -s $LAB/fallback.log ]]
   fi
   printf 'cold session thread list oracle cases: %s\n' "$(wc -l <"$LAB/original.jsonl")" >&2
   cat "$LAB/original.jsonl"
@@ -103,11 +104,10 @@ else
   chmod 700 "$LAB"
   trap 'rm -rf -- "$LAB"' EXIT
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/app"
-  # The shipped app writes into its own tree at startup, so it runs from a writable mirror of symbolic links.
   cp -as -- "$app/." "$LAB/app/"
   app="$LAB/app"
   [[ ! -e $app/.mastra ]] || rm -rf -- "$app/.mastra"
-  mkdir -p "$app/.mastra"
+  mkdir -p "$app/.mastra" "$app/src/mastra/public"
   original_only=no
   [[ -n $binary ]] || original_only=yes
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null

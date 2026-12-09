@@ -92,24 +92,11 @@ pub(super) async fn get<'a>(
     let Some(query) = parse_query(query) else {
         return Ok(Read::UseOriginal);
     };
-    if session_row(pool, session_id, integrations)
-        .await?
-        .is_some_and(|session| !can_view(&session))
-    {
+    let Some(resource) = guarded_session_resource(pool, session_id, integrations).await? else {
         return Ok(Read::Denied);
-    }
-    // The session's resource: the thread sharing its id, else the session id itself.
-    let resource = match thread_row(pool, session_id).await? {
-        Some(Thread {
-            resource_id: Some(resource),
-        }) => resource,
-        _ => session_id.to_owned(),
     };
     if resource.is_empty() {
         return Ok(Read::UseOriginal);
-    }
-    if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
-        return Ok(Read::Denied);
     }
     let Some(thread) = thread_row(pool, thread_id).await? else {
         return Ok(Read::UseOriginal);
@@ -242,6 +229,30 @@ async fn session_row(
         .bind(integrations)
         .fetch_optional(pool)
         .await
+}
+
+pub(super) async fn guarded_session_resource(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+) -> Result<Option<String>, sqlx::Error> {
+    if session_row(pool, session_id, integrations)
+        .await?
+        .is_some_and(|session| !can_view(&session))
+    {
+        return Ok(None);
+    }
+    let resource = thread_row(pool, session_id)
+        .await?
+        .and_then(|thread| thread.resource_id)
+        .unwrap_or_else(|| session_id.to_owned());
+    if !resource.is_empty()
+        && resource != session_id
+        && !reaches_resource(pool, &resource, integrations).await?
+    {
+        return Ok(None);
+    }
+    Ok(Some(resource))
 }
 
 /// The original's `canViewSourceControlSession`: same organization, and the owner when private.

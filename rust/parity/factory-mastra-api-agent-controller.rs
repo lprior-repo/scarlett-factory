@@ -7,14 +7,18 @@
 //! (`agent-controller-iTmSe1qY.js:1290-1316`).
 //!
 //! Native-only Scarlett has no live Mastra session. This module reproduces
-//! controller initialization reads, empty thread listings, request validation,
-//! and the original not-started/not-found error branches. Successful operations
+//! controller initialization reads, request validation, and the original
+//! not-started/not-found error branches. Successful operations
 //! against an existing live session remain on Mastra: session recovery maps
 //! SESSION_NOT_STARTED to 404 in `agent-controller-iTmSe1qY.js:211-233`, with
 //! callers at `600-767,916-1206,1394-1614,1698-1978`. The special code transcript
 //! endpoint remains the separate native route in `factory-router.rs`.
 
+#[path = "factory-mastra-api-agent-controller-threads.rs"]
+mod threads;
+
 use axum::{
+    Extension,
     body::{Body, to_bytes},
     extract::{Request, State},
     http::{Method, StatusCode},
@@ -22,7 +26,9 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{Original, local_mutation_request, native_json, original, plain_loopback_request};
+use super::{
+    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
+};
 
 const BODY_LIMIT: usize = 1_048_576;
 
@@ -131,7 +137,7 @@ fn expected_kind(field: &str) -> &'static str {
     }
 }
 
-fn static_body(path: &str, segments: &[&str]) -> Option<Value> {
+fn static_body(path: &str) -> Option<Value> {
     match path {
         "/api/agent-controller" => Some(json!({"agentControllers":[{"id":"code"}]})),
         "/api/agent-controller/code/modes" => {
@@ -140,12 +146,6 @@ fn static_body(path: &str, segments: &[&str]) -> Option<Value> {
         "/api/agent-controller/code/active-runs" => Some(json!({"runs":[]})),
         "/api/agent-controller/code/models" => Some(json!({"models":[]})),
         "/api/agent-controller/code/workspace" => Some(json!({"hasWorkspace":true,"isReady":true})),
-        _ if segments.len() == 7
-            && segments[1..5] == ["api", "agent-controller", "code", "sessions"]
-            && segments[6] == "threads" =>
-        {
-            Some(json!({"threads":[]}))
-        }
         _ => None,
     }
 }
@@ -206,9 +206,26 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
         }
 }
 
-pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    State(original_state): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let segments = path.split('/').collect::<Vec<_>>();
+    if request.method() == Method::GET
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller_id,
+            "sessions",
+            session_id,
+            "threads",
+        ] = segments.as_slice()
+    {
+        return threads::handle(original_state, storage, controller_id, session_id, request).await;
+    }
     let static_route = request.method() == Method::GET
         && (path == "/api/agent-controller"
             || matches!(
@@ -217,10 +234,7 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                     | "/api/agent-controller/code/active-runs"
                     | "/api/agent-controller/code/models"
                     | "/api/agent-controller/code/workspace"
-            )
-            || (segments.len() == 7
-                && segments[1..5] == ["api", "agent-controller", "code", "sessions"]
-                && segments[6] == "threads"));
+            ));
     let no_session_route = recognized_session_path(request.method(), &segments);
     let controller_read_route = request.method() == Method::GET
         && segments.len() == 5
@@ -240,7 +254,7 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             request.headers(),
         );
     }
-    let removed_session_scope = (no_session_route || (static_route && path.ends_with("/threads")))
+    let removed_session_scope = no_session_route
         && request.uri().query().is_some_and(|query| {
             query.split('&').any(|parameter| {
                 parameter.split_once('=').map_or(parameter, |(key, _)| key) == "sessionScope"
@@ -259,36 +273,10 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             request.headers(),
         );
     }
-    let invalid_thread_limit = static_route
-        && path.ends_with("/threads")
-        && request.uri().query().is_some_and(|query| {
-            query.split('&').any(|parameter| {
-                parameter.split_once('=').is_some_and(|(key, value)| {
-                    key == "limit"
-                        && !value.is_empty()
-                        && value
-                            .parse::<f64>()
-                            .map_or(true, |number| !number.is_finite())
-                })
-            })
-        });
-    if invalid_thread_limit {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error":"Invalid query parameters",
-                "issues":[{
-                    "field":"limit",
-                    "message":"Invalid input: expected number, received NaN"
-                }]
-            }),
-            request.headers(),
-        );
-    }
     if static_route {
         return native_json(
             StatusCode::OK,
-            match static_body(&path, &segments) {
+            match static_body(&path) {
                 Some(body) => body,
                 None => json!({}),
             },
