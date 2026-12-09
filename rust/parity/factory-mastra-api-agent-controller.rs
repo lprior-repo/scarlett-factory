@@ -21,6 +21,9 @@ mod om_read;
 #[path = "factory-controller-permissions-read-glm.rs"]
 mod permissions_read;
 
+#[path = "factory-controller-abort-glm.rs"]
+mod abort;
+
 use std::sync::Arc;
 
 use axum::{
@@ -387,6 +390,28 @@ pub(super) async fn handle(
         }
     }
     let (parts, body) = request.into_parts();
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "abort",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return abort::handle(
+            &registry,
+            &storage,
+            controller,
+            session,
+            body,
+            &parts.headers,
+        )
+        .await;
+    }
     let contract = body_contract(&parts.method, &path);
     let raw_body = match contract {
         Some(_) => to_bytes(body, BODY_LIMIT).await.ok(),

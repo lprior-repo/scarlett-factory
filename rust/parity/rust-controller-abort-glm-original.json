@@ -1,0 +1,150 @@
+{
+  "requests": [
+    {
+      "name": "abort_setup_live_session",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "abort-glm-live",
+        "resourceId": "local",
+        "threadId": "abort-glm-live"
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_live_idle",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_thread_resume",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_never_started",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "No session \"abort-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_unknown_controller",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_removed_scope",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_remote_origin",
+      "status": 401,
+      "contentType": "application/json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_malformed_body",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_malformed_unknown_controller",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_wellformed_body_ignored",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_empty_body",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_plain_content_type",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "abort_empty_session",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    }
+  ],
+  "after": [
+    {
+      "id": "abort-glm-live",
+      "resourceId": "local"
+    },
+    {
+      "id": "abort-glm-thread",
+      "resourceId": "local"
+    }
+  ]
+}
