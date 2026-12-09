@@ -11,3 +11,4 @@ pub mod relocate;
 pub mod rule_group;
 pub mod store;
 pub mod transition_policy;
+pub mod update_fold;

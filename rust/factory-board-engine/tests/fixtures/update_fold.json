@@ -1,0 +1,1242 @@
+{
+  "source": "rules/update-fold.js",
+  "foldableStatuses": [
+    "pending",
+    "retry",
+    "leased",
+    "superseded"
+  ],
+  "eventRouteIngress": [
+    {
+      "name": "empty key",
+      "key": "",
+      "expect": "event-route:"
+    },
+    {
+      "name": "delivery key",
+      "key": "delivery:abc",
+      "expect": "event-route:delivery:abc"
+    },
+    {
+      "name": "path key",
+      "key": "x/y",
+      "expect": "event-route:x/y"
+    }
+  ],
+  "foldsWith": [
+    {
+      "name": "same event, pull request and session origin",
+      "stored": {
+        "type": "routeEvent",
+        "event": {
+          "type": "pull_request.updated",
+          "pullRequest": "github:41"
+        },
+        "fromCardSession": true
+      },
+      "decision": {
+        "type": "routeEvent",
+        "event": {
+          "type": "pull_request.updated",
+          "pullRequest": "github:41"
+        },
+        "fromCardSession": true
+      },
+      "expect": true
+    },
+    {
+      "name": "same event without session origin",
+      "stored": {
+        "type": "routeEvent",
+        "event": {
+          "type": "work_item.updated"
+        }
+      },
+      "decision": {
+        "type": "routeEvent",
+        "event": {
+          "type": "work_item.updated"
+        },
+        "fromCardSession": false
+      },
+      "expect": true
+    },
+    {
+      "name": "another decision type",
+      "stored": {
+        "type": "signalActivity",
+        "event": {
+          "type": "work_item.updated"
+        }
+      },
+      "decision": {
+        "type": "routeEvent",
+        "event": {
+          "type": "work_item.updated"
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "different event type",
+      "stored": {
+        "type": "routeEvent",
+        "event": {
+          "type": "work_item.updated"
+        }
+      },
+      "decision": {
+        "type": "routeEvent",
+        "event": {
+          "type": "pull_request.updated"
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "different pull request",
+      "stored": {
+        "type": "routeEvent",
+        "event": {
+          "type": "pull_request.updated",
+          "pullRequest": "github:41"
+        }
+      },
+      "decision": {
+        "type": "routeEvent",
+        "event": {
+          "type": "pull_request.updated",
+          "pullRequest": "github:42"
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "explicit null pull request differs from absence",
+      "stored": {
+        "type": "routeEvent",
+        "event": {
+          "type": "pull_request.updated",
+          "pullRequest": null
+        }
+      },
+      "decision": {
+        "type": "routeEvent",
+        "event": {
+          "type": "pull_request.updated"
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "non-boolean session flags count as false",
+      "stored": {
+        "type": "routeEvent",
+        "event": {
+          "type": "work_item.updated"
+        },
+        "fromCardSession": "true"
+      },
+      "decision": {
+        "type": "routeEvent",
+        "event": {
+          "type": "work_item.updated"
+        },
+        "fromCardSession": 1
+      },
+      "expect": true
+    },
+    {
+      "name": "only literal true is a session origin",
+      "stored": {
+        "type": "routeEvent",
+        "event": {
+          "type": "work_item.updated"
+        },
+        "fromCardSession": true
+      },
+      "decision": {
+        "type": "routeEvent",
+        "event": {
+          "type": "work_item.updated"
+        },
+        "fromCardSession": "true"
+      },
+      "expect": false
+    }
+  ],
+  "updateGroup": {
+    "decision": {
+      "type": "routeEvent",
+      "event": {
+        "type": "pull_request.updated",
+        "pullRequest": "github:41"
+      }
+    },
+    "records": [
+      {
+        "id": "30000000-0000-4000-8000-000000000020",
+        "status": "failed",
+        "createdAt": "2025-01-01T00:00:03.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          }
+        },
+        "note": "latest"
+      },
+      {
+        "id": "20000000-0000-4000-8000-00000000000b",
+        "status": "succeeded",
+        "createdAt": "2025-01-01T00:00:02.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          }
+        },
+        "note": "tie-b"
+      },
+      {
+        "id": "20000000-0000-4000-8000-00000000000a",
+        "status": "pending",
+        "createdAt": "2025-01-01T00:00:02.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          }
+        },
+        "note": "tie-a"
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "status": "dismissed",
+        "createdAt": "2025-01-01T00:00:01.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          }
+        },
+        "note": "earliest"
+      },
+      {
+        "id": "40000000-0000-4000-8000-000000000001",
+        "status": "pending",
+        "createdAt": "2025-01-01T00:00:00.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "work_item.updated",
+            "pullRequest": "github:41"
+          }
+        }
+      },
+      {
+        "id": "40000000-0000-4000-8000-000000000002",
+        "status": "pending",
+        "createdAt": "2025-01-01T00:00:00.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:42"
+          }
+        }
+      },
+      {
+        "id": "40000000-0000-4000-8000-000000000003",
+        "status": "pending",
+        "createdAt": "2025-01-01T00:00:00.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          },
+          "fromCardSession": true
+        }
+      }
+    ],
+    "expect": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "status": "dismissed",
+        "createdAt": "2025-01-01T00:00:01.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          }
+        },
+        "note": "earliest"
+      },
+      {
+        "id": "20000000-0000-4000-8000-00000000000a",
+        "status": "pending",
+        "createdAt": "2025-01-01T00:00:02.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          }
+        },
+        "note": "tie-a"
+      },
+      {
+        "id": "20000000-0000-4000-8000-00000000000b",
+        "status": "succeeded",
+        "createdAt": "2025-01-01T00:00:02.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          }
+        },
+        "note": "tie-b"
+      },
+      {
+        "id": "30000000-0000-4000-8000-000000000020",
+        "status": "failed",
+        "createdAt": "2025-01-01T00:00:03.000Z",
+        "decision": {
+          "type": "routeEvent",
+          "event": {
+            "type": "pull_request.updated",
+            "pullRequest": "github:41"
+          }
+        },
+        "note": "latest"
+      }
+    ]
+  },
+  "updateSuperseded": [
+    {
+      "name": "only given-up updates follow",
+      "group": [
+        {
+          "id": "target",
+          "status": "pending"
+        },
+        {
+          "id": "failed",
+          "status": "failed"
+        },
+        {
+          "id": "dismissed",
+          "status": "dismissed"
+        }
+      ],
+      "id": "target",
+      "expect": false
+    },
+    {
+      "name": "active update follows",
+      "group": [
+        {
+          "id": "target",
+          "status": "pending"
+        },
+        {
+          "id": "failed",
+          "status": "failed"
+        },
+        {
+          "id": "leased",
+          "status": "leased"
+        }
+      ],
+      "id": "target",
+      "expect": true
+    },
+    {
+      "name": "missing id checks the whole group",
+      "group": [
+        {
+          "id": "next",
+          "status": "pending"
+        }
+      ],
+      "id": "missing",
+      "expect": true
+    },
+    {
+      "name": "missing id with only given-up rows",
+      "group": [
+        {
+          "id": "failed",
+          "status": "failed"
+        },
+        {
+          "id": "dismissed",
+          "status": "dismissed"
+        }
+      ],
+      "id": "missing",
+      "expect": false
+    }
+  ],
+  "foldUpdate": [
+    {
+      "name": "newer active update supersedes without reading move ingress",
+      "id": "target",
+      "records": [
+        {
+          "id": "earlier",
+          "status": "pending",
+          "createdAt": "2025-02-01T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "old"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "target",
+          "status": "retry",
+          "createdAt": "2025-02-01T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "target"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "newer",
+          "status": "leased",
+          "createdAt": "2025-02-01T00:00:02.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "new"
+                ],
+                "removed": []
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {
+        "earlier": true
+      },
+      "expect": {
+        "superseded": true,
+        "since": [],
+        "calls": []
+      }
+    },
+    {
+      "name": "committed move after latest success limits fold and probes newest first",
+      "id": "own",
+      "records": [
+        {
+          "id": "before-success",
+          "status": "pending",
+          "createdAt": "2025-02-02T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "ignored"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "success",
+          "status": "succeeded",
+          "createdAt": "2025-02-02T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "settled"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "committed",
+          "status": "pending",
+          "createdAt": "2025-02-02T00:00:02.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "committed"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "latest",
+          "status": "retry",
+          "createdAt": "2025-02-02T00:00:03.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "latest"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "own",
+          "status": "pending",
+          "createdAt": "2025-02-02T00:00:04.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "own"
+                ],
+                "removed": []
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {
+        "committed": true
+      },
+      "expect": {
+        "superseded": false,
+        "since": [
+          {
+            "id": "latest",
+            "status": "retry",
+            "createdAt": "2025-02-02T00:00:03.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "work_item.updated",
+                "labels": {
+                  "added": [
+                    "latest"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          }
+        ],
+        "event": {
+          "type": "work_item.updated",
+          "labels": {
+            "added": [
+              "latest",
+              "own"
+            ],
+            "removed": []
+          }
+        },
+        "calls": [
+          "latest",
+          "committed"
+        ]
+      }
+    },
+    {
+      "name": "successful status prevents older move checks",
+      "id": "own",
+      "records": [
+        {
+          "id": "older",
+          "status": "pending",
+          "createdAt": "2025-02-03T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "older"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "success",
+          "status": "succeeded",
+          "createdAt": "2025-02-03T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "success"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "own",
+          "status": "pending",
+          "createdAt": "2025-02-03T00:00:02.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "own"
+                ],
+                "removed": []
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {
+        "older": true
+      },
+      "expect": {
+        "superseded": false,
+        "since": [],
+        "event": {
+          "type": "work_item.updated",
+          "labels": {
+            "added": [
+              "own"
+            ],
+            "removed": []
+          }
+        },
+        "calls": []
+      }
+    },
+    {
+      "name": "net-zero event is undefined",
+      "id": "own",
+      "records": [
+        {
+          "id": "older",
+          "status": "pending",
+          "createdAt": "2025-02-04T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "x"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "own",
+          "status": "pending",
+          "createdAt": "2025-02-04T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [],
+                "removed": [
+                  "x"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {},
+      "expect": {
+        "superseded": false,
+        "since": [
+          {
+            "id": "older",
+            "status": "pending",
+            "createdAt": "2025-02-04T00:00:00.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "work_item.updated",
+                "labels": {
+                  "added": [
+                    "x"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          }
+        ],
+        "calls": [
+          "older"
+        ]
+      }
+    },
+    {
+      "name": "explicit null trust is a defined false vote",
+      "id": "own",
+      "records": [
+        {
+          "id": "older",
+          "status": "pending",
+          "createdAt": "2025-02-05T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "pull_request.updated",
+              "pullRequest": null,
+              "actorTrusted": null,
+              "pullRequestTrusted": true,
+              "labels": {
+                "added": [
+                  "x"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "own",
+          "status": "pending",
+          "createdAt": "2025-02-05T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "pull_request.updated",
+              "pullRequest": null,
+              "actorTrusted": true,
+              "pullRequestTrusted": true,
+              "labels": {
+                "added": [],
+                "removed": [
+                  "x"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {},
+      "expect": {
+        "superseded": false,
+        "since": [
+          {
+            "id": "older",
+            "status": "pending",
+            "createdAt": "2025-02-05T00:00:00.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "pull_request.updated",
+                "pullRequest": null,
+                "actorTrusted": null,
+                "pullRequestTrusted": true,
+                "labels": {
+                  "added": [
+                    "x"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          }
+        ],
+        "calls": [
+          "older"
+        ]
+      }
+    },
+    {
+      "name": "missing update errors before move checks",
+      "id": "absent",
+      "records": [
+        {
+          "id": "only",
+          "status": "pending",
+          "createdAt": "2025-02-06T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated"
+            }
+          }
+        }
+      ],
+      "moveCommitted": {
+        "only": true
+      },
+      "expect": {
+        "error": "Update absent is not in its group.",
+        "calls": []
+      }
+    },
+    {
+      "name": "move ingress failure propagates after newest-first read",
+      "id": "own",
+      "records": [
+        {
+          "id": "older",
+          "status": "pending",
+          "createdAt": "2025-02-07T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "older"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "newer",
+          "status": "pending",
+          "createdAt": "2025-02-07T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "newer"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "own",
+          "status": "pending",
+          "createdAt": "2025-02-07T00:00:02.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "own"
+                ],
+                "removed": []
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {},
+      "failOn": "newer",
+      "failureMessage": "synthetic move ingress failure",
+      "expect": {
+        "error": "synthetic move ingress failure",
+        "calls": [
+          "newer"
+        ]
+      }
+    },
+    {
+      "name": "non-foldable earlier record remains in since but not in event",
+      "id": "own",
+      "records": [
+        {
+          "id": "failed",
+          "status": "failed",
+          "createdAt": "2025-02-08T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "ignored"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "pending",
+          "status": "pending",
+          "createdAt": "2025-02-08T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "kept"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "own",
+          "status": "pending",
+          "createdAt": "2025-02-08T00:00:02.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "own"
+                ],
+                "removed": []
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {},
+      "expect": {
+        "superseded": false,
+        "since": [
+          {
+            "id": "failed",
+            "status": "failed",
+            "createdAt": "2025-02-08T00:00:00.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "work_item.updated",
+                "labels": {
+                  "added": [
+                    "ignored"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          },
+          {
+            "id": "pending",
+            "status": "pending",
+            "createdAt": "2025-02-08T00:00:01.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "work_item.updated",
+                "labels": {
+                  "added": [
+                    "kept"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          }
+        ],
+        "event": {
+          "type": "work_item.updated",
+          "labels": {
+            "added": [
+              "kept",
+              "own"
+            ],
+            "removed": []
+          }
+        },
+        "calls": [
+          "pending",
+          "failed"
+        ]
+      }
+    },
+    {
+      "name": "awaits pending move ingress before older probes",
+      "id": "own",
+      "records": [
+        {
+          "id": "older",
+          "status": "pending",
+          "createdAt": "2025-02-09T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "older"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "newer",
+          "status": "pending",
+          "createdAt": "2025-02-09T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "newer"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "own",
+          "status": "pending",
+          "createdAt": "2025-02-09T00:00:02.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "own"
+                ],
+                "removed": []
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {},
+      "pendingOn": "newer",
+      "expect": {
+        "superseded": false,
+        "since": [
+          {
+            "id": "older",
+            "status": "pending",
+            "createdAt": "2025-02-09T00:00:00.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "work_item.updated",
+                "labels": {
+                  "added": [
+                    "older"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          },
+          {
+            "id": "newer",
+            "status": "pending",
+            "createdAt": "2025-02-09T00:00:01.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "work_item.updated",
+                "labels": {
+                  "added": [
+                    "newer"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          }
+        ],
+        "event": {
+          "type": "work_item.updated",
+          "labels": {
+            "added": [
+              "older",
+              "newer",
+              "own"
+            ],
+            "removed": []
+          }
+        },
+        "calls": [
+          "newer",
+          "older"
+        ],
+        "pendingCalls": [
+          "newer"
+        ],
+        "pendingTrace": [
+          "start:newer",
+          "pending:newer"
+        ],
+        "trace": [
+          "start:newer",
+          "pending:newer",
+          "resume:newer",
+          "done:newer",
+          "start:older",
+          "done:older"
+        ]
+      }
+    },
+    {
+      "name": "sorted group flows directly into folding",
+      "id": "50000000-0000-4000-8000-00000000000c",
+      "records": [
+        {
+          "id": "50000000-0000-4000-8000-00000000000b",
+          "status": "pending",
+          "createdAt": "2025-02-10T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "b"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "50000000-0000-4000-8000-00000000000a",
+          "status": "pending",
+          "createdAt": "2025-02-10T00:00:00.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "a"
+                ],
+                "removed": []
+              }
+            }
+          }
+        },
+        {
+          "id": "50000000-0000-4000-8000-00000000000c",
+          "status": "pending",
+          "createdAt": "2025-02-10T00:00:01.000Z",
+          "decision": {
+            "type": "routeEvent",
+            "event": {
+              "type": "work_item.updated",
+              "labels": {
+                "added": [
+                  "own"
+                ],
+                "removed": []
+              }
+            }
+          }
+        }
+      ],
+      "moveCommitted": {},
+      "viaUpdateGroup": true,
+      "expect": {
+        "superseded": false,
+        "since": [
+          {
+            "id": "50000000-0000-4000-8000-00000000000a",
+            "status": "pending",
+            "createdAt": "2025-02-10T00:00:00.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "work_item.updated",
+                "labels": {
+                  "added": [
+                    "a"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          },
+          {
+            "id": "50000000-0000-4000-8000-00000000000b",
+            "status": "pending",
+            "createdAt": "2025-02-10T00:00:00.000Z",
+            "decision": {
+              "type": "routeEvent",
+              "event": {
+                "type": "work_item.updated",
+                "labels": {
+                  "added": [
+                    "b"
+                  ],
+                  "removed": []
+                }
+              }
+            }
+          }
+        ],
+        "event": {
+          "type": "work_item.updated",
+          "labels": {
+            "added": [
+              "a",
+              "b",
+              "own"
+            ],
+            "removed": []
+          }
+        },
+        "calls": [
+          "50000000-0000-4000-8000-00000000000b",
+          "50000000-0000-4000-8000-00000000000a"
+        ]
+      }
+    }
+  ]
+}
