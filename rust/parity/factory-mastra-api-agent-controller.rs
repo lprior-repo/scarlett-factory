@@ -516,6 +516,27 @@ pub(super) async fn handle(
             .await;
         }
     }
+    if request.method() == Method::GET
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return om_read::handle_overview(
+            original_state,
+            &storage,
+            &registry,
+            controller,
+            session,
+            request,
+        )
+        .await;
+    }
     if request.method() == Method::POST
         && let [
             "",

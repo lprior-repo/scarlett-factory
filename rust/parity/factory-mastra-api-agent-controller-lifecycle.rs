@@ -630,7 +630,10 @@ async fn attach(
         .or_else(|| live.map(|session| session.thread.as_str()));
     let candidate = match lookup {
         Some(thread) => lookup_thread(&mut tx, thread, resource).await?,
-        None => latest_thread(&mut tx, resource, tags).await?,
+        None => match lookup_thread(&mut tx, create.id, resource).await? {
+            Some(row) => Some(row),
+            None => latest_thread(&mut tx, resource, tags).await?,
+        },
     };
     let candidates = candidate.as_slice();
     let (thread, create_thread) = match live {

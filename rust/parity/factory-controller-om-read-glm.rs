@@ -13,7 +13,7 @@ use super::{
 use crate::units::{
     factory_session_model_policy as model_context,
     factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
-    hono_decode_component,
+    hono_decode_component, hono_query_pairs,
 };
 
 const RECORD_SQL: &str = r#"
@@ -45,6 +45,15 @@ const OWN_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE id = $1 AND 
 const LATEST_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
     AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
     ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
+
+const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
+
+const VALID_MODE_IDS: [&str; 1] = ["build"];
+
+const META_SQL: &str = "SELECT metadata FROM mastra_threads WHERE id = $1";
+
+const TASK_STATE_SQL: &str =
+    "SELECT value FROM mastra_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
 
 #[derive(Debug, thiserror::Error)]
 enum ReadError {
@@ -117,6 +126,267 @@ pub(super) async fn handle(
         &headers,
     )
     .await
+}
+
+#[allow(dead_code)]
+#[derive(Debug, serde::Deserialize)]
+struct TaskSnapshot {
+    id: String,
+    content: String,
+    status: String,
+    #[serde(rename = "activeForm")]
+    active_form: String,
+}
+
+pub(super) async fn handle_overview(
+    original_state: Original,
+    storage: &ProjectReads,
+    registry: &Registry,
+    controller_id: &str,
+    session_id: &str,
+    request: Request,
+) -> Response {
+    if !matches!(original_state, Original::Disabled) {
+        return original::proxy(State(original_state), request).await;
+    }
+    let headers = request.headers().clone();
+    if !plain_loopback_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            &headers,
+        );
+    }
+    let controller_id = hono_decode_component(controller_id);
+    let session_id = hono_decode_component(session_id);
+    let pairs = hono_query_pairs(&request);
+    let mut issues = Vec::new();
+    if pairs.iter().any(|(key, _)| key == "sessionScope") {
+        issues.push(json!({"field":"sessionScope","message":REMOVED_SCOPE}));
+    }
+    let thread_ids: Vec<&str> = pairs
+        .iter()
+        .filter(|(key, _)| key == "threadId")
+        .map(|(_, value)| value.as_ref())
+        .collect();
+    let requested_thread = match thread_ids.len() {
+        0 => None,
+        1 => Some(thread_ids[0].to_owned()),
+        _ => {
+            issues.push(json!({
+                "field":"threadId",
+                "message":"Invalid input: expected string, received array"
+            }));
+            None
+        }
+    };
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":issues}),
+            &headers,
+        );
+    }
+    if controller_id != "code" {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            controller_not_found(&controller_id),
+            &headers,
+        );
+    }
+    let live_resource = registry.resource_for(&session_id).await;
+    let integrations = integrations(storage);
+    let resource = match guarded_session_resource_with_live(
+        &storage.pool,
+        &session_id,
+        integrations,
+        live_resource.as_deref(),
+    )
+    .await
+    {
+        Ok(Some(resource)) => resource,
+        Ok(None) => return denied(&storage.pool, &session_id, integrations, &headers).await,
+        Err(error) => return failed(error.into(), &headers),
+    };
+    let live_thread = registry.thread_for(&session_id).await;
+    let thread = match bound_thread(&storage.pool, &session_id, &resource, live_thread).await {
+        Ok(Some(thread)) => thread,
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                session_not_started(&session_id),
+                &headers,
+            );
+        }
+        Err(error) => return failed(error, &headers),
+    };
+    let stored_metadata: Result<Option<Option<Value>>, sqlx::Error> = sqlx::query_scalar(META_SQL)
+        .bind(&thread)
+        .fetch_optional(&storage.pool)
+        .await;
+    let metadata = match stored_metadata {
+        Ok(row) => row.flatten(),
+        Err(error) => return storage_failure(error, &headers),
+    };
+    let metadata = metadata
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    let model_id =
+        migrated_model_id(&metadata, "build").unwrap_or_else(|| registry.build_model.clone());
+    let thread_id = requested_thread.clone().unwrap_or_else(|| thread.clone());
+    if let Some(requested) = requested_thread.as_deref()
+        && !requested.is_empty()
+    {
+        let stored_thread: Result<Option<Option<String>>, sqlx::Error> =
+            sqlx::query_scalar(OWN_THREAD_SQL)
+                .bind(requested)
+                .bind(&resource)
+                .fetch_optional(&storage.pool)
+                .await;
+        let known = match stored_thread {
+            Ok(row) => row.flatten(),
+            Err(error) => return storage_failure(error, &headers),
+        };
+        if known.is_none() {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("thread \"{requested}\" not found")}),
+                &headers,
+            );
+        }
+    }
+    let tasks = match overview_tasks(&storage.pool, &thread_id).await {
+        Ok(tasks) => tasks,
+        Err(error) => return storage_failure(error, &headers),
+    };
+    let om_progress = json!({
+        "status":"idle",
+        "pendingTokens":0,
+        "threshold":metadata.get("observationThreshold").and_then(Value::as_u64).unwrap_or(30_000),
+        "thresholdPercent":0,
+        "observationTokens":0,
+        "reflectionThreshold":metadata.get("reflectionThreshold").and_then(Value::as_u64).unwrap_or(40_000),
+        "reflectionThresholdPercent":0,
+        "projectedMessageRemoval":0,
+        "projectedReflectionSavings":0
+    });
+    let token_usage = json!({
+        "promptTokens":0,
+        "completionTokens":0,
+        "totalTokens":0,
+        "cachedInputTokens":0,
+        "cacheCreationInputTokens":0
+    });
+    let mut body = Map::with_capacity(11);
+    body.insert("controllerId".to_owned(), json!(controller_id));
+    body.insert("sessionId".to_owned(), json!(session_id));
+    body.insert("resourceId".to_owned(), json!(resource));
+    body.insert("threadId".to_owned(), json!(thread_id));
+    body.insert("modeId".to_owned(), json!("build"));
+    body.insert("modelId".to_owned(), json!(model_id));
+    body.insert("running".to_owned(), json!(false));
+    body.insert("tasks".to_owned(), tasks);
+    body.insert("omProgress".to_owned(), om_progress);
+    body.insert("tokenUsage".to_owned(), token_usage);
+    body.insert("settings".to_owned(), overview_settings(&metadata));
+    native_json(StatusCode::OK, Value::Object(body), &headers)
+}
+
+async fn overview_tasks(pool: &PgPool, thread_id: &str) -> Result<Value, sqlx::Error> {
+    if thread_id.is_empty() {
+        return Ok(Value::Array(Vec::new()));
+    }
+    let stored: Option<Value> = sqlx::query_scalar(TASK_STATE_SQL)
+        .bind(thread_id)
+        .bind("task")
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    let valid = stored.as_ref().is_some_and(|value| {
+        serde_json::from_value::<Vec<TaskSnapshot>>(value.clone()).is_ok_and(|tasks| {
+            tasks.iter().all(|task| {
+                matches!(
+                    task.status.as_str(),
+                    "pending" | "in_progress" | "completed"
+                )
+            })
+        })
+    });
+    match stored {
+        Some(value) if valid => Ok(value),
+        _ => Ok(Value::Array(Vec::new())),
+    }
+}
+
+fn overview_settings(metadata: &Map<String, Value>) -> Value {
+    let thinking_level = metadata
+        .get("thinkingLevel")
+        .and_then(Value::as_str)
+        .filter(|level| matches!(*level, "off" | "low" | "medium" | "high" | "xhigh" | "max"))
+        .map(str::to_owned);
+    let notifications = metadata
+        .get("notifications")
+        .and_then(Value::as_str)
+        .filter(|value| matches!(*value, "off" | "bell" | "system" | "both"))
+        .map_or_else(|| "off".to_owned(), str::to_owned);
+    let mut settings = Map::with_capacity(4);
+    settings.insert("yolo".to_owned(), json!(true));
+    if let Some(level) = thinking_level {
+        settings.insert("thinkingLevel".to_owned(), json!(level));
+    }
+    settings.insert("notifications".to_owned(), json!(notifications));
+    settings.insert("smartEditing".to_owned(), json!(true));
+    Value::Object(settings)
+}
+
+fn migrated_model_id(metadata: &Map<String, Value>, mode_id: &str) -> Option<String> {
+    let current_model_id = non_empty(
+        metadata
+            .get("currentModelId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    );
+    let persisted_mode_id = metadata.get("currentModeId").and_then(Value::as_str);
+    let legacy_key = match persisted_mode_id {
+        Some(id) if VALID_MODE_IDS.contains(&id) => format!("modeModelId_{id}"),
+        _ => format!("modeModelId_{mode_id}"),
+    };
+    let legacy_model_id = non_empty(
+        metadata
+            .get(&legacy_key)
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    );
+    let legacy_keys = metadata
+        .keys()
+        .filter(|key| key.starts_with("modeModelId_"))
+        .count();
+    let version = metadata
+        .get("modelPersistenceVersion")
+        .and_then(Value::as_u64);
+    let newer_format = version.is_some_and(|value| value > 2);
+    let single_model_format = version == Some(2) || newer_format;
+    let model_id = if single_model_format {
+        current_model_id
+    } else {
+        legacy_model_id.or(current_model_id)
+    };
+    if newer_format || (single_model_format && legacy_keys == 0) {
+        return model_id;
+    }
+    if model_id.is_none() && legacy_keys == 0 {
+        return None;
+    }
+    model_id
+}
+
+fn storage_failure(error: sqlx::Error, headers: &HeaderMap) -> Response {
+    tracing::error!(%error, "controller session state storage failed");
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"error reading controller session state"}),
+        headers,
+    )
 }
 
 async fn authorised_read(
@@ -421,4 +691,233 @@ fn failed(error: ReadError, headers: &HeaderMap) -> Response {
         json!({"error":"error reading controller OM record"}),
         headers,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Method;
+
+    const PIN: &[u8] = include_bytes!("rust-controller-om-overview-glm-original.json");
+
+    fn rows() -> Vec<Value> {
+        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
+        pin["requests"].as_array().expect("requests").clone()
+    }
+
+    fn registry() -> Registry {
+        let (_shutdown, receiver) = tokio::sync::watch::channel(false);
+        Registry::new(receiver)
+    }
+
+    fn storage() -> ProjectReads {
+        ProjectReads {
+            pool: sqlx::PgPool::connect_lazy(
+                "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity",
+            )
+            .expect("lazy pool"),
+            split_window: crate::units::SplitWindow::default(),
+            integrations: &[],
+            session_repository_registered: false,
+            native_features: false,
+            mcp_configuration: None,
+            absent_integration_status: false,
+            cold_session_integrations: None,
+            cold_run_queue: false,
+            sandbox_env_key: crate::units::SandboxEnvKey::from_config(
+                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            )
+            .expect("synthetic key"),
+            cold_model_catalog: false,
+            catalog_state: crate::catalog_environment::CatalogState::Unavailable,
+            provider_check_client: reqwest::Client::new(),
+            gitlab: None,
+            github_webhook_secret: String::new(),
+            github_app: None,
+            gitlab_webhook_secret: String::new(),
+            local_factory_settings: false,
+        }
+    }
+
+    async fn replay(
+        controller_id: &str,
+        session_id: &str,
+        query: &str,
+        origin: Option<&str>,
+    ) -> (u64, Value) {
+        let uri = format!(
+            "http://localhost/api/agent-controller/{controller_id}/sessions/{session_id}{query}"
+        );
+        let mut builder = Request::builder().method(Method::GET).uri(&uri);
+        if let Some(origin) = origin {
+            builder = builder.header("origin", origin);
+        }
+        let request = builder.body(Body::empty()).expect("request builds");
+        let response = handle_overview(
+            Original::Disabled,
+            &storage(),
+            &registry(),
+            controller_id,
+            session_id,
+            request,
+        )
+        .await;
+        let status = u64::from(response.status().as_u16());
+        let bytes = to_bytes(response.into_body(), 1_048_576)
+            .await
+            .expect("body reads");
+        let value = serde_json::from_slice(&bytes).expect("json body");
+        (status, value)
+    }
+
+    async fn assert_case(
+        name: &str,
+        controller_id: &str,
+        session_id: &str,
+        query: &str,
+        origin: Option<&str>,
+    ) {
+        let rows = rows();
+        let row = rows
+            .iter()
+            .find(|row| row["name"] == name)
+            .expect("pinned case");
+        let (status, value) = replay(controller_id, session_id, query, origin).await;
+        assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
+        assert_eq!(value, row["body"], "{name}");
+    }
+
+    #[ignore]
+    #[tokio::test]
+    async fn om_overview_db_free_failures_match_the_pin() {
+        assert_case("unknown_controller", "unknown", "glm-state-cold", "", None).await;
+        assert_case(
+            "thread_id_array",
+            "code",
+            "glm-state-cold",
+            "?threadId=a&threadId=b",
+            None,
+        )
+        .await;
+        assert_case(
+            "session_scope_removed",
+            "code",
+            "glm-state-cold",
+            "?sessionScope=",
+            None,
+        )
+        .await;
+        assert_case(
+            "session_scope_removed_uc",
+            "code",
+            "glm-state-cold",
+            "?sessionScope",
+            None,
+        )
+        .await;
+        assert_case(
+            "non_loopback_origin",
+            "code",
+            "glm-state-cold",
+            "",
+            Some("http://example.com"),
+        )
+        .await;
+    }
+
+    #[ignore]
+    #[tokio::test]
+    async fn om_overview_states_match_the_pin() {
+        assert_case("missing", "code", "glm-state-missing", "", None).await;
+        assert_case("foreign_thread", "code", "glm-state-foreign", "", None).await;
+        assert_case(
+            "requested_thread_missing",
+            "code",
+            "glm-state-cold",
+            "?threadId=glm-state-absent",
+            None,
+        )
+        .await;
+        assert_case(
+            "requested_thread_foreign",
+            "code",
+            "glm-state-cold",
+            "?threadId=glm-state-foreign",
+            None,
+        )
+        .await;
+        assert_case("cold_nondefault", "code", "glm-state-cold", "", None).await;
+        assert_case("cold_thresholds", "code", "glm-state-thresholds", "", None).await;
+        assert_case(
+            "cold_legacy_model",
+            "code",
+            "glm-state-legacy-model",
+            "",
+            None,
+        )
+        .await;
+        assert_case(
+            "cold_legacy_only",
+            "code",
+            "glm-state-legacy-only",
+            "",
+            None,
+        )
+        .await;
+        assert_case("cold_null_level", "code", "glm-state-null-level", "", None).await;
+        assert_case("cold_defaults", "code", "glm-state-defaults", "", None).await;
+        assert_case(
+            "encoded_controller",
+            "c%6Fde",
+            "glm-state-defaults",
+            "",
+            None,
+        )
+        .await;
+        assert_case(
+            "encoded_session",
+            "c%6Fde",
+            "glm-state-default%73",
+            "",
+            None,
+        )
+        .await;
+        assert_case(
+            "unknown_query_parameter",
+            "code",
+            "glm-state-defaults",
+            "?unrecognized=1",
+            None,
+        )
+        .await;
+        assert_case("invalid_tasks", "code", "glm-state-invalid-tasks", "", None).await;
+        assert_case(
+            "requested_thread_same_resource",
+            "code",
+            "glm-state-cold",
+            "?threadId=glm-state-defaults",
+            None,
+        )
+        .await;
+        assert_case(
+            "requested_thread_empty",
+            "code",
+            "glm-state-cold",
+            "?threadId=",
+            None,
+        )
+        .await;
+        assert_case(
+            "live_after_model_switch",
+            "code",
+            "glm-state-live",
+            "",
+            None,
+        )
+        .await;
+        assert_case("live_after_mode_switch", "code", "glm-state-live", "", None).await;
+        assert_case("resumed_exact_thread", "code", "glm-state-cold", "", None).await;
+        assert_case("runs_and_messages", "code", "glm-state-runs", "", None).await;
+    }
 }
