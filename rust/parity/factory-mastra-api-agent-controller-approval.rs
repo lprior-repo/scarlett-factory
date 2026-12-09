@@ -91,7 +91,9 @@ fn parse_suspension(body: Option<&Value>) -> Result<Parsed, Vec<Value>> {
         let received = run_id.map_or("undefined", json_kind);
         issues.push(json!({"field":"runId","message":format!("Invalid input: expected string, received {received}")}));
     } else if run_id.is_some_and(|value| value.as_str().is_some_and(str::is_empty)) {
-        issues.push(json!({"field":"runId","message":"Too small: expected string to have >=1 characters"}));
+        issues.push(
+            json!({"field":"runId","message":"Too small: expected string to have >=1 characters"}),
+        );
     }
     let resume_data = body.get("resumeData");
     if resume_data.is_none() {
@@ -201,14 +203,17 @@ fn approval_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value) 
     } else {
         "approve"
     };
-    let armed =
-        match hub.with_state(|state| state.is_armed(Some(parsed.tool_call_id.as_str()), None, None))
-        {
-            Ok(armed) => armed,
-            Err(error) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":error.to_string()}))
-            }
-        };
+    let armed = match hub
+        .with_state(|state| state.is_armed(Some(parsed.tool_call_id.as_str()), None, None))
+    {
+        Ok(armed) => armed,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":error.to_string()}),
+            );
+        }
+    };
     if armed {
         let response = ApprovalResponse {
             decision: Some(decision),
@@ -226,36 +231,56 @@ fn approval_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value) 
                     (StatusCode::OK, json!({"ok":true}))
                 }
             }
-            Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":error.to_string()})),
+            Err(error) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":error.to_string()}),
+            ),
         }
     } else {
         let any = match hub.with_state(|state| state.is_armed(None, None, None)) {
             Ok(any) => any,
             Err(error) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":error.to_string()}))
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":error.to_string()}),
+                );
             }
         };
-        let reason = if any { "stale_tool_call" } else { "not_pending" };
+        let reason = if any {
+            "stale_tool_call"
+        } else {
+            "not_pending"
+        };
         (StatusCode::OK, json!({"ok":false,"reason":reason}))
     }
 }
 
 fn suspension_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value) {
     let run_id = parsed.run_id.as_deref();
-    let claim = match hub.with_state(|state| {
-        state.claim_suspension(Some(parsed.tool_call_id.as_str()), run_id)
-    }) {
+    let claim = match hub
+        .with_state(|state| state.claim_suspension(Some(parsed.tool_call_id.as_str()), run_id))
+    {
         Ok(claim) => claim,
         Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":error.to_string()}))
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":error.to_string()}),
+            );
         }
     };
     if claim.get("accepted").and_then(Value::as_bool) != Some(true) {
         let reason = claim.get("reason").cloned().unwrap_or(Value::Null);
         return (StatusCode::OK, json!({"ok":false,"reason":reason}));
     }
-    match hub.respond_to_suspension(parsed.resume_data.clone(), Some(parsed.tool_call_id.as_str()), run_id) {
+    match hub.respond_to_suspension(
+        parsed.resume_data.clone(),
+        Some(parsed.tool_call_id.as_str()),
+        run_id,
+    ) {
         Ok(_) => (StatusCode::OK, json!({"ok":true})),
-        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":error.to_string()})),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":error.to_string()}),
+        ),
     }
 }
