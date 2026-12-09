@@ -71,6 +71,14 @@ impl Registry {
             .map(|session| session.resource.clone())
     }
 
+    pub(super) async fn thread_for(&self, session_id: &str) -> Option<String> {
+        self.shard(session_id)
+            .lock()
+            .await
+            .get(session_id)
+            .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
+    }
+
     pub(super) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
         self.shutdown.clone()
     }

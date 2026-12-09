@@ -12,6 +12,12 @@ mod stream;
 #[path = "factory-mastra-api-agent-controller-model.rs"]
 mod model;
 
+#[path = "factory-controller-workspace.rs"]
+mod workspace;
+
+#[path = "factory-controller-om-read-glm.rs"]
+mod om_read;
+
 use std::sync::Arc;
 
 use axum::{
@@ -132,7 +138,6 @@ fn static_body(path: &str) -> Option<Value> {
         }
         "/api/agent-controller/code/active-runs" => Some(json!({"runs":[]})),
         "/api/agent-controller/code/models" => Some(json!({"models":[]})),
-        "/api/agent-controller/code/workspace" => Some(json!({"hasWorkspace":true,"isReady":true})),
         _ => None,
     }
 }
@@ -296,6 +301,27 @@ pub(super) async fn handle(
             request.headers(),
         );
     }
+    if workspace::route_controller(&path).is_some() {
+        let init = match sqlx::query_scalar::<_, i32>("SELECT 1")
+            .fetch_one(&storage.pool)
+            .await
+        {
+            Ok(_) => workspace::Init::Complete,
+            Err(_) => workspace::Init::Failed {
+                message: None,
+                status: None,
+            },
+        };
+        let controllers = std::collections::HashMap::from([("code".to_owned(), ())]);
+        return match workspace::try_handle(&controllers, &init, request) {
+            Some(answer) => answer,
+            None => native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Not Found"}),
+                &axum::http::HeaderMap::new(),
+            ),
+        };
+    }
     if static_route {
         return native_json(
             StatusCode::OK,
@@ -330,6 +356,30 @@ pub(super) async fn handle(
         && matches!(&original_state, Original::Disabled)
     {
         return stream::handle(&registry, &storage, controller, session, request).await;
+    }
+    if request.method() == Method::GET
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "om",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        let live_thread = registry.thread_for(session).await;
+        return om_read::handle(
+            original_state,
+            &storage,
+            &registry,
+            live_thread,
+            controller,
+            session,
+            request,
+        )
+        .await;
     }
     let (parts, body) = request.into_parts();
     let contract = body_contract(&parts.method, &path);
