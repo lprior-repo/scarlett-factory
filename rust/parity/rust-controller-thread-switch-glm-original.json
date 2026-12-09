@@ -1,0 +1,139 @@
+{
+  "setup": [
+    {
+      "name": "switch_setup_live_session",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "switch-glm-session",
+        "resourceId": "local",
+        "threadId": "switch-glm-thread"
+      },
+      "raw": null
+    }
+  ],
+  "before": [
+    {
+      "id": "switch-glm-foreign",
+      "resourceId": "other"
+    },
+    {
+      "id": "switch-glm-target",
+      "resourceId": "local"
+    },
+    {
+      "id": "switch-glm-thread",
+      "resourceId": "local"
+    }
+  ],
+  "requests": [
+    {
+      "name": "switch_success",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "switch_already_bound",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "switch_foreign_thread",
+      "status": 500,
+      "contentType": "application/json",
+      "body": {
+        "error": "Thread not found: switch-glm-foreign"
+      },
+      "raw": null
+    },
+    {
+      "name": "switch_unknown_thread",
+      "status": 500,
+      "contentType": "application/json",
+      "body": {
+        "error": "Thread not found: switch-glm-unknown"
+      },
+      "raw": null
+    },
+    {
+      "name": "switch_never_started",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "No session \"switch-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      },
+      "raw": null
+    },
+    {
+      "name": "switch_unknown_controller",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "switch_malformed_body",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "switch_removed_scope",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "switch_remote_origin",
+      "status": 401,
+      "contentType": "application/json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "raw": null
+    }
+  ],
+  "after": [
+    {
+      "id": "switch-glm-foreign",
+      "resourceId": "other"
+    },
+    {
+      "id": "switch-glm-target",
+      "resourceId": "local"
+    },
+    {
+      "id": "switch-glm-thread",
+      "resourceId": "local"
+    }
+  ]
+}

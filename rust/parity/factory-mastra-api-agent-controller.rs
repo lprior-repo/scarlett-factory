@@ -21,6 +21,8 @@ mod mode;
 mod om_read;
 #[path = "factory-controller-state-write-glm.rs"]
 mod state_write;
+#[path = "factory-controller-thread-switch-glm.rs"]
+mod thread_switch;
 
 #[path = "factory-controller-permissions-read-glm.rs"]
 mod permissions_read;
@@ -498,6 +500,21 @@ pub(super) async fn handle(
         )
         .await;
     }
+    if parsed_body.is_none()
+        && let Some(raw) = raw_body.as_ref()
+        && let Ok(text) = std::str::from_utf8(raw)
+        && !text.trim().is_empty()
+        && let Some(message) = mastra_contracts::v8_json_diagnostic::json_parse_error(text)
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid request body",
+                "issues": [{"field": "body", "message": message}]
+            }),
+            &parts.headers,
+        );
+    }
     if let Some(contract) = contract
         && let Some(error) = validation_failure(contract, parsed_body.as_ref())
     {
@@ -544,6 +561,28 @@ pub(super) async fn handle(
         return state_write::handle(
             &storage,
             &registry,
+            controller,
+            session,
+            parsed_body.as_ref(),
+            &parts.headers,
+        )
+        .await;
+    }
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "thread",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return thread_switch::handle(
+            &registry,
+            &storage,
             controller,
             session,
             parsed_body.as_ref(),
