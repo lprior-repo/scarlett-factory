@@ -313,6 +313,7 @@ dependencies = [
 name = "factory-turn-pg"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "factory-turn",
  "mastra-pg",
  "serde_json",

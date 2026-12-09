@@ -9,6 +9,7 @@ license = "Apache-2.0"
 path = "src/lib.rs"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 factory-turn = { path = "../factory-turn" }
 mastra-pg = { path = "../mastra-pg" }
 serde_json = { version = "1", features = ["preserve_order"] }

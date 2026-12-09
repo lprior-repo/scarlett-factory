@@ -1,9 +1,3 @@
-//! End-to-end storage-adapter tests for the boundary behavior the scoped PG
-//! tests do not already assert: row parse/validate (RFC3339, roles, foreign
-//! bounds, fail-before-write), the owned Handle + blocking lane, the load
-//! projection feeding `chat_history`, fixture ground truth, error
-//! translation, and fence pass-through.
-
 use std::error::Error;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,11 +11,12 @@ use factory_turn_pg::{load_thread_history, parse_turn_rows, stored_row};
 use mastra_pg::controller_turn_messages::TurnScope;
 use mastra_pg::js_value::{JsValue, js_stringify};
 use mastra_pg::memory_messages::MemoryMessage;
-use mastra_pg::memory_threads::{save_thread, NewMemoryThread};
+use mastra_pg::memory_threads::{NewMemoryThread, save_thread};
 use serde_json::{Value, json};
 use sqlx::{
+    PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
-    raw_sql, PgPool,
+    raw_sql,
 };
 use tokio::runtime::Handle;
 
@@ -67,7 +62,10 @@ async fn fresh_pool() -> Result<PgPool, Box<dyn Error>> {
         std::process::id(),
         DB_SEQ.fetch_add(1, Ordering::Relaxed)
     );
-    let admin = PgPoolOptions::new().max_connections(1).connect(&url).await?;
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await?;
     sqlx::query(&format!("CREATE DATABASE \"{database}\""))
         .execute(&admin)
         .await?;
@@ -107,9 +105,6 @@ fn transcript_created(capture: &Value, id: &str) -> Result<String, Box<dyn Error
     Ok(created.to_owned())
 }
 
-/// The rows a turn stores: each capture `storedRows` row with the `createdAt`
-/// the transcript recorded for that immutable id — the exact form `RowSink`
-/// receives at turn end.
 fn turn_rows(capture: &Value) -> Result<Vec<Value>, Box<dyn Error>> {
     let stored = capture["storedRows"]
         .as_array()
@@ -127,7 +122,11 @@ fn turn_rows(capture: &Value) -> Result<Vec<Value>, Box<dyn Error>> {
     Ok(rows)
 }
 
-async fn seed_thread(pool: &PgPool, thread_id: &str, resource_id: &str) -> Result<(), Box<dyn Error>> {
+async fn seed_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<(), Box<dyn Error>> {
     save_thread(
         pool,
         NewMemoryThread {
@@ -144,7 +143,12 @@ async fn seed_thread(pool: &PgPool, thread_id: &str, resource_id: &str) -> Resul
     Ok(())
 }
 
-async fn seed_fence(pool: &PgPool, run_id: &str, generation: i64, owner_id: &str) -> Result<(), Box<dyn Error>> {
+async fn seed_fence(
+    pool: &PgPool,
+    run_id: &str,
+    generation: i64,
+    owner_id: &str,
+) -> Result<(), Box<dyn Error>> {
     sqlx::query(
         r#"INSERT INTO public.mastra_memory_run_fences ("runId", generation, "ownerId")
            VALUES ($1, $2, $3)"#,
@@ -164,8 +168,6 @@ fn refusal(result: Result<(), FactoryError>) -> Result<String, Box<dyn Error>> {
     }
 }
 
-/// The turn's own blocking lane: the sink is built on the caller's handle
-/// and saved from inside `spawn_blocking`, never on the reactor.
 async fn save_in_lane(
     pool: PgPool,
     scope: TurnStoreScope,
@@ -183,24 +185,24 @@ async fn save_in_lane(
 
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
-async fn scoped_turn_stores_parsed_rows_and_reloads_them_as_ordered_history() -> Result<(), Box<dyn Error>> {
+async fn scoped_turn_stores_parsed_rows_and_reloads_them_as_ordered_history()
+-> Result<(), Box<dyn Error>> {
     let pool = fresh_pool().await?;
     seed_thread(&pool, THREAD_ID, RESOURCE_ID).await?;
     let capture = capture()?;
     let rows = turn_rows(&capture)?;
     let scope = TurnStoreScope::new(THREAD_ID, RESOURCE_ID);
 
-    // Async load ahead of the blocking lane: the thread holds no rows yet.
     let empty = load_thread_history(&pool, scope.turn_scope()).await?;
     assert!(empty.rows().is_empty(), "a fresh thread must load empty");
 
-    // The turn's sink runs inside the owned blocking lane, on the caller's
-    // runtime handle; the lane blocks on it, never the reactor.
     let handle = Handle::current();
-    let lane_rows = rows.clone();
     let mut sink = PgTurnRowSink::new(handle.clone(), pool.clone(), scope.clone());
-    let saved = handle.spawn_blocking(move || sink.save(&lane_rows)).await?;
-    assert!(saved.is_ok(), "the blocking lane must store the parsed rows: {saved:?}");
+    let saved = handle.spawn_blocking(move || sink.save(&rows)).await?;
+    assert!(
+        saved.is_ok(),
+        "the blocking lane must store the parsed rows: {saved:?}"
+    );
 
     let history = load_thread_history(&pool, scope.turn_scope()).await?;
     let loaded = history.stored_rows()?;
@@ -208,21 +210,21 @@ async fn scoped_turn_stores_parsed_rows_and_reloads_them_as_ordered_history() ->
     let first = loaded.first().ok_or("signal row missing")?;
     let second = loaded.get(1).ok_or("assistant row missing")?;
 
-    // Ordered history: the signal (.336Z) precedes the assistant (.412Z).
     assert_eq!(first["id"], json!(SIGNAL_ID));
     assert_eq!(second["id"], json!(ASSISTANT_ID));
     assert_eq!(first["createdAt"], json!(SIGNAL_AT));
     assert_eq!(second["createdAt"], json!(ASSISTANT_AT));
 
-    // Each loaded row is the capture's stored row, field for field, with the
-    // transcript's recorded timestamp.
     for (index, row) in loaded.iter().enumerate() {
         let id = row["id"].as_str().ok_or("loaded row has no id")?;
         let stored = stored_row_from(&capture, id)?;
         assert_eq!(row["role"], stored["role"], "row {index} role");
         assert_eq!(row["type"], stored["type"], "row {index} type");
         assert_eq!(row["threadId"], stored["threadId"], "row {index} thread");
-        assert_eq!(row["resourceId"], stored["resourceId"], "row {index} resource");
+        assert_eq!(
+            row["resourceId"], stored["resourceId"],
+            "row {index} resource"
+        );
         assert_eq!(
             row["createdAt"],
             json!(transcript_created(&capture, id)?),
@@ -235,8 +237,6 @@ async fn scoped_turn_stores_parsed_rows_and_reloads_them_as_ordered_history() ->
         );
     }
 
-    // The durable history feeds the source chat history: user signal first,
-    // assistant reply second, exact captured texts.
     let chat = chat_history(&loaded)?;
     assert_eq!(chat.len(), 2, "chat history must hold both turns");
     let user_turn = chat.first().ok_or("user turn missing")?;
@@ -244,21 +244,23 @@ async fn scoped_turn_stores_parsed_rows_and_reloads_them_as_ordered_history() ->
     assert_eq!(user_turn["role"], json!("user"));
     assert_eq!(user_turn["content"], json!("live controller oracle"));
     assert_eq!(assistant_turn["role"], json!("assistant"));
-    assert_eq!(assistant_turn["content"], json!("oracle:live controller oracle"));
+    assert_eq!(
+        assistant_turn["content"],
+        json!("oracle:live controller oracle")
+    );
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
-async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing() -> Result<(), Box<dyn Error>> {
+async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing()
+-> Result<(), Box<dyn Error>> {
     let pool = fresh_pool().await?;
     seed_thread(&pool, THREAD_ID, RESOURCE_ID).await?;
     let capture = capture()?;
     let rows = turn_rows(&capture)?;
     let scope = TurnStoreScope::new(THREAD_ID, RESOURCE_ID);
 
-    // A foreign thread bound on the assistant row: refused, and nothing
-    // written — the fail-before-write guarantee.
     let mut foreign_thread = rows.clone();
     foreign_thread
         .get_mut(1)
@@ -276,7 +278,6 @@ async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing() ->
     let empty = load_thread_history(&pool, scope.turn_scope()).await?;
     assert!(empty.rows().is_empty(), "a refused save must write nothing");
 
-    // A non-RFC3339 timestamp on the signal row: refused before any write.
     let mut bad_stamp = rows.clone();
     bad_stamp
         .first_mut()
@@ -287,14 +288,11 @@ async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing() ->
     let message = refusal(save_in_lane(pool.clone(), scope.clone(), None, bad_stamp).await?)?;
     assert_eq!(
         message,
-        format!(
-            "stored row 0 ({SIGNAL_ID}) has a non-RFC3339 createdAt \"2026-12-09 07:53:12\""
-        )
+        format!("stored row 0 ({SIGNAL_ID}) has a non-RFC3339 createdAt \"2026-12-09 07:53:12\"")
     );
     let empty = load_thread_history(&pool, scope.turn_scope()).await?;
     assert!(empty.rows().is_empty(), "a refused save must write nothing");
 
-    // A system role: outside the stored signal and assistant roles.
     let mut system_role = rows.clone();
     system_role
         .get_mut(1)
@@ -312,18 +310,24 @@ async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing() ->
     let empty = load_thread_history(&pool, scope.turn_scope()).await?;
     assert!(empty.rows().is_empty(), "a refused save must write nothing");
 
-    // A well-formed re-save under the same scope still succeeds afterwards:
-    // the refusals poisoned nothing.
     let saved = save_in_lane(pool.clone(), scope.clone(), None, rows).await?;
-    assert!(saved.is_ok(), "a clean save must follow the refusals: {saved:?}");
+    assert!(
+        saved.is_ok(),
+        "a clean save must follow the refusals: {saved:?}"
+    );
     let history = load_thread_history(&pool, scope.turn_scope()).await?;
-    assert_eq!(history.rows().len(), 2, "the clean save must store both rows");
+    assert_eq!(
+        history.rows().len(),
+        2,
+        "the clean save must store both rows"
+    );
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
-async fn parse_turn_rows_keeps_immutable_ids_and_rejects_missing_fields() -> Result<(), Box<dyn Error>> {
+async fn parse_turn_rows_keeps_immutable_ids_and_rejects_missing_fields()
+-> Result<(), Box<dyn Error>> {
     let capture = capture()?;
     let rows = turn_rows(&capture)?;
     let assistant_row = rows.get(1).ok_or("assistant row missing")?;
@@ -345,7 +349,6 @@ async fn parse_turn_rows_keeps_immutable_ids_and_rejects_missing_fields() -> Res
     assert_eq!(assistant.msg_type, Some("v2"));
     assert_eq!(assistant.created_at, ASSISTANT_AT);
 
-    // A row with no `type`: explicit types only, no fallback.
     let mut missing_type = rows.clone();
     missing_type
         .first_mut()
@@ -361,7 +364,6 @@ async fn parse_turn_rows_keeps_immutable_ids_and_rejects_missing_fields() -> Res
         format!("stored row 0 ({SIGNAL_ID}) has no string type")
     );
 
-    // A row with no `createdAt`: no fallback timestamp.
     let mut missing_stamp = rows.clone();
     missing_stamp
         .first_mut()
@@ -377,7 +379,6 @@ async fn parse_turn_rows_keeps_immutable_ids_and_rejects_missing_fields() -> Res
         format!("stored row 0 ({SIGNAL_ID}) has no createdAt")
     );
 
-    // The stored-row projection round-trips a loaded message exactly.
     let message = MemoryMessage {
         id: ASSISTANT_ID.to_owned(),
         thread_id: THREAD_ID.to_owned(),
@@ -404,7 +405,8 @@ async fn parse_turn_rows_keeps_immutable_ids_and_rejects_missing_fields() -> Res
 
 #[tokio::test]
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
-async fn scoped_turn_sink_claims_the_run_fence_and_translates_store_errors() -> Result<(), Box<dyn Error>> {
+async fn scoped_turn_sink_claims_the_run_fence_and_translates_store_errors()
+-> Result<(), Box<dyn Error>> {
     let pool = fresh_pool().await?;
     seed_thread(&pool, THREAD_ID, RESOURCE_ID).await?;
     seed_fence(&pool, "run-1", 5, "owner-a").await?;
@@ -412,8 +414,6 @@ async fn scoped_turn_sink_claims_the_run_fence_and_translates_store_errors() -> 
     let rows = turn_rows(&capture)?;
     let scope = TurnStoreScope::new(THREAD_ID, RESOURCE_ID);
 
-    // A save under a stale generation: the store refuses, and the refusal's
-    // own message becomes the FactoryError verbatim.
     let message = refusal(
         save_in_lane(
             pool.clone(),
@@ -428,9 +428,11 @@ async fn scoped_turn_sink_claims_the_run_fence_and_translates_store_errors() -> 
         "Rejected saveTurnMessages for run run-1: generation 4 held by owner-a is no longer the run's current claim."
     );
     let empty = load_thread_history(&pool, scope.turn_scope()).await?;
-    assert!(empty.rows().is_empty(), "a fence refusal must write nothing");
+    assert!(
+        empty.rows().is_empty(),
+        "a fence refusal must write nothing"
+    );
 
-    // The same rows under the current generation store cleanly.
     let saved = save_in_lane(
         pool.clone(),
         scope.clone(),
@@ -438,8 +440,15 @@ async fn scoped_turn_sink_claims_the_run_fence_and_translates_store_errors() -> 
         rows,
     )
     .await?;
-    assert!(saved.is_ok(), "the current fence must accept the save: {saved:?}");
+    assert!(
+        saved.is_ok(),
+        "the current fence must accept the save: {saved:?}"
+    );
     let history = load_thread_history(&pool, scope.turn_scope()).await?;
-    assert_eq!(history.rows().len(), 2, "the fenced save must store both rows");
+    assert_eq!(
+        history.rows().len(),
+        2,
+        "the fenced save must store both rows"
+    );
     Ok(())
 }
