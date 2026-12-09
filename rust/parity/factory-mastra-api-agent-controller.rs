@@ -14,6 +14,8 @@ mod stream;
 
 #[path = "factory-mastra-api-agent-controller-model.rs"]
 mod model;
+#[path = "factory-controller-resource-write-glm.rs"]
+mod resource_write;
 
 #[path = "factory-controller-workspace.rs"]
 mod workspace;
@@ -627,6 +629,28 @@ pub(super) async fn handle(
         return model::select(
             &registry,
             &storage,
+            controller,
+            session,
+            parsed_body.as_ref(),
+            &parts.headers,
+        )
+        .await;
+    }
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "resource",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return resource_write::set_resource(
+            &storage,
+            &registry,
             controller,
             session,
             parsed_body.as_ref(),
