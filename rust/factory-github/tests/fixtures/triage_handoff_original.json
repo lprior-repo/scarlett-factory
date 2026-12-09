@@ -1,0 +1,1138 @@
+[
+  {
+    "spec": {
+      "name": "original_public_result",
+      "externalId": "789"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "value": {
+        "action": "created",
+        "commentId": "902",
+        "url": "https://github.example.invalid/acme/widgets/issues/42#comment-902"
+      }
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 789,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.invalid/factories/factory%2Fproject%20%231/workspaces/controller-session/threads/thread%2F1)</sub>\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "existing_footer_replaced",
+      "externalId": "789",
+      "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://old.example.invalid)</sub>\n"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://old.example.invalid)</sub>\n"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "value": {
+        "action": "created",
+        "commentId": "902",
+        "url": "https://github.example.invalid/acme/widgets/issues/42#comment-902"
+      }
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 789,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.invalid/factories/factory%2Fproject%20%231/workspaces/controller-session/threads/thread%2F1)</sub>\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "no_public_origin_strips_footer",
+      "externalId": "789",
+      "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://old.example.invalid)</sub>\n",
+      "publicOrigin": null
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://old.example.invalid)</sub>\n"
+    },
+    "publicOrigin": null,
+    "outcome": {
+      "value": {
+        "action": "created",
+        "commentId": "902",
+        "url": "https://github.example.invalid/acme/widgets/issues/42#comment-902"
+      }
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 789,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "own_repository_missing",
+      "externalId": "789",
+      "own": false
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "The triage handoff needs a session filed under a single repository."
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "wrong_factory_session",
+      "externalId": "789",
+      "foreign": true
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "The active session does not belong to this Factory."
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "no_installation"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "Source-control installation not found for this organization."
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "lookup_failure",
+      "externalId": "789",
+      "failure": "installation lookup failed"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "installation lookup failed"
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "provider_failure",
+      "externalId": "789",
+      "providerFailure": "upsert failed"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "upsert failed"
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 789,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.invalid/factories/factory%2Fproject%20%231/workspaces/controller-session/threads/thread%2F1)</sub>\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "binary",
+      "externalId": "0b10"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "value": {
+        "action": "created",
+        "commentId": "902",
+        "url": "https://github.example.invalid/acme/widgets/issues/42#comment-902"
+      }
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 2,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.invalid/factories/factory%2Fproject%20%231/workspaces/controller-session/threads/thread%2F1)</sub>\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "octal",
+      "externalId": "0o10"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "value": {
+        "action": "created",
+        "commentId": "902",
+        "url": "https://github.example.invalid/acme/widgets/issues/42#comment-902"
+      }
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 8,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.invalid/factories/factory%2Fproject%20%231/workspaces/controller-session/threads/thread%2F1)</sub>\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "hex_with_bom",
+      "externalId": "﻿0x1e5﻿"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "value": {
+        "action": "created",
+        "commentId": "902",
+        "url": "https://github.example.invalid/acme/widgets/issues/42#comment-902"
+      }
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 485,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.invalid/factories/factory%2Fproject%20%231/workspaces/controller-session/threads/thread%2F1)</sub>\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "signed_decimal",
+      "externalId": " +789 "
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "value": {
+        "action": "created",
+        "commentId": "902",
+        "url": "https://github.example.invalid/acme/widgets/issues/42#comment-902"
+      }
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 789,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.invalid/factories/factory%2Fproject%20%231/workspaces/controller-session/threads/thread%2F1)</sub>\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "sign_inside_hex",
+      "externalId": "0x+2"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "GitHub installation is invalid."
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "signed_binary",
+      "externalId": "-0b10"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "GitHub installation is invalid."
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "max_safe_integer",
+      "externalId": "9007199254740991"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "value": {
+        "action": "created",
+        "commentId": "902",
+        "url": "https://github.example.invalid/acme/widgets/issues/42#comment-902"
+      }
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      },
+      {
+        "name": "upsertFactoryTriageComment",
+        "args": [
+          {
+            "installationId": 9007199254740991,
+            "repository": "acme/widgets",
+            "issueNumber": 42,
+            "body": "<!-- mastra-factory-triage -->\nTriage summary\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.invalid/factories/factory%2Fproject%20%231/workspaces/controller-session/threads/thread%2F1)</sub>\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "unsafe_integer",
+      "externalId": "9007199254740992"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "GitHub installation is invalid."
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "fraction",
+      "externalId": "1.5"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "GitHub installation is invalid."
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "spec": {
+      "name": "zero",
+      "externalId": "0"
+    },
+    "input": {
+      "issueNumber": 42,
+      "body": "<!-- mastra-factory-triage -->\nTriage summary"
+    },
+    "publicOrigin": " https://factory.example.invalid/// ",
+    "outcome": {
+      "error": "GitHub installation is invalid."
+    },
+    "calls": [
+      {
+        "name": "sessions.getBySessionId",
+        "args": [
+          "controller-session"
+        ]
+      },
+      {
+        "name": "connections.list",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "factoryProjectId": "factory/project #1"
+          }
+        ]
+      },
+      {
+        "name": "repositories.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "repository-1"
+          }
+        ]
+      },
+      {
+        "name": "installations.get",
+        "args": [
+          {
+            "orgId": "fixture-org",
+            "id": "installation-1"
+          }
+        ]
+      }
+    ]
+  }
+]

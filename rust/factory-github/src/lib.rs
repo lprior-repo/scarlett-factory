@@ -16,4 +16,5 @@ pub mod rest;
 pub mod review_status_comment;
 pub mod sender;
 pub mod session_footer;
+pub mod triage_handoff;
 pub mod verdict;
