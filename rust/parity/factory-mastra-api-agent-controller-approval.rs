@@ -338,16 +338,23 @@ mod tests {
             run_id: Some("run".to_owned()),
             resume_data: json!("yes"),
         };
-        assert_eq!(
-            suspension_response(&hub, &resume),
-            recorded("toolSuspensionResume")
-        );
         let unknown = Parsed {
             tool_call_id: "call_unknown".to_owned(),
             resume_data: json!({}),
             run_id: None,
             ..resume.clone()
         };
+        assert_eq!(
+            suspension_response(&hub, &unknown),
+            (
+                StatusCode::OK,
+                json!({"ok":false,"reason":"no_pending_suspension"})
+            )
+        );
+        assert_eq!(
+            suspension_response(&hub, &resume),
+            recorded("toolSuspensionResume")
+        );
         assert_eq!(
             suspension_response(&hub, &unknown),
             recorded("toolSuspensionUnknown")
