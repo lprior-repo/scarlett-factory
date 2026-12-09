@@ -1,0 +1,324 @@
+{
+  "semantics": {
+    "requests": [
+      {
+        "name": "active_thread_list_before",
+        "status": 200,
+        "body": {
+          "threads": [
+            {
+              "id": "d7-idle-thread",
+              "title": "",
+              "state": "idle"
+            },
+            {
+              "id": "d7-spare-thread",
+              "title": "",
+              "tags": {
+                "factorySessionId": "d7-active"
+              },
+              "state": "idle"
+            },
+            {
+              "id": "d7-active-thread",
+              "title": "",
+              "state": "idle"
+            },
+            {
+              "id": "d7-bystander-thread",
+              "title": "Bystander synthetic",
+              "state": "idle"
+            }
+          ]
+        }
+      },
+      {
+        "name": "delete_spare_thread",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "name": "active_thread_list_after_spare",
+        "status": 200,
+        "body": {
+          "threads": [
+            {
+              "id": "d7-idle-thread",
+              "title": "",
+              "state": "idle"
+            },
+            {
+              "id": "d7-active-thread",
+              "title": "",
+              "state": "idle"
+            },
+            {
+              "id": "d7-bystander-thread",
+              "title": "Bystander synthetic",
+              "state": "idle"
+            }
+          ]
+        }
+      },
+      {
+        "name": "delete_active_thread",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "name": "active_thread_list_after_active",
+        "status": 200,
+        "body": {
+          "threads": [
+            {
+              "id": "d7-idle-thread",
+              "title": "",
+              "state": "idle"
+            },
+            {
+              "id": "d7-bystander-thread",
+              "title": "Bystander synthetic",
+              "state": "idle"
+            }
+          ]
+        }
+      },
+      {
+        "name": "session_state_after_active_delete",
+        "status": 200,
+        "body": {
+          "controllerId": "code",
+          "sessionId": "d7-active",
+          "resourceId": "local",
+          "modeId": "build",
+          "modelId": "openai/gpt-5.6-sol",
+          "running": false,
+          "tasks": [],
+          "omProgress": {
+            "status": "idle",
+            "pendingTokens": 0,
+            "threshold": 30000,
+            "thresholdPercent": 0,
+            "observationTokens": 0,
+            "reflectionThreshold": 40000,
+            "reflectionThresholdPercent": 0,
+            "projectedMessageRemoval": 0,
+            "projectedReflectionSavings": 0
+          },
+          "tokenUsage": {
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "totalTokens": 0,
+            "cachedInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "settings": {
+            "yolo": true,
+            "notifications": "off",
+            "smartEditing": true
+          }
+        }
+      },
+      {
+        "name": "delete_active_thread_again",
+        "status": 500,
+        "body": {
+          "error": "Thread not found: d7-active-thread"
+        }
+      },
+      {
+        "name": "delete_idle_session_thread",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      },
+      {
+        "name": "delete_idle_session_thread_again",
+        "status": 500,
+        "body": {
+          "error": "Thread not found: d7-idle-thread"
+        }
+      },
+      {
+        "name": "delete_foreign_resource_thread",
+        "status": 500,
+        "body": {
+          "error": "Thread not found: d7-foreign-thread"
+        }
+      },
+      {
+        "name": "delete_missing_thread",
+        "status": 500,
+        "body": {
+          "error": "Thread not found: d7-absent-thread"
+        }
+      },
+      {
+        "name": "delete_absent_session",
+        "status": 404,
+        "body": {
+          "error": "No session \"d7-never-started\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+        }
+      },
+      {
+        "name": "delete_unknown_controller",
+        "status": 404,
+        "body": {
+          "error": "agent controller \"unknown\" not found"
+        }
+      },
+      {
+        "name": "delete_removed_scope",
+        "status": 400,
+        "body": {
+          "error": "Invalid query parameters",
+          "issues": [
+            {
+              "field": "sessionScope",
+              "message": "sessionScope was removed; address the session by sessionId"
+            }
+          ]
+        }
+      }
+    ],
+    "rowsAfter": {
+      "threads": [
+        {
+          "id": "d7-bystander-thread",
+          "resourceId": "local"
+        },
+        {
+          "id": "d7-foreign-owned",
+          "resourceId": "local"
+        },
+        {
+          "id": "d7-foreign-thread",
+          "resourceId": "foreign-synthetic"
+        }
+      ],
+      "messages": [
+        {
+          "id": "d7-bystander-message",
+          "threadId": "d7-bystander-thread",
+          "resourceId": "local"
+        },
+        {
+          "id": "d7-foreign-message",
+          "threadId": "d7-foreign-thread",
+          "resourceId": "foreign-synthetic"
+        }
+      ],
+      "threadState": [
+        {
+          "threadId": "d7-bystander-thread",
+          "type": "synthetic"
+        }
+      ],
+      "resources": [
+        "local"
+      ],
+      "vectors": []
+    }
+  },
+  "vector": {
+    "requests": [
+      {
+        "name": "vector_thread_list_before",
+        "status": 200,
+        "body": {
+          "threads": [
+            {
+              "id": "d7-vector-thread",
+              "title": "",
+              "updatedAt": "2026-12-09T11:27:21.526Z",
+              "state": "idle"
+            },
+            {
+              "id": "d7-foreign-owned",
+              "title": "",
+              "updatedAt": "2026-12-09T11:27:21.421Z",
+              "state": "idle"
+            },
+            {
+              "id": "d7-bystander-thread",
+              "title": "Bystander synthetic",
+              "updatedAt": "2026-12-09T11:27:21.202Z",
+              "state": "idle"
+            }
+          ]
+        }
+      },
+      {
+        "name": "delete_vector_thread",
+        "status": 200,
+        "body": {
+          "ok": true
+        }
+      }
+    ],
+    "rowsAfter": {
+      "threads": [
+        {
+          "id": "d7-bystander-thread",
+          "resourceId": "local"
+        },
+        {
+          "id": "d7-foreign-owned",
+          "resourceId": "local"
+        },
+        {
+          "id": "d7-foreign-thread",
+          "resourceId": "foreign-synthetic"
+        }
+      ],
+      "messages": [
+        {
+          "id": "d7-bystander-message",
+          "threadId": "d7-bystander-thread",
+          "resourceId": "local"
+        },
+        {
+          "id": "d7-foreign-message",
+          "threadId": "d7-foreign-thread",
+          "resourceId": "foreign-synthetic"
+        },
+        {
+          "id": "d7-vector-bystander-message",
+          "threadId": "d7-bystander-thread",
+          "resourceId": "local"
+        }
+      ],
+      "threadState": [
+        {
+          "threadId": "d7-bystander-thread",
+          "type": "synthetic"
+        }
+      ],
+      "resources": [
+        "local"
+      ],
+      "vectors": [
+        {
+          "table": "memory_messages",
+          "vectorId": "d7-vector-bystander-row",
+          "threadId": "d7-bystander-thread"
+        },
+        {
+          "table": "memory_messages",
+          "vectorId": "d7-vector-unrelated-row",
+          "threadId": "d7-foreign-thread"
+        },
+        {
+          "table": "memory_messages_d7",
+          "vectorId": "d7-vector-suffixed-bystander",
+          "threadId": "d7-bystander-thread"
+        }
+      ]
+    }
+  }
+}

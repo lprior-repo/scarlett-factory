@@ -1,0 +1,732 @@
+diff --git a/rust/parity/capture-controller-thread-delete-glm.mjs b/rust/parity/capture-controller-thread-delete-glm.mjs
+new file mode 100644
+index 0000000..af3fa65
+--- /dev/null
++++ b/rust/parity/capture-controller-thread-delete-glm.mjs
+@@ -0,0 +1,79 @@
++import assert from "node:assert/strict";
++
++const base = "http://127.0.0.1:4127";
++const sessions = "/api/agent-controller/code/sessions";
++const origin = { origin: base };
++const rows = [];
++const phase = process.argv[2] ?? "semantics";
++
++async function call(name, method, path) {
++  const response = await fetch(base + path, {
++    method,
++    headers: origin,
++    signal: AbortSignal.timeout(5000),
++  });
++  const text = await response.text();
++  const type = response.headers.get("content-type") ?? "";
++  const body = type.startsWith("application/json") ? JSON.parse(text) : text;
++  rows.push({ name, status: response.status, body });
++}
++
++async function post(name, path, body) {
++  const response = await fetch(base + path, {
++    method: "POST",
++    headers: { ...origin, "content-type": "application/json" },
++    body: JSON.stringify(body),
++    signal: AbortSignal.timeout(10_000),
++  });
++  const text = await response.text();
++  assert.equal(response.status, 200, `${name}: ${response.status} ${text}`);
++  return JSON.parse(text);
++}
++
++const created = (sessionId, threadId) =>
++  post(`create_${sessionId}_${threadId}`, sessions, { sessionId, resourceId: "local", threadId });
++const thread = (sessionId, threadId) => `${sessions}/${sessionId}/threads/${threadId}`;
++const remove = (name, sessionId, threadId) => call(name, "DELETE", thread(sessionId, threadId));
++
++if (phase === "vector-setup") {
++  await created("d7-vector", "d7-vector-thread");
++}
++
++if (phase === "semantics") {
++  await created("d7-active", "d7-active-thread");
++  await created("d7-active", "d7-spare-thread");
++  await created("d7-idle", "d7-idle-thread");
++
++  await call("active_thread_list_before", "GET", `${sessions}/d7-active/threads`);
++  await remove("delete_spare_thread", "d7-active", "d7-spare-thread");
++  await call("active_thread_list_after_spare", "GET", `${sessions}/d7-active/threads`);
++  await remove("delete_active_thread", "d7-active", "d7-active-thread");
++  await call("active_thread_list_after_active", "GET", `${sessions}/d7-active/threads`);
++  await call("session_state_after_active_delete", "GET", `${sessions}/d7-active`);
++  await remove("delete_active_thread_again", "d7-active", "d7-active-thread");
++
++  await remove("delete_idle_session_thread", "d7-idle", "d7-idle-thread");
++  await remove("delete_idle_session_thread_again", "d7-idle", "d7-idle-thread");
++
++  await created("d7-foreign", "d7-foreign-owned");
++  await remove("delete_foreign_resource_thread", "d7-foreign", "d7-foreign-thread");
++  await remove("delete_missing_thread", "d7-foreign", "d7-absent-thread");
++  await remove("delete_absent_session", "d7-never-started", "d7-never-started-thread");
++  await call(
++    "delete_unknown_controller",
++    "DELETE",
++    "/api/agent-controller/unknown/sessions/d7-active/threads/d7-gone-thread",
++  );
++  await call(
++    "delete_removed_scope",
++    "DELETE",
++    `${thread("d7-active", "d7-gone-thread")}?sessionScope=retired`,
++  );
++}
++
++if (phase === "vector-delete") {
++  await call("vector_thread_list_before", "GET", `${sessions}/d7-vector/threads`);
++  await remove("delete_vector_thread", "d7-vector", "d7-vector-thread");
++}
++
++process.stdout.write(JSON.stringify(rows));
+diff --git a/rust/parity/capture-controller-thread-delete-glm.sh b/rust/parity/capture-controller-thread-delete-glm.sh
+new file mode 100755
+index 0000000..b53a2a3
+--- /dev/null
++++ b/rust/parity/capture-controller-thread-delete-glm.sh
+@@ -0,0 +1,115 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
++if [[ ${1:-} == --inner ]]; then
++  db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
++  server=
++  cleanup() {
++    if [[ -n $server ]]; then
++      kill -TERM -- "-$server" 2>/dev/null || true
++      wait "$server" 2>/dev/null || true
++    fi
++    pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
++  }
++  trap cleanup EXIT
++  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
++  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
++  log="$LAB/original.log"
++  setsid env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
++    MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
++    FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false \
++    npm --prefix "$APP" run dev >"$log" 2>&1 &
++  server=$!
++  ready() {
++    local deadline=$((SECONDS + 55))
++    while (( SECONDS < deadline )); do
++      curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1 && return
++      kill -0 "$server" 2>/dev/null || break
++      sleep .2
++    done
++    cat "$log" >&2
++    return 1
++  }
++  capture() { node "$root/capture-controller-thread-delete-glm.mjs" "$1"; }
++  rows() {
++    psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
++SELECT json_build_object(
++  'threads',(SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId") ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'd7-%'),
++  'messages',(SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',thread_id,'resourceId',"resourceId") ORDER BY id),'[]'::json) FROM mastra_messages WHERE thread_id LIKE 'd7-%'),
++  'threadState',(SELECT COALESCE(json_agg(json_build_object('threadId',"threadId",'type',type) ORDER BY "threadId",type),'[]'::json) FROM mastra_thread_state WHERE "threadId" LIKE 'd7-%'),
++  'resources',(SELECT COALESCE(json_agg(id ORDER BY id),'[]'::json) FROM mastra_resources WHERE id IN ('local','foreign-synthetic')),
++  'vectors',(SELECT COALESCE(json_agg(json_build_object('table',table_name,'vectorId',vector_id,'threadId',metadata->>'thread_id') ORDER BY table_name,vector_id),'[]'::json)
++    FROM (SELECT 'memory_messages'::text AS table_name,vector_id,metadata FROM memory_messages
++          UNION ALL SELECT 'memory_messages_d7',vector_id,metadata FROM memory_messages_d7) v))
++SQL
++  }
++  ready
++psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
++CREATE TABLE memory_messages (
++  id SERIAL PRIMARY KEY,
++  vector_id TEXT NOT NULL,
++  embedding text,
++  metadata JSONB DEFAULT '{}'::jsonb,
++  namespace VARCHAR(255) NOT NULL DEFAULT 'default'
++);
++CREATE TABLE memory_messages_d7 (LIKE memory_messages INCLUDING ALL);
++SQL
++  psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
++INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
++VALUES
++  ('d7-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now()),
++  ('d7-bystander-thread','local','Bystander synthetic','{}',now(),now());
++INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","resourceId")
++VALUES
++  ('d7-bystander-message','d7-bystander-thread','{"format":2,"parts":[{"type":"text","text":"keep"}]}','user','v2',now(),'local'),
++  ('d7-foreign-message','d7-foreign-thread','{"format":2,"parts":[{"type":"text","text":"keep"}]}','user','v2',now(),'foreign-synthetic');
++INSERT INTO mastra_thread_state ("threadId",type,value,"createdAt","updatedAt")
++VALUES ('d7-bystander-thread','synthetic','{"keep":true}',now(),now());
++INSERT INTO mastra_resources (id,"workingMemory",metadata,"createdAt","updatedAt")
++VALUES ('local','{"keep":true}','{}',now(),now());
++SQL
++  capture semantics >"$LAB/semantics.json"
++  rows >"$LAB/semantics-rows.json"
++  psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
++INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","resourceId")
++VALUES
++  ('d7-vector-message','d7-vector-thread','{"format":2,"parts":[{"type":"text","text":"delete"}]}','user','v2',now(),'local'),
++  ('d7-vector-bystander-message','d7-bystander-thread','{"format":2,"parts":[{"type":"text","text":"keep"}]}','user','v2',now(),'local');
++INSERT INTO memory_messages (vector_id,embedding,metadata,namespace)
++VALUES
++  ('d7-vector-row','[1,0,0]','{"thread_id":"d7-vector-thread","message_id":"d7-vector-message"}','d7-synthetic'),
++  ('d7-vector-bystander-row','[0,1,0]','{"thread_id":"d7-bystander-thread","message_id":"d7-vector-bystander-message"}','d7-synthetic'),
++  ('d7-vector-unrelated-row','[0,0,1]','{"thread_id":"d7-foreign-thread"}','d7-synthetic');
++INSERT INTO memory_messages_d7 (vector_id,embedding,metadata,namespace)
++VALUES
++  ('d7-vector-suffixed-row','[1,0,0]','{"thread_id":"d7-vector-thread"}','d7-synthetic'),
++  ('d7-vector-suffixed-bystander','[0,1,0]','{"thread_id":"d7-bystander-thread"}','d7-synthetic');
++SQL
++  capture vector-setup >/dev/null
++  capture vector-delete >"$LAB/vector.json"
++  rows >"$LAB/vector-rows.json"
++  jq -n --slurpfile semantics "$LAB/semantics.json" --slurpfile semanticsRows "$LAB/semantics-rows.json" \
++    --slurpfile vector "$LAB/vector.json" --slurpfile vectorRows "$LAB/vector-rows.json" \
++    '{semantics:{requests:$semantics[0],rowsAfter:$semanticsRows[0]},vector:{requests:$vector[0],rowsAfter:$vectorRows[0]}}'
++  exit
++fi
++
++app=$(realpath -e -- "${1:?usage: capture-controller-thread-delete-glm.sh SHIPPED_FACTORY_APP}")
++for file in "$app"/.env*; do
++  [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
++done
++if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
++  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "$root/capture-controller-thread-delete-glm.sh" "$app"
++fi
++lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
++trap 'rm -rf -- "$lab"' EXIT
++mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
++tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
++  -cf - -C "$app" . | tar -xf - -C "$lab/app"
++ln -s "$app/node_modules" "$lab/app/node_modules"
++initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
++bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" \
++  --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
++  --setenv LAB "$lab" --setenv ROOT "$root" \
++  /bin/bash "$root/capture-controller-thread-delete-glm.sh" --inner
+diff --git a/rust/parity/factory-controller-thread-delete-glm-native-check.sh b/rust/parity/factory-controller-thread-delete-glm-native-check.sh
+new file mode 100755
+index 0000000..42b4464
+--- /dev/null
++++ b/rust/parity/factory-controller-thread-delete-glm-native-check.sh
+@@ -0,0 +1,80 @@
++#!/usr/bin/env bash
++# Replays the captured ORIGINAL thread-delete sequence through the native
++# storage primitive and diffs the surviving rows against the oracle.
++set -euo pipefail
++
++root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
++oracle="$root/factory-controller-thread-delete-glm-original.json"
++
++if [[ ${1:-} == --inner ]]; then
++  db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
++  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
++  trap 'pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true' EXIT
++  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
++  psql -Xq -v ON_ERROR_STOP=1 "$db" -f "$root/whole-schema-mastra.sql" >/dev/null
++  psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
++CREATE TABLE memory_messages (id SERIAL PRIMARY KEY, vector_id TEXT NOT NULL, embedding text, metadata JSONB DEFAULT '{}'::jsonb, namespace VARCHAR(255) NOT NULL DEFAULT 'default');
++CREATE TABLE memory_messages_d7 (LIKE memory_messages INCLUDING ALL);
++INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt") VALUES
++  ('d7-active-thread','local','','{}',now(),now()),('d7-spare-thread','local','','{}',now(),now()),('d7-idle-thread','local','','{}',now(),now()),
++  ('d7-foreign-owned','local','','{}',now(),now()),
++  ('d7-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now()),('d7-bystander-thread','local','Bystander synthetic','{}',now(),now());
++INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","resourceId") VALUES
++  ('d7-bystander-message','d7-bystander-thread','{}','user','v2',now(),'local'),
++  ('d7-foreign-message','d7-foreign-thread','{}','user','v2',now(),'foreign-synthetic');
++INSERT INTO mastra_thread_state ("threadId",type,value,"createdAt","updatedAt") VALUES ('d7-bystander-thread','synthetic','{}',now(),now());
++INSERT INTO mastra_resources (id,"workingMemory",metadata,"createdAt","updatedAt") VALUES ('local','{}','{}',now(),now());
++SQL
++  snap() {
++    psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL' | jq -S .
++SELECT json_build_object(
++  'threads',(SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId") ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'd7-%'),
++  'messages',(SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',thread_id,'resourceId',"resourceId") ORDER BY id),'[]'::json) FROM mastra_messages WHERE thread_id LIKE 'd7-%'),
++  'threadState',(SELECT COALESCE(json_agg(json_build_object('threadId',"threadId",'type',type) ORDER BY "threadId",type),'[]'::json) FROM mastra_thread_state WHERE "threadId" LIKE 'd7-%'),
++  'resources',(SELECT COALESCE(json_agg(id ORDER BY id),'[]'::json) FROM mastra_resources WHERE id IN ('local','foreign-synthetic')),
++  'vectors',(SELECT COALESCE(json_agg(json_build_object('table',t,'vectorId',v,'threadId',m) ORDER BY t,v),'[]'::json)
++    FROM (SELECT 'memory_messages'::text t,vector_id v,metadata->>'thread_id' m FROM memory_messages
++          UNION ALL SELECT 'memory_messages_d7',vector_id,metadata->>'thread_id' FROM memory_messages_d7) x))
++SQL
++  }
++  run() { DATABASE_URL="$db" ACTION="$1" RESOURCE=local ACTIVE_THREAD="${2:-}" "$PROBE"; }
++  echo "--- native responses (semantics phase) ---"
++  run d7-spare-thread d7-active-thread
++  run d7-active-thread d7-active-thread
++  run d7-active-thread d7-active-thread
++  run d7-idle-thread
++  run d7-idle-thread
++  run d7-foreign-thread
++  run d7-absent-thread
++  snap >"$LAB/native-semantics.json"
++  psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
++INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt") VALUES ('d7-vector-thread','local','','{}',now(),now());
++INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","resourceId") VALUES
++  ('d7-vector-message','d7-vector-thread','{}','user','v2',now(),'local'),
++  ('d7-vector-bystander-message','d7-bystander-thread','{}','user','v2',now(),'local');
++INSERT INTO memory_messages (vector_id,metadata,namespace) VALUES
++  ('d7-vector-row','{"thread_id":"d7-vector-thread"}','d7'),('d7-vector-bystander-row','{"thread_id":"d7-bystander-thread"}','d7'),('d7-vector-unrelated-row','{"thread_id":"d7-foreign-thread"}','d7');
++INSERT INTO memory_messages_d7 (vector_id,metadata,namespace) VALUES
++  ('d7-vector-suffixed-row','{"thread_id":"d7-vector-thread"}','d7'),('d7-vector-suffixed-bystander','{"thread_id":"d7-bystander-thread"}','d7');
++SQL
++  echo "--- native responses (vector phase) ---"
++  run d7-vector-thread d7-vector-thread
++  snap >"$LAB/native-vector.json"
++  echo "--- semantics rows: original vs native ---"
++  diff <(jq -S '.semantics.rowsAfter' "$oracle") "$LAB/native-semantics.json" && echo SEMANTICS_ROWS_MATCH
++  echo "--- vector rows: original vs native ---"
++  diff <(jq -S '.vector.rowsAfter' "$oracle") "$LAB/native-vector.json" && echo VECTOR_ROWS_MATCH
++  exit
++fi
++
++probe=${PROBE:?usage: PROBE=<probe binary including the delete module> bash factory-controller-thread-delete-glm-native-check.sh}
++[[ -x $probe ]] || { printf 'Probe is not executable: %s\n' "$probe" >&2; exit 2; }
++lab=$(mktemp -d "${TMPDIR:-/tmp}/d7glm.XXXXXX")
++chmod 700 "$lab"
++trap 'rm -rf -- "$lab"' EXIT
++mkdir -p "$lab/home" "$lab/pgsock"
++initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
++bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$lab" "$lab" \
++  --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv LAB "$lab" \
++  --setenv PROBE "$probe" --setenv ORACLE "$oracle" \
++  /bin/bash "$root/factory-controller-thread-delete-glm-native-check.sh" --inner
+diff --git a/rust/parity/factory-controller-thread-delete-glm-original.json b/rust/parity/factory-controller-thread-delete-glm-original.json
+new file mode 100644
+index 0000000..7c863c3
+--- /dev/null
++++ b/rust/parity/factory-controller-thread-delete-glm-original.json
+@@ -0,0 +1,324 @@
++{
++  "semantics": {
++    "requests": [
++      {
++        "name": "active_thread_list_before",
++        "status": 200,
++        "body": {
++          "threads": [
++            {
++              "id": "d7-idle-thread",
++              "title": "",
++              "state": "idle"
++            },
++            {
++              "id": "d7-spare-thread",
++              "title": "",
++              "tags": {
++                "factorySessionId": "d7-active"
++              },
++              "state": "idle"
++            },
++            {
++              "id": "d7-active-thread",
++              "title": "",
++              "state": "idle"
++            },
++            {
++              "id": "d7-bystander-thread",
++              "title": "Bystander synthetic",
++              "state": "idle"
++            }
++          ]
++        }
++      },
++      {
++        "name": "delete_spare_thread",
++        "status": 200,
++        "body": {
++          "ok": true
++        }
++      },
++      {
++        "name": "active_thread_list_after_spare",
++        "status": 200,
++        "body": {
++          "threads": [
++            {
++              "id": "d7-idle-thread",
++              "title": "",
++              "state": "idle"
++            },
++            {
++              "id": "d7-active-thread",
++              "title": "",
++              "state": "idle"
++            },
++            {
++              "id": "d7-bystander-thread",
++              "title": "Bystander synthetic",
++              "state": "idle"
++            }
++          ]
++        }
++      },
++      {
++        "name": "delete_active_thread",
++        "status": 200,
++        "body": {
++          "ok": true
++        }
++      },
++      {
++        "name": "active_thread_list_after_active",
++        "status": 200,
++        "body": {
++          "threads": [
++            {
++              "id": "d7-idle-thread",
++              "title": "",
++              "state": "idle"
++            },
++            {
++              "id": "d7-bystander-thread",
++              "title": "Bystander synthetic",
++              "state": "idle"
++            }
++          ]
++        }
++      },
++      {
++        "name": "session_state_after_active_delete",
++        "status": 200,
++        "body": {
++          "controllerId": "code",
++          "sessionId": "d7-active",
++          "resourceId": "local",
++          "modeId": "build",
++          "modelId": "openai/gpt-5.6-sol",
++          "running": false,
++          "tasks": [],
++          "omProgress": {
++            "status": "idle",
++            "pendingTokens": 0,
++            "threshold": 30000,
++            "thresholdPercent": 0,
++            "observationTokens": 0,
++            "reflectionThreshold": 40000,
++            "reflectionThresholdPercent": 0,
++            "projectedMessageRemoval": 0,
++            "projectedReflectionSavings": 0
++          },
++          "tokenUsage": {
++            "promptTokens": 0,
++            "completionTokens": 0,
++            "totalTokens": 0,
++            "cachedInputTokens": 0,
++            "cacheCreationInputTokens": 0
++          },
++          "settings": {
++            "yolo": true,
++            "notifications": "off",
++            "smartEditing": true
++          }
++        }
++      },
++      {
++        "name": "delete_active_thread_again",
++        "status": 500,
++        "body": {
++          "error": "Thread not found: d7-active-thread"
++        }
++      },
++      {
++        "name": "delete_idle_session_thread",
++        "status": 200,
++        "body": {
++          "ok": true
++        }
++      },
++      {
++        "name": "delete_idle_session_thread_again",
++        "status": 500,
++        "body": {
++          "error": "Thread not found: d7-idle-thread"
++        }
++      },
++      {
++        "name": "delete_foreign_resource_thread",
++        "status": 500,
++        "body": {
++          "error": "Thread not found: d7-foreign-thread"
++        }
++      },
++      {
++        "name": "delete_missing_thread",
++        "status": 500,
++        "body": {
++          "error": "Thread not found: d7-absent-thread"
++        }
++      },
++      {
++        "name": "delete_absent_session",
++        "status": 404,
++        "body": {
++          "error": "No session \"d7-never-started\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++        }
++      },
++      {
++        "name": "delete_unknown_controller",
++        "status": 404,
++        "body": {
++          "error": "agent controller \"unknown\" not found"
++        }
++      },
++      {
++        "name": "delete_removed_scope",
++        "status": 400,
++        "body": {
++          "error": "Invalid query parameters",
++          "issues": [
++            {
++              "field": "sessionScope",
++              "message": "sessionScope was removed; address the session by sessionId"
++            }
++          ]
++        }
++      }
++    ],
++    "rowsAfter": {
++      "threads": [
++        {
++          "id": "d7-bystander-thread",
++          "resourceId": "local"
++        },
++        {
++          "id": "d7-foreign-owned",
++          "resourceId": "local"
++        },
++        {
++          "id": "d7-foreign-thread",
++          "resourceId": "foreign-synthetic"
++        }
++      ],
++      "messages": [
++        {
++          "id": "d7-bystander-message",
++          "threadId": "d7-bystander-thread",
++          "resourceId": "local"
++        },
++        {
++          "id": "d7-foreign-message",
++          "threadId": "d7-foreign-thread",
++          "resourceId": "foreign-synthetic"
++        }
++      ],
++      "threadState": [
++        {
++          "threadId": "d7-bystander-thread",
++          "type": "synthetic"
++        }
++      ],
++      "resources": [
++        "local"
++      ],
++      "vectors": []
++    }
++  },
++  "vector": {
++    "requests": [
++      {
++        "name": "vector_thread_list_before",
++        "status": 200,
++        "body": {
++          "threads": [
++            {
++              "id": "d7-vector-thread",
++              "title": "",
++              "updatedAt": "2026-12-09T11:27:21.526Z",
++              "state": "idle"
++            },
++            {
++              "id": "d7-foreign-owned",
++              "title": "",
++              "updatedAt": "2026-12-09T11:27:21.421Z",
++              "state": "idle"
++            },
++            {
++              "id": "d7-bystander-thread",
++              "title": "Bystander synthetic",
++              "updatedAt": "2026-12-09T11:27:21.202Z",
++              "state": "idle"
++            }
++          ]
++        }
++      },
++      {
++        "name": "delete_vector_thread",
++        "status": 200,
++        "body": {
++          "ok": true
++        }
++      }
++    ],
++    "rowsAfter": {
++      "threads": [
++        {
++          "id": "d7-bystander-thread",
++          "resourceId": "local"
++        },
++        {
++          "id": "d7-foreign-owned",
++          "resourceId": "local"
++        },
++        {
++          "id": "d7-foreign-thread",
++          "resourceId": "foreign-synthetic"
++        }
++      ],
++      "messages": [
++        {
++          "id": "d7-bystander-message",
++          "threadId": "d7-bystander-thread",
++          "resourceId": "local"
++        },
++        {
++          "id": "d7-foreign-message",
++          "threadId": "d7-foreign-thread",
++          "resourceId": "foreign-synthetic"
++        },
++        {
++          "id": "d7-vector-bystander-message",
++          "threadId": "d7-bystander-thread",
++          "resourceId": "local"
++        }
++      ],
++      "threadState": [
++        {
++          "threadId": "d7-bystander-thread",
++          "type": "synthetic"
++        }
++      ],
++      "resources": [
++        "local"
++      ],
++      "vectors": [
++        {
++          "table": "memory_messages",
++          "vectorId": "d7-vector-bystander-row",
++          "threadId": "d7-bystander-thread"
++        },
++        {
++          "table": "memory_messages",
++          "vectorId": "d7-vector-unrelated-row",
++          "threadId": "d7-foreign-thread"
++        },
++        {
++          "table": "memory_messages_d7",
++          "vectorId": "d7-vector-suffixed-bystander",
++          "threadId": "d7-bystander-thread"
++        }
++      ]
++    }
++  }
++}
+diff --git a/rust/parity/factory-controller-thread-delete-glm.rs b/rust/parity/factory-controller-thread-delete-glm.rs
+new file mode 100644
+index 0000000..4117d5f
+--- /dev/null
++++ b/rust/parity/factory-controller-thread-delete-glm.rs
+@@ -0,0 +1,104 @@
++use axum::{http::StatusCode, response::Response};
++use serde_json::json;
++use sqlx::PgPool;
++
++use crate::units::factory_mastra_api_agent_controller::native_json;
++
++#[derive(Debug, thiserror::Error)]
++pub(super) enum DeleteError {
++    #[error("Thread not found: {0}")]
++    ThreadNotFound(String),
++    #[error("error deleting controller thread")]
++    Storage(#[from] sqlx::Error),
++}
++
++#[derive(Debug, PartialEq, Eq)]
++pub(super) enum Deleted {
++    Active,
++    Other,
++}
++
++pub(super) fn response(
++    result: Result<Deleted, DeleteError>,
++    headers: &axum::http::HeaderMap,
++) -> Response {
++    match result {
++        Ok(_) => native_json(StatusCode::OK, json!({"ok":true}), headers),
++        Err(DeleteError::ThreadNotFound(thread_id)) => native_json(
++            StatusCode::INTERNAL_SERVER_ERROR,
++            json!({"error":format!("Thread not found: {thread_id}")}),
++            headers,
++        ),
++        Err(error) => {
++            tracing::error!(%error, "controller thread delete storage failed");
++            native_json(
++                StatusCode::INTERNAL_SERVER_ERROR,
++                json!({"error":"error deleting controller thread"}),
++                headers,
++            )
++        }
++    }
++}
++
++const VECTORS: &str = r#"SELECT c.relname FROM pg_class c
++    JOIN pg_namespace n ON n.oid = c.relnamespace
++    WHERE c.relkind = 'r' AND n.nspname = current_schema()
++      AND (c.relname = 'memory_messages' OR c.relname LIKE 'memory_messages_%')
++    ORDER BY c.relname"#;
++const SCOPE: &str =
++    r#"AND EXISTS (SELECT 1 FROM mastra_threads WHERE id = $1 AND "resourceId" = $2)"#;
++
++pub(super) async fn delete_thread(
++    pool: &PgPool,
++    resource: &str,
++    thread_id: &str,
++    active_thread: Option<&str>,
++) -> Result<Deleted, DeleteError> {
++    let mut tx = pool.begin().await?;
++    let owned = sqlx::query_scalar::<_, Option<String>>(
++        r#"SELECT "resourceId" FROM mastra_threads
++           WHERE id = $1 AND "resourceId" = $2 FOR UPDATE"#,
++    )
++    .bind(thread_id)
++    .bind(resource)
++    .fetch_optional(&mut *tx)
++    .await?;
++    if owned.is_none() {
++        tx.rollback().await?;
++        return Err(DeleteError::ThreadNotFound(thread_id.to_owned()));
++    }
++    let schema = sqlx::query_scalar::<_, String>("SELECT current_schema()")
++        .fetch_one(&mut *tx)
++        .await?;
++    sqlx::query(&format!(
++        "DELETE FROM mastra_messages WHERE thread_id = $1 {SCOPE}"
++    ))
++    .bind(thread_id)
++    .bind(resource)
++    .execute(&mut *tx)
++    .await?;
++    let tables = sqlx::query_scalar::<_, String>(VECTORS)
++        .fetch_all(&mut *tx)
++        .await?;
++    for table in tables {
++        let statement = format!(
++            "DELETE FROM \"{schema}\".\"{table}\" WHERE metadata->>'thread_id' = $1 {SCOPE}"
++        );
++        sqlx::query(&statement)
++            .bind(thread_id)
++            .bind(resource)
++            .execute(&mut *tx)
++            .await?;
++    }
++    sqlx::query(r#"DELETE FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#)
++        .bind(thread_id)
++        .bind(resource)
++        .execute(&mut *tx)
++        .await?;
++    tx.commit().await?;
++    Ok(if active_thread == Some(thread_id) {
++        Deleted::Active
++    } else {
++        Deleted::Other
++    })
++}
