@@ -170,7 +170,7 @@ fn streams_captured_turn_over_http() -> TestResult {
         sse_payload(&chunks),
     );
 
-    let provider = HttpChatProvider::new(&base, API_KEY);
+    let provider = HttpChatProvider::new(&base, API_KEY)?;
     let reply = provider
         .stream(&request, &idle())
         .map_err(|e| format!("{e:?}"))?;
@@ -201,7 +201,7 @@ fn joins_multi_line_data_into_one_event() -> TestResult {
     let payload = "data: {\"id\":\"a\",\ndata: \"x\":1}\n\ndata: [DONE]\n\n".to_owned();
     let server = serve_once(listener, "HTTP/1.1 200 OK", "text/event-stream", payload);
 
-    let provider = HttpChatProvider::new(&base, API_KEY);
+    let provider = HttpChatProvider::new(&base, API_KEY)?;
     let reply = provider
         .stream(&json!({"model": "m"}), &idle())
         .map_err(|e| format!("{e:?}"))?;
@@ -235,7 +235,7 @@ fn returns_captured_refusal_whole() -> TestResult {
         body.clone(),
     );
 
-    let provider = HttpChatProvider::new(&base, API_KEY);
+    let provider = HttpChatProvider::new(&base, API_KEY)?;
     let reply = provider
         .stream(&request, &idle())
         .map_err(|e| format!("{e:?}"))?;
@@ -323,7 +323,7 @@ fn retries_captured_503_with_same_body() -> TestResult {
         vec![captured_reply(failed)?, captured_reply(served)?],
     );
 
-    let provider = HttpChatProvider::new(&base, API_KEY);
+    let provider = HttpChatProvider::new(&base, API_KEY)?;
     let reply = provider
         .stream(&body, &idle())
         .map_err(|e| format!("{e:?}"))?;
@@ -355,7 +355,7 @@ fn returns_last_503_after_two_retries() -> TestResult {
         .collect::<Result<Vec<_>, _>>()?;
     let server = serve_script(listener, replies);
 
-    let provider = HttpChatProvider::new(&base, API_KEY);
+    let provider = HttpChatProvider::new(&base, API_KEY)?;
     let reply = provider
         .stream(&body, &idle())
         .map_err(|e| format!("{e:?}"))?;
@@ -408,7 +408,7 @@ fn cancel_ends_a_stream_blocked_on_the_network() -> TestResult {
     let (release, held) = std::sync::mpsc::channel();
     let server = serve_stalled(listener, held);
 
-    let provider = HttpChatProvider::new(&base, API_KEY);
+    let provider = HttpChatProvider::new(&base, API_KEY)?;
     let cancel = idle();
     let ChatReply::Stream(mut chunks) = provider
         .stream(&json!({"model": "m"}), &cancel)
@@ -448,7 +448,7 @@ fn sse_event_limit_accepts_max_and_rejects_max_plus_one() -> TestResult {
             "text/event-stream",
             whitespace_event(size),
         );
-        let provider = HttpChatProvider::new(&base, API_KEY);
+        let provider = HttpChatProvider::new(&base, API_KEY)?;
         let reply = provider
             .stream(&json!({"model": "m"}), &idle())
             .map_err(|error| format!("{error:?}"))?;
@@ -492,7 +492,7 @@ fn cancellation_before_response_headers_returns_an_empty_stream() -> TestResult 
         cancel_for_thread.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     });
-    let provider = HttpChatProvider::new(&base, API_KEY);
+    let provider = HttpChatProvider::new(&base, API_KEY)?;
     let reply = provider
         .stream(&json!({"model": "m"}), &cancel)
         .map_err(|error| format!("{error:?}"))?;

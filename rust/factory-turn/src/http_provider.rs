@@ -11,52 +11,53 @@
 //! the `retry-after-ms` or `retry-after` header gives a shorter wait. An HTTP-date
 //! `retry-after` is read against the clock (see `retry.rs`).
 
-use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use reqwest::header::{HeaderName, HeaderValue};
 use serde_json::Value;
 
-use crate::FactoryError;
 use crate::controller_chat::{CancelFlag, ChatProvider, ChatReply};
+use crate::controller_title::ControllerTitle;
 use crate::http_transport::{
     HttpTransport, MAX_SSE_EVENT_BYTES, ResponseBody, StreamBody, TransportError,
 };
 use crate::retry::{RetryPolicy, now_epoch_ms};
+use crate::{FactoryError, ResolvedEndpoint};
 
 /// How often a stream waiting on the network checks the cancel flag.
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 
-/// Posts chat-completions requests to an OpenAI-compatible endpoint.
 pub struct HttpChatProvider {
     transport: HttpTransport,
-    url: String,
-    api_key: String,
+    endpoint: ResolvedEndpoint,
 }
 
 impl HttpChatProvider {
-    pub fn new(base_url: &str, api_key: &str) -> Self {
+    pub fn new(base_url: &str, api_key: &str) -> Result<Self, FactoryError> {
+        Ok(Self::with_endpoint(openai_endpoint(base_url, api_key)?))
+    }
+
+    pub fn with_endpoint(endpoint: ResolvedEndpoint) -> Self {
         Self {
             transport: HttpTransport::new(),
-            url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
-            api_key: api_key.to_owned(),
+            endpoint,
         }
     }
 
+    pub fn title_generator(&self) -> ControllerTitle {
+        ControllerTitle::paired(self.transport.clone(), self.endpoint.clone())
+    }
+
     fn post(&self, payload: &str, cancel: &CancelFlag) -> Result<ChatReply, FactoryError> {
-        let headers = BTreeMap::from([
-            (
-                "authorization".to_owned(),
-                format!("Bearer {}", self.api_key),
-            ),
-            ("content-type".to_owned(), "application/json".to_owned()),
-        ]);
-        let response = match self
-            .transport
-            .post(&self.url, &headers, payload, Some(cancel.clone()))
-        {
+        let response = match self.transport.post(
+            self.endpoint.url().clone(),
+            self.endpoint.headers().clone(),
+            payload,
+            Some(cancel.clone()),
+        ) {
             Ok(response) => response,
             Err(TransportError::Cancelled) => return Ok(empty_chat_stream()),
             Err(error) => return Err(error.into_factory_error()),
@@ -73,12 +74,25 @@ impl HttpChatProvider {
             }
             ResponseBody::Text(body) => Ok(ChatReply::Status {
                 status,
-                url: self.url.clone(),
+                url: self.endpoint.redacted_url(),
                 headers,
                 body,
             }),
         }
     }
+}
+
+pub(crate) fn openai_endpoint(
+    base_url: &str,
+    api_key: &str,
+) -> Result<ResolvedEndpoint, FactoryError> {
+    let authorization = HeaderValue::from_str(&format!("Bearer {api_key}"))
+        .map_err(|error| FactoryError::new(format!("provider authorization: {error}")))?;
+    let content_type = HeaderValue::from_str("application/json")
+        .map_err(|error| FactoryError::new(format!("provider content type: {error}")))?;
+    Ok(ResolvedEndpoint::resolve(base_url, "/chat/completions")?
+        .with_header(HeaderName::from_static("authorization"), authorization)
+        .with_header(HeaderName::from_static("content-type"), content_type))
 }
 
 impl ChatProvider for HttpChatProvider {

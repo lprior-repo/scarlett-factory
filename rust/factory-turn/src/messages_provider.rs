@@ -1,6 +1,11 @@
 use std::collections::BTreeMap;
+use std::str::FromStr;
 use std::thread;
 
+use reqwest::{
+    Url,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
 use serde_json::Value;
 
 use crate::FactoryError;
@@ -29,10 +34,11 @@ impl HttpMessagesProvider {
     }
 
     fn post(&self, request: &WireRequest, payload: &str) -> Result<Attempt, FactoryError> {
-        let url = format!("{}{}", self.origin, request.path);
+        let url = Url::parse(&format!("{}{}", self.origin, request.path))
+            .map_err(|error| FactoryError::new(format!("provider endpoint: {error}")))?;
         let response = self
             .transport
-            .post(&url, &request.headers, payload, None)
+            .post(url, wire_headers(&request.headers)?, payload, None)
             .map_err(TransportError::into_factory_error)?;
         let status = response.status;
         let headers = response.headers;
@@ -54,6 +60,18 @@ impl HttpMessagesProvider {
             raw: text,
         })
     }
+}
+
+fn wire_headers(headers: &BTreeMap<String, String>) -> Result<HeaderMap, FactoryError> {
+    let mut wire = HeaderMap::with_capacity(headers.len());
+    for (name, value) in headers {
+        let name = HeaderName::from_str(name)
+            .map_err(|error| FactoryError::new(format!("provider header name: {error}")))?;
+        let value = HeaderValue::from_str(value)
+            .map_err(|error| FactoryError::new(format!("provider header value: {error}")))?;
+        wire.insert(name, value);
+    }
+    Ok(wire)
 }
 
 impl Provider for HttpMessagesProvider {

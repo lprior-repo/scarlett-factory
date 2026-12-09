@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use futures_util::TryStreamExt;
-use reqwest::{Client, RequestBuilder, Response};
+use reqwest::{Client, RequestBuilder, Response, Url, header::HeaderMap};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::runtime::Builder;
 use tokio::sync::Notify;
@@ -19,6 +19,7 @@ use tokio::time;
 use tokio_util::io::StreamReader;
 
 use crate::FactoryError;
+use crate::http_endpoint::redacted_reqwest_error;
 
 const REQUEST_QUEUE_CAPACITY: usize = 1;
 #[cfg(not(test))]
@@ -37,6 +38,7 @@ const MAX_BUFFERED_BODY_BYTES: usize = 1024 * 1024;
 const MAX_SSE_LINE_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_SSE_EVENT_BYTES: usize = 4 * 1024 * 1024;
 
+#[derive(Clone)]
 pub(crate) struct HttpTransport {
     worker: Result<Arc<Worker>, String>,
 }
@@ -124,9 +126,10 @@ impl StubClock {
 }
 
 struct PostRequest {
-    url: String,
-    headers: BTreeMap<String, String>,
+    url: Url,
+    headers: HeaderMap,
     body: String,
+    buffered: bool,
     stream_cancel: Option<Arc<AtomicBool>>,
 }
 
@@ -191,23 +194,45 @@ impl HttpTransport {
 
     pub(crate) fn post(
         &self,
-        url: &str,
-        headers: &BTreeMap<String, String>,
+        url: Url,
+        headers: HeaderMap,
         body: &str,
+        stream_cancel: Option<Arc<AtomicBool>>,
+    ) -> Result<HttpResponse, TransportError> {
+        self.post_with_mode(url, headers, body, false, stream_cancel)
+    }
+
+    pub(crate) fn post_buffered(
+        &self,
+        url: Url,
+        headers: HeaderMap,
+        body: &str,
+        stream_cancel: Option<Arc<AtomicBool>>,
+    ) -> Result<HttpResponse, TransportError> {
+        self.post_with_mode(url, headers, body, true, stream_cancel)
+    }
+
+    fn post_with_mode(
+        &self,
+        url: Url,
+        headers: HeaderMap,
+        body: &str,
+        buffered: bool,
         stream_cancel: Option<Arc<AtomicBool>>,
     ) -> Result<HttpResponse, TransportError> {
         if is_cancelled(stream_cancel.as_ref()) {
             return Err(TransportError::Cancelled);
         }
         let deadline = RequestDeadline::after(REQUEST_RESPONSE_TIMEOUT)?;
-        self.post_until(url, headers, body, stream_cancel, deadline)
+        self.post_until(url, headers, body, buffered, stream_cancel, deadline)
     }
 
     fn post_until(
         &self,
-        url: &str,
-        headers: &BTreeMap<String, String>,
+        url: Url,
+        headers: HeaderMap,
         body: &str,
+        buffered: bool,
         stream_cancel: Option<Arc<AtomicBool>>,
         deadline: RequestDeadline,
     ) -> Result<HttpResponse, TransportError> {
@@ -225,9 +250,10 @@ impl HttpTransport {
         let (reply, response) = mpsc::sync_channel(1);
         let command = Command {
             request: PostRequest {
-                url: url.to_owned(),
-                headers: headers.clone(),
+                url,
+                headers,
                 body: body.to_owned(),
+                buffered,
                 stream_cancel: stream_cancel.clone(),
             },
             reply,
@@ -268,13 +294,13 @@ impl HttpTransport {
 impl HttpTransport {
     fn post_with_deadline(
         &self,
-        url: &str,
-        headers: &BTreeMap<String, String>,
+        url: Url,
+        headers: HeaderMap,
         body: &str,
         stream_cancel: Option<Arc<AtomicBool>>,
         deadline: RequestDeadline,
     ) -> Result<HttpResponse, TransportError> {
-        self.post_until(url, headers, body, stream_cancel, deadline)
+        self.post_until(url, headers, body, false, stream_cancel, deadline)
     }
 }
 
@@ -577,6 +603,7 @@ async fn run_request(client: &Client, command: Command) {
         url,
         headers,
         body,
+        buffered,
         stream_cancel,
     } = request;
     if is_cancelled(stream_cancel.as_ref()) {
@@ -587,11 +614,7 @@ async fn run_request(client: &Client, command: Command) {
         deliver_error(&reply, TransportError::Timeout("request/response"));
         return;
     }
-    let builder = headers
-        .iter()
-        .fold(client.post(url), |builder, (name, value)| {
-            builder.header(name.as_str(), value.as_str())
-        });
+    let builder = client.post(url).headers(headers);
     let response = match send_request(builder.body(body), stream_cancel.clone(), &deadline).await {
         Ok(response) => response,
         Err(error) => {
@@ -609,11 +632,11 @@ async fn run_request(client: &Client, command: Command) {
     }
     let status = response.status().as_u16();
     let response_headers = response_headers(&response);
-    match stream_cancel {
-        Some(cancel) if (200..300).contains(&status) => {
+    match (buffered, stream_cancel) {
+        (false, Some(cancel)) if (200..300).contains(&status) => {
             run_stream_response(response, status, response_headers, cancel, &reply).await;
         }
-        cancel => {
+        (_, cancel) => {
             run_buffered_response(
                 response,
                 status,
@@ -653,7 +676,7 @@ async fn send_request(
     };
     match response {
         Ok(Ok(response)) => Ok(response),
-        Ok(Err(error)) => Err(transport_error(&error.to_string())),
+        Ok(Err(error)) => Err(transport_error(&redacted_reqwest_error(&error))),
         Err(_) => Err(TransportError::Timeout("response headers")),
     }
 }
@@ -697,7 +720,9 @@ async fn read_buffered_body(
     cancel: Option<Arc<AtomicBool>>,
     deadline: &RequestDeadline,
 ) -> Result<String, TransportError> {
-    let stream = response.bytes_stream().map_err(|error| error.to_string());
+    let stream = response
+        .bytes_stream()
+        .map_err(|error| redacted_reqwest_error(&error));
     let body = stream.try_fold(Vec::new(), |mut body, chunk| async move {
         let next_len = body
             .len()
@@ -814,7 +839,7 @@ async fn forward_lines(
 ) {
     let byte_stream = response
         .bytes_stream()
-        .map_err(|error| io::Error::other(error.to_string()));
+        .map_err(|error| io::Error::other(redacted_reqwest_error(&error)));
     let mut reader = BufReader::new(StreamReader::new(byte_stream));
     loop {
         match read_line(&mut reader, &control).await {
