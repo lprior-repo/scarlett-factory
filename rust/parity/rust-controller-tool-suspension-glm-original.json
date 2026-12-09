@@ -1,0 +1,595 @@
+{
+  "requests": {
+    "base": "http://127.0.0.1:4137",
+    "requests": [
+      {
+        "name": "ts_resume_ok",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": true
+        },
+        "raw": "{\"ok\":true}"
+      },
+      {
+        "name": "ts_runid_match",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": true
+        },
+        "raw": "{\"ok\":true}"
+      },
+      {
+        "name": "ts_runid_mismatch",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": false,
+          "reason": "no_pending_suspension"
+        },
+        "raw": "{\"ok\":false,\"reason\":\"no_pending_suspension\"}"
+      },
+      {
+        "name": "ts_foreign_toolcall",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": false,
+          "reason": "no_pending_suspension"
+        },
+        "raw": "{\"ok\":false,\"reason\":\"no_pending_suspension\"}"
+      },
+      {
+        "name": "ts_none",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": false,
+          "reason": "no_pending_suspension"
+        },
+        "raw": "{\"ok\":false,\"reason\":\"no_pending_suspension\"}"
+      },
+      {
+        "name": "ts_cold",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": false,
+          "reason": "no_pending_suspension"
+        },
+        "raw": "{\"ok\":false,\"reason\":\"no_pending_suspension\"}"
+      },
+      {
+        "name": "ts_live_session_create",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "controllerId": "code",
+          "sessionId": "ts-glm-live-session",
+          "resourceId": "local",
+          "threadId": "ts-glm-live-session"
+        },
+        "raw": "{\"controllerId\":\"code\",\"sessionId\":\"ts-glm-live-session\",\"resourceId\":\"local\",\"threadId\":\"ts-glm-live-session\"}"
+      },
+      {
+        "name": "ts_live_session",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": false,
+          "reason": "no_pending_suspension"
+        },
+        "raw": "{\"ok\":false,\"reason\":\"no_pending_suspension\"}"
+      },
+      {
+        "name": "ts_never_started",
+        "status": 404,
+        "contentType": "application/json",
+        "body": {
+          "error": "No session \"ts-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+        },
+        "raw": "{\"error\":\"No session \\\"ts-glm-never\\\" has been started. Create it with POST /agent-controller/:controllerId/sessions first.\"}"
+      },
+      {
+        "name": "ts_unknown_controller",
+        "status": 404,
+        "contentType": "application/json",
+        "body": {
+          "error": "agent controller \"unknown\" not found"
+        },
+        "raw": "{\"error\":\"agent controller \\\"unknown\\\" not found\"}"
+      },
+      {
+        "name": "ts_foreign_thread",
+        "status": 404,
+        "contentType": "application/json",
+        "body": {
+          "error": "Session not found"
+        },
+        "raw": "{\"error\":\"Session not found\"}"
+      },
+      {
+        "name": "ts_unreachable",
+        "status": 404,
+        "contentType": "application/json",
+        "body": {
+          "error": "Session not found"
+        },
+        "raw": "{\"error\":\"Session not found\"}"
+      },
+      {
+        "name": "ts_empty_body",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "toolCallId",
+              "message": "Invalid input: expected string, received undefined"
+            },
+            {
+              "field": "resumeData",
+              "message": "Invalid input: expected nonoptional, received undefined"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"toolCallId\",\"message\":\"Invalid input: expected string, received undefined\"},{\"field\":\"resumeData\",\"message\":\"Invalid input: expected nonoptional, received undefined\"}]}"
+      },
+      {
+        "name": "ts_toolcallid_number",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "toolCallId",
+              "message": "Invalid input: expected string, received number"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"toolCallId\",\"message\":\"Invalid input: expected string, received number\"}]}"
+      },
+      {
+        "name": "ts_toolcallid_empty",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "toolCallId",
+              "message": "Too small: expected string to have >=1 characters"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"toolCallId\",\"message\":\"Too small: expected string to have >=1 characters\"}]}"
+      },
+      {
+        "name": "ts_runid_number",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "runId",
+              "message": "Invalid input: expected string, received number"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"runId\",\"message\":\"Invalid input: expected string, received number\"}]}"
+      },
+      {
+        "name": "ts_runid_empty",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "runId",
+              "message": "Too small: expected string to have >=1 characters"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"runId\",\"message\":\"Too small: expected string to have >=1 characters\"}]}"
+      },
+      {
+        "name": "ts_requestcontext_number",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "requestContext",
+              "message": "Invalid input: expected record, received number"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"requestContext\",\"message\":\"Invalid input: expected record, received number\"}]}"
+      },
+      {
+        "name": "ts_missing_resumedata",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "resumeData",
+              "message": "Invalid input: expected nonoptional, received undefined"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"resumeData\",\"message\":\"Invalid input: expected nonoptional, received undefined\"}]}"
+      },
+      {
+        "name": "ts_malformed",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "body",
+              "message": "Expected ',' or '}' after property value in JSON at position 17 (line 1 column 18)"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"body\",\"message\":\"Expected ',' or '}' after property value in JSON at position 17 (line 1 column 18)\"}]}"
+      },
+      {
+        "name": "ts_garbage",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "body",
+              "message": "Unexpected token 'o', \"not json\" is not valid JSON"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"body\",\"message\":\"Unexpected token 'o', \\\"not json\\\" is not valid JSON\"}]}"
+      },
+      {
+        "name": "ts_root_null",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "root",
+              "message": "Invalid input: expected object, received null"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received null\"}]}"
+      },
+      {
+        "name": "ts_root_array",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "root",
+              "message": "Invalid input: expected object, received array"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received array\"}]}"
+      },
+      {
+        "name": "ts_no_content_type",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid request body",
+          "issues": [
+            {
+              "field": "root",
+              "message": "Invalid input: expected object, received undefined"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received undefined\"}]}"
+      },
+      {
+        "name": "ts_oversize",
+        "status": 413,
+        "contentType": "application/json",
+        "body": {
+          "error": "Request body too large"
+        },
+        "raw": "{\"error\":\"Request body too large\"}"
+      },
+      {
+        "name": "ts_2mib",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": false,
+          "reason": "no_pending_suspension"
+        },
+        "raw": "{\"ok\":false,\"reason\":\"no_pending_suspension\"}"
+      },
+      {
+        "name": "ts_scope",
+        "status": 400,
+        "contentType": "application/json",
+        "body": {
+          "error": "Invalid query parameters",
+          "issues": [
+            {
+              "field": "sessionScope",
+              "message": "sessionScope was removed; address the session by sessionId"
+            }
+          ]
+        },
+        "raw": "{\"error\":\"Invalid query parameters\",\"issues\":[{\"field\":\"sessionScope\",\"message\":\"sessionScope was removed; address the session by sessionId\"}]}"
+      },
+      {
+        "name": "ts_remote_origin",
+        "status": 401,
+        "contentType": "application/json",
+        "body": {
+          "error": "unauthorized"
+        },
+        "raw": "{\"error\":\"unauthorized\"}"
+      },
+      {
+        "name": "ts_get",
+        "status": 404,
+        "contentType": "text/plain; charset=UTF-8",
+        "body": "404 Not Found",
+        "raw": "404 Not Found"
+      },
+      {
+        "name": "ts_put",
+        "status": 404,
+        "contentType": "text/plain; charset=UTF-8",
+        "body": "404 Not Found",
+        "raw": "404 Not Found"
+      },
+      {
+        "name": "ts_delete",
+        "status": 404,
+        "contentType": "text/plain; charset=UTF-8",
+        "body": "404 Not Found",
+        "raw": "404 Not Found"
+      },
+      {
+        "name": "ts_double_claim_first",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": true
+        },
+        "raw": "{\"ok\":true}"
+      },
+      {
+        "name": "ts_double_claim_second",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": false,
+          "reason": "not_pending"
+        },
+        "raw": "{\"ok\":false,\"reason\":\"not_pending\"}"
+      },
+      {
+        "name": "ts_stream_resume",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "ok": true
+        },
+        "raw": "{\"ok\":true}"
+      }
+    ],
+    "streams": [
+      {
+        "name": "ts_stream_before",
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          ": connected",
+          "data: {\"type\":\"display_state_changed\",\"displayState\":{\"isRunning\":false,\"currentMessage\":null,\"queuedFollowUps\":0,\"tokenUsage\":{\"promptTokens\":0,\"completionTokens\":0,\"totalTokens\":0,\"cachedInputTokens\":0,\"cacheCreationInputTokens\":0},\"activeTools\":{},\"toolInputBuffers\":{},\"pendingApprovals\":{},\"pendingSuspensions\":{},\"activeSubagents\":{},\"omProgress\":{\"status\":\"idle\",\"pendingTokens\":0,\"threshold\":30000,\"thresholdPercent\":0,\"observationTokens\":0,\"reflectionThreshold\":40000,\"reflectionThresholdPercent\":0,\"buffered\":{\"observations\":{\"status\":\"idle\",\"chunks\":0,\"messageTokens\":0,\"projectedMessageRemoval\":0,\"observationTokens\":0},\"reflection\":{\"status\":\"idle\",\"inputObservationTokens\":0,\"observationTokens\":0}},\"generationCount\":0,\"stepNumber\":0,\"preReflectionTokens\":0},\"bufferingMessages\":false,\"bufferingObservations\":false,\"modifiedFiles\":{},\"tasks\":[],\"previousTasks\":[]}}"
+        ]
+      },
+      {
+        "name": "ts_stream_after",
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          ": connected",
+          "data: {\"type\":\"display_state_changed\",\"displayState\":{\"isRunning\":false,\"currentMessage\":null,\"queuedFollowUps\":0,\"tokenUsage\":{\"promptTokens\":0,\"completionTokens\":0,\"totalTokens\":0,\"cachedInputTokens\":0,\"cacheCreationInputTokens\":0},\"activeTools\":{},\"toolInputBuffers\":{},\"pendingApprovals\":{},\"pendingSuspensions\":{},\"activeSubagents\":{},\"omProgress\":{\"status\":\"idle\",\"pendingTokens\":0,\"threshold\":30000,\"thresholdPercent\":0,\"observationTokens\":0,\"reflectionThreshold\":40000,\"reflectionThresholdPercent\":0,\"buffered\":{\"observations\":{\"status\":\"idle\",\"chunks\":0,\"messageTokens\":0,\"projectedMessageRemoval\":0,\"observationTokens\":0},\"reflection\":{\"status\":\"idle\",\"inputObservationTokens\":0,\"observationTokens\":0}},\"generationCount\":0,\"stepNumber\":0,\"preReflectionTokens\":0},\"bufferingMessages\":false,\"bufferingObservations\":false,\"modifiedFiles\":{},\"tasks\":[],\"previousTasks\":[]}}",
+          "data: {\"type\":\"error\",\"error\":{\"name\":\"Error\",\"message\":\"Agent \\\"Code Agent\\\" resumeStream() received resume data that does not match the resumeSchema of tool \\\"ask_user\\\". The run is still suspended. Tool input validation failed for ask_user. Please fix the following errors and try again:\\n- root: Invalid input\\n\\nProvided arguments: {\\n  \\\"answer\\\": \\\"stream\\\"\\n}\"}}",
+          "data: {\"type\":\"display_state_changed\",\"displayState\":{\"isRunning\":false,\"currentMessage\":null,\"queuedFollowUps\":0,\"tokenUsage\":{\"promptTokens\":0,\"completionTokens\":0,\"totalTokens\":0,\"cachedInputTokens\":0,\"cacheCreationInputTokens\":0},\"activeTools\":{},\"toolInputBuffers\":{},\"pendingApprovals\":{},\"pendingSuspensions\":{},\"activeSubagents\":{},\"omProgress\":{\"status\":\"idle\",\"pendingTokens\":0,\"threshold\":30000,\"thresholdPercent\":0,\"observationTokens\":0,\"reflectionThreshold\":40000,\"reflectionThresholdPercent\":0,\"buffered\":{\"observations\":{\"status\":\"idle\",\"chunks\":0,\"messageTokens\":0,\"projectedMessageRemoval\":0,\"observationTokens\":0},\"reflection\":{\"status\":\"idle\",\"inputObservationTokens\":0,\"observationTokens\":0}},\"generationCount\":0,\"stepNumber\":0,\"preReflectionTokens\":0},\"bufferingMessages\":false,\"bufferingObservations\":false,\"modifiedFiles\":{},\"tasks\":[],\"previousTasks\":[]}}"
+        ]
+      }
+    ]
+  },
+  "before": {
+    "threads": [
+      {
+        "id": "ts-glm-cold",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-foreign",
+        "resourceId": "ts-glm-foreign-res"
+      },
+      {
+        "id": "ts-glm-foreigntool",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-live-session",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-mismatch",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-none",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-r1",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-r2",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-r3",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-unreachable",
+        "resourceId": "ts-glm-unreachable-res"
+      }
+    ],
+    "messages": [
+      {
+        "id": "ts-glm-cold-m1",
+        "threadId": "ts-glm-cold"
+      },
+      {
+        "id": "ts-glm-foreign-m1",
+        "threadId": "ts-glm-foreign"
+      },
+      {
+        "id": "ts-glm-foreigntool-m1",
+        "threadId": "ts-glm-foreigntool"
+      },
+      {
+        "id": "ts-glm-live-session-m1",
+        "threadId": "ts-glm-live-session"
+      },
+      {
+        "id": "ts-glm-mismatch-m1",
+        "threadId": "ts-glm-mismatch"
+      },
+      {
+        "id": "ts-glm-none-m1",
+        "threadId": "ts-glm-none"
+      },
+      {
+        "id": "ts-glm-r1-m1",
+        "threadId": "ts-glm-r1"
+      },
+      {
+        "id": "ts-glm-r2-m1",
+        "threadId": "ts-glm-r2"
+      },
+      {
+        "id": "ts-glm-r3-m1",
+        "threadId": "ts-glm-r3"
+      },
+      {
+        "id": "ts-glm-unreachable-m1",
+        "threadId": "ts-glm-unreachable"
+      }
+    ],
+    "states": [
+      {
+        "threadId": "ts-glm-foreign",
+        "type": "mode"
+      },
+      {
+        "threadId": "ts-glm-none",
+        "type": "goal"
+      },
+      {
+        "threadId": "ts-glm-r1",
+        "type": "mode"
+      }
+    ],
+    "vectors": []
+  },
+  "after": {
+    "threads": [
+      {
+        "id": "ts-glm-cold",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-foreign",
+        "resourceId": "ts-glm-foreign-res"
+      },
+      {
+        "id": "ts-glm-foreigntool",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-live-session",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-mismatch",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-none",
+        "resourceId": "local"
+      },
+      {
+        "id": "ts-glm-unreachable",
+        "resourceId": "ts-glm-unreachable-res"
+      }
+    ],
+    "messages": [
+      {
+        "id": "ts-glm-cold-m1",
+        "threadId": "ts-glm-cold"
+      },
+      {
+        "id": "ts-glm-foreign-m1",
+        "threadId": "ts-glm-foreign"
+      },
+      {
+        "id": "ts-glm-foreigntool-m1",
+        "threadId": "ts-glm-foreigntool"
+      },
+      {
+        "id": "ts-glm-live-session-m1",
+        "threadId": "ts-glm-live-session"
+      },
+      {
+        "id": "ts-glm-mismatch-m1",
+        "threadId": "ts-glm-mismatch"
+      },
+      {
+        "id": "ts-glm-none-m1",
+        "threadId": "ts-glm-none"
+      },
+      {
+        "id": "ts-glm-unreachable-m1",
+        "threadId": "ts-glm-unreachable"
+      }
+    ],
+    "states": [
+      {
+        "threadId": "ts-glm-foreign",
+        "type": "mode"
+      },
+      {
+        "threadId": "ts-glm-none",
+        "type": "goal"
+      }
+    ],
+    "vectors": []
+  }
+}

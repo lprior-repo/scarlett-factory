@@ -73,7 +73,7 @@ use super::{
     Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
 };
 
-const BODY_LIMIT: usize = 1_048_576;
+const BODY_LIMIT: usize = 4_718_592;
 
 #[derive(Clone, Copy)]
 enum BodyContract {
@@ -752,7 +752,7 @@ pub(super) async fn handle(
             controller,
             session,
             route,
-            parsed_body.as_ref(),
+            raw_body.as_deref(),
             &parts.headers,
         )
         .await;
