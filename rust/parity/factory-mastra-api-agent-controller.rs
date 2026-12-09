@@ -23,6 +23,8 @@ mod permissions_read;
 
 #[path = "factory-controller-abort-glm.rs"]
 mod abort;
+#[path = "factory-controller-thread-delete-glm.rs"]
+mod thread_delete;
 
 use std::sync::Arc;
 
@@ -408,6 +410,29 @@ pub(super) async fn handle(
             controller,
             session,
             body,
+            &parts.headers,
+        )
+        .await;
+    }
+    if parts.method == Method::DELETE
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "threads",
+            thread,
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return thread_delete::handle(
+            &registry,
+            &storage,
+            controller,
+            session,
+            thread,
             &parts.headers,
         )
         .await;
