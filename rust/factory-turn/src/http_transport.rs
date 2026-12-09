@@ -40,6 +40,7 @@ const MAX_BUFFERED_BODY_BYTES: usize = 1024 * 1024;
 const MAX_SSE_LINE_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_SSE_EVENT_BYTES: usize = 4 * 1024 * 1024;
 
+#[derive(Clone)]
 pub(crate) struct HttpTransport {
     worker: Result<Arc<Worker>, String>,
 }
@@ -130,6 +131,7 @@ struct PostRequest {
     url: Url,
     headers: HeaderMap,
     body: String,
+    buffered: bool,
     stream_cancel: Option<Arc<AtomicBool>>,
 }
 
@@ -199,11 +201,32 @@ impl HttpTransport {
         body: &str,
         stream_cancel: Option<Arc<AtomicBool>>,
     ) -> Result<HttpResponse, TransportError> {
+        self.post_with_mode(url, headers, body, false, stream_cancel)
+    }
+
+    pub(crate) fn post_buffered(
+        &self,
+        url: Url,
+        headers: HeaderMap,
+        body: &str,
+        stream_cancel: Option<Arc<AtomicBool>>,
+    ) -> Result<HttpResponse, TransportError> {
+        self.post_with_mode(url, headers, body, true, stream_cancel)
+    }
+
+    fn post_with_mode(
+        &self,
+        url: Url,
+        headers: HeaderMap,
+        body: &str,
+        buffered: bool,
+        stream_cancel: Option<Arc<AtomicBool>>,
+    ) -> Result<HttpResponse, TransportError> {
         if is_cancelled(stream_cancel.as_ref()) {
             return Err(TransportError::Cancelled);
         }
         let deadline = RequestDeadline::after(REQUEST_RESPONSE_TIMEOUT)?;
-        self.post_until(url, headers, body, stream_cancel, deadline)
+        self.post_until(url, headers, body, buffered, stream_cancel, deadline)
     }
 
     fn post_until(
@@ -211,6 +234,7 @@ impl HttpTransport {
         url: Url,
         headers: HeaderMap,
         body: &str,
+        buffered: bool,
         stream_cancel: Option<Arc<AtomicBool>>,
         deadline: RequestDeadline,
     ) -> Result<HttpResponse, TransportError> {
@@ -231,6 +255,7 @@ impl HttpTransport {
                 url,
                 headers,
                 body: body.to_owned(),
+                buffered,
                 stream_cancel: stream_cancel.clone(),
             },
             reply,
@@ -277,13 +302,14 @@ impl HttpTransport {
         stream_cancel: Option<Arc<AtomicBool>>,
         deadline: RequestDeadline,
     ) -> Result<HttpResponse, TransportError> {
-        self.post_until(url, headers, body, stream_cancel, deadline)
+        self.post_until(url, headers, body, false, stream_cancel, deadline)
     }
 }
 
 /// A resolved HTTP target: the final request URL plus the headers every
 /// request to it carries. Providers resolve it once and reuse it for
 /// streaming text answers and buffered answers alike.
+#[derive(Clone)]
 pub struct ResolvedEndpoint {
     url: Url,
     headers: HeaderMap,
@@ -299,6 +325,12 @@ impl ResolvedEndpoint {
             url,
             headers: HeaderMap::new(),
         })
+    }
+
+    /// Adopts an already-validated URL and header map without re-parsing or
+    /// per-header duplication.
+    pub fn from_parts(url: Url, headers: HeaderMap) -> Self {
+        Self { url, headers }
     }
 
     /// Sets one request header, replacing any earlier value for `name`.
@@ -317,7 +349,7 @@ impl ResolvedEndpoint {
         &self.headers
     }
 
-    /// The endpoint URL for error reports, with any userinfo redacted.
+    /// The endpoint URL for error reports, with userinfo and query redacted.
     pub fn redacted_url(&self) -> String {
         redact_url_credentials(self.url.as_str())
     }
@@ -622,6 +654,7 @@ async fn run_request(client: &Client, command: Command) {
         url,
         headers,
         body,
+        buffered,
         stream_cancel,
     } = request;
     if is_cancelled(stream_cancel.as_ref()) {
@@ -650,11 +683,11 @@ async fn run_request(client: &Client, command: Command) {
     }
     let status = response.status().as_u16();
     let response_headers = response_headers(&response);
-    match stream_cancel {
-        Some(cancel) if (200..300).contains(&status) => {
+    match (buffered, stream_cancel) {
+        (false, Some(cancel)) if (200..300).contains(&status) => {
             run_stream_response(response, status, response_headers, cancel, &reply).await;
         }
-        cancel => {
+        (_, cancel) => {
             run_buffered_response(
                 response,
                 status,
@@ -1012,15 +1045,21 @@ fn redact_url_credentials(serialized: &str) -> String {
     let authority_end = serialized[authority_start..]
         .find('/')
         .map_or(serialized.len(), |offset| authority_start + offset);
-    match serialized[authority_start..authority_end].rfind('@') {
-        Some(at) => format!(
-            "{}{}{}",
-            &serialized[..authority_start],
-            &serialized[authority_start + at + 1..authority_end],
-            &serialized[authority_end..]
-        ),
-        None => serialized.to_owned(),
-    }
+    let authority = &serialized[authority_start..authority_end];
+    let host = match authority.rfind('@') {
+        Some(at) => &authority[at + 1..],
+        None => authority,
+    };
+    let tail = &serialized[authority_end..];
+    let tail = match tail.find(['?', '#']) {
+        Some(mark) => &tail[..mark],
+        None => tail,
+    };
+    let mut redacted = String::with_capacity(serialized.len());
+    redacted.push_str(&serialized[..authority_start]);
+    redacted.push_str(host);
+    redacted.push_str(tail);
+    redacted
 }
 
 fn redacted_reqwest_error(error: &reqwest::Error) -> String {

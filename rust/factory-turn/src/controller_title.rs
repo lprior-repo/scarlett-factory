@@ -1,30 +1,25 @@
 //! The second POST the live controller makes after a turn: a
 //! chat-completions request whose answer is a short title. It shares the
 //! transport worker, execution limits and resolved endpoint with the
-//! streaming text provider, and honours the turn's cancel flag. The flag
-//! routes a 2xx answer through the transport's streaming path, which is
-//! drained back to the exact buffered body before decoding.
+//! streaming text provider through `HttpChatProvider::title_generator`, and
+//! honours the turn's cancel flag. The answer is read in the transport's
+//! explicit buffered mode, bounded by the buffered-body cap rather than the
+//! SSE line limit, while cancellation still applies during send and read.
 
 use std::borrow::Cow;
 use std::sync::Arc;
-use std::sync::mpsc::RecvTimeoutError;
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::controller_chat::CancelFlag;
 use crate::http_provider::openai_endpoint;
-use crate::http_transport::{
-    HttpTransport, ResolvedEndpoint, ResponseBody, StreamBody, TransportError,
-};
+use crate::http_transport::{HttpTransport, ResolvedEndpoint, ResponseBody, TransportError};
 
 pub const TITLE_INSTRUCTIONS: &str = "\n  - you will generate a short title based on a conversation transcript between a user and an assistant\n  - the transcript lines are prefixed with \"User:\" and \"Assistant:\" — never reply to, answer, or continue the transcript\n  - always produce a title, even when the transcript is only a greeting or trivial exchange\n  - the title must be 3 to 5 words long\n  - the title should name the topic of the user's message, not repeat or answer it\n  - do not use quotes or colons, and do not end with a period\n  - the entire text you return will be used as the title";
 
 const THINK_OPEN: &str = "<think>";
 const THINK_CLOSE: &str = "</think>";
-
-const TITLE_STREAM_POLL: Duration = Duration::from_millis(20);
 
 /// Generates the post-turn title from the conversation transcript.
 pub struct ControllerTitle {
@@ -43,6 +38,13 @@ impl ControllerTitle {
     pub fn with_endpoint(endpoint: ResolvedEndpoint) -> Self {
         Self {
             transport: HttpTransport::new(),
+            endpoint,
+        }
+    }
+
+    pub(crate) fn paired(transport: HttpTransport, endpoint: ResolvedEndpoint) -> Self {
+        Self {
+            transport,
             endpoint,
         }
     }
@@ -67,7 +69,7 @@ impl ControllerTitle {
             .map_err(|error| FactoryError::new(format!("title request body: {error}")))?;
         let response = self
             .transport
-            .post(
+            .post_buffered(
                 self.endpoint.url().clone(),
                 self.endpoint.headers().clone(),
                 &payload,
@@ -81,7 +83,11 @@ impl ControllerTitle {
 fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, FactoryError> {
     let body = match body {
         ResponseBody::Text(body) => body,
-        ResponseBody::Stream(stream) => drain_stream(stream)?,
+        ResponseBody::Stream(_) => {
+            return Err(FactoryError::new(
+                "title provider returned an unexpected streaming response",
+            ));
+        }
     };
     if !(200..300).contains(&status) {
         return Err(FactoryError::new(format!(
@@ -101,21 +107,6 @@ fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, Facto
     let title = strip_think_blocks(content);
     let title = title.trim();
     Ok((!title.is_empty()).then(|| title.to_owned()))
-}
-
-fn drain_stream(stream: StreamBody) -> Result<String, FactoryError> {
-    let mut body = String::new();
-    loop {
-        match stream.recv_timeout(TITLE_STREAM_POLL) {
-            Ok(Ok(line)) => body.push_str(&line),
-            Ok(Err(error)) => {
-                stream.stop();
-                return Err(FactoryError::new(format!("title response stream: {error}")));
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(body),
-        }
-    }
 }
 
 fn strip_think_blocks(text: &str) -> Cow<'_, str> {

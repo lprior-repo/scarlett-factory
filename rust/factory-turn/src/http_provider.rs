@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::FactoryError;
 use crate::controller_chat::{CancelFlag, ChatProvider, ChatReply};
+use crate::controller_title::ControllerTitle;
 use crate::http_transport::{
     HttpTransport, MAX_SSE_EVENT_BYTES, ResolvedEndpoint, ResponseBody, StreamBody, TransportError,
 };
@@ -50,6 +51,10 @@ impl HttpChatProvider {
             transport: HttpTransport::new(),
             endpoint,
         }
+    }
+
+    pub fn title_generator(&self) -> ControllerTitle {
+        ControllerTitle::paired(self.transport.clone(), self.endpoint.clone())
     }
 
     fn post(&self, payload: &str, cancel: &CancelFlag) -> Result<ChatReply, FactoryError> {

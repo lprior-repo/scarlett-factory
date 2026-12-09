@@ -329,6 +329,26 @@ fn resolved_endpoint_headers_reach_the_peer() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn post_buffered_reads_the_whole_body_with_cancel_armed() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = Url::parse(&format!("http://{}", listener.local_addr()?))?;
+    let payload = br#"{"choices":[{"message":{"content":"ok"}}]}"#.to_vec();
+    let peer = thread::spawn(move || {
+        buffered_reply_peer(listener, "200 OK", "text/event-stream", payload)
+    });
+    let transport = HttpTransport::new();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let response = transport.post_buffered(url, HeaderMap::new(), "{}", Some(cancel))?;
+    let ResponseBody::Text(body) = response.body else {
+        return Err("expected buffered response".into());
+    };
+    assert_eq!(response.status, 200);
+    assert_eq!(body, r#"{"choices":[{"message":{"content":"ok"}}]}"#);
+    peer.join().map_err(|_| "peer thread panicked")??;
+    Ok(())
+}
+
 fn wait_for_count(counter: &AtomicUsize, target: usize) -> bool {
     let deadline = Instant::now() + Duration::from_secs(2);
     while counter.load(Ordering::Relaxed) < target && Instant::now() < deadline {

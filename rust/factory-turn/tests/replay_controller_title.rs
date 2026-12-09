@@ -257,3 +257,22 @@ fn title_cancel_peer(
         }
     }
 }
+
+#[test]
+fn single_line_json_above_sse_line_limit_is_still_buffered() -> TestResult {
+    let padding = "x".repeat(300 * 1024);
+    let response_body = format!(
+        "{{\"choices\":[{{\"finish_reason\":\"stop\",\"index\":0,\"message\":{{\"content\":\"{padding}\",\"role\":\"assistant\"}}}}],\"created\":1700000000,\"id\":\"chatcmpl_large\",\"model\":\"echo\",\"object\":\"chat.completion\"}}"
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base_url = format!("http://{}/v1", listener.local_addr()?);
+    let server = serve_once(listener, 200, "application/json".to_owned(), response_body);
+    let title = ControllerTitle::new(&base_url, "test-key")?.generate(
+        "echo",
+        "User: large title\nAssistant: ok",
+        &idle(),
+    )?;
+    assert_eq!(title.as_deref(), Some(padding.as_str()));
+    server.join().map_err(|_| "title server panicked")??;
+    Ok(())
+}
