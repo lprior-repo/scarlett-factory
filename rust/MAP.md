@@ -401,8 +401,10 @@ The search and fetch replay compares shared-work-item filtering and the 20-resul
 
 The admitted-request replay checks eight installed-JS cases through token verification, organization and project selection, connector-session lookup, and construction of the tool scope, server options, and activity viewer. The WorkOS caller replay checks eight installed-JS cases for parallel user and active membership lookup, error precedence, and the canonical caller profile.
 
+The token replay compares 15 installed-JS cases for issuer selection, the verified audience and subject, caller recheck, and verifier error propagation. It substitutes JOSE and metadata fetch at the oracle boundary; it does not test JWT signatures or key discovery.
+
 Open dependencies (not ported, no behavior stubbed):
-- JWT signature verification and JWKS fetching (`token.js`): the crate takes the verified `Tenant` (`user_id`, optional `org_id`) as input; the verifier is an external dependency.
+- JWT signature verification, metadata/JWKS discovery and caching (`token.js`): the token core passes the issuer, audience, and required claims to an injected verifier and returns `VerifiedTenant`.
 - The live WorkOS SDK adapter for the caller resolver.
 - Streamable HTTP MCP server (`@mastra/mcp`): the crate provides decisions and replies, not the transport.
 - The live shared-work-item and inspect adapters for `search` and `fetch`, and the Factory tool slice whose names feed `visible_tool_names`.
