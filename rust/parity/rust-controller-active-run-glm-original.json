@@ -1,0 +1,199 @@
+{
+  "requests": [
+    {
+      "name": "active_setup_live",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "active-run-glm-live",
+        "resourceId": "local",
+        "threadId": "active-run-glm-live"
+      },
+      "raw": null
+    },
+    {
+      "name": "active_live",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_recorded_run",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_cold",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_never",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_unknown_controller",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_empty_session",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_removed_scope",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_removed_scope_write",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_remote_origin",
+      "status": 401,
+      "contentType": "application/json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "raw": null
+    },
+    {
+      "name": "active_remote_origin_write",
+      "status": 401,
+      "contentType": "application/json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "raw": null
+    },
+    {
+      "name": "active_write_invalid_body_post",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_write_invalid_body_put",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_write_invalid_body_delete",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_write_invalid_body_patch",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_write_valid_body",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_write_empty_body",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "active_write_unknown_controller",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    }
+  ],
+  "run_setup": {
+    "message": {
+      "name": "run_setup_message",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    "state": {
+      "name": "run_setup_state",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "active-run-glm-live",
+        "resourceId": "local",
+        "threadId": "active-run-glm-live",
+        "modeId": "build",
+        "modelId": "openai/gpt-5.6-sol",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      },
+      "raw": null
+    }
+  },
+  "after": [
+    {
+      "id": "active-run-glm-cold",
+      "resourceId": "local"
+    },
+    {
+      "id": "active-run-glm-live",
+      "resourceId": "local"
+    }
+  ]
+}
