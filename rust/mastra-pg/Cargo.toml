@@ -21,6 +21,7 @@ tokio = { version = "1", features = ["macros", "time"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+factory-turn = { path = "../factory-turn" }
 
 [lints.rust]
 unsafe_code = "forbid"

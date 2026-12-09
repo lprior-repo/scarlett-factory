@@ -1,6 +1,7 @@
 //! PostgreSQL persistence for Scarlett's Mastra workflow runs.
 
 pub mod controller_turn_messages;
+pub mod controller_turn_om;
 pub mod factory_board_workflow;
 pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_lease_renewal;
