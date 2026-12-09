@@ -149,19 +149,19 @@ async fn given_two_worker_slots_when_two_finite_jobs_are_admitted_then_both_fini
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn given_a_panicking_worker_when_it_joins_then_siblings_are_cancelled_and_the_drain_fails()
 -> Result<(), Box<dyn Error>> {
-    let entered = Arc::new(Barrier::new(2));
+    let entered = Arc::new(Barrier::new(3));
     let release = Arc::new(Barrier::new(2));
-    let sibling_entered = Arc::clone(&entered);
+    let worker_entered = Arc::clone(&entered);
     let sibling_release = Arc::clone(&release);
     let config = TurnWorkConfig::new(2, 2)?;
     let (admission, supervisor) = bounded_turn_work(config, move |value: usize, _: CancelFlag| {
+        worker_entered.wait();
         if value == 1 {
             #[allow(clippy::panic)]
             {
                 panic!("worker {value} failed");
             }
         }
-        sibling_entered.wait();
         sibling_release.wait();
         Ok::<usize, ()>(value)
     })?;
