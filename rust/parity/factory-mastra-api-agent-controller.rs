@@ -12,6 +12,9 @@ mod stream;
 #[path = "factory-mastra-api-agent-controller-model.rs"]
 mod model;
 
+#[path = "factory-controller-goal-read-glm.rs"]
+mod goal;
+
 use std::sync::Arc;
 
 use axum::{
@@ -224,6 +227,27 @@ pub(super) async fn handle(
             original_state,
             storage,
             &registry,
+            controller_id,
+            session_id,
+            request,
+        )
+        .await;
+    }
+    if request.method() == Method::GET
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller_id,
+            "sessions",
+            session_id,
+            "goal",
+        ] = segments.as_slice()
+    {
+        return goal::handle(
+            original_state,
+            &registry,
+            &storage,
             controller_id,
             session_id,
             request,

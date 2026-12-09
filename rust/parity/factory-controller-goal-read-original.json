@@ -1,0 +1,180 @@
+[
+  {
+    "name": "goal_seeded_active",
+    "status": 200,
+    "body": {
+      "goal": {
+        "activeDurationMs": 0,
+        "id": "goal-read-seeded",
+        "judgeModelId": "synthetic/judge",
+        "maxRuns": 7,
+        "objective": "Synthetic objective for goal read",
+        "prompt": "Synthetic judge prompt",
+        "runsUsed": 3,
+        "startedAt": 1700000000000,
+        "status": "active",
+        "updatedAt": 1700000000001
+      }
+    }
+  },
+  {
+    "name": "goal_absent_other_state_only",
+    "status": 200,
+    "body": {}
+  },
+  {
+    "name": "goal_absent_no_rows",
+    "status": 200,
+    "body": {}
+  },
+  {
+    "name": "goal_null_row",
+    "status": 200,
+    "body": {}
+  },
+  {
+    "name": "goal_never_started",
+    "status": 404,
+    "body": {
+      "error": "No session \"goal-read-never-started\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+    }
+  },
+  {
+    "name": "goal_foreign_plain_resource",
+    "status": 404,
+    "body": {
+      "error": "Session not found"
+    }
+  },
+  {
+    "name": "goal_foreign_uuid_resource",
+    "status": 500,
+    "body": {
+      "error": "Factory session ownership is unavailable."
+    }
+  },
+  {
+    "name": "goal_reachable_project_thread",
+    "status": 200,
+    "body": {
+      "goal": {
+        "id": "goal-read-project",
+        "objective": "Project thread synthetic objective",
+        "pausedReason": "Synthetic pause",
+        "runsUsed": 2,
+        "startedAt": 1700000000000,
+        "status": "paused",
+        "updatedAt": 1700000000003
+      }
+    }
+  },
+  {
+    "name": "goal_unknown_controller",
+    "status": 404,
+    "body": {
+      "error": "agent controller \"unknown\" not found"
+    }
+  },
+  {
+    "name": "goal_removed_scope",
+    "status": 400,
+    "body": {
+      "error": "Invalid query parameters",
+      "issues": [
+        {
+          "field": "sessionScope",
+          "message": "sessionScope was removed; address the session by sessionId"
+        }
+      ]
+    }
+  },
+  {
+    "name": "goal_unauthorized",
+    "status": 401,
+    "body": {
+      "error": "unauthorized"
+    }
+  },
+  {
+    "name": "goal_no_origin_loopback",
+    "status": 200,
+    "body": {
+      "goal": {
+        "activeDurationMs": 0,
+        "id": "goal-read-seeded",
+        "judgeModelId": "synthetic/judge",
+        "maxRuns": 7,
+        "objective": "Synthetic objective for goal read",
+        "prompt": "Synthetic judge prompt",
+        "runsUsed": 3,
+        "startedAt": 1700000000000,
+        "status": "active",
+        "updatedAt": 1700000000001
+      }
+    }
+  },
+  {
+    "name": "goal_resource_session_without_thread",
+    "status": 500,
+    "body": {
+      "error": "Factory session ownership is unavailable."
+    }
+  },
+  {
+    "name": "goal_create_live_session",
+    "status": 200,
+    "body": {
+      "controllerId": "code",
+      "resourceId": "local",
+      "sessionId": "goal-read-live",
+      "threadId": "goal-read-owned"
+    }
+  },
+  {
+    "name": "goal_live_session_thread",
+    "status": 200,
+    "body": {
+      "goal": {
+        "activeDurationMs": 0,
+        "id": "goal-read-seeded",
+        "judgeModelId": "synthetic/judge",
+        "maxRuns": 7,
+        "objective": "Synthetic objective for goal read",
+        "prompt": "Synthetic judge prompt",
+        "runsUsed": 3,
+        "startedAt": 1700000000000,
+        "status": "active",
+        "updatedAt": 1700000000001
+      }
+    }
+  },
+  {
+    "name": "goal_live_session_switch_empty_thread",
+    "status": 200,
+    "body": {
+      "controllerId": "code",
+      "resourceId": "local",
+      "sessionId": "goal-read-live",
+      "threadId": "goal-read-empty"
+    }
+  },
+  {
+    "name": "goal_live_session_after_switch",
+    "status": 200,
+    "body": {}
+  },
+  {
+    "name": "goal_recovered_latest_thread_tie",
+    "status": 200,
+    "body": {
+      "goal": {
+        "id": "goal-read-tie-b",
+        "objective": "Tie goal b",
+        "runsUsed": 1,
+        "startedAt": 1,
+        "status": "active",
+        "updatedAt": 2
+      }
+    }
+  }
+]

@@ -35,6 +35,11 @@ pub(in crate::units) struct Registry {
     shutdown: watch::Receiver<bool>,
 }
 
+pub(in crate::units) struct LiveSession {
+    pub resource: String,
+    pub thread: String,
+}
+
 struct Session {
     resource: String,
     thread: String,
@@ -69,6 +74,17 @@ impl Registry {
             .await
             .get(session_id)
             .map(|session| session.resource.clone())
+    }
+
+    pub(super) async fn session(&self, session_id: &str) -> Option<LiveSession> {
+        self.shard(session_id)
+            .lock()
+            .await
+            .get(session_id)
+            .map(|session| LiveSession {
+                resource: session.resource.clone(),
+                thread: session.thread.clone(),
+            })
     }
 
     pub(super) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
