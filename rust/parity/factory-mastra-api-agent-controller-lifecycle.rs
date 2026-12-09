@@ -778,6 +778,7 @@ mod tests {
                 thread: "td-glm-live".to_owned(),
                 tags: Map::new(),
                 stream: None,
+                hub: Arc::new(ApprovalHub::default()),
             },
         );
         assert_eq!(
@@ -815,6 +816,7 @@ mod tests {
                 thread: "thread".to_owned(),
                 tags: Map::<String, Value>::new(),
                 stream: None,
+                hub: Arc::new(ApprovalHub::default()),
             },
         );
         assert!(registry.set_resource("session", "new".to_owned()).await);
