@@ -16,7 +16,8 @@ use super::{
 };
 use crate::units::{
     ProjectReads, QueryPairs, factory_js_text::js_number,
-    factory_session_reads::guarded_session_resource, hono_decode_component, hono_query_pairs,
+    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
+    hono_query_pairs,
 };
 
 const THREAD_PAGE_FLOOR: usize = 50;
@@ -52,6 +53,7 @@ enum ReadError {
 pub(super) async fn handle(
     original_state: Original,
     storage: ProjectReads,
+    registry: &super::Registry,
     controller_id: &str,
     session_id: &str,
     request: Request,
@@ -74,7 +76,19 @@ pub(super) async fn handle(
     } else {
         &["github"][..]
     };
-    let resource = match guarded_session_resource(&storage.pool, &session_id, integrations).await {
+    let live_resource = if controller_id == "code" {
+        registry.resource_for(&session_id).await
+    } else {
+        None
+    };
+    let resource = match guarded_session_resource_with_live(
+        &storage.pool,
+        &session_id,
+        integrations,
+        live_resource.as_deref(),
+    )
+    .await
+    {
         Ok(Some(resource)) if !resource.is_empty() => resource,
         Ok(_) => return session_not_found(headers),
         Err(error) => return thread_error(error.into(), headers),

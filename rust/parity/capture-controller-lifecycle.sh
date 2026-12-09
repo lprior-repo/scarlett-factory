@@ -47,7 +47,7 @@ if [[ ${1:-} == --inner ]]; then
 INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES ('lifecycle-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now());
 SQL
-  if ! node "$root/capture-controller-lifecycle.mjs" >"$LAB/http.json"; then
+  if ! node "$root/capture-controller-lifecycle.mjs" "$CASE_SET" >"$LAB/http.json"; then
     cat "$log" >&2
     exit 1
   fi
@@ -59,8 +59,9 @@ SQL
   exit
 fi
 
-app=$(realpath -e -- "${1:?usage: capture-controller-lifecycle.sh SHIPPED_FACTORY_APP [NATIVE_BINARY]}")
+app=$(realpath -e -- "${1:?usage: capture-controller-lifecycle.sh SHIPPED_FACTORY_APP [NATIVE_BINARY] [thread-lists]}")
 binary=${2:-}
+case_set=${3:-}
 if [[ -n $binary ]]; then
   binary=$(realpath -e -- "$binary")
   [[ -x $binary ]]
@@ -69,7 +70,7 @@ for file in "$app"/.env*; do
   [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
 done
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
-  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "$root/capture-controller-lifecycle.sh" "$app" "$binary"
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "$root/capture-controller-lifecycle.sh" "$app" "$binary" "$case_set"
 fi
 lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
 trap 'rm -rf -- "$lab"' EXIT
@@ -80,4 +81,5 @@ ln -s "$app/node_modules" "$lab/app/node_modules"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
-  --setenv LAB "$lab" --setenv BINARY "$binary" /bin/bash "$root/capture-controller-lifecycle.sh" --inner
+  --setenv LAB "$lab" --setenv BINARY "$binary" --setenv CASE_SET "$case_set" \
+  /bin/bash "$root/capture-controller-lifecycle.sh" --inner

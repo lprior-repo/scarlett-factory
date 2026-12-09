@@ -214,7 +214,15 @@ pub(super) async fn handle(
             "threads",
         ] = segments.as_slice()
     {
-        return threads::handle(original_state, storage, controller_id, session_id, request).await;
+        return threads::handle(
+            original_state,
+            storage,
+            &registry,
+            controller_id,
+            session_id,
+            request,
+        )
+        .await;
     }
     let static_route = request.method() == Method::GET
         && (path == "/api/agent-controller"

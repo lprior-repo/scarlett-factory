@@ -1,11 +1,11 @@
 const base = "http://127.0.0.1:4127";
 const sessions = "/api/agent-controller/code/sessions";
 const rows = [];
-async function record(name, path, body) {
+async function record(name, path, body, project = (value) => value) {
   const response = await fetch(base + path, {signal:AbortSignal.timeout(5000), ...(body === undefined ? {} : {method:"POST",headers:{"content-type":"application/json",origin:base},body:JSON.stringify(body)})});
   const data = await response.text();
   const responseBody = response.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(data) : data;
-  rows.push({name, status:response.status, body:responseBody});
+  rows.push({name, status:response.status, body:project(responseBody)});
 }
 await record("cold_state", sessions+"/lifecycle-missing/state");
 await record("create_explicit", sessions, {sessionId:"lifecycle-host",resourceId:"local",threadId:"lifecycle-first",tags:{team:"synthetic",currentModeId:"ignored",ownerId:"ignored"}});
@@ -30,4 +30,13 @@ await record("non_object_tags", sessions, {resourceId:"local",tags:["synthetic"]
 await record("unknown_fields", sessions, {resourceId:"local",ignore:"synthetic"});
 await record("both_scopes", sessions+"?sessionScope=retired", {resourceId:"local",sessionScope:null});
 await record("bad_body_and_foreign_resource", sessions, {resourceId:"foreign-synthetic",threadId:[]});
+if (process.argv[2] === "thread-lists") {
+  const withoutDates = (value) => ({
+    ...value,
+    ...(Array.isArray(value.threads) && {threads:value.threads.map(({createdAt, updatedAt, ...thread}) => thread)}),
+  });
+  await record("aliased_thread_list", sessions+"/lifecycle-host/threads", undefined, withoutDates);
+  await record("resource_thread_list", sessions+"/local/threads", undefined, withoutDates);
+  await record("foreign_thread_list", sessions+"/lifecycle-foreign-thread/threads", undefined);
+}
 process.stdout.write(JSON.stringify(rows));

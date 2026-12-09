@@ -58,6 +58,14 @@ impl Registry {
         }
     }
 
+    pub(super) async fn resource_for(&self, session_id: &str) -> Option<String> {
+        self.shard(session_id)
+            .lock()
+            .await
+            .get(session_id)
+            .map(|session| session.resource.clone())
+    }
+
     fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
         let index = (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize;
         &self.shards[index]
