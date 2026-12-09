@@ -46,6 +46,15 @@ INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "upd
   ('ct-peer-only', 'peer-user', 'Peer resource thread', '{"projectPath":"/a"}', '2026-03-01 00:00:08+00', '2026-03-01 00:00:18+00', '2026-03-01 00:00:08+00', '2026-03-01 00:00:18+00'),
   ('ct-orphan', 'peer-user', 'Orphan fallback thread', '{}', '2026-03-01 00:00:09+00', '2026-03-01 00:00:19+00', '2026-03-01 00:00:09+00', '2026-03-01 00:00:19+00');
 
+INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+VALUES ('ct-extra%ZZ', 'ct-extra%ZZ', 'Unforked thread past page one', '{}',
+        '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00');
+
+INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+SELECT 'ct-extra-fork-' || n, 'ct-extra%ZZ', 'Fork ' || n, '{"forkedSubagent":true}',
+       '2026-03-02 00:00:00+00', '2026-03-02 00:00:00+00', '2026-03-02 00:00:00+00', '2026-03-02 00:00:00+00'
+FROM generate_series(1, 60) AS n;
+
 INSERT INTO source_control_sessions (
   id, session_id, project_repository_id, factory_project_id, org_id, user_id,
   branch, base_branch, title, visibility, created_at, updated_at

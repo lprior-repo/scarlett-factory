@@ -1,0 +1,5 @@
+{"name":"tag-value-mixed-percent-escapes","method":"GET","path":"/api/agent-controller/code/sessions/ct-owner/threads?limit=1&tags=%7B%22a%22%3A%22b%ZZ%22%7D"}
+{"name":"tag-value-isolated-invalid-utf8","method":"GET","path":"/api/agent-controller/code/sessions/ct-owner/threads?limit=1&tags=%7B%22a%22%3A%22b%FFx%22%7D"}
+{"name":"tag-value-invalid-utf8-in-escape-run","method":"GET","path":"/api/agent-controller/code/sessions/ct-owner/threads?limit=1&tags=%7B%22a%22%3A%22%FF%22%7D"}
+{"name":"tag-validation-own-key-order","method":"GET","path":"/api/agent-controller/code/sessions/ct-owner/threads?limit=NaN&tags=%7B%22z%22%3Anull%2C%222%22%3A1%2C%2201%22%3Afalse%2C%224294967295%22%3A%5B%5D%2C%221%22%3Atrue%2C%224294967294%22%3A%7B%7D%7D"}
+{"name":"encoded-session-id-and-forked-page","method":"GET","path":"/api/agent-controller/code/sessions/ct-%65xtra%ZZ/threads?limit=1"}

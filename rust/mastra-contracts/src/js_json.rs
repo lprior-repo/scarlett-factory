@@ -27,7 +27,7 @@ pub fn write_js_object(map: &Map<String, Value>, out: &mut String) {
     out.push('}');
 }
 
-fn array_index(key: &str) -> Option<u32> {
+pub fn array_index(key: &str) -> Option<u32> {
     let first = *key.as_bytes().first()?;
     if key == "0" {
         return Some(0);

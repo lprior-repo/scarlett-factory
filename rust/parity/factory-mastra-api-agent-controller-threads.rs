@@ -7,6 +7,7 @@ use axum::{
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::TryStreamExt;
+use mastra_contracts::js_json::array_index;
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, types::Json};
 
@@ -14,8 +15,8 @@ use super::{
     Original, controller_not_found, json_kind, native_json, original, plain_loopback_request,
 };
 use crate::units::{
-    ProjectReads, QueryPairs, decode_uri_component, factory_js_text::js_number,
-    factory_session_reads::guarded_session_resource, query_pairs_lenient,
+    ProjectReads, QueryPairs, factory_js_text::js_number,
+    factory_session_reads::guarded_session_resource, hono_decode_component, hono_query_pairs,
 };
 
 const THREAD_PAGE_FLOOR: usize = 50;
@@ -66,8 +67,8 @@ pub(super) async fn handle(
             headers,
         );
     }
-    let controller_id = decode_uri_component(controller_id);
-    let session_id = decode_uri_component(session_id);
+    let controller_id = hono_decode_component(controller_id);
+    let session_id = hono_decode_component(session_id);
     let integrations = if storage.integrations.contains(&"gitlab") {
         &["github", "gitlab"][..]
     } else {
@@ -78,7 +79,7 @@ pub(super) async fn handle(
         Ok(_) => return session_not_found(headers),
         Err(error) => return thread_error(error.into(), headers),
     };
-    let pairs = query_pairs_lenient(&request);
+    let pairs = hono_query_pairs(&request);
     let query = match parse_query(&pairs) {
         Ok(query) => query,
         Err(issues) => {
@@ -191,19 +192,20 @@ fn parse_query(pairs: &QueryPairs<'_>) -> Result<ThreadQuery, Vec<Value>> {
     if let Parameter::Single(text) = parameter(pairs, "tags") {
         match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(entries)) => {
+                let mut invalid_tags = Vec::new();
                 for (key, value) in entries {
                     if key == "__proto__" {
                         continue;
                     }
                     if !value.is_string() {
-                        issues.push(invalid_type(
-                            &format!("tags.{key}"),
-                            "string",
-                            json_kind(&value),
-                        ));
+                        invalid_tags.push((key, json_kind(&value)));
                     } else if !reserved(&key) {
                         tags.insert(key, value);
                     }
+                }
+                invalid_tags.sort_by_key(|(key, _)| array_index(key).unwrap_or(u32::MAX));
+                for (key, kind) in invalid_tags {
+                    issues.push(invalid_type(&format!("tags.{key}"), "string", kind));
                 }
             }
             Ok(value) => issues.push(invalid_type("tags", "record", json_kind(&value))),

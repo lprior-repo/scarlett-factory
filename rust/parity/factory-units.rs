@@ -519,17 +519,73 @@ fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
 /// Express `qs` query parsing: a component whose percent-decoding fails keeps its
 /// plus-decoded raw text, so a malformed `expectedRevision` reaches the vendor's validator.
 pub(super) fn query_pairs_lenient(request: &Request) -> QueryPairs<'_> {
+    query_components(request)
+        .map(|(key, value)| (qs_decode(key), qs_decode(value)))
+        .collect()
+}
+
+fn hono_query_pairs(request: &Request) -> QueryPairs<'_> {
+    query_components(request)
+        .filter(|(key, _)| !key.is_empty())
+        .map(|(key, value)| (hono_query_decode(key), hono_query_decode(value)))
+        .collect()
+}
+
+fn query_components(request: &Request) -> impl Iterator<Item = (&str, &str)> {
     request
         .uri()
         .query()
         .unwrap_or_default()
         .split('&')
         .filter(|part| !part.is_empty())
-        .map(|part| {
-            let (key, value) = part.split_once('=').unwrap_or((part, ""));
-            (qs_decode(key), qs_decode(value))
-        })
-        .collect()
+        .map(|part| part.split_once('=').unwrap_or((part, "")))
+}
+
+fn hono_query_decode(raw: &str) -> Cow<'_, str> {
+    if raw.contains('+') {
+        Cow::Owned(hono_decode_component(&raw.replace('+', " ")).into_owned())
+    } else {
+        hono_decode_component(raw)
+    }
+}
+
+fn hono_decode_component(raw: &str) -> Cow<'_, str> {
+    let decoded = decode_uri_component(raw);
+    if matches!(decoded, Cow::Owned(_)) || !raw.contains('%') {
+        return decoded;
+    }
+    let bytes = raw.as_bytes();
+    let mut result = None;
+    let mut copied = 0;
+    let mut cursor = 0;
+    while let Some(offset) = raw[cursor..].find('%') {
+        let start = cursor + offset;
+        cursor = start;
+        while valid_percent_escape(bytes, cursor) {
+            cursor += 3;
+        }
+        if cursor == start {
+            cursor += 1;
+        } else if let Cow::Owned(run) = decode_uri_component(&raw[start..cursor]) {
+            let output = result.get_or_insert_with(|| String::with_capacity(raw.len()));
+            output.push_str(&raw[copied..start]);
+            output.push_str(&run);
+            copied = cursor;
+        }
+    }
+    if let Some(mut output) = result {
+        output.push_str(&raw[copied..]);
+        Cow::Owned(output)
+    } else {
+        decoded
+    }
+}
+
+fn valid_percent_escape(bytes: &[u8], index: usize) -> bool {
+    bytes.get(index) == Some(&b'%')
+        && bytes
+            .get(index + 1..index + 3)
+            .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
 }
 
 fn qs_decode(raw: &str) -> Cow<'_, str> {

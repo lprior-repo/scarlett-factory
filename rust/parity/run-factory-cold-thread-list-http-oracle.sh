@@ -70,15 +70,18 @@ run_inner() {
     seed >/dev/null
     start_app "$kind"
     replay "$ROOT/factory-cold-thread-list-seeded-inputs.jsonl" >"$LAB/$kind.seeded.jsonl"
+    replay "$ROOT/factory-cold-thread-list-edge-inputs.jsonl" >"$LAB/$kind.edge.jsonl"
     stop_app
     cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" >"$LAB/$kind.jsonl"
   done
   if [[ ${ORIGINAL_ONLY:-} != yes ]]; then
     diff -u "$ROOT/factory-cold-thread-list-original.jsonl" "$LAB/original.jsonl"
     diff -u "$LAB/original.jsonl" "$LAB/native.jsonl"
+    diff -u "$LAB/original.edge.jsonl" "$LAB/native.edge.jsonl"
     [[ -f $LAB/fallback.log && ! -s $LAB/fallback.log ]]
   fi
   printf 'cold session thread list oracle cases: %s\n' "$(wc -l <"$LAB/original.jsonl")" >&2
+  printf 'cold session thread list edge cases: %s\n' "$(wc -l <"$LAB/original.edge.jsonl")" >&2
   cat "$LAB/original.jsonl"
 }
 
