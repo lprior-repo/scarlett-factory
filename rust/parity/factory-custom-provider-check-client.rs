@@ -226,7 +226,7 @@ fn latin1(value: &str) -> Option<HeaderValue> {
     HeaderValue::from_bytes(&bytes).ok()
 }
 
-fn request_headers(connection: &Resolved<'_>, chat: bool) -> Option<HeaderMap> {
+pub(super) fn request_headers(connection: &Resolved<'_>, chat: bool) -> Option<HeaderMap> {
     let mut headers = HeaderMap::new();
     if chat {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));

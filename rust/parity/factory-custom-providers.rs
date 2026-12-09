@@ -2,13 +2,11 @@
 
 use std::borrow::Cow;
 
-use axum::Extension;
-use axum::body::to_bytes;
-use axum::extract::{Path, Request, rejection::PathRejection};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
+use sqlx::PgPool;
 
 use super::factory_catalog_custom_reads::url_problem;
 use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
@@ -322,6 +320,58 @@ impl ProviderRow {
         }
         Ok(settings)
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum ProviderAuthorityLoadError {
+    #[error("custom provider storage failed")]
+    Storage,
+    #[error("custom provider secret decryption failed")]
+    Decrypt,
+    #[error("custom provider request headers are invalid")]
+    InvalidHeaders,
+}
+
+pub(super) struct StoredProviderAuthority {
+    pub(super) provider_id: String,
+    pub(super) url: String,
+    pub(super) request_headers: HeaderMap,
+}
+
+pub(super) async fn load_provider_authority(
+    pool: &PgPool,
+    key: &SecretKey,
+    org_id: &str,
+    user_id: Option<&str>,
+    provider_id: &str,
+) -> Result<Option<StoredProviderAuthority>, ProviderAuthorityLoadError> {
+    let row = match user_id {
+        Some(user_id) => {
+            persist::lookup_scoped(pool, true, org_id, user_id, provider_id).await
+        }
+        None => persist::lookup_scoped(pool, false, org_id, "", provider_id).await,
+    }
+    .map_err(|_| ProviderAuthorityLoadError::Storage)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let decoded = row
+        .decode(key)
+        .map_err(|_| ProviderAuthorityLoadError::Decrypt)?;
+    let saved = decoded.saved(&row);
+    let resolved = draft::Resolved {
+        api_key: saved.api_key,
+        auth: saved.auth,
+        headers: saved.headers,
+        keep_check: false,
+    };
+    let request_headers = check_client::request_headers(&resolved, true)
+        .ok_or(ProviderAuthorityLoadError::InvalidHeaders)?;
+    Ok(Some(StoredProviderAuthority {
+        provider_id: row.provider_id.clone(),
+        url: row.url.clone(),
+        request_headers,
+    }))
 }
 
 fn saved_headers(value: Option<&Value>) -> impl Iterator<Item = Header<'_>> {

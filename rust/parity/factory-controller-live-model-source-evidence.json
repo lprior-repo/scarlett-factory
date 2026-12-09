@@ -1,0 +1,64 @@
+{
+  "pinnedPackages": {
+    "@mastra/factory": "0.32.0-alpha.12",
+    "@mastra/code-sdk": "1.22.0-alpha.12",
+    "@mastra/core": "1.87.0-alpha.12"
+  },
+  "sourceEvidence": [
+    {
+      "path": "node_modules/@mastra/factory/dist/routes/custom-provider-source.js",
+      "lines": "29, 40-48, 140-150",
+      "claim": "Provider authority is scope-exclusive: auth-disabled local requests use the shared local org, authenticated factory requests use org rows, authenticated user requests use user rows; the registered database source is authoritative."
+    },
+    {
+      "path": "node_modules/@mastra/factory/dist/routes/config.js",
+      "lines": "212-220, 228-237, 509-544",
+      "claim": "Local Settings lists user rows before org rows; custom model catalog entries advertise stored model IDs but do not define resolver authorization."
+    },
+    {
+      "path": "node_modules/@mastra/code-sdk/dist/agents/mastracode-gateway.js",
+      "lines": "281-283, 330-347",
+      "claim": "Custom provider resolution matches provider ID and passes the raw selected model ID directly to the custom chat model without checking the saved model list."
+    },
+    {
+      "path": "node_modules/@mastra/code-sdk/dist/agents/mastracode-gateway.js",
+      "lines": "386-391",
+      "claim": "A non-custom provider/model ID falls through to the model router rather than being rejected by the Factory model-selection route."
+    },
+    {
+      "path": "node_modules/@mastra/code-sdk/dist/agents/custom-provider-check.js",
+      "lines": "37-63",
+      "claim": "Custom request headers override per-request headers case-insensitively; saved authentication is added last; the configured base URL is used for the OpenAI-compatible chat model."
+    },
+    {
+      "path": "node_modules/@mastra/core/dist/llm-AERnUMLT.js",
+      "lines": "8735-8745",
+      "claim": "The model router parses and resolves the provider/model ID while constructing the execution model, after selection is persisted."
+    }
+  ],
+  "httpInputManifest": "factory-controller-live-model-inputs.jsonl",
+  "originalHttpCapture": "factory-controller-live-model-original.jsonl",
+  "localNoAuthRuntimeCapture": {
+    "registrationScript": "capture-live-controller-http.mjs:57-65",
+    "capture": "factory-live-controller-http-original.json",
+    "providerRequests": "lines 389-402: two POSTs to /v1/chat/completions for live-http-oracle/echo",
+    "ownerRule": "custom-provider-source.js:29, 40-42, 140-150; LOCAL_ORG is 'local' and auth-disabled requests use it"
+  },
+  "capturedCases": [
+    "register-local-custom-provider",
+    "read-local-custom-provider",
+    "create-live-session",
+    "select-declared-model",
+    "select-undeclared-custom-model",
+    "select-unknown-provider-model",
+    "select-invalid-model-format"
+  ],
+  "captureConstraints": {
+    "providerScope": "user (selection-only fixture; not local execution owner)",
+    "providerEndpoint": "http://127.0.0.1:4131/v1",
+    "providerCheck": false,
+    "turnExecution": false,
+    "providerCredentials": "synthetic only",
+    "externalNetwork": "isolated"
+  }
+}

@@ -1,0 +1,7 @@
+{"name":"register-local-custom-provider","method":"POST","path":"/web/config/custom-providers","provider":"live-model-oracle","model":"synthetic-model","secrets":"synthetic-only","connection":"loopback-only","check":false}
+{"name":"read-local-custom-provider","method":"GET","path":"/web/config/custom-providers"}
+{"name":"create-live-session","method":"POST","path":"/api/agent-controller/code/sessions"}
+{"name":"select-declared-model","method":"POST","path":"/api/agent-controller/code/sessions/live-model-authority-oracle/model","modelId":"live-model-oracle/synthetic-model"}
+{"name":"select-undeclared-custom-model","method":"POST","path":"/api/agent-controller/code/sessions/live-model-authority-oracle/model","modelId":"live-model-oracle/not-declared"}
+{"name":"select-unknown-provider-model","method":"POST","path":"/api/agent-controller/code/sessions/live-model-authority-oracle/model","modelId":"not-registered/model"}
+{"name":"select-invalid-model-format","method":"POST","path":"/api/agent-controller/code/sessions/live-model-authority-oracle/model","modelId":"malformed"}

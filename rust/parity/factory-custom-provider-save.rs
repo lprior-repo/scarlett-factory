@@ -94,6 +94,47 @@ pub(super) async fn lookup(
         .await?)
 }
 
+pub(super) async fn lookup_scoped(
+    pool: &PgPool,
+    personal: bool,
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+) -> Result<Option<ProviderRow>, sqlx::Error> {
+    if personal {
+        sqlx::query_as(select_scoped_row(true))
+            .bind(org_id)
+            .bind(user_id)
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+    } else {
+        sqlx::query_as(select_scoped_row(false))
+            .bind(org_id)
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+    }
+}
+
+fn select_scoped_row(personal: bool) -> &'static str {
+    if personal {
+        concat!(
+            "SELECT ",
+            columns!(),
+            ", true AS personal FROM user_custom_providers ",
+            "WHERE org_id = $1 AND user_id = $2 AND provider_id = $3"
+        )
+    } else {
+        concat!(
+            "SELECT ",
+            columns!(),
+            ", false AS personal FROM custom_providers ",
+            "WHERE org_id = $1 AND provider_id = $2"
+        )
+    }
+}
+
 fn select_row(personal: bool) -> &'static str {
     if personal {
         concat!(
