@@ -18,6 +18,7 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub(super) enum Read {
     /// The session guard's `404 {"error":"Session not found"}`.
     Denied,
+    ThreadNotFound,
     Native(Value),
     UseOriginal,
 }
@@ -99,14 +100,14 @@ pub(super) async fn get<'a>(
         return Ok(Read::UseOriginal);
     }
     let Some(thread) = thread_row(pool, thread_id).await? else {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     };
     if thread
         .resource_id
         .as_deref()
         .is_some_and(|owner| owner != resource)
     {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     }
 
     let (limit, offset) = match query.per_page {
@@ -149,7 +150,12 @@ pub(super) async fn get<'a>(
         };
         let millis = created.timestamp_millis();
         // A millisecond tie uses the original's locale-sensitive ID comparison.
-        if previous == Some(millis) || !matches!(row.role.as_str(), "user" | "assistant") {
+        if previous == Some(millis)
+            || !matches!(
+                row.role.as_str(),
+                "user" | "assistant" | "system" | "tool" | "signal"
+            )
+        {
             return Ok(Read::UseOriginal);
         }
         previous = Some(millis);
@@ -296,24 +302,22 @@ pub(super) async fn reaches_resource(
         .await
 }
 
-/// Accept exactly the v2 single-text shape and retain its stored JSON key order.
 fn canonical_content(raw: &str) -> Option<Value> {
     let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
         return None;
     };
-    if map.len() != 2 || map.get("format") != Some(&json!(2)) {
+    if map.get("format").and_then(Value::as_u64) != Some(2) {
         return None;
     }
     let Some(Value::Array(parts)) = map.get("parts") else {
         return None;
     };
-    let [Value::Object(part)] = parts.as_slice() else {
-        return None;
-    };
-    if part.len() != 2 || part.get("type") != Some(&json!("text")) {
+    if !parts
+        .iter()
+        .all(|part| part.get("type").and_then(Value::as_str).is_some())
+    {
         return None;
     }
-    part.get("text")?.as_str()?;
     Some(Value::Object(map))
 }
 
