@@ -8,7 +8,7 @@ pub(in super::super) struct Snapshot {
 }
 
 impl Snapshot {
-    pub(super) fn full(&self) -> SseMessage {
+    pub(in super::super) fn full(&self) -> SseMessage {
         self.full.clone()
     }
 

@@ -1,0 +1,416 @@
+{
+  "requests": [
+    {
+      "name": "delete_setup_live",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "td-glm-live",
+        "resourceId": "local",
+        "threadId": "td-glm-live"
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_setup_multi",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "td-glm-multi",
+        "resourceId": "local",
+        "threadId": "td-glm-multi"
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_bound",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_bound_stream",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        "connection": "keep-alive",
+        "x-accel-buffering": "no"
+      },
+      "body": [
+        ": connected",
+        {
+          "type": "display_state_changed",
+          "displayState": {
+            "isRunning": false,
+            "currentMessage": null,
+            "queuedFollowUps": 0,
+            "tokenUsage": {
+              "promptTokens": 0,
+              "completionTokens": 0,
+              "totalTokens": 0,
+              "cachedInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            },
+            "activeTools": {},
+            "toolInputBuffers": {},
+            "pendingApprovals": {},
+            "pendingSuspensions": {},
+            "activeSubagents": {},
+            "omProgress": {
+              "status": "idle",
+              "pendingTokens": 0,
+              "threshold": 30000,
+              "thresholdPercent": 0,
+              "observationTokens": 0,
+              "reflectionThreshold": 40000,
+              "reflectionThresholdPercent": 0,
+              "buffered": {
+                "observations": {
+                  "status": "idle",
+                  "chunks": 0,
+                  "messageTokens": 0,
+                  "projectedMessageRemoval": 0,
+                  "observationTokens": 0
+                },
+                "reflection": {
+                  "status": "idle",
+                  "inputObservationTokens": 0,
+                  "observationTokens": 0
+                }
+              },
+              "generationCount": 0,
+              "stepNumber": 0,
+              "preReflectionTokens": 0
+            },
+            "bufferingMessages": false,
+            "bufferingObservations": false,
+            "modifiedFiles": {},
+            "tasks": [],
+            "previousTasks": []
+          }
+        },
+        {
+          "type": "follow_up_queued",
+          "count": 0
+        }
+      ]
+    },
+    {
+      "name": "delete_unbound",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_unbound_stream",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        "connection": "keep-alive",
+        "x-accel-buffering": "no"
+      },
+      "body": [
+        ": connected",
+        {
+          "type": "display_state_changed",
+          "displayState": {
+            "isRunning": false,
+            "currentMessage": null,
+            "queuedFollowUps": 0,
+            "tokenUsage": {
+              "promptTokens": 0,
+              "completionTokens": 0,
+              "totalTokens": 0,
+              "cachedInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            },
+            "activeTools": {},
+            "toolInputBuffers": {},
+            "pendingApprovals": {},
+            "pendingSuspensions": {},
+            "activeSubagents": {},
+            "omProgress": {
+              "status": "idle",
+              "pendingTokens": 0,
+              "threshold": 30000,
+              "thresholdPercent": 0,
+              "observationTokens": 0,
+              "reflectionThreshold": 40000,
+              "reflectionThresholdPercent": 0,
+              "buffered": {
+                "observations": {
+                  "status": "idle",
+                  "chunks": 0,
+                  "messageTokens": 0,
+                  "projectedMessageRemoval": 0,
+                  "observationTokens": 0
+                },
+                "reflection": {
+                  "status": "idle",
+                  "inputObservationTokens": 0,
+                  "observationTokens": 0
+                }
+              },
+              "generationCount": 0,
+              "stepNumber": 0,
+              "preReflectionTokens": 0
+            },
+            "bufferingMessages": false,
+            "bufferingObservations": false,
+            "modifiedFiles": {},
+            "tasks": [],
+            "previousTasks": []
+          }
+        },
+        {
+          "type": "thread_deleted",
+          "threadId": "td-glm-extra"
+        }
+      ]
+    },
+    {
+      "name": "delete_unknown_thread",
+      "status": 500,
+      "contentType": "application/json",
+      "body": {
+        "error": "Thread not found: td-glm-nope"
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_foreign",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "Session not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_owned_resource_mismatch",
+      "status": 500,
+      "contentType": "application/json",
+      "body": {
+        "error": "Thread not found: td-glm-foreign"
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_never_started",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "No session \"td-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_resume",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_unknown_controller",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_removed_scope",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_remote_origin",
+      "status": 401,
+      "contentType": "application/json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_empty_thread",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "delete_active_setup",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "td-glm-active",
+        "resourceId": "local",
+        "threadId": "td-glm-active"
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_active_messages",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_active_thread",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "ok": true
+      },
+      "raw": null
+    },
+    {
+      "name": "delete_active_redelete",
+      "status": 500,
+      "contentType": "application/json",
+      "body": {
+        "error": "Thread not found: td-glm-active"
+      },
+      "raw": null
+    }
+  ],
+  "before": {
+    "threads": [
+      {
+        "id": "td-glm-active",
+        "resourceId": "local"
+      },
+      {
+        "id": "td-glm-extra",
+        "resourceId": "local"
+      },
+      {
+        "id": "td-glm-foreign",
+        "resourceId": "td-glm-foreign-res"
+      },
+      {
+        "id": "td-glm-live",
+        "resourceId": "local"
+      },
+      {
+        "id": "td-glm-multi",
+        "resourceId": "local"
+      },
+      {
+        "id": "td-glm-resume",
+        "resourceId": "local"
+      }
+    ],
+    "messages": [
+      {
+        "id": "td-glm-active-m1",
+        "threadId": "td-glm-active"
+      },
+      {
+        "id": "td-glm-extra-m1",
+        "threadId": "td-glm-extra"
+      },
+      {
+        "id": "td-glm-foreign-m1",
+        "threadId": "td-glm-foreign"
+      },
+      {
+        "id": "td-glm-live-m1",
+        "threadId": "td-glm-live"
+      },
+      {
+        "id": "td-glm-live-m2",
+        "threadId": "td-glm-live"
+      },
+      {
+        "id": "td-glm-multi-m1",
+        "threadId": "td-glm-multi"
+      },
+      {
+        "id": "td-glm-resume-m1",
+        "threadId": "td-glm-resume"
+      }
+    ],
+    "states": [
+      {
+        "threadId": "td-glm-foreign",
+        "type": "mode"
+      },
+      {
+        "threadId": "td-glm-live",
+        "type": "mode"
+      },
+      {
+        "threadId": "td-glm-resume",
+        "type": "goal"
+      }
+    ],
+    "vectors": []
+  },
+  "after": {
+    "threads": [
+      {
+        "id": "td-glm-foreign",
+        "resourceId": "td-glm-foreign-res"
+      },
+      {
+        "id": "td-glm-multi",
+        "resourceId": "local"
+      }
+    ],
+    "messages": [
+      {
+        "id": "td-glm-foreign-m1",
+        "threadId": "td-glm-foreign"
+      },
+      {
+        "id": "td-glm-multi-m1",
+        "threadId": "td-glm-multi"
+      }
+    ],
+    "states": [
+      {
+        "threadId": "td-glm-foreign",
+        "type": "mode"
+      },
+      {
+        "threadId": "td-glm-live",
+        "type": "mode"
+      },
+      {
+        "threadId": "td-glm-resume",
+        "type": "goal"
+      }
+    ],
+    "vectors": []
+  }
+}

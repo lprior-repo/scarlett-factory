@@ -79,6 +79,27 @@ impl Registry {
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
 
+    pub(super) async fn stream_for(&self, session_id: &str) -> Option<Arc<Events>> {
+        self.shard(session_id)
+            .lock()
+            .await
+            .get(session_id)
+            .and_then(|session| session.stream.clone())
+    }
+
+    pub(super) async fn clear_thread_binding(&self, session_id: &str, thread_id: &str) -> bool {
+        let mut sessions = self.shard(session_id).lock().await;
+        let Some(session) = sessions.get_mut(session_id) else {
+            return false;
+        };
+        if session.thread == thread_id {
+            session.thread.clear();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
         self.shutdown.clone()
     }
@@ -654,5 +675,52 @@ async fn insert_thread(
     match lookup_thread(conn, id, resource).await? {
         Some(row) if row.resource_id == resource => Ok(row.id),
         _ => Err(CreateError::ForeignThread(id.to_owned())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn clear_thread_binding_and_stream_track_live_session() {
+        let (_shutdown, receiver) = tokio::sync::watch::channel(false);
+        let registry = Registry::new(receiver);
+        assert!(registry.stream_for("td-glm-live").await.is_none());
+        assert!(
+            !registry
+                .clear_thread_binding("td-glm-live", "td-glm-live")
+                .await
+        );
+        registry.shard("td-glm-live").lock().await.insert(
+            "td-glm-live".to_owned(),
+            Session {
+                resource: "local".to_owned(),
+                thread: "td-glm-live".to_owned(),
+                tags: Map::new(),
+                stream: None,
+            },
+        );
+        assert_eq!(
+            registry.thread_for("td-glm-live").await.as_deref(),
+            Some("td-glm-live")
+        );
+        assert!(registry.stream_for("td-glm-live").await.is_none());
+        assert!(
+            !registry
+                .clear_thread_binding("td-glm-live", "td-glm-other")
+                .await
+        );
+        assert!(
+            registry
+                .clear_thread_binding("td-glm-live", "td-glm-live")
+                .await
+        );
+        assert!(registry.thread_for("td-glm-live").await.is_none());
+        assert!(
+            !registry
+                .clear_thread_binding("td-glm-live", "td-glm-live")
+                .await
+        );
     }
 }
