@@ -8,7 +8,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 for file in "$app"/.env*; do
   [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
 done
-for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do
+for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
@@ -60,7 +60,12 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
         body=$(jq -r ".body // empty" <<<"$line")
         args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w "%{http_code}")
         while IFS= read -r -d "" header; do args+=(-H "$header"); done < <(jq -j "(.headers // {}) | to_entries[] | \"\(.key): \(.value)\\u0000\"" <<<"$line")
-        if [[ -n $body ]]; then args+=(-H "content-type: application/json" --data-binary "$body"); fi
+        if [[ -n $body ]]; then
+          if [[ -z $(jq -r "(.headers // {}) | keys | map(ascii_downcase) | index(\"content-type\") // empty" <<<"$line") ]]; then
+            args+=(-H "content-type: application/json")
+          fi
+          args+=(--data-binary "$body")
+        fi
         status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
         jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" \
           "{name:\$name,status:\$status,body:(if \$body == \"\" then null else (\$body|fromjson) end),headers:(\$headers|split(\"\\n\")|map(sub(\"\\r$\";\"\")|capture(\"^(?<key>[^:]+): *(?<value>.*)$\")|.key|=ascii_downcase|select(.key == \"content-type\" or .key == \"vary\" or (.key|startswith(\"access-control-\"))))|from_entries)}"
@@ -70,9 +75,26 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
       dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
       createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
       start_app "$kind"
+      bash "$ROOT/sql/factory-controller-perm-view-glm-fixtures.sh" postgres://factory@127.0.0.1:54339/scarlett_rust_parity >/dev/null
       replay >"$LAB/$kind.jsonl"
+      if [[ $kind == native ]]; then
+        for pair in \
+          "resource-session-threads-after-set:resource-session-threads-after-refused" \
+          "resource-session-threads-after-source-set:resource-session-threads-after-source-refused" \
+          "resource-session-threads-after-project-set:resource-session-threads-after-project-refused"
+        do
+          before_name=${pair%%:*}
+          after_name=${pair#*:}
+          before=$(jq -cS --arg name "$before_name" "select(.name == \$name) | .body" "$LAB/native.jsonl")
+          after=$(jq -cS --arg name "$after_name" "select(.name == \$name) | .body" "$LAB/native.jsonl")
+          [[ $before == "$after" ]] || {
+            printf "Resource refusal changed the live thread listing for %s.\n" "$after_name" >&2
+            exit 1
+          }
+        done
+      fi
       stop_app
     done
-    diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl")
+    diff -u <(jq -cS "if (.body | type) == \"object\" and (.body.threads | type) == \"array\" then .body.threads |= map(del(.updatedAt)) else . end" "$LAB/original.jsonl") <(jq -cS "if (.body | type) == \"object\" and (.body.threads | type) == \"array\" then .body.threads |= map(del(.updatedAt)) else . end" "$LAB/native.jsonl")
     printf "Matched %s AgentController discovery HTTP cases against the shipped original.\n" "$(jq -s length "$LAB/original.jsonl")"
   ' bash

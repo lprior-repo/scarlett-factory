@@ -110,28 +110,30 @@ fn validation_failure(contract: BodyContract, body: Option<&Value>) -> Option<Va
             format!("Invalid input: expected object, received {received}"),
         ));
     };
-    match contract {
-        BodyContract::Required(fields) => fields.iter().find_map(|field| {
-            let valid = object.get(*field).is_some_and(|value| match *field {
-                "resumeData" => true,
-                "state" => value.is_object(),
-                _ => value.is_string(),
-            });
-            (!valid).then(|| {
-                let received = object
-                    .get(*field)
-                    .map_or("undefined", |value| json_kind(value));
-                issue(
-                    field,
-                    format!(
-                        "Invalid input: expected {}, received {received}",
-                        expected_kind(field)
-                    ),
-                )
-            })
-        }),
-        BodyContract::Object => None,
-    }
+    let fields = match contract {
+        BodyContract::Required(fields) => fields,
+        BodyContract::Object => return None,
+    };
+    fields.iter().find_map(|field| {
+        let valid = object.get(*field).is_some_and(|value| match *field {
+            "approved" => value.is_boolean(),
+            "resumeData" => true,
+            "state" => value.is_object(),
+            _ => value.is_string(),
+        });
+        (!valid).then(|| {
+            let received = object
+                .get(*field)
+                .map_or("undefined", |value| json_kind(value));
+            issue(
+                field,
+                format!(
+                    "Invalid input: expected {}, received {received}",
+                    expected_kind(field)
+                ),
+            )
+        })
+    })
 }
 
 fn json_kind(value: &Value) -> &'static str {
@@ -622,16 +624,19 @@ pub(super) async fn handle(
             controller,
             "sessions",
             session,
-            "model",
+            "resource",
         ] = segments.as_slice()
         && matches!(&original_state, Original::Disabled)
     {
-        return model::select(
-            &registry,
+        return resource_write::set_resource(
             &storage,
+            &registry,
             controller,
             session,
             parsed_body.as_ref(),
+            raw_body
+                .as_deref()
+                .and_then(|bytes| resource_write::multipart_resource_target(&parts.headers, bytes)),
             &parts.headers,
         )
         .await;
@@ -644,13 +649,13 @@ pub(super) async fn handle(
             controller,
             "sessions",
             session,
-            "resource",
+            "model",
         ] = segments.as_slice()
         && matches!(&original_state, Original::Disabled)
     {
-        return resource_write::set_resource(
-            &storage,
+        return model::select(
             &registry,
+            &storage,
             controller,
             session,
             parsed_body.as_ref(),
