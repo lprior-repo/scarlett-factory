@@ -6,7 +6,10 @@ use std::{
 
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::{js::js_trim, session_footer::with_session_footer};
+use crate::{
+    js::{js_to_number, js_trim},
+    session_footer::with_session_footer,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct TriageKey {
@@ -138,23 +141,7 @@ pub struct UpsertTriageCommentInput<'a> {
 }
 
 fn installation_number(raw: &str) -> Option<i64> {
-    let value = js_trim(raw);
-    let radix = match value.get(..2) {
-        Some("0x" | "0X") => Some(16),
-        Some("0o" | "0O") => Some(8),
-        Some("0b" | "0B") => Some(2),
-        _ => None,
-    };
-    let number = match radix {
-        Some(radix) => {
-            let digits = value.get(2..)?;
-            if digits.starts_with(['+', '-']) {
-                return None;
-            }
-            u64::from_str_radix(digits, radix).ok()? as f64
-        }
-        None => value.parse::<f64>().ok()?,
-    };
+    let number = js_to_number(raw);
     (number > 0.0 && number <= 9_007_199_254_740_991.0 && number.fract() == 0.0)
         .then_some(number as i64)
 }

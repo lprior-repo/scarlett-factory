@@ -7,6 +7,7 @@ license = "Apache-2.0"
 
 [dependencies]
 factory-decisions = { path = "../factory-decisions" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hmac = "0.13"
 icu_collator = "=2.4.0"
 icu_locale = "=2.4.0"
@@ -18,6 +19,9 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.11"
 tokio = { version = "1", default-features = false, features = ["sync"] }
 url = "2.5"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -212,6 +212,7 @@ name = "factory-github"
 version = "0.1.0"
 dependencies = [
  "factory-decisions",
+ "futures-util",
  "hmac",
  "icu_collator",
  "icu_locale",
