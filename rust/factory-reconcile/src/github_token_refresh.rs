@@ -6,6 +6,7 @@
 //! The token type `T` is opaque; the JS injector is a callable the caller invokes. Storage is the
 //! request context, which here is a plain value owned by the caller.
 
+use factory_github::session_pat_refresh::PatKind;
 use serde_json::Value;
 
 /// The refresh error the JS throws when no sandbox workspace registered a token source.
@@ -23,25 +24,6 @@ impl std::fmt::Display for MissingWorkspace {
 }
 
 impl std::error::Error for MissingWorkspace {}
-
-/// Which PAT the sandbox was provisioned with. Unknown or absent kinds read as `Default`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PatKind {
-    #[default]
-    Default,
-    Reviewer,
-}
-
-impl PatKind {
-    /// The JS compares against the literal `"reviewer"`; every other value reads as `default`.
-    pub fn from_registered(kind: &str) -> Self {
-        if kind == "reviewer" {
-            Self::Reviewer
-        } else {
-            Self::Default
-        }
-    }
-}
 
 type Resolver<T> = Box<dyn Fn() -> Option<T> + Send + Sync>;
 

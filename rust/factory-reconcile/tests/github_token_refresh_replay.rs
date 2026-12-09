@@ -2,7 +2,8 @@
 //! Node 20) against `github_token_refresh::GithubRequestState`. Each row runs its ops in order on a
 //! fresh request state and records each read; a resolver's call count is checked too.
 
-use factory_reconcile::github_token_refresh::{GithubRequestState, MISSING_WORKSPACE, PatKind};
+use factory_github::session_pat_refresh::PatKind;
+use factory_reconcile::github_token_refresh::{GithubRequestState, MISSING_WORKSPACE};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::sync::Arc;
