@@ -4,7 +4,8 @@
 
 use serde_json::{Value, json};
 
-use crate::ports::{CredentialAuthority, CredentialScope};
+use crate::FactoryError;
+use crate::ports::{CredentialAuthority, CredentialScope, CredentialStore};
 use crate::provider_ids::{credential_label, get_auth_provider_id, normalize_legacy_provider_id};
 use crate::request::RequestContext;
 
@@ -20,28 +21,35 @@ pub struct RunCredential {
 /// `openai.responses`) for this request, or `None` when there is no tenant,
 /// no store, no stored credential, or no label for it.
 pub fn run_credential(
-    authority: &dyn CredentialAuthority,
+    authority: &impl CredentialAuthority,
     ctx: &RequestContext<'_>,
     provider: &str,
-) -> Option<RunCredential> {
+) -> Result<Option<RunCredential>, FactoryError> {
     let tenant = authority.tenant(ctx)?;
-    let store = authority.store(&tenant)?;
-    let sdk_provider_root = provider.split('.').next().unwrap_or(provider);
+    let store = authority.store(ctx)?;
+    let (Some(tenant), Some(store)) = (tenant, store) else {
+        return Ok(None);
+    };
+    let sdk_provider_root = provider.split_once('.').map_or(provider, |(root, _)| root);
     let auth_provider = normalize_legacy_provider_id(sdk_provider_root);
-    let credential = store.get(get_auth_provider_id(auth_provider))?;
-    let label = credential_label(auth_provider, &credential.credential_type)?;
+    let Some(credential) = store.get(get_auth_provider_id(auth_provider))? else {
+        return Ok(None);
+    };
+    let Some(label) = credential_label(auth_provider, &credential.credential_type) else {
+        return Ok(None);
+    };
     let owner_id = (tenant.credential_scope == CredentialScope::User).then_some(tenant.user_id);
-    Some(RunCredential { label, owner_id })
+    Ok(Some(RunCredential { label, owner_id }))
 }
 
 /// `processOutputStep`: for each assistant message with a provider and no
 /// credential label yet, stamp `metadata.credentialLabel` and, for a personal
 /// credential, `metadata.credentialOwnerId`. A label already present is kept.
 pub fn stamp_reply_credentials(
-    authority: &dyn CredentialAuthority,
+    authority: &impl CredentialAuthority,
     ctx: &RequestContext<'_>,
     messages: &mut [Value],
-) {
+) -> Result<(), FactoryError> {
     for message in messages.iter_mut() {
         if message.get("role").and_then(Value::as_str) != Some("assistant") {
             continue;
@@ -53,17 +61,13 @@ pub fn stamp_reply_credentials(
         else {
             continue;
         };
-        let Some(provider) = metadata
-            .get("provider")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-        else {
+        let Some(provider) = metadata.get("provider").and_then(Value::as_str) else {
             continue;
         };
         if metadata.contains_key("credentialLabel") {
             continue;
         }
-        let Some(credential) = run_credential(authority, ctx, &provider) else {
+        let Some(credential) = run_credential(authority, ctx, provider)? else {
             continue;
         };
         metadata.insert("credentialLabel".to_owned(), json!(credential.label));
@@ -71,4 +75,5 @@ pub fn stamp_reply_credentials(
             metadata.insert("credentialOwnerId".to_owned(), json!(owner_id));
         }
     }
+    Ok(())
 }

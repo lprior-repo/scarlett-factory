@@ -130,15 +130,17 @@ pub struct StoredCredential {
 
 /// A tenant's credential store, read by stored credential id (`store.get`).
 pub trait CredentialStore {
-    fn get(&self, credential_id: &str) -> Option<StoredCredential>;
+    fn get(&self, credential_id: &str) -> Result<Option<StoredCredential>, FactoryError>;
 }
 
 /// `resolveTenantFromRequestContext` and `resolveCredentialStore` of
 /// `@mastra/code-sdk/agents/credential-resolver`. A `None` store means local
 /// mode or no store registered for the tenant.
 pub trait CredentialAuthority {
-    fn tenant(&self, ctx: &RequestContext<'_>) -> Option<Tenant>;
-    fn store(&self, tenant: &Tenant) -> Option<Box<dyn CredentialStore>>;
+    type Store: CredentialStore;
+
+    fn tenant(&self, ctx: &RequestContext<'_>) -> Result<Option<Tenant>, FactoryError>;
+    fn store(&self, ctx: &RequestContext<'_>) -> Result<Option<Self::Store>, FactoryError>;
 }
 
 /// The dependencies a turn's policy and routing read through.
