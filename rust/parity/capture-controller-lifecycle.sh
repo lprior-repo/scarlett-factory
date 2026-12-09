@@ -16,7 +16,7 @@ if [[ ${1:-} == --inner ]]; then
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   ready() {
-    local deadline=$((SECONDS + 55))
+    local deadline=$((SECONDS + 150))
     while (( SECONDS < deadline )); do
       curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1 && return
       kill -0 "$server" 2>/dev/null || break

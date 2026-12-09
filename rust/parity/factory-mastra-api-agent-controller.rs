@@ -24,6 +24,9 @@ mod permissions_read;
 #[path = "factory-controller-abort-glm.rs"]
 mod abort;
 
+#[path = "factory-mastra-api-agent-controller-steer.rs"]
+mod steer;
+
 use std::sync::Arc;
 
 use axum::{
@@ -49,9 +52,7 @@ enum BodyContract {
 
 fn body_contract(method: &Method, path: &str) -> Option<BodyContract> {
     match (method, path) {
-        (&Method::POST, p)
-            if p.ends_with("/messages") || p.ends_with("/steer") || p.ends_with("/follow-up") =>
-        {
+        (&Method::POST, p) if p.ends_with("/messages") => {
             Some(BodyContract::Required(&["message"]))
         }
         (&Method::POST, p) if p.ends_with("/tool-approval") => {
@@ -388,6 +389,44 @@ pub(super) async fn handle(
             )
             .await;
         }
+    }
+    if request.method() == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            action,
+        ] = segments.as_slice()
+        && matches!(*action, "steer" | "follow-up")
+        && matches!(&original_state, Original::Disabled)
+    {
+        let (parts, body) = request.into_parts();
+        let raw_body = to_bytes(body, steer::BODY_LIMIT)
+            .await
+            .ok()
+            .map(|bytes| bytes.to_vec());
+        let live_resource = registry.resource_for(session).await;
+        let integrations: &[&str] = if storage.integrations.contains(&"gitlab") {
+            &["github", "gitlab"]
+        } else {
+            &["github"]
+        };
+        return steer::handle(
+            &storage.pool,
+            integrations,
+            steer::SteerRequest {
+                controller_id: controller,
+                session_id: session,
+                follow_up: *action == "follow-up",
+                live_resource: live_resource.as_deref(),
+                raw_body,
+                headers: &parts.headers,
+            },
+        )
+        .await;
     }
     let (parts, body) = request.into_parts();
     if parts.method == Method::POST
