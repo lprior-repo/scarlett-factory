@@ -208,37 +208,20 @@ if (!native) {
       "tool_suspended",
       "agent_end",
     ]);
-    assert.equal(armed.terminal.type, "tool_approval_required");
-    log("ask_user_parked", {
+    assert.equal(armed.terminal.type, "tool_suspended");
+    log("ask_user_suspended", {
       terminal: {
         type: armed.terminal.type,
         toolCallId: armed.terminal.toolCallId,
         toolName: armed.terminal.toolName,
+        runId: armed.terminal.runId,
         frameTypes: armed.frames.map((frame) => frame.type),
       },
     });
 
-    const approve = await json("toolApprovalApproveAskUser", `${sessionPath}/tool-approval`, {
-      toolCallId: armed.terminal.toolCallId,
-      approved: true,
-    });
-    log("ask_user_approval_approve", { status: approve.status, body: approve.body });
-
-    const { frames, terminal } = await readUntil(live, ["tool_suspended", "agent_end"]);
-    assert.equal(terminal.type, "tool_suspended");
-    log("ask_user_suspended", {
-      terminal: {
-        type: terminal.type,
-        toolCallId: terminal.toolCallId,
-        toolName: terminal.toolName,
-        runId: terminal.runId,
-        frameTypes: frames.map((frame) => frame.type),
-      },
-    });
-
     const resume = await json("toolSuspensionResume", `${sessionPath}/tool-suspension`, {
-      toolCallId: terminal.toolCallId,
-      runId: terminal.runId,
+      toolCallId: armed.terminal.toolCallId,
+      runId: armed.terminal.runId,
       resumeData: "yes",
     });
     log("tool_suspension_resume", { status: resume.status, body: resume.body });
