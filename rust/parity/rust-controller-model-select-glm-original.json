@@ -1,0 +1,460 @@
+{
+  "requests": [
+    {
+      "name": "setup_live",
+      "status": 200,
+      "contentType": "application/json",
+      "bodyText": "{\"controllerId\":\"code\",\"sessionId\":\"ms-live\",\"resourceId\":\"local\",\"threadId\":\"ms-live-thread\"}",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "ms-live",
+        "resourceId": "local",
+        "threadId": "ms-live-thread"
+      }
+    },
+    {
+      "name": "select_known_model",
+      "status": 200,
+      "contentType": "application/json",
+      "bodyText": "{\"ok\":true}",
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "select_unknown_model",
+      "status": 200,
+      "contentType": "application/json",
+      "bodyText": "{\"ok\":true}",
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "select_thinking_high",
+      "status": 200,
+      "contentType": "application/json",
+      "bodyText": "{\"ok\":true}",
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "select_thinking_off",
+      "status": 200,
+      "contentType": "application/json",
+      "bodyText": "{\"ok\":true}",
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "select_reselect_same",
+      "status": 200,
+      "contentType": "application/json",
+      "bodyText": "{\"ok\":true}",
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "select_empty_object",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"modelId\",\"message\":\"Invalid input: expected string, received undefined\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "modelId",
+            "message": "Invalid input: expected string, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_invalid_model_number",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"modelId\",\"message\":\"Invalid input: expected string, received number\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "modelId",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_invalid_model_bool",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"modelId\",\"message\":\"Invalid input: expected string, received boolean\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "modelId",
+            "message": "Invalid input: expected string, received boolean"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_invalid_thinking_number",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"thinkingLevel\",\"message\":\"Invalid option: expected one of \\\"off\\\"|\\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"xhigh\\\"|\\\"max\\\"\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "thinkingLevel",
+            "message": "Invalid option: expected one of \"off\"|\"low\"|\"medium\"|\"high\"|\"xhigh\"|\"max\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_invalid_thinking_value",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"thinkingLevel\",\"message\":\"Invalid option: expected one of \\\"off\\\"|\\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"xhigh\\\"|\\\"max\\\"\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "thinkingLevel",
+            "message": "Invalid option: expected one of \"off\"|\"low\"|\"medium\"|\"high\"|\"xhigh\"|\"max\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_null_thinking",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"thinkingLevel\",\"message\":\"Invalid option: expected one of \\\"off\\\"|\\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"xhigh\\\"|\\\"max\\\"\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "thinkingLevel",
+            "message": "Invalid option: expected one of \"off\"|\"low\"|\"medium\"|\"high\"|\"xhigh\"|\"max\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_multiple_issues",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"modelId\",\"message\":\"Invalid input: expected string, received boolean\"},{\"field\":\"thinkingLevel\",\"message\":\"Invalid option: expected one of \\\"off\\\"|\\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"xhigh\\\"|\\\"max\\\"\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "modelId",
+            "message": "Invalid input: expected string, received boolean"
+          },
+          {
+            "field": "thinkingLevel",
+            "message": "Invalid option: expected one of \"off\"|\"low\"|\"medium\"|\"high\"|\"xhigh\"|\"max\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_no_body",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received undefined\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_empty_json_body",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received undefined\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_malformed_json",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"body\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_malformed_text_plain",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received undefined\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_plain_content_type_json",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received undefined\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_array_body",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received array\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_string_body",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"body\",\"message\":\"Unexpected token 's', \\\"str\\\" is not valid JSON\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Unexpected token 's', \"str\" is not valid JSON"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_number_body",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received number\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_null_body",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"root\",\"message\":\"Invalid input: expected object, received null\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_cold",
+      "status": 200,
+      "contentType": "application/json",
+      "bodyText": "{\"ok\":true}",
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "select_cold_thinking",
+      "status": 200,
+      "contentType": "application/json",
+      "bodyText": "{\"ok\":true}",
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "select_foreign",
+      "status": 404,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Session not found\"}",
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "select_never_started",
+      "status": 404,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"No session \\\"ms-never\\\" has been started. Create it with POST /agent-controller/:controllerId/sessions first.\"}",
+      "body": {
+        "error": "No session \"ms-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "select_unknown_controller",
+      "status": 404,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"agent controller \\\"unknown\\\" not found\"}",
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "select_unknown_controller_invalid_body",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"modelId\",\"message\":\"Invalid input: expected string, received undefined\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "modelId",
+            "message": "Invalid input: expected string, received undefined"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_malformed_unknown_controller",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid request body\",\"issues\":[{\"field\":\"body\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}]}",
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_query_scope",
+      "status": 400,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"Invalid query parameters\",\"issues\":[{\"field\":\"sessionScope\",\"message\":\"sessionScope was removed; address the session by sessionId\"}]}",
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select_remote_origin",
+      "status": 401,
+      "contentType": "application/json",
+      "bodyText": "{\"error\":\"unauthorized\"}",
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "select_empty_session",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "bodyText": "404 Not Found",
+      "body": null
+    }
+  ],
+  "threads_before": [
+    {
+      "id": "ms-cold-thread",
+      "resourceId": "local",
+      "title": "Cold model selection",
+      "metadata": {}
+    },
+    {
+      "id": "ms-foreign-thread",
+      "resourceId": "foreign-synthetic",
+      "title": "Foreign synthetic",
+      "metadata": {
+        "currentModelId": "synthetic/before"
+      }
+    }
+  ],
+  "threads_after": [
+    {
+      "id": "ms-cold-thread",
+      "resourceId": "local",
+      "title": "Cold model selection",
+      "metadata": {
+        "thinkingLevel": "medium",
+        "currentModelId": "synthetic/cold2",
+        "modelPersistenceVersion": 2
+      }
+    },
+    {
+      "id": "ms-foreign-thread",
+      "resourceId": "foreign-synthetic",
+      "title": "Foreign synthetic",
+      "metadata": {
+        "currentModelId": "synthetic/before"
+      }
+    },
+    {
+      "id": "ms-live-thread",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "thinkingLevel": "off",
+        "currentModelId": "synthetic/thinking",
+        "modelPersistenceVersion": 2
+      }
+    }
+  ]
+}
