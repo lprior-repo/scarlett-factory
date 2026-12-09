@@ -2,13 +2,12 @@
 //!
 //! Ported: metric-group and interval configuration, the in-process counter/timing
 //! aggregator with its per-tick record budget, intake sweep metrics, and sandbox phase
-//! and command labels. Runtime-coupled pieces (process/Postgres/Redis collectors, sandbox
-//! start instrumentation, session first-output timing, the process-global metrics handle)
-//! are not in this crate; see `rust/MAP.md`.
+//! and command labels.
 
 mod config;
 mod intake;
 mod metrics;
+mod process;
 mod sandbox;
 
 pub use config::{
@@ -17,6 +16,10 @@ pub use config::{
 };
 pub use intake::{IntakeSweeps, SweepResult, keep_intake_source, record_intake_event};
 pub use metrics::{Collector, Emitted, FactoryMetrics, Labels, Sink, TickReport, labels};
+pub use process::{
+    CpuLimitInput, CpuSnapshot, CpuUsageDelta, EventLoopSnapshot, MemorySnapshot, ProcessBaseline,
+    ProcessCollector, ProcessSnapshot, ProcessSource, cpu_limit_cores,
+};
 pub use sandbox::{
     command_step_label, record_sandbox_command, record_workspace_phase, workspace_phase_label,
 };
