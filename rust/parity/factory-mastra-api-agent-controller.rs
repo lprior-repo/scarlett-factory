@@ -19,6 +19,8 @@ mod workspace;
 mod mode;
 #[path = "factory-controller-om-read-glm.rs"]
 mod om_read;
+#[path = "factory-controller-state-write-glm.rs"]
+mod state_write;
 
 #[path = "factory-controller-permissions-read-glm.rs"]
 mod permissions_read;
@@ -91,16 +93,17 @@ fn body_contract(method: &Method, path: &str) -> Option<BodyContract> {
 fn validation_failure(contract: BodyContract, body: Option<&Value>) -> Option<Value> {
     let issue = |field: &str, message: String| json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]});
     let Some(Value::Object(object)) = body else {
+        let received = body.map_or("undefined", json_kind);
         return Some(issue(
             "root",
-            "Invalid input: expected object, received undefined".to_owned(),
+            format!("Invalid input: expected object, received {received}"),
         ));
     };
     match contract {
         BodyContract::Required(fields) => fields.iter().find_map(|field| {
             let valid = object.get(*field).is_some_and(|value| match *field {
-                "approved" => value.is_boolean(),
-                "resumeData" | "state" => true,
+                "resumeData" => true,
+                "state" => value.is_object(),
                 _ => value.is_string(),
             });
             (!valid).then(|| {
@@ -134,7 +137,8 @@ fn json_kind(value: &Value) -> &'static str {
 fn expected_kind(field: &str) -> &'static str {
     match field {
         "approved" => "boolean",
-        "resumeData" | "state" => "object",
+        "resumeData" => "object",
+        "state" => "record",
         _ => "string",
     }
 }
@@ -520,6 +524,28 @@ pub(super) async fn handle(
             mode::method_not_found()
         };
     }
+    if parts.method == Method::PUT
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "state",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return state_write::handle(
+            &storage,
+            &registry,
+            controller,
+            session,
+            parsed_body.as_ref(),
+            &parts.headers,
+        )
+        .await;
+    }
     if segments.get(3).is_some_and(|id| *id != "code") {
         let id = segments.get(3).copied().map_or("", |value| value);
         return native_json(
@@ -537,4 +563,55 @@ pub(super) async fn handle(
         (StatusCode::NOT_FOUND, session_not_started(session_id))
     };
     native_json(status, error, &parts.headers)
+}
+#[cfg(test)]
+mod state_write_replay_tests {
+    use super::{body_contract, validation_failure};
+    use axum::http::Method;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn invalid_state_requests_match_original_capture() -> Result<(), Box<dyn std::error::Error>> {
+        let capture = serde_json::from_str::<Value>(include_str!(
+            "factory-controller-state-write-glm-original.json"
+        ))?;
+        let requests = capture
+            .get("requests")
+            .and_then(Value::as_array)
+            .ok_or_else(|| std::io::Error::other("capture has no requests"))?;
+        let route = "/api/agent-controller/code/sessions/state-write-live/state";
+        let contract = body_contract(&Method::PUT, route)
+            .ok_or_else(|| std::io::Error::other("state route has no body contract"))?;
+        [
+            ("state-missing", Some(json!({}))),
+            ("state-null", Some(json!({"state":null}))),
+            ("state-boolean", Some(json!({"state":false}))),
+            ("state-number", Some(json!({"state":1}))),
+            ("state-string", Some(json!({"state":"x"}))),
+            ("state-array", Some(json!({"state":[]}))),
+            ("root-null", Some(Value::Null)),
+            ("root-array", Some(json!([]))),
+            ("state-empty-body", None),
+        ]
+        .into_iter()
+        .try_for_each(|(name, input)| {
+            let request = requests
+                .iter()
+                .find(|request| request.get("name").and_then(Value::as_str) == Some(name))
+                .ok_or_else(|| std::io::Error::other(format!("missing capture case {name}")))?;
+            let status = request.get("status").and_then(Value::as_u64);
+            assert_eq!(status, Some(400), "{name}");
+            let expected = request
+                .get("body")
+                .cloned()
+                .ok_or_else(|| std::io::Error::other(format!("missing body for {name}")))?;
+            assert_eq!(
+                validation_failure(contract, input.as_ref()),
+                Some(expected),
+                "{name}"
+            );
+            Ok::<(), Box<dyn std::error::Error>>(())
+        })?;
+        Ok(())
+    }
 }
