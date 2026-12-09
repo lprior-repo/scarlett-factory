@@ -47,6 +47,12 @@ if [[ ${1:-} == --inner ]]; then
 INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES ('lifecycle-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now());
 SQL
+  if [[ $CASE_SET == model-selection ]]; then
+    psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
+INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+VALUES ('lifecycle-model-cold','local','Cold model selection','{"currentModeId":"build","currentModelId":"synthetic/before","modelPersistenceVersion":2,"thinkingLevel":"low","customTag":"untouched"}',now() - interval '1 day',now() - interval '1 day');
+SQL
+  fi
   if [[ $CASE_SET == streams ]]; then
     psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
 INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
@@ -83,7 +89,7 @@ SQL
   exit
 fi
 
-app=$(realpath -e -- "${1:?usage: capture-controller-lifecycle.sh SHIPPED_FACTORY_APP [NATIVE_BINARY] [thread-lists|streams]}")
+app=$(realpath -e -- "${1:?usage: capture-controller-lifecycle.sh SHIPPED_FACTORY_APP [NATIVE_BINARY] [thread-lists|streams|model-selection]}")
 binary=${2:-}
 case_set=${3:-}
 if [[ -n $binary ]]; then

@@ -80,66 +80,135 @@ impl Registry {
         storage: &ProjectReads,
         session_id: &str,
     ) -> Result<Option<Arc<Events>>, CreateError> {
-        let pool = &storage.pool;
-        let integrations = integrations(storage);
         let mut sessions = self.shard(session_id).lock().await;
-        let live = sessions.get_mut(session_id);
-        let resource = authorize(pool, integrations, Some(session_id), None, live.as_deref())
-            .await?
-            .ok_or(CreateError::Denied)?;
-        if let Some(live) = live {
-            if let Some(events) = &live.stream {
-                return Ok(Some(Arc::clone(events)));
-            }
-            let snapshot = Snapshot::load(pool, &resource, &live.thread)
-                .await?
-                .ok_or(CreateError::Denied)?;
-            let events = stream::events(snapshot);
-            live.stream = Some(Arc::clone(&events));
-            return Ok(Some(events));
-        }
-        let mut connection = pool.acquire().await?;
-        let row = match lookup_thread(&mut connection, session_id, &resource).await? {
-            Some(row) => Some(row),
-            None => latest_thread(&mut connection, &resource, &Map::new()).await?,
+        let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
+            return Ok(None);
         };
-        drop(connection);
-        let Some(row) = row else { return Ok(None) };
-        if row.resource_id != resource {
-            return Err(CreateError::Denied);
+        if let Some(events) = &session.stream {
+            return Ok(Some(Arc::clone(events)));
         }
-        let thread = row.id;
-        model_context::check_authority(
-            pool,
-            LOCAL,
-            model_context::Address {
-                session: session_id,
-                resource: &resource,
-                thread: &thread,
-            },
-            integrations,
-        )
-        .await??;
-        let snapshot = Snapshot::load(pool, &resource, &thread)
+        let snapshot = Snapshot::load(&storage.pool, &session.resource, &session.thread)
             .await?
             .ok_or(CreateError::Denied)?;
         let events = stream::events(snapshot);
-        sessions.insert(
-            session_id.to_owned(),
-            Session {
-                resource,
-                thread,
-                tags: Map::new(),
-                stream: Some(Arc::clone(&events)),
-            },
-        );
+        session.stream = Some(Arc::clone(&events));
         Ok(Some(events))
+    }
+
+    pub(super) async fn select_model(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+        model: &str,
+        thinking: Option<&str>,
+    ) -> Result<bool, CreateError> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let hydrate = !sessions.contains_key(session_id);
+        let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
+            return Ok(false);
+        };
+        let fields = match thinking {
+            Some(level) => {
+                json!({"currentModelId":model,"modelPersistenceVersion":2,"thinkingLevel":level})
+            }
+            None => json!({"currentModelId":model,"modelPersistenceVersion":2}),
+        };
+        let metadata = sqlx::query_scalar::<_, Value>(
+            r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
+            UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
+                THEN metadata ELSE '{}'::jsonb END)
+                || (CASE WHEN $4 AND jsonb_typeof(metadata->'observationThreshold') IS DISTINCT FROM 'number'
+                    THEN '{"observationThreshold":30000}'::jsonb ELSE '{}'::jsonb END)
+                || (CASE WHEN $4 AND jsonb_typeof(metadata->'reflectionThreshold') IS DISTINCT FROM 'number'
+                    THEN '{"reflectionThreshold":40000}'::jsonb ELSE '{}'::jsonb END)
+                || $3::jsonb,
+                "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
+            FROM stamp WHERE id = $1 AND "resourceId" = $2 RETURNING metadata"#,
+        )
+        .bind(&session.thread)
+        .bind(&session.resource)
+        .bind(fields)
+        .bind(hydrate)
+        .fetch_optional(&storage.pool)
+        .await?
+        .ok_or(CreateError::Denied)?;
+        if let Some(events) = &session.stream {
+            let mut changed = json!({"type":"model_changed","modelId":model});
+            if let Some(level) = metadata.get("thinkingLevel").and_then(Value::as_str)
+                && let Some(level) = super::model::thinking_level(level)
+            {
+                changed["thinkingLevel"] = json!(level);
+            }
+            if let Some(level) = thinking {
+                stream::publish_model_events(
+                    events,
+                    [super::model::state_changed(level, &metadata), changed],
+                );
+            } else {
+                stream::publish_model_events(events, [changed]);
+            }
+        }
+        Ok(true)
     }
 
     fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
         let index = (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize;
         &self.shards[index]
     }
+}
+
+async fn resume_session<'a>(
+    sessions: &'a mut HashMap<String, Session>,
+    storage: &ProjectReads,
+    session_id: &str,
+) -> Result<Option<&'a mut Session>, CreateError> {
+    let pool = &storage.pool;
+    let integrations = integrations(storage);
+    let live = sessions.get(session_id);
+    let resource = authorize(pool, integrations, Some(session_id), None, live)
+        .await?
+        .ok_or(CreateError::Denied)?;
+    let candidate = if live.is_some() {
+        None
+    } else {
+        let mut connection = pool.acquire().await?;
+        let row = match lookup_thread(&mut connection, session_id, &resource).await? {
+            Some(row) => Some(row),
+            None => latest_thread(&mut connection, &resource, &Map::new()).await?,
+        };
+        let Some(row) = row else { return Ok(None) };
+        if row.resource_id != resource {
+            return Err(CreateError::Denied);
+        }
+        Some(row.id)
+    };
+    let thread = live
+        .map(|session| session.thread.as_str())
+        .or(candidate.as_deref())
+        .ok_or(CreateError::Denied)?;
+    model_context::check_authority(
+        pool,
+        LOCAL,
+        model_context::Address {
+            session: session_id,
+            resource: &resource,
+            thread,
+        },
+        integrations,
+    )
+    .await??;
+    if let Some(thread) = candidate {
+        sessions.insert(
+            session_id.to_owned(),
+            Session {
+                resource,
+                thread,
+                tags: Map::new(),
+                stream: None,
+            },
+        );
+    }
+    Ok(sessions.get_mut(session_id))
 }
 
 fn integrations(storage: &ProjectReads) -> &'static [&'static str] {

@@ -322,6 +322,15 @@ where
         frames: &EventFrames,
         now: Instant,
     ) -> Result<usize, SessionSseError> {
+        self.publish_with(event, |_| std::slice::from_ref(frames), now)
+    }
+
+    pub fn publish_with<I: AsRef<[EventFrames]>>(
+        &self,
+        event: &E,
+        project: impl FnOnce(&S) -> I,
+        now: Instant,
+    ) -> Result<usize, SessionSseError> {
         let (subscribers, delivered) = {
             let mut state = lock(&self.state);
             if state.shutdown {
@@ -329,16 +338,20 @@ where
             }
             prune_subscribers(&mut state.subscribers)?;
             (self.reducer)(&mut state.snapshot, event);
+            let frames = project(&state.snapshot);
+            let frames = frames.as_ref();
             let subscribers = Arc::clone(&state.subscribers);
             let delivered = subscribers
                 .iter()
                 .filter_map(Weak::upgrade)
                 .map(|subscriber| {
                     let mut queue = lock(&subscriber);
-                    match frames.for_view(queue.view) {
-                        Some(frame) if queue.enqueue(frame, now, true) => 1,
-                        _ => 0,
-                    }
+                    let view = queue.view;
+                    frames
+                        .iter()
+                        .filter_map(|frame| frame.for_view(view))
+                        .filter(|frame| queue.enqueue(frame, now, true))
+                        .count()
                 })
                 .sum();
             (subscribers, delivered)

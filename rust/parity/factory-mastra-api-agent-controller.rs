@@ -9,6 +9,9 @@ mod threads;
 #[path = "factory-mastra-api-agent-controller-stream.rs"]
 mod stream;
 
+#[path = "factory-mastra-api-agent-controller-model.rs"]
+mod model;
+
 use std::sync::Arc;
 
 use axum::{
@@ -337,6 +340,28 @@ pub(super) async fn handle(
     let parsed_body = raw_body
         .as_ref()
         .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "model",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return model::select(
+            &registry,
+            &storage,
+            controller,
+            session,
+            parsed_body.as_ref(),
+            &parts.headers,
+        )
+        .await;
+    }
     if let Some(contract) = contract
         && let Some(error) = validation_failure(contract, parsed_body.as_ref())
     {

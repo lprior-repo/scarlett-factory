@@ -39,9 +39,7 @@ if (process.argv[2] === "thread-lists") {
   await record("resource_thread_list", sessions+"/local/threads", undefined, withoutDates);
   await record("foreign_thread_list", sessions+"/lifecycle-foreign-thread/threads", undefined);
 }
-if (process.argv[2] === "streams") {
-  const path = sessions+"/lifecycle-host/stream";
-  const stream = async (name, url, frames) => {
+async function stream(name, url, frames, afterConnect) {
     const response = await fetch(base + url, {
       headers:{accept:"text/event-stream",origin:base},
       signal:AbortSignal.timeout(5000),
@@ -68,12 +66,35 @@ if (process.argv[2] === "streams") {
         const frame = pending.slice(0,end);
         pending = pending.slice(end+2);
         body.push(frame.startsWith("data: ") ? JSON.parse(frame.slice(6)) : frame);
+        if (body.length === 1 && afterConnect) await afterConnect();
       }
     } finally {
       await reader.cancel();
     }
     rows.push({name,status:response.status,headers,body});
-  };
+}
+if (process.argv[2] === "model-selection") {
+  const modelPath = sessions+"/lifecycle-host/model";
+  await stream("model_live_stream", sessions+"/lifecycle-host/stream?displayState=false", 5, async () => {
+    await record("model_undeclared_custom", modelPath, {modelId:"custom/synthetic/not-declared"});
+    await record("model_with_thinking_level", modelPath, {modelId:"synthetic/next",thinkingLevel:"high"});
+    await record("model_preserves_thinking_level", modelPath, {modelId:"synthetic/keep-high"});
+  });
+  await stream("model_alias_stream", sessions+"/lifecycle-first/stream?displayState=false", 2, async () => {
+    await record("model_other_alias", sessions+"/lifecycle-first/model", {modelId:"synthetic/other-alias"});
+  });
+  await record("model_cold_exact", sessions+"/lifecycle-model-cold/model", {modelId:"synthetic/cold"});
+  await record("model_invalid_level", modelPath, {modelId:"unused/invalid",thinkingLevel:"impossible"});
+  await record("model_invalid_type", modelPath, {modelId:"unused/invalid",thinkingLevel:7});
+  await record("model_null_level", modelPath, {modelId:"unused/invalid",thinkingLevel:null});
+  await record("model_missing_fields", modelPath, {});
+  await record("model_multiple_issues", modelPath, {modelId:false,thinkingLevel:7});
+  await record("model_absent", sessions+"/lifecycle-missing/model", {modelId:"synthetic/absent"});
+  await record("model_foreign", sessions+"/lifecycle-foreign-thread/model", {modelId:"synthetic/foreign"});
+  await record("model_unknown_controller", "/api/agent-controller/unknown/sessions/lifecycle-host/model", {modelId:"synthetic/unknown"});
+}
+if (process.argv[2] === "streams") {
+  const path = sessions+"/lifecycle-host/stream";
   await stream("stream_default", path, 2);
   await stream("stream_full", path+"?displayState=true", 2);
   await stream("stream_lean", path+"?displayState=false", 1);

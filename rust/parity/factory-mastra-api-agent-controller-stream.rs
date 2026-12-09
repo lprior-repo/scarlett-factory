@@ -10,7 +10,7 @@ use factory_stream::session_sse::{
     EventFrames, SessionSseFanout, SessionSseSubscription, SseFrame, SseMessage, SseView,
 };
 use futures_util::stream;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::{ProjectReads, Registry, controller_not_found, native_json, session_not_started};
@@ -23,24 +23,43 @@ pub(super) use display::Snapshot;
 
 type Bootstrap = Arc<Snapshot>;
 pub(super) type Events = SessionSseFanout<
+    Option<Bootstrap>,
     Bootstrap,
-    Bootstrap,
-    fn(&mut Bootstrap, &Bootstrap),
+    fn(&mut Bootstrap, &Option<Bootstrap>),
     fn(&Bootstrap, SseView) -> Vec<SseMessage>,
 >;
 
 pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
     Arc::new(Events::new(
         Arc::new(snapshot),
-        Arc::clone_from,
+        |current, next| {
+            if let Some(next) = next {
+                Arc::clone_from(current, next);
+            }
+        },
         |snapshot, view| snapshot.bootstrap(view),
     ))
 }
 
 pub(super) fn rebind(events: &Events, snapshot: Snapshot) {
     let frames = EventFrames::with_views(snapshot.full(), None);
-    if let Err(error) = events.publish(&Arc::new(snapshot), &frames, Instant::now()) {
+    if let Err(error) = events.publish(&Some(Arc::new(snapshot)), &frames, Instant::now()) {
         tracing::debug!(%error, "controller stream thread rebind not delivered");
+    }
+}
+
+pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value; N]) {
+    let raw = raw.map(|event| EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))));
+    if let Err(error) = events.publish_with(
+        &None,
+        |snapshot| {
+            raw.into_iter()
+                .flat_map(|event| [event, EventFrames::with_views(snapshot.full(), None)])
+                .collect::<Vec<_>>()
+        },
+        Instant::now(),
+    ) {
+        tracing::debug!(%error, "controller model events not delivered");
     }
 }
 
