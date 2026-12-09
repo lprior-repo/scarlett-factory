@@ -46,14 +46,17 @@ summary="${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/summa
 replay_only=${SCARLETT_REPLAY_ONLY:-}
 run_root=$(mktemp -d "$TMPDIR/scarlett-all-replays.XXXXXX")
 : > "$summary"
-mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
+mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/logs" "$run_root/output" "$run_root/lab"
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
-CARGO_INCREMENTAL=0 cargo build -q --target-dir "$run_root/target" --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks
-feed_checks_bin="$run_root/target/debug/factory-feed-checks"
+feed_checks_bin=
+if [[ -z $replay_only || ",$replay_only," == *,replay-factory-work-item-patch.sh,* ]]; then
+  CARGO_INCREMENTAL=0 cargo build -q --target-dir "$run_root/target" --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks
+  feed_checks_bin="$run_root/target/debug/factory-feed-checks"
+fi
 lab="$run_root/lab/original"
 mkdir "$lab"
 # A writable directory tree with links to the read-only shipped source files.
@@ -139,7 +142,10 @@ start_server() {
 
 prepare_template() {
   initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null || return
-  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  if ! pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k /tmp" -l "$RUN_ROOT/postgres.log" start >/dev/null; then
+    cat "$RUN_ROOT/postgres.log" >&2
+    return 1
+  fi
   createdb -h 127.0.0.1 -p 54339 -U factory "$template_db" || return
   # Let the shipped Node app create the exact schema expected by its replay scripts.
   start_server 4111 "$RUN_ROOT/schema-warmup.log" env -u SCARLETT_PARITY_NATIVE_ONLY -u SCARLETT_PARITY_DISPOSABLE_DB \
