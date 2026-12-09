@@ -83,7 +83,7 @@ if [[ ${1:-} == --inner ]]; then
     dropdb -h 127.0.0.1 -p "${pg_port}" -U factory scarlett_rust_parity
     createdb -h 127.0.0.1 -p "${pg_port}" -U factory scarlett_rust_parity
     capture native
-    diff -u <(jq -cS . "$LAB/original-full.json") <(jq -cS . "$LAB/native-full.json") || true
+    diff -u <(jq -cS . "$LAB/original-full.json") <(jq -cS . "$LAB/native-full.json") || { echo "controller model-select replay diverged from the original" >&2; exit 1; }
     printf "Matched %s controller model select cases against the original.\n" \
       "$(jq '.requests | length' "$LAB/native-full.json")"
   fi
