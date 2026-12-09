@@ -362,6 +362,28 @@ pub(super) async fn handle(
         )
         .await;
     }
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "threads",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        return lifecycle::create_thread(
+            &registry,
+            &storage,
+            controller,
+            session,
+            raw_body.as_deref(),
+            &parts.headers,
+        )
+        .await;
+    }
     if let Some(contract) = contract
         && let Some(error) = validation_failure(contract, parsed_body.as_ref())
     {

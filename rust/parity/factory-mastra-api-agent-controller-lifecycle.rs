@@ -23,6 +23,11 @@ use crate::units::{
     hono_decode_component,
 };
 
+#[path = "factory-controller-thread-create-glm.rs"]
+mod thread_create;
+
+pub(in crate::units) use thread_create::handle as create_thread;
+
 const LOCK_STRIPES: usize = 64;
 const DEFAULT_BUILD_MODEL: &str = "openai/gpt-5.6-sol";
 const LOCAL: &str = "local";

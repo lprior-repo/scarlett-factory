@@ -1,0 +1,885 @@
+{
+  "window": {
+    "before": "2026-12-09T11:24:37Z",
+    "after": "2026-12-09T11:24:37Z"
+  },
+  "requests": [
+    {
+      "name": "setup_host",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "thread-create-glm-host",
+        "resourceId": "local",
+        "threadId": "thread-create-glm-first"
+      }
+    },
+    {
+      "name": "active_before",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "thread-create-glm-host",
+        "resourceId": "local",
+        "threadId": "thread-create-glm-first"
+      }
+    },
+    {
+      "name": "list_before",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "thread-create-glm-first",
+            "title": "",
+            "tags": {
+              "team": "synthetic"
+            },
+            "updatedAt": "2026-12-09T11:24:37.601Z",
+            "state": "idle"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_empty_body",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.643Z",
+        "updatedAt": "2026-12-09T11:24:37.643Z"
+      }
+    },
+    {
+      "name": "create_untitled",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.653Z",
+        "updatedAt": "2026-12-09T11:24:37.653Z"
+      }
+    },
+    {
+      "name": "create_titled",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Synthetic created",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.662Z",
+        "updatedAt": "2026-12-09T11:24:37.662Z"
+      }
+    },
+    {
+      "name": "active_after_titled",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "thread-create-glm-host",
+        "resourceId": "local",
+        "threadId": "2e3cfa59-2d42-40e6-ae27-410aae5aa5c4"
+      }
+    },
+    {
+      "name": "list_after_creates",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "2e3cfa59-2d42-40e6-ae27-410aae5aa5c4",
+            "title": "Synthetic created",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.671Z",
+            "state": "idle"
+          },
+          {
+            "id": "f0e0cbb0-d5fe-4cf3-8b0b-3d0154827e41",
+            "title": "",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.657Z",
+            "state": "idle"
+          },
+          {
+            "id": "3733ec29-6f98-42d9-9c46-384342f10659",
+            "title": "",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.648Z",
+            "state": "idle"
+          },
+          {
+            "id": "thread-create-glm-first",
+            "title": "",
+            "tags": {
+              "team": "synthetic"
+            },
+            "updatedAt": "2026-12-09T11:24:37.601Z",
+            "state": "idle"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_unknown_fields",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Keep unknown",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.679Z",
+        "updatedAt": "2026-12-09T11:24:37.679Z"
+      }
+    },
+    {
+      "name": "create_title_null",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_title_number",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_title_array",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_title_object",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received object"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_body_array",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_body_string",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_body_null",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_body_number",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_body_boolean",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received boolean"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_scope_removed",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_missing_session",
+      "status": 404,
+      "body": {
+        "error": "No session \"thread-create-glm-missing\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "create_foreign_thread",
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "create_self_resource",
+      "status": 500,
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "create_unknown_controller",
+      "status": 404,
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "create_unknown_controller_twice",
+      "status": 404,
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "create_encoded_controller",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Encoded",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.721Z",
+        "updatedAt": "2026-12-09T11:24:37.721Z"
+      }
+    },
+    {
+      "name": "create_encoded_session",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Encoded session",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.727Z",
+        "updatedAt": "2026-12-09T11:24:37.727Z"
+      }
+    },
+    {
+      "name": "create_absent_invalid_body",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_absent_bad_root",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_absent_removed_scope",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_foreign_invalid_body",
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "create_unknown_invalid_body",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_unknown_bad_root",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "root",
+            "message": "Invalid input: expected object, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_unknown_removed_scope",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_scope_and_bad_body",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_scope_empty_value",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_scope_no_equals",
+      "status": 400,
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_self_invalid_body",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "title",
+            "message": "Invalid input: expected string, received number"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_malformed_json",
+      "status": 400,
+      "body": {
+        "error": "Invalid request body",
+        "issues": [
+          {
+            "field": "body",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "create_resource_alias",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Alias",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.759Z",
+        "updatedAt": "2026-12-09T11:24:37.759Z"
+      }
+    },
+    {
+      "name": "create_aliased_state",
+      "status": 404,
+      "body": "404 Not Found"
+    },
+    {
+      "name": "create_peer_private",
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "model_then_create_host",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "create_after_model",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "After model",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.786Z",
+        "updatedAt": "2026-12-09T11:24:37.786Z"
+      }
+    },
+    {
+      "name": "create_final",
+      "status": 200,
+      "body": {
+        "id": "<uuid>",
+        "title": "Final",
+        "resourceId": "local",
+        "createdAt": "2026-12-09T11:24:37.792Z",
+        "updatedAt": "2026-12-09T11:24:37.792Z"
+      }
+    },
+    {
+      "name": "active_final",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "thread-create-glm-host",
+        "resourceId": "local",
+        "threadId": "1959c38c-ebea-47c7-a035-618eb4bea5b9"
+      }
+    },
+    {
+      "name": "active_alias_final",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "local",
+        "resourceId": "local",
+        "threadId": "f14ee474-eb96-46c2-ad8f-0d0774d1cc19"
+      }
+    },
+    {
+      "name": "active_peer_final",
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "list_final",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "1959c38c-ebea-47c7-a035-618eb4bea5b9",
+            "title": "Final",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.801Z",
+            "state": "idle"
+          },
+          {
+            "id": "a72a0504-453a-48cb-8617-762b9036d252",
+            "title": "After model",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.789Z",
+            "state": "idle"
+          },
+          {
+            "id": "24194024-8783-43ce-804d-900be966cf11",
+            "title": "Encoded session",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.776Z",
+            "state": "idle"
+          },
+          {
+            "id": "f14ee474-eb96-46c2-ad8f-0d0774d1cc19",
+            "title": "Alias",
+            "tags": {
+              "factorySessionId": "local"
+            },
+            "updatedAt": "2026-12-09T11:24:37.769Z",
+            "state": "idle"
+          },
+          {
+            "id": "448852b2-b7b3-4185-98a8-152a4ce77a17",
+            "title": "Encoded",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.724Z",
+            "state": "idle"
+          },
+          {
+            "id": "1da140c8-e442-47b4-bf01-bc7f3dc0af8d",
+            "title": "Keep unknown",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.688Z",
+            "state": "idle"
+          },
+          {
+            "id": "2e3cfa59-2d42-40e6-ae27-410aae5aa5c4",
+            "title": "Synthetic created",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.671Z",
+            "state": "idle"
+          },
+          {
+            "id": "f0e0cbb0-d5fe-4cf3-8b0b-3d0154827e41",
+            "title": "",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.657Z",
+            "state": "idle"
+          },
+          {
+            "id": "3733ec29-6f98-42d9-9c46-384342f10659",
+            "title": "",
+            "tags": {
+              "team": "synthetic",
+              "factorySessionId": "thread-create-glm-host"
+            },
+            "updatedAt": "2026-12-09T11:24:37.648Z",
+            "state": "idle"
+          },
+          {
+            "id": "thread-create-glm-first",
+            "title": "",
+            "tags": {
+              "team": "synthetic"
+            },
+            "updatedAt": "2026-12-09T11:24:37.601Z",
+            "state": "idle"
+          }
+        ]
+      }
+    }
+  ],
+  "threads": [
+    {
+      "id": "thread-create-glm-foreign",
+      "resourceId": "foreign-synthetic",
+      "title": "Foreign synthetic",
+      "metadata": {},
+      "createdAtZ": "2026-12-09T11:24:21.086Z",
+      "updatedAtZ": "2026-12-09T11:24:21.086Z",
+      "createdAtIsZ": false,
+      "updatedAtIsZ": false
+    },
+    {
+      "id": "thread-create-glm-peer",
+      "resourceId": "peer-user",
+      "title": "Peer private synthetic",
+      "metadata": {},
+      "createdAtZ": "2026-12-09T11:24:21.086Z",
+      "updatedAtZ": "2026-12-09T11:24:21.086Z",
+      "createdAtIsZ": false,
+      "updatedAtIsZ": false
+    },
+    {
+      "id": "thread-create-glm-self",
+      "resourceId": "thread-create-glm-self",
+      "title": "Self resource synthetic",
+      "metadata": {},
+      "createdAtZ": "2026-12-09T11:24:21.086Z",
+      "updatedAtZ": "2026-12-09T11:24:21.086Z",
+      "createdAtIsZ": false,
+      "updatedAtIsZ": false
+    },
+    {
+      "id": "thread-create-glm-first",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.601Z",
+      "updatedAtZ": "2026-12-09T11:24:37.601Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "thread-create-glm-host",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.643Z",
+      "updatedAtZ": "2026-12-09T11:24:37.648Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "thread-create-glm-host",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.653Z",
+      "updatedAtZ": "2026-12-09T11:24:37.657Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Synthetic created",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "thread-create-glm-host",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.662Z",
+      "updatedAtZ": "2026-12-09T11:24:37.671Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Keep unknown",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "thread-create-glm-host",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.679Z",
+      "updatedAtZ": "2026-12-09T11:24:37.688Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Encoded",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "thread-create-glm-host",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.721Z",
+      "updatedAtZ": "2026-12-09T11:24:37.724Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Encoded session",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "synthetic/after-model",
+        "factorySessionId": "thread-create-glm-host",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.727Z",
+      "updatedAtZ": "2026-12-09T11:24:37.776Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Alias",
+      "metadata": {
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "local",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.759Z",
+      "updatedAtZ": "2026-12-09T11:24:37.769Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "After model",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "thread-create-glm-host",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.786Z",
+      "updatedAtZ": "2026-12-09T11:24:37.789Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    },
+    {
+      "id": "<uuid>",
+      "resourceId": "local",
+      "title": "Final",
+      "metadata": {
+        "team": "synthetic",
+        "ownerId": "mastra-code",
+        "createdBy": "mastra-code",
+        "currentModeId": "build",
+        "currentModelId": "openai/gpt-5.6-sol",
+        "factorySessionId": "thread-create-glm-host",
+        "modelPersistenceVersion": 2
+      },
+      "createdAtZ": "2026-12-09T11:24:37.792Z",
+      "updatedAtZ": "2026-12-09T11:24:37.801Z",
+      "createdAtIsZ": true,
+      "updatedAtIsZ": true
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "thread-create-glm-peer",
+      "user_id": "peer-user",
+      "org_id": "local"
+    }
+  ]
+}
