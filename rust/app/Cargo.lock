@@ -691,6 +691,7 @@ dependencies = [
  "factory-feed",
  "mastra-sessions",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
