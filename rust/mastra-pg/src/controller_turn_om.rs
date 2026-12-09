@@ -1,15 +1,3 @@
-//! Scoped per-thread observational memory records for factory controller turns.
-//!
-//! This module owns the narrow observational-memory slice of the pinned live
-//! controller capture: first-turn record initialization, pending message token
-//! persistence, and raw `om_status` session-event reconstruction.
-//!
-//! Native mirrors:
-//! - `@mastra/pg` `PostgresStorage.getObservationalMemory` /
-//!   `initializeObservationalMemory` / `setPendingMessageTokens`
-//! - `@mastra/core` `AgentController.loadOMProgress`
-//! - `@mastra/memory` `BaseMessageStore.countMessagesAsync` / `countMessage`
-
 use indexmap::IndexMap;
 use serde_json::{Number, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
@@ -18,22 +6,17 @@ use thiserror::Error;
 use crate::controller_turn_messages::TurnScope;
 use crate::js_json::parse_js;
 use crate::js_value::{JsValue, js_str, js_stringify, js_text, truthy};
+use crate::memory_threads::THREADS;
 
-/// Native `OM_TABLE`, schema-qualified.
 pub const OBSERVATIONAL_MEMORY_TABLE: &str = "public.mastra_observational_memory";
 
-/// Native `OM_GENERATION_ORDER`: newest generation first, then oldest record.
 const OM_GENERATION_ORDER: &str = r#""generationCount" DESC, "createdAt" ASC, id ASC"#;
 
-/// Native `OM_MAX_HEAD_HOPS`.
 const OM_MAX_HEAD_HOPS: usize = 3;
 
-/// Native fallback thresholds in `loadOMProgress`.
 const DEFAULT_MESSAGE_THRESHOLD: f64 = 30_000.0;
 const DEFAULT_REFLECTION_THRESHOLD: f64 = 40_000.0;
 
-/// Shared projection. Timezone-aware columns are read exactly as native
-/// `parseOMRow` reads them; naive `lastBufferedAtTime` is wall-time-as-UTC.
 const OM_RECORD_COLUMNS: &str = r#"id, "lookupKey", scope, "resourceId", "threadId", "originType",
     "activeObservations", "activeObservationsPendingUpdate", "generationCount",
     "totalTokensObserved", "observationTokenCount", "pendingMessageTokens",
@@ -47,9 +30,6 @@ const OM_RECORD_COLUMNS: &str = r#"id, "lookupKey", scope, "resourceId", "thread
     to_char("createdAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
     to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at"#;
 
-/// First-turn insert. Native binds `crypto.randomUUID()` and one `Date` for
-/// all four timestamp columns; SQL equivalents are `gen_random_uuid()` and
-/// `now()` (statement-stable).
 const FIRST_TURN_INSERT: &str = r#"INSERT INTO public.mastra_observational_memory (
     id, "lookupKey", scope, "resourceId", "threadId",
     "activeObservations", "activeObservationsPendingUpdate",
@@ -75,16 +55,22 @@ RETURNING id, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 pub enum ControllerTurnOmError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    #[error("Observational memory scope requires nonempty thread and resource ids")]
+    ScopeRequired,
+    #[error("Mastra thread {thread_id} not found")]
+    ThreadNotFound { thread_id: String },
+    #[error("Mastra thread {thread_id} belongs to resource {resource_id}, not the scoped resource")]
+    ThreadResourceMismatch { thread_id: String, resource_id: String },
     #[error("Observational memory record {id} not found")]
     RecordNotFound { id: String },
     #[error("Observational memory record {id} is superseded but no live head was found")]
     HeadMissing { id: String },
+    #[error("Observational memory record {record_id} belongs to thread {:?} resource {resource_id}", thread_id.as_deref().unwrap_or(""))]
+    RecordScopeMismatch { record_id: String, thread_id: Option<String>, resource_id: String },
     #[error("Observational memory record {id} stores invalid JSON in {column}")]
     InvalidJson { id: String, column: &'static str },
 }
 
-/// A parsed observational memory record. Field semantics mirror native
-/// `parseOMRow`, including the falsy-to-zero / falsy-to-absent conversions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObservationalMemoryRecord {
     pub id: String,
@@ -121,7 +107,6 @@ pub struct ObservationalMemoryRecord {
 }
 
 impl ObservationalMemoryRecord {
-    /// Native `getOMKey`: thread records key by thread, resource records by resource.
     pub fn lookup_key(&self) -> String {
         match self.thread_id.as_deref().filter(|id| !id.is_empty()) {
             Some(thread_id) => format!("thread:{thread_id}"),
@@ -130,8 +115,6 @@ impl ObservationalMemoryRecord {
     }
 }
 
-/// First-turn record initialization inputs, mirroring native
-/// `initializeObservationalMemory` input fields.
 #[derive(Clone, Copy, Debug)]
 pub struct OmRecordInit<'a> {
     pub scope: &'a str,
@@ -139,58 +122,80 @@ pub struct OmRecordInit<'a> {
     pub observed_timezone: &'a str,
 }
 
-/// Initializes or returns the live first observational memory record of one
-/// scope, serialized by the native lookup-key advisory lock. Native
-/// `initializeObservationalMemory` reuses an existing row instead of rewriting.
 pub async fn first_turn_record(
     pool: &PgPool,
     scope: TurnScope<'_>,
     init: &OmRecordInit<'_>,
 ) -> Result<ObservationalMemoryRecord, ControllerTurnOmError> {
+    require_scope(scope)?;
     let lookup_key = om_lookup_key(scope);
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!("{OBSERVATIONAL_MEMORY_TABLE}:{lookup_key}"))
         .execute(&mut *tx)
         .await?;
-    if let Some(row) = latest_record_row(&mut tx, &lookup_key).await? {
+    lock_thread_row(&mut tx, scope).await?;
+    if let Some(row) = scoped_record_row(&mut tx, &lookup_key, scope).await? {
         let record = record_from_row(&row)?;
         tx.commit().await?;
         return Ok(record);
+    }
+    if let Some(row) = latest_record_row(&mut tx, &lookup_key).await? {
+        return Err(ControllerTurnOmError::RecordScopeMismatch {
+            record_id: row.try_get("id")?,
+            thread_id: row.try_get("threadId")?,
+            resource_id: row.try_get::<Option<String>, _>("resourceId")?.unwrap_or_default(),
+        });
     }
     let record = insert_first_turn_record(&mut tx, scope, &lookup_key, init).await?;
     tx.commit().await?;
     Ok(record)
 }
 
-/// Persists the measured pending message token count of one record. Native
-/// `setPendingMessageTokens` locks the record, resolves the live head, and
-/// updates the head row.
 pub async fn persist_pending_message_tokens(
     pool: &PgPool,
+    scope: TurnScope<'_>,
     record_id: &str,
     token_count: i64,
 ) -> Result<(), ControllerTurnOmError> {
+    require_scope(scope)?;
+    let lookup_key = om_lookup_key(scope);
     let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{OBSERVATIONAL_MEMORY_TABLE}:{lookup_key}"))
+        .execute(&mut *tx)
+        .await?;
+    lock_thread_row(&mut tx, scope).await?;
     let row = lock_record_row(&mut tx, record_id)
         .await?
         .ok_or_else(|| ControllerTurnOmError::RecordNotFound { id: record_id.to_owned() })?;
-    let target_id = resolve_live_head_id(&mut tx, &row).await?;
+    let row_thread: Option<String> = row.try_get("threadId")?;
+    let row_resource: Option<String> = row.try_get("resourceId")?;
+    if row_thread.as_deref() != Some(scope.thread_id)
+        || row_resource.as_deref() != Some(scope.resource_id)
+    {
+        return Err(ControllerTurnOmError::RecordScopeMismatch {
+            record_id: record_id.to_owned(),
+            thread_id: row_thread,
+            resource_id: row_resource.unwrap_or_default(),
+        });
+    }
+    let target_id = resolve_live_head_id(&mut tx, &row, scope).await?;
     sqlx::query(&format!(
         "UPDATE {OBSERVATIONAL_MEMORY_TABLE} SET \"pendingMessageTokens\" = $1, \
-         \"updatedAt\" = now(), \"updatedAtZ\" = now() WHERE id = $2"
+         \"updatedAt\" = now(), \"updatedAtZ\" = now() \
+         WHERE id = $2 AND \"threadId\" = $3 AND \"resourceId\" = $4"
     ))
     .bind(token_count)
     .bind(target_id)
+    .bind(scope.thread_id)
+    .bind(scope.resource_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Reconstructs the raw `om_status` session event from a durable record.
-/// Key order and values mirror native `loadOMProgress` exactly, including the
-/// hardcoded `projectedMessageRemoval: 0` and literal `stepNumber: 0`.
 pub fn om_status_event(record: &ObservationalMemoryRecord, thread_id: &str) -> JsValue {
     let chunks = get_buffered_chunks(record);
     let pending_tokens = record.pending_message_tokens as f64;
@@ -279,12 +284,54 @@ pub fn om_status_event(record: &ObservationalMemoryRecord, thread_id: &str) -> J
     ])
 }
 
-fn om_lookup_key(scope: TurnScope<'_>) -> String {
-    if scope.thread_id.is_empty() {
-        format!("resource:{}", scope.resource_id)
-    } else {
-        format!("thread:{}", scope.thread_id)
+fn require_scope(scope: TurnScope<'_>) -> Result<(), ControllerTurnOmError> {
+    if scope.thread_id.is_empty() || scope.resource_id.is_empty() {
+        return Err(ControllerTurnOmError::ScopeRequired);
     }
+    Ok(())
+}
+
+fn om_lookup_key(scope: TurnScope<'_>) -> String {
+    format!("thread:{}", scope.thread_id)
+}
+
+async fn lock_thread_row(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: TurnScope<'_>,
+) -> Result<(), ControllerTurnOmError> {
+    let sql = format!("SELECT \"resourceId\" FROM {THREADS} WHERE id = $1 FOR UPDATE");
+    let row = sqlx::query(&sql).bind(scope.thread_id).fetch_optional(&mut **tx).await?;
+    let Some(row) = row else {
+        return Err(ControllerTurnOmError::ThreadNotFound {
+            thread_id: scope.thread_id.to_owned(),
+        });
+    };
+    let thread_resource: String = row.try_get("resourceId")?;
+    if thread_resource != scope.resource_id {
+        return Err(ControllerTurnOmError::ThreadResourceMismatch {
+            thread_id: scope.thread_id.to_owned(),
+            resource_id: thread_resource,
+        });
+    }
+    Ok(())
+}
+
+async fn scoped_record_row(
+    tx: &mut Transaction<'_, Postgres>,
+    lookup_key: &str,
+    scope: TurnScope<'_>,
+) -> Result<Option<PgRow>, ControllerTurnOmError> {
+    let sql = format!(
+        "SELECT {OM_RECORD_COLUMNS} FROM {OBSERVATIONAL_MEMORY_TABLE} \
+         WHERE \"lookupKey\" = $1 AND \"threadId\" = $2 AND \"resourceId\" = $3 \
+         ORDER BY {OM_GENERATION_ORDER} LIMIT 1"
+    );
+    Ok(sqlx::query(&sql)
+        .bind(lookup_key)
+        .bind(scope.thread_id)
+        .bind(scope.resource_id)
+        .fetch_optional(&mut **tx)
+        .await?)
 }
 
 async fn latest_record_row(
@@ -308,11 +355,10 @@ async fn lock_record_row(
     Ok(sqlx::query(&sql).bind(id).fetch_optional(&mut **tx).await?)
 }
 
-/// Native `resolveLiveOMRow`, returning the live head id. Hops past
-/// `OM_MAX_HEAD_HOPS` without a locked head raise the native error text.
 async fn resolve_live_head_id(
     tx: &mut Transaction<'_, Postgres>,
     row: &PgRow,
+    scope: TurnScope<'_>,
 ) -> Result<String, ControllerTurnOmError> {
     let mut current_id: String = row.try_get("id")?;
     let mut lookup_key: String = row.try_get("lookupKey")?;
@@ -337,6 +383,17 @@ async fn resolve_live_head_id(
         };
         let locked =
             locked.ok_or_else(|| ControllerTurnOmError::HeadMissing { id: current_id.clone() })?;
+        let head_thread: Option<String> = locked.try_get("threadId")?;
+        let head_resource: Option<String> = locked.try_get("resourceId")?;
+        if head_thread.as_deref() != Some(scope.thread_id)
+            || head_resource.as_deref() != Some(scope.resource_id)
+        {
+            return Err(ControllerTurnOmError::RecordScopeMismatch {
+                record_id: locked.try_get("id")?,
+                thread_id: head_thread,
+                resource_id: head_resource.unwrap_or_default(),
+            });
+        }
         current_id = locked.try_get("id")?;
         lookup_key = locked.try_get("lookupKey")?;
         superseded_by = locked.try_get("supersededBy")?;
@@ -351,13 +408,12 @@ async fn insert_first_turn_record(
     lookup_key: &str,
     init: &OmRecordInit<'_>,
 ) -> Result<ObservationalMemoryRecord, ControllerTurnOmError> {
-    let thread_id = (!scope.thread_id.is_empty()).then(|| scope.thread_id.to_owned());
     let config_json = js_stringify(&JsValue::from(init.config));
     let row = sqlx::query(FIRST_TURN_INSERT)
         .bind(lookup_key)
         .bind(init.scope)
         .bind(scope.resource_id)
-        .bind(thread_id)
+        .bind(scope.thread_id)
         .bind(config_json)
         .bind((!init.observed_timezone.is_empty()).then(|| init.observed_timezone.to_owned()))
         .fetch_one(&mut **tx)
@@ -367,8 +423,6 @@ async fn insert_first_turn_record(
     Ok(fresh_record(id, created_at, scope, init))
 }
 
-/// Client-side record construction, native-faithful: initialization returns
-/// the record it built, not a re-read.
 fn fresh_record(
     id: String,
     created_at: String,
@@ -378,7 +432,7 @@ fn fresh_record(
     ObservationalMemoryRecord {
         id,
         scope: init.scope.to_owned(),
-        thread_id: (!scope.thread_id.is_empty()).then(|| scope.thread_id.to_owned()),
+        thread_id: Some(scope.thread_id.to_owned()),
         resource_id: scope.resource_id.to_owned(),
         updated_at: created_at.clone(),
         created_at,
@@ -481,7 +535,6 @@ fn boolean_column(row: &PgRow, column: &str) -> Result<bool, ControllerTurnOmErr
     Ok(row.try_get::<Option<bool>, _>(column)?.unwrap_or(false))
 }
 
-/// Native `row.config ? (string ? JSON.parse : row) : {}` for TEXT config.
 fn parse_config(raw: &str, id: &str) -> Result<JsValue, ControllerTurnOmError> {
     if raw.is_empty() {
         return Ok(JsValue::Object(IndexMap::new()));
@@ -490,7 +543,6 @@ fn parse_config(raw: &str, id: &str) -> Result<JsValue, ControllerTurnOmError> {
         .ok_or_else(|| ControllerTurnOmError::InvalidJson { id: id.to_owned(), column: "config" })
 }
 
-/// Native `row.x ? (parse ? row : void 0) : void 0` for JSON columns.
 fn json_column(value: &Option<Value>) -> Option<JsValue> {
     match value {
         Some(Value::Null) | None => None,
@@ -508,7 +560,6 @@ fn config_threshold(config: &JsValue, group: &str, field: &str, fallback: f64) -
     get_threshold(value, fallback)
 }
 
-/// Native `getThreshold`: falsy falls back; numbers pass; objects use `.max`.
 fn get_threshold(value: Option<&JsValue>, fallback: f64) -> f64 {
     match value {
         Some(v @ JsValue::Number(number)) if truthy(v) => number.as_f64().unwrap_or(fallback),
@@ -520,7 +571,6 @@ fn get_threshold(value: Option<&JsValue>, fallback: f64) -> f64 {
     }
 }
 
-/// Native `getBufferedChunks`: array passthrough, JSON-string parse, else empty.
 fn get_buffered_chunks(record: &ObservationalMemoryRecord) -> Vec<JsValue> {
     match record.buffered_observation_chunks.as_ref() {
         Some(JsValue::Array(items)) => items.clone(),
@@ -543,7 +593,6 @@ fn js_number(value: &JsValue) -> Option<f64> {
     }
 }
 
-/// Integer-valued JS numbers serialize as integers; otherwise pass through.
 fn js_num(value: f64) -> JsValue {
     if value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0 {
         JsValue::Number(Number::from(value as i64))
@@ -560,4 +609,3 @@ fn js_obj(entries: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsValue
             .collect(),
     )
 }
-
