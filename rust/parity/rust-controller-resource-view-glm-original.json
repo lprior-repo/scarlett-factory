@@ -1,0 +1,115 @@
+{
+  "requests": [
+    {
+      "name": "resources_cold",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "resourceIds": [
+          "foreign-synthetic",
+          "local",
+          "resource-alpha",
+          "resource-beta"
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "resources_live",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "resourceIds": [
+          "foreign-synthetic",
+          "local",
+          "resource-alpha",
+          "resource-beta"
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "resources_never",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "No session \"res-view-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      },
+      "raw": null
+    },
+    {
+      "name": "resources_foreign",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "Session not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "resources_unknown_controller",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "resources_removed_scope",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "resources_bad_origin",
+      "status": 401,
+      "contentType": "application/json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "raw": null
+    }
+  ],
+  "after": [
+    {
+      "id": "res-view-alpha",
+      "resourceId": "resource-alpha",
+      "forkedSubagent": null
+    },
+    {
+      "id": "res-view-beta",
+      "resourceId": "resource-beta",
+      "forkedSubagent": null
+    },
+    {
+      "id": "res-view-cold",
+      "resourceId": "local",
+      "forkedSubagent": null
+    },
+    {
+      "id": "res-view-foreign",
+      "resourceId": "foreign-synthetic",
+      "forkedSubagent": null
+    },
+    {
+      "id": "res-view-forked",
+      "resourceId": "resource-forked-only",
+      "forkedSubagent": true
+    },
+    {
+      "id": "res-view-live",
+      "resourceId": "local",
+      "forkedSubagent": null
+    }
+  ]
+}
