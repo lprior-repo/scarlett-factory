@@ -10,7 +10,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use futures_util::TryStreamExt;
-use reqwest::{Client, RequestBuilder, Response};
+use reqwest::{
+    Client, RequestBuilder, Response, Url,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::runtime::Builder;
 use tokio::sync::Notify;
@@ -124,8 +127,8 @@ impl StubClock {
 }
 
 struct PostRequest {
-    url: String,
-    headers: BTreeMap<String, String>,
+    url: Url,
+    headers: HeaderMap,
     body: String,
     stream_cancel: Option<Arc<AtomicBool>>,
 }
@@ -191,8 +194,8 @@ impl HttpTransport {
 
     pub(crate) fn post(
         &self,
-        url: &str,
-        headers: &BTreeMap<String, String>,
+        url: Url,
+        headers: HeaderMap,
         body: &str,
         stream_cancel: Option<Arc<AtomicBool>>,
     ) -> Result<HttpResponse, TransportError> {
@@ -205,8 +208,8 @@ impl HttpTransport {
 
     fn post_until(
         &self,
-        url: &str,
-        headers: &BTreeMap<String, String>,
+        url: Url,
+        headers: HeaderMap,
         body: &str,
         stream_cancel: Option<Arc<AtomicBool>>,
         deadline: RequestDeadline,
@@ -225,8 +228,8 @@ impl HttpTransport {
         let (reply, response) = mpsc::sync_channel(1);
         let command = Command {
             request: PostRequest {
-                url: url.to_owned(),
-                headers: headers.clone(),
+                url,
+                headers,
                 body: body.to_owned(),
                 stream_cancel: stream_cancel.clone(),
             },
@@ -268,13 +271,55 @@ impl HttpTransport {
 impl HttpTransport {
     fn post_with_deadline(
         &self,
-        url: &str,
-        headers: &BTreeMap<String, String>,
+        url: Url,
+        headers: HeaderMap,
         body: &str,
         stream_cancel: Option<Arc<AtomicBool>>,
         deadline: RequestDeadline,
     ) -> Result<HttpResponse, TransportError> {
         self.post_until(url, headers, body, stream_cancel, deadline)
+    }
+}
+
+/// A resolved HTTP target: the final request URL plus the headers every
+/// request to it carries. Providers resolve it once and reuse it for
+/// streaming text answers and buffered answers alike.
+pub struct ResolvedEndpoint {
+    url: Url,
+    headers: HeaderMap,
+}
+
+impl ResolvedEndpoint {
+    /// Resolves `base_url` joined with `path` into the final request URL,
+    /// starting from an empty header map.
+    pub fn resolve(base_url: &str, path: &str) -> Result<Self, FactoryError> {
+        let url = Url::parse(&format!("{}{path}", base_url.trim_end_matches('/')))
+            .map_err(|error| FactoryError::new(format!("provider endpoint: {error}")))?;
+        Ok(Self {
+            url,
+            headers: HeaderMap::new(),
+        })
+    }
+
+    /// Sets one request header, replacing any earlier value for `name`.
+    pub fn with_header(mut self, name: HeaderName, value: HeaderValue) -> Self {
+        self.headers.insert(name, value);
+        self
+    }
+
+    /// The final request URL.
+    pub fn url(&self) -> &Url {
+        &self.url
+    }
+
+    /// The headers every request to this endpoint carries.
+    pub fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    /// The endpoint URL for error reports, with any userinfo redacted.
+    pub fn redacted_url(&self) -> String {
+        redact_url_credentials(self.url.as_str())
     }
 }
 
@@ -587,11 +632,7 @@ async fn run_request(client: &Client, command: Command) {
         deliver_error(&reply, TransportError::Timeout("request/response"));
         return;
     }
-    let builder = headers
-        .iter()
-        .fold(client.post(url), |builder, (name, value)| {
-            builder.header(name.as_str(), value.as_str())
-        });
+    let builder = client.post(url).headers(headers);
     let response = match send_request(builder.body(body), stream_cancel.clone(), &deadline).await {
         Ok(response) => response,
         Err(error) => {
@@ -653,7 +694,7 @@ async fn send_request(
     };
     match response {
         Ok(Ok(response)) => Ok(response),
-        Ok(Err(error)) => Err(transport_error(&error.to_string())),
+        Ok(Err(error)) => Err(transport_error(&redacted_reqwest_error(&error))),
         Err(_) => Err(TransportError::Timeout("response headers")),
     }
 }
@@ -697,7 +738,9 @@ async fn read_buffered_body(
     cancel: Option<Arc<AtomicBool>>,
     deadline: &RequestDeadline,
 ) -> Result<String, TransportError> {
-    let stream = response.bytes_stream().map_err(|error| error.to_string());
+    let stream = response
+        .bytes_stream()
+        .map_err(|error| redacted_reqwest_error(&error));
     let body = stream.try_fold(Vec::new(), |mut body, chunk| async move {
         let next_len = body
             .len()
@@ -814,7 +857,7 @@ async fn forward_lines(
 ) {
     let byte_stream = response
         .bytes_stream()
-        .map_err(|error| io::Error::other(error.to_string()));
+        .map_err(|error| io::Error::other(redacted_reqwest_error(&error)));
     let mut reader = BufReader::new(StreamReader::new(byte_stream));
     loop {
         match read_line(&mut reader, &control).await {
@@ -959,6 +1002,33 @@ impl std::error::Error for TransportError {}
 
 fn transport_error(error: &str) -> TransportError {
     TransportError::Failure(FactoryError::new(format!("transport: {error}")))
+}
+
+fn redact_url_credentials(serialized: &str) -> String {
+    let Some(scheme_end) = serialized.find("://") else {
+        return serialized.to_owned();
+    };
+    let authority_start = scheme_end + "://".len();
+    let authority_end = serialized[authority_start..]
+        .find('/')
+        .map_or(serialized.len(), |offset| authority_start + offset);
+    match serialized[authority_start..authority_end].rfind('@') {
+        Some(at) => format!(
+            "{}{}{}",
+            &serialized[..authority_start],
+            &serialized[authority_start + at + 1..authority_end],
+            &serialized[authority_end..]
+        ),
+        None => serialized.to_owned(),
+    }
+}
+
+fn redacted_reqwest_error(error: &reqwest::Error) -> String {
+    let text = error.to_string();
+    match error.url() {
+        Some(url) => text.replace(url.as_str(), &redact_url_credentials(url.as_str())),
+        None => text,
+    }
 }
 
 #[cfg(test)]

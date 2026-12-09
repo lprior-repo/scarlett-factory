@@ -11,6 +11,7 @@ use std::fmt;
 pub mod approval_park;
 pub mod controller_chat;
 pub mod controller_rows;
+pub mod controller_title;
 pub mod controller_turn;
 pub mod credential_policy;
 pub mod default_model;
@@ -34,6 +35,8 @@ pub mod turn_loop;
 pub mod turn_messages;
 pub mod turn_tools;
 pub mod turn_wire;
+
+pub use http_transport::ResolvedEndpoint;
 
 /// An error a dependency reports, or a refusal the original throws.
 /// The message is the JavaScript error text, preserved verbatim.
