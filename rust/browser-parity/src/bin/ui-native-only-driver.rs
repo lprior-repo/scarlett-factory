@@ -163,6 +163,59 @@ fn verify_shortcut(driver: &ChromeDriver, client: &Client, session_id: &str) -> 
     Ok(())
 }
 
+fn capture_page(
+    driver: &ChromeDriver,
+    client: &Client,
+    session_id: &str,
+    path: &std::path::Path,
+) -> Res<()> {
+    let screenshot = driver_call(
+        driver,
+        client,
+        Method::GET,
+        &format!("/session/{session_id}/screenshot"),
+        None,
+    )?;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(screenshot.as_str().ok_or("missing page screenshot")?)?;
+    std::fs::write(path, png)?;
+    Ok(())
+}
+
+fn clear_fixture_board(project: &str) -> Res<()> {
+    if !env::var("PGHOST")?.starts_with('/') {
+        return Err("board fixture requires an isolated PostgreSQL socket".into());
+    }
+    let mut psql = Command::new("psql")
+        .args([
+            "-XqAt",
+            "--single-transaction",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-v",
+            &format!("project={project}"),
+            "-f",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut stdin = psql.stdin.take().ok_or("missing fixture SQL input")?;
+    stdin.write_all(
+        b"DELETE FROM factory_board_phases \
+          WHERE org_id = 'local' AND factory_project_id = :'project' AND board_key = 'work';\n\
+          DELETE FROM factory_boards \
+          WHERE org_id = 'local' AND factory_project_id = :'project' AND board_key = 'work' \
+          RETURNING board_key;\n",
+    )?;
+    drop(stdin);
+    let result = psql.wait_with_output()?;
+    if !result.status.success() || result.stdout != b"work\n" {
+        return Err("expected exactly one seeded Work board in the disposable fixture".into());
+    }
+    Ok(())
+}
+
 fn main() -> Res<()> {
     let args: Vec<String> = env::args().collect();
     let port: u16 = args[1].parse()?;
@@ -225,17 +278,8 @@ fn main() -> Res<()> {
         if *name == "home" {
             verify_onboarding(&driver, &client, session_id)?;
             verify_shortcut(&driver, &client, session_id)?;
-            let screenshot = driver_call(
-                &driver,
-                &client,
-                Method::GET,
-                &format!("/session/{session_id}/screenshot"),
-                None,
-            )?;
-            let png = base64::engine::general_purpose::STANDARD
-                .decode(screenshot.as_str().ok_or("missing onboarding screenshot")?)?;
             let path = std::path::Path::new(output).with_extension("png");
-            std::fs::write(&path, png)?;
+            capture_page(&driver, &client, session_id, &path)?;
             println!("Onboarding rendered: {}", path.display());
         } else if path.starts_with("/settings/") {
             verify_onboarding(&driver, &client, session_id)?;
@@ -333,6 +377,46 @@ fn main() -> Res<()> {
         "first factory Work board",
     )?;
     println!("Populated settings entry /settings/models opened the first factory Work board");
+    capture_page(
+        &driver,
+        &client,
+        session_id,
+        &std::path::Path::new(output).with_extension("populated.png"),
+    )?;
+
+    clear_fixture_board(first)?;
+    let catalog: Value = client
+        .get(format!("{projects_url}/{first}/boards"))
+        .send()?
+        .error_for_status()?
+        .json()?;
+    if !catalog["boards"].as_array().is_some_and(Vec::is_empty) {
+        return Err("native board fixture did not produce an empty catalog".into());
+    }
+    driver_call(
+        &driver,
+        &client,
+        Method::POST,
+        &format!("/session/{session_id}/url"),
+        Some(json!({ "url": format!("{base}/settings/models") })),
+    )?;
+    wait_for_page(
+        &driver,
+        &client,
+        session_id,
+        "return location.pathname === arguments[0] && document.querySelector('main h1')?.textContent?.trim() === 'No boards installed.' && !!document.querySelector('aside nav[aria-label=Boards]') && ![...document.querySelectorAll('aside a')].some(a => ['Routing', 'Board settings'].includes(a.textContent.trim()));",
+        json!([format!("/factories/{first}")]),
+        "empty factory index with the factory navigation",
+    )?;
+    capture_page(
+        &driver,
+        &client,
+        session_id,
+        &std::path::Path::new(output).with_extension("index.png"),
+    )?;
+    println!(
+        "Empty settings entry /settings/models opened /factories/{first} with no boards installed"
+    );
 
     driver_call(
         &driver,

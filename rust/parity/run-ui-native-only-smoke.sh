@@ -25,7 +25,8 @@ if [[ ${1:-} == --inner ]]; then
       sleep .2
     done
     curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null || { cat "$LAB/native.log" >&2; return 1; }
-    SCARLETT_PARITY_DISPOSABLE_DB=yes "$BP_BIN_DIR/ui-native-only-driver" 4127 "$LAB/requests.jsonl"
+    SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST="$LAB/pgsock" PGPORT=54339 PGUSER=factory \
+      PGDATABASE=scarlett_rust_parity "$BP_BIN_DIR/ui-native-only-driver" 4127 "$LAB/requests.jsonl"
     [[ -f $LAB/fallback.log && ! -s $LAB/fallback.log ]] || {
       printf 'Expected an empty Rust Anything fallback log: %s\n' "$LAB/fallback.log" >&2
       return 1
@@ -49,7 +50,7 @@ cargo build --locked --release --manifest-path "$BP_MANIFEST" --bin ui-native-on
 BP_BIN_DIR="$(cargo metadata --no-deps --format-version 1 --manifest-path "$BP_MANIFEST" | jq -er .target_directory)/release"
 [[ -x $BP_BIN_DIR/ui-native-only-driver && -x $BP_BIN_DIR/ui-native-only-report ]] || { echo "browser-parity bins missing in $BP_BIN_DIR" >&2; exit 2; }
 [[ -s $DIST/index.html ]] || { echo "UI distribution has no index.html: $DIST" >&2; exit 2; }
-for tool in bwrap initdb pg_ctl createdb curl setsid; do
+for tool in bwrap initdb pg_ctl createdb psql curl setsid; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
 done
 [[ -x /usr/bin/chromium && -x /usr/bin/chromedriver ]] || { echo 'Missing /usr/bin/chromium or /usr/bin/chromedriver' >&2; exit 2; }

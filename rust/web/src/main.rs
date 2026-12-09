@@ -322,16 +322,19 @@ fn Onboarding() -> Element {
 
 #[component]
 fn FactoryHome(project_id: String) -> Element {
-    let catalog = use_resource(use_reactive!(|project_id| api::catalog(project_id)));
-    match &*catalog.read() {
-        Some(Ok(boards)) => match boards.boards.first() {
+    let child = rsx! { FactoryIndex { project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: String::new(), child } }
+}
+
+#[component]
+fn FactoryIndex(project_id: String) -> Element {
+    let shell = use_context::<FactoryShellData>();
+    match &*shell.read() {
+        Some(Ok((_, catalog))) => match catalog.boards.first() {
             Some(board) => rsx! { Redirect { to: board_route(&project_id, &board.id, None) } },
-            None => {
-                rsx! { main { class: "center", h1 { "No boards" } Link { to: Route::Home {}, "Scarlett home" } } }
-            }
+            None => rsx! { main { class: "center", h1 { "No boards installed." } } },
         },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
-        None => rsx! { p { role: "status", "Loading boards…" } },
+        _ => rsx! {},
     }
 }
 
@@ -745,8 +748,10 @@ fn Sidebar(active: String) -> Element {
             }
             nav { aria_label: "Factory",
                 Link { to: Route::Overview { project_id: project.id.clone() }, "Overview" }
-                Link { to: intake_route(&project.id, &active), "Routing" }
-                Link { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None }, "Board settings" }
+                if !active.is_empty() {
+                    Link { to: intake_route(&project.id, &active), "Routing" }
+                    Link { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None }, "Board settings" }
+                }
                 Link { to: Route::Attention { project_id: project.id.clone() }, "Attention" }
                 if knowledge_enabled {
                     Link { to: Route::Knowledge { project_id: project.id.clone() }, "Knowledge" }
