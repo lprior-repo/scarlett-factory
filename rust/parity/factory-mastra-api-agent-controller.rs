@@ -44,6 +44,9 @@ mod thread_create;
 #[path = "factory-controller-thread-delete-glm.rs"]
 mod thread_delete;
 
+#[path = "factory-controller-goal-view-glm.rs"]
+mod goal_view;
+
 #[path = "factory-mastra-api-agent-controller-steer.rs"]
 mod steer;
 
@@ -479,6 +482,17 @@ pub(super) async fn handle(
         }
         if *leaf == "active" {
             return active_run::handle(original_state, request).await;
+        }
+        if *leaf == "goal" {
+            return goal_view::handle(
+                original_state,
+                storage,
+                &registry,
+                controller,
+                session,
+                request,
+            )
+            .await;
         }
     }
     if request.method() == Method::POST
