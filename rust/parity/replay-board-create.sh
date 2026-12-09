@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare guarded POST /boards with the original app and inspect its durable effects.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -17,7 +20,7 @@ while IFS=: read -r interface _; do
     [[ ${interface//[[:space:]]/} == lo ]] || { printf 'Use a loopback-only namespace.\n' >&2; exit 2; }
 done </proc/net/dev
 lab=$(realpath -e -- "$1") recorder=$(realpath -e -- "$2") candidate=$(realpath -e -- "$3")
-proof=$(mktemp -d "$lab/board-create-replay.XXXXXX")
+proof=$(mktemp -d "${TMPDIR:-/tmp}/board-create-replay.XXXXXX")
 printf 'Board creation recording: %s\n' "$proof"
 wrapper=$proof/native
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$wrapper"

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run inside the isolated PostgreSQL lab after bootstrapping and loading project-storage-fixtures.sql.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 
@@ -37,7 +40,7 @@ if [[ ! $index =~ $loader_pattern ]]; then
 fi
 loader=${BASH_REMATCH[2]}
 
-recording=$(mktemp -d "$lab/native-http-replay.XXXXXX")
+recording=$(mktemp -d "${TMPDIR:-/tmp}/native-http-replay.XXXXXX")
 inputs=$recording/inputs.jsonl
 cp -- "$source_dir/intake-inputs.jsonl" "$inputs"
 printf '%s\n' \

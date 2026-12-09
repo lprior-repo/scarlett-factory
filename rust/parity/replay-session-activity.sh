@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Cold local GET /session-activity oracle and native-only replay; loopback + disposable DB only.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
@@ -32,7 +35,7 @@ for env_file in "$lab"/.env*; do
     printf 'Refusing: original lab contains a runtime env file.\n' >&2; exit 2;
   }
 done
-recording=$(mktemp -d "$lab/session-activity-replay.XXXXXX")
+recording=$(mktemp -d "${TMPDIR:-/tmp}/session-activity-replay.XXXXXX")
 mkdir -p "$recording/home"
 printf 'Private cold session-activity replay: %s\n' "$recording"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory

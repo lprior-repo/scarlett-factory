@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run against the warmed, loopback-only Factory parity lab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -24,7 +27,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-proof=$(mktemp -d "$lab/factory-intake-route-reorder-replay.XXXXXX")
+proof=$(mktemp -d "${TMPDIR:-/tmp}/factory-intake-route-reorder-replay.XXXXXX")
 recording=$proof/http
 mkdir -- "$recording"
 printf 'Intake rule reorder replay: %s\n' "$proof"

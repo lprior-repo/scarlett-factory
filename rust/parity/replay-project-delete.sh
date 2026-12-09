@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Record the shipped local project-delete route and replay each scenario against a native candidate.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
@@ -26,7 +29,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-root=$(mktemp -d "$lab/project-delete-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/project-delete-replay.XXXXXX")
 printf 'Project delete recording: %s\n' "$root"
 wrapper=$root/run-native-only
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_SOURCE_CONTROL=github SCARLETT_PARITY_COLD_PROJECT_DELETES=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"

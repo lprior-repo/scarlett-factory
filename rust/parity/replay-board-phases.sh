@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Private board-phases oracle; run only in a loopback-only disposable parity lab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then echo "usage: $0 LAB RUST_ANYTHING FRONT_DOOR" >&2; exit 2; fi
@@ -18,7 +21,7 @@ for tool in ss psql curl jq realpath; do command -v "$tool" >/dev/null || { echo
 if ss -Hln 'sport = :4128' | grep -q .; then echo 'Refusing: TCP port 4128 is already occupied.' >&2; exit 2; fi
 lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpath -e -- "$3")
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-recording=$(mktemp -d "$lab/board-phases-oracle.XXXXXX")
+recording=$(mktemp -d "${TMPDIR:-/tmp}/board-phases-oracle.XXXXXX")
 for env_file in "$lab"/.env*; do
   [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { echo 'Refusing: original lab contains a runtime env file.' >&2; exit 2; }
 done

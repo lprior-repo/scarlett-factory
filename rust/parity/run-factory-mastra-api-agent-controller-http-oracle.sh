@@ -11,8 +11,12 @@ done
 for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+    run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 : "${SCARLETT_PARITY_PG_PORT:?set SCARLETT_PARITY_PG_PORT to the isolated PostgreSQL port}"
-lab=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-controller.XXXXXX")
+lab=$(mktemp -d "${TMPDIR:?missing capped scratch TMPDIR}/pg.XXXXXX")
 chmod 700 "$lab"
 trap 'rm -rf -- "$lab"; rmdir -- "$app/.mastra" "$app/src/mastra/public" 2>/dev/null || true' EXIT
 mkdir -p "$lab/home" "$lab/pgsock" "$lab/mastra" "$lab/public" "$app/.mastra" "$app/src/mastra/public"

@@ -4,7 +4,11 @@ set -euo pipefail
 modules=$(realpath -e -- "${1:?usage: $0 PINNED_NODE_MODULES NATIVE_TEST_BINARY}")
 tests=$(realpath -e -- "${2:?usage: $0 PINNED_NODE_MODULES NATIVE_TEST_BINARY}")
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-lab=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-session-policy.XXXXXXXX")
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+    run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
+lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
 trap 'rm -rf -- "$lab"' EXIT
 mkdir "$lab/home"
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \

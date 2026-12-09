@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run inside a warmed Factory lab's loopback-only namespace.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# < 3 || $# > 4)) || [[ ${4:---intake} != --intake && ${4:---intake} != --catalog ]]; then
@@ -24,7 +27,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-proof=$(mktemp -d "$lab/factory-intake-order-replay.XXXXXX")
+proof=$(mktemp -d "${TMPDIR:-/tmp}/factory-intake-order-replay.XXXXXX")
 printf 'Intake order replay: %s\n' "$proof"
 export TZ=UTC
 unset FACTORY_INTAKE_EVALUATOR SCARLETT_PARITY_NATIVE_ONLY

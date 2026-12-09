@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare original/native GitLab project identity reconciliation against synthetic loopback GitLab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 
 if (($# != 3)); then

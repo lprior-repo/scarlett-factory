@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare local project creation refusals, HTTP projections, seeded Work, and stored identities.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -24,7 +27,7 @@ for env_file in "$lab"/.env*; do
     [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { echo 'Refusing a lab with runtime env files.' >&2; exit 2; }
 done
 cd "$lab"
-proof=$(mktemp -d "$lab/project-create-replay.XXXXXX")
+proof=$(mktemp -d "${TMPDIR:-/tmp}/project-create-replay.XXXXXX")
 printf 'Project creation recording: %s\n' "$proof"
 wrapper=$proof/run-native-only
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$wrapper"

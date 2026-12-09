@@ -164,7 +164,11 @@ else
   for tool in bwrap initdb pg_ctl createdb dropdb curl npm node sha256sum; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
   done
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-unknown-route.XXXXXX")
+  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
   chmod 700 "$LAB"
   # Postgres rejects Unix socket paths over 107 bytes, so the socket dir stays short.
   PGSOCK=$(mktemp -d "${TMPDIR:-/tmp}/pgs.XXXXXX")

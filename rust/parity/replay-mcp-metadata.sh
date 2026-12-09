@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare the public MCP discovery document, not token verification or the tool endpoint.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "${0##*/}" >&2; exit 2; fi
 expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
@@ -17,7 +20,7 @@ for file in "$lab"/.env*; do
         echo 'Original lab has a runtime env file.' >&2; exit 2
     }
 done
-root=$(mktemp -d "$lab/mcp-metadata.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/mcp-metadata.XXXXXX")
 printf 'MCP metadata replay: %s\n' "$root"
 mkdir -p "$root/home" "$root/ui"
 cp -- "$lab/src/mastra/public/factory/index.html" "$root/ui/index.html"

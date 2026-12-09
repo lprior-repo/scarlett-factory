@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Replay the pinned GitLab subscriptions recordings and store-error oracle against the native candidate.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 
 if (($# != 2)); then
     printf 'usage: %s ORIGINAL_PROOF_DIR CANDIDATE\n' "${0##*/}" >&2

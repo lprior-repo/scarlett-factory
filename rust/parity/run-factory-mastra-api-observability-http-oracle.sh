@@ -52,7 +52,11 @@ if [[ ${1:-} == --inner ]]; then APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} RO
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-observability.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   mkdir -p "$LAB/tmp"
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-mastra-api-observability-http-oracle.sh" --inner
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev --setenv SCARLETT_PARITY_PG_PORT "${SCARLETT_PARITY_PG_PORT:?}" --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-mastra-api-observability-http-oracle.sh" --inner
 fi

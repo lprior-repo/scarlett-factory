@@ -47,8 +47,13 @@ if [[ ${1:-} == --inner ]]; then APP=${APP:?} LAB=${LAB:?} ROOT=${ROOT:?} run_in
   app=${1:?usage: record-webhook-ingress-original.sh SHIPPED_FACTORY_APP}
   APP=$(realpath -e -- "$app"); ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   for tool in bwrap initdb pg_ctl createdb psql curl jq npm openssl; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/webhook-ingress-record.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  LAB=$(mktemp -d "$TMPDIR/pg.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   openssl genrsa -out "$LAB/app-key.pem" 2048 2>/dev/null
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" /bin/bash "$ROOT/record-webhook-ingress-original.sh" --inner
-  printf 'LAB=%s\n' "$LAB"
+  evidence=${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}
+  cp -- "$LAB/"*.body "$LAB/"*.before "$LAB/"*.after "$LAB/original.log" "$LAB/pg.log" "$evidence"
+  printf 'Webhook evidence: %s\n' "$evidence"
 fi

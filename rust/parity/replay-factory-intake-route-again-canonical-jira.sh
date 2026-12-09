@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare original and native Route Again fill-only refresh for a canonical Jira origin.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 2)); then
@@ -23,7 +26,7 @@ done </proc/net/dev
 source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 lab=$(realpath -e -- "$1")
 native=$(realpath -e -- "$2")
-proof=$(mktemp -d "${TMPDIR:-$lab}/route-again-canonical-jira.XXXXXX")
+proof=$(mktemp -d "${TMPDIR:-/tmp}/route-again-canonical-jira.XXXXXX")
 printf 'Canonical Jira Route Again evidence: %s\n' "$proof"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' FACTORY_INTAKE_EVALUATOR=route-list
 base=http://127.0.0.1:43933

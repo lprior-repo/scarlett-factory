@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare the twelve pinned GitLab status recordings against the native candidate.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 
 if (($# != 3)); then
     printf 'usage: %s ORIGINAL_RECORDING_ROOT GITLAB_STATUS_FIXTURE CANDIDATE\n' "${0##*/}" >&2

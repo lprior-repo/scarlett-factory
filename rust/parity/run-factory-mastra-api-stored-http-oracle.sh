@@ -95,7 +95,11 @@ else
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-stored-agents.XXXXXX")
+  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null

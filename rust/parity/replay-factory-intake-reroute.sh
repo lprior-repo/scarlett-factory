@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare Factory's preview and direct placement effects against the original.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -23,7 +26,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-proof=$(mktemp -d "$lab/factory-intake-reroute-replay.XXXXXX")
+proof=$(mktemp -d "${TMPDIR:-/tmp}/factory-intake-reroute-replay.XXXXXX")
 printf 'Intake reroute replay: %s\n' "$proof"
 export TZ=UTC
 unset FACTORY_INTAKE_EVALUATOR SCARLETT_PARITY_NATIVE_ONLY

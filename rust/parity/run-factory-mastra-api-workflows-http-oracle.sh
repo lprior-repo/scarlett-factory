@@ -176,16 +176,22 @@ else
   for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
   done
-  FAKE_PROVIDER_SERVER=''
-  if [[ ${PROVIDER_MODE:-} == fake ]]; then FAKE_PROVIDER_SERVER=$("$ROOT/build-fake-provider.sh"); fi
+  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-workflows.XXXXXX")
   chmod 700 "$LAB"
-  mkdir -p "$LAB/home" "$LAB/mastra"
+  mkdir -p "$LAB/home" "$LAB/mastra" "$LAB/tmp"
+  FAKE_PROVIDER_SERVER=''
+  if [[ ${PROVIDER_MODE:-} == fake ]]; then
+    FAKE_PROVIDER_SERVER=$(CARGO_TARGET_DIR="$LAB/fake-provider-target" "$ROOT/build-fake-provider.sh")
+  fi
   SOCK="$LAB/sock"
   mkdir -p "$SOCK"
   trap 'rm -rf -- "$SOCK"' EXIT
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" --bind "$SOCK" "$SOCK" \
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" --bind "$SOCK" "$SOCK" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv ORACLE_RECORD_ONLY "${ORACLE_RECORD_ONLY:-}" --setenv INPUTS "${INPUTS:-factory-mastra-api-workflows-inputs.jsonl}" \

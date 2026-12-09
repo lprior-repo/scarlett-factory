@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare the shipped issue filing lifecycle without credentials or network access.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE (disposable lab only)\n' "$0" >&2; exit 2
 fi
@@ -11,7 +14,7 @@ lab=$(realpath -e -- "$1") candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
     [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
 done
-root=$(mktemp -d "$lab/work-item-source-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/work-item-source-replay.XXXXXX")
 printf 'Work item source replay: %s\n' "$root"
 mkdir "$root/home"
 export HOME="$root/home" TZ=UTC MASTRA_TELEMETRY_DISABLED=1

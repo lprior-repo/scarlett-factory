@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-PG_PORT=${SCARLETT_PARITY_PG_PORT:?}
+PG_PORT=${SCARLETT_PARITY_PG_PORT:-${PG_PORT:-}}
 set -euo pipefail
 
 run_inner() {
@@ -228,6 +228,7 @@ SQL
 }
 
 if [[ ${1:-} == --inner ]]; then
+  : "${PG_PORT:?missing isolated PostgreSQL port}"
   APP=${APP:?} LAB=${LAB:?} PROBE=${PROBE:?} run_inner
 else
   app=${1:?usage: run-factory-intake-catalog-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
@@ -242,9 +243,20 @@ else
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
   done
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-  # Postgres rejects Unix socket paths over 107 bytes; the lab path under the replay HOME is too long.
-  PGSOCK=$(mktemp -d /tmp/pgs.XXXXXX); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-intake-oracle.XXXXXX")
+  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  : "${SCARLETT_PARITY_PG_PORT:?set SCARLETT_PARITY_PG_PORT to the isolated PostgreSQL port}"
+  # Keep the socket directory capped, with a short name for PostgreSQL's Unix socket.
+  PGSOCK=$(mktemp -d "${TMPDIR:?missing capped scratch TMPDIR}/s.XXXXXX")
+  trap 'rm -rf -- "$PGSOCK"' EXIT
+  pg_socket="$PGSOCK/.s.PGSQL.$PG_PORT"
+  if ((${#pg_socket} >= 108)); then
+    printf 'PostgreSQL socket directory is too long: %s\n' "$PGSOCK" >&2
+    exit 2
+  fi
+  LAB=$(mktemp -d "$TMPDIR/pg.XXXXXX")
   printf 'Oracle scratch: %s\n' "$LAB" >&2
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/mastra" "$LAB/home/gh"
@@ -253,5 +265,6 @@ else
     --ro-bind / / --bind "$LAB" "$LAB" --bind "$PGSOCK" "$PGSOCK" --bind "$LAB/mastra" "$APP/.mastra" \
     --proc /proc --dev /dev --setenv PATH "$PATH" --setenv PG_PORT "$PG_PORT" --setenv PGSOCK "$PGSOCK" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv PROBE "$PROBE" --setenv LAB "$LAB" \
+    --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" \
     --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-intake-catalog-http-oracle.sh" --inner
 fi

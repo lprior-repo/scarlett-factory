@@ -74,8 +74,10 @@ if [[ ${1:-} == --inner ]]; then APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} RO
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P); [[ -x $binary ]] || exit 2
   for file in "$app"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || exit 2; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do command -v "$tool" >/dev/null || exit 2; done
-  # Postgres rejects Unix socket paths over 107 bytes; the lab path under the replay HOME is too long.
-  PGSOCK=$(mktemp -d /tmp/pgs.XXXXXX); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-gate.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/mastra" "$LAB/tmp"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" --bind "$PGSOCK" "$PGSOCK" --bind "$LAB/mastra" "$app/.mastra" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv PG_PORT "$PG_PORT" --setenv PGSOCK "$PGSOCK" --setenv HOME "$LAB/home" --setenv APP "$app" --setenv BINARY "$binary" --setenv LAB "$LAB" --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-mastra-api-gate-http-oracle.sh" --inner
+  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/tmp"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$app/.mastra" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv SCARLETT_PARITY_PG_PORT "$PG_PORT" --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" --setenv PGSOCK "$LAB/pgsock" --setenv HOME "$LAB/home" --setenv APP "$app" --setenv BINARY "$binary" --setenv LAB "$LAB" --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-mastra-api-gate-http-oracle.sh" --inner
 fi

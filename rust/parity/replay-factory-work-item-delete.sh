@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare the pinned Factory server with the native-only candidate in the disposable lab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
@@ -16,7 +19,7 @@ done </proc/net/dev
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 candidate=$(realpath -e -- "$2")
-root=$(mktemp -d "$lab/work-item-delete-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/work-item-delete-replay.XXXXXX")
 printf 'Work-item DELETE replay artifacts: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
 url=http://127.0.0.1:43764

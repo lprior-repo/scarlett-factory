@@ -5,6 +5,9 @@ if (($# != 4)); then
   printf 'Usage: %s LAB NATIVE_RUST_ANYTHING CANDIDATE DIOXUS_PUBLIC_DIR\n' "${0##*/}" >&2
   exit 2
 fi
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 if [[ -n ${SCARLETT_PARITY_REPO:-} ]]; then
   repo=$(realpath -e -- "$SCARLETT_PARITY_REPO")
 else
@@ -24,7 +27,7 @@ public_dir=$(realpath -e -- "$4")
 [[ -x $recorder ]] || { printf 'Rust Anything CLI is not executable: %s\n' "$recorder" >&2; exit 2; }
 [[ -x $candidate ]] || { printf 'Candidate is not executable: %s\n' "$candidate" >&2; exit 2; }
 [[ -f $public_dir/index.html ]] || { printf 'Dioxus public index.html is missing: %s\n' "$public_dir" >&2; exit 2; }
-for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid node npm rustc; do
+for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid node npm rustc ss shuf; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
 # Native registries are pinned to the locked package; a lab an online original refreshed would diverge.
@@ -46,9 +49,6 @@ cargo_path=$(${RUSTUP:-$HOME/.cargo/bin/rustup} which --toolchain 1.97.1 cargo) 
 cargo_bin=$(dirname -- "$cargo_path")
 cargo_home=${CARGO_HOME:?CARGO_HOME must name the shared cargo cache}
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
-host_tmp="$HOME/.cache/tmp"
-mkdir -p -- "$host_tmp"
-export TMPDIR="$host_tmp"
 replay_only=${SCARLETT_REPLAY_ONLY:-}
 # One database per run: concurrent runs never share a name, and the run's Postgres dies with its namespace.
 export SCARLETT_PARITY_DB="scarlett_rust_parity_${$}_${RANDOM}"
@@ -65,30 +65,32 @@ export SCARLETT_PARITY_HTTP_PORT=$(free_port "$SCARLETT_PARITY_PG_PORT")
 export SCARLETT_PARITY_WARMUP_PORT=$(free_port "$SCARLETT_PARITY_PG_PORT")
 [[ -n $SCARLETT_PARITY_PG_PORT && -n $SCARLETT_PARITY_HTTP_PORT && -n $SCARLETT_PARITY_WARMUP_PORT ]] || { printf 'No free loopback ports for this run.\n' >&2; exit 2; }
 # Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
-run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
+run_root=$(mktemp -d "${TMPDIR:?missing capped scratch TMPDIR}/sr.XXXXXX")
 chmod 700 "$run_root"
-# Per-invocation logs outlive the run workspace; the sandbox sees only this directory.
-replay_logs_dir="$host_tmp/replay-logs/${run_root##*/}"
+# The capped launcher owns temporary replay logs; only the summary survives.
+replay_logs_dir="$run_root/replay-logs"
 mkdir -p -- "$replay_logs_dir"
+summary="${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/summary.tsv"
+: > "$summary"
 mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
 # Cargo runs inside the sandbox (fake-provider build): the shared cargo home is an overlay whose writes land
 # in a discarded tmpfs, so shipped Node code cannot change the host Cargo config or cache; rustup home found
 # without HOME, a sandbox-owned target dir (repo is read-only there), and no rustc-scoped wrapper: the shared
 # cargo config sets it, but it needs systemd-run --user, which the sandbox cannot reach.
 cargo_env=(--overlay-src "$cargo_home" --tmp-overlay "$cargo_home" --setenv CARGO_HOME "$cargo_home" --setenv RUSTUP_HOME "$rustup_home"
-  --setenv CARGO_NET_OFFLINE true --setenv RUSTC_WRAPPER '' --setenv CARGO_TARGET_DIR "$run_root/cargo-target")
+  --setenv CARGO_NET_OFFLINE true --setenv CARGO_INCREMENTAL 0 --setenv RUSTC_WRAPPER '' --setenv CARGO_TARGET_DIR "$run_root/cargo-target")
 if [[ -n ${RUSTUP_TOOLCHAIN:-} ]]; then cargo_env+=(--setenv RUSTUP_TOOLCHAIN "$RUSTUP_TOOLCHAIN"); fi
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
-cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks --bin generate-factory-request-gate-routes
-feed_checks_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks"
-route_generator="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/generate-factory-request-gate-routes"
-units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("bin"))) | .executable' | sed -n '1p')
+CARGO_INCREMENTAL=0 "$cargo_path" build -q --target-dir "$run_root/target" --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks --bin generate-factory-request-gate-routes
+feed_checks_bin="$run_root/target/debug/factory-feed-checks"
+route_generator="$run_root/target/debug/generate-factory-request-gate-routes"
+units_test=$(CARGO_INCREMENTAL=0 "$cargo_path" test --no-run --target-dir "$run_root/target" --manifest-path "$repo/rust/app/Cargo.toml" --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("bin"))) | .executable' | sed -n '1p')
 [[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
-om_lifecycle_test=$(cargo test --no-run --manifest-path "$repo/rust/mastra-pg/Cargo.toml" --test om_lifecycle --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("test"))) | .executable' | sed -n '1p')
+om_lifecycle_test=$(CARGO_INCREMENTAL=0 "$cargo_path" test --no-run --target-dir "$run_root/target" --manifest-path "$repo/rust/mastra-pg/Cargo.toml" --test om_lifecycle --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("test"))) | .executable' | sed -n '1p')
 [[ -x $om_lifecycle_test ]] || { printf 'Could not build the om_lifecycle test binary.\n' >&2; exit 2; }
 lab="$run_root/lab/original"
 mkdir "$lab"
@@ -110,18 +112,7 @@ if [[ ! -L $lab/node_modules ]]; then
 fi
 # The board-paths replay runs the candidate's original fallback from the private lab, so that candidate is built with the lab as its compiled-in root.
 board_candidate="$run_root/cargo-target-board/debug/dev"
-RUST_ANYTHING_REPO="$lab" CARGO_TARGET_DIR="$run_root/cargo-target-board" "$cargo_path" build -q --manifest-path "$repo/rust/app/Cargo.toml" --bin dev
-
-# One trap owns the per-run workspace and servers; the database and Postgres are dropped inside the sandbox.
-cleanup() {
-  if [[ -n ${server_pid:-} ]]; then kill -TERM -- "-$server_pid" 2>/dev/null || true; fi
-  if [[ ${SCARLETT_REPLAY_KEEP_TMP:-no} == yes ]]; then
-    printf "Replay workspace retained: %s\n" "$run_root" >&2
-  else
-    rm -rf -- "$run_root"
-  fi
-}
-trap cleanup EXIT
+RUST_ANYTHING_REPO="$lab" CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$run_root/cargo-target-board" "$cargo_path" build -q --manifest-path "$repo/rust/app/Cargo.toml" --bin dev
 
 tmp_mount_args=(--bind "$run_root/tmp" /tmp)
 if [[ $lab_source == /tmp/* ]]; then
@@ -129,7 +120,9 @@ if [[ $lab_source == /tmp/* ]]; then
   tmp_mount_args+=(--ro-bind "$lab_source" "$lab_source")
 fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
-  --bind "$run_root" "$run_root" --bind "$replay_logs_dir" "$replay_logs_dir" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
+  --bind "$run_root" "$run_root" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
+  --bind "$summary" "$summary" --setenv REPLAY_SUMMARY "$summary" \
+  --setenv TARGET_REAPER_RUN_ROOT "$run_root" \
   "${cargo_env[@]}" \
   --setenv PATH "$cargo_bin:$node_bin:$lab/node_modules/.bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/tmp" \
@@ -160,7 +153,7 @@ passed=0
 failed=0
 invocations=0
 REPLAY_ONLY=${REPLAY_ONLY:-}
-summary="$RUN_ROOT/summary.tsv"
+summary="$REPLAY_SUMMARY"
 : > "$summary"
 
 stop_server() {

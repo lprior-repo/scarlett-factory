@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run only with a warmed, disposable Factory database and unshared loopback.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 4)); then
@@ -22,7 +25,7 @@ lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 feed_checks=$(realpath -e -- "$4")
-root=$(mktemp -d "$lab/work-item-patch-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/work-item-patch-replay.XXXXXX")
 printf 'Work-item PATCH replay artifacts: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
 project=a1000000-0000-4000-8000-000000000001
