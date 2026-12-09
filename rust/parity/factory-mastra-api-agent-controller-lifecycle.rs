@@ -31,15 +31,15 @@ pub(super) const REMOVED_SCOPE: &str = "sessionScope was removed; address the se
 pub(in crate::units) struct Registry {
     shards: [Mutex<HashMap<String, Session>>; LOCK_STRIPES],
     hash: RandomState,
-    build_model: String,
+    pub(super) build_model: String,
     shutdown: watch::Receiver<bool>,
 }
 
-struct Session {
-    resource: String,
-    thread: String,
-    tags: Map<String, Value>,
-    stream: Option<Arc<Events>>,
+pub(super) struct Session {
+    pub(super) resource: String,
+    pub(super) thread: String,
+    pub(super) tags: Map<String, Value>,
+    pub(super) stream: Option<Arc<Events>>,
 }
 
 impl Registry {
@@ -180,13 +180,13 @@ impl Registry {
         Ok(true)
     }
 
-    fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
+    pub(super) fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
         let index = (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize;
         &self.shards[index]
     }
 }
 
-async fn resume_session<'a>(
+pub(super) async fn resume_session<'a>(
     sessions: &'a mut HashMap<String, Session>,
     storage: &ProjectReads,
     session_id: &str,

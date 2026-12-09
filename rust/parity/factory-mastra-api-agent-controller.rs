@@ -30,6 +30,8 @@ mod permissions_read;
 
 #[path = "factory-controller-abort-glm.rs"]
 mod abort;
+#[path = "factory-controller-thread-create-glm.rs"]
+mod thread_create;
 #[path = "factory-controller-thread-delete-glm.rs"]
 mod thread_delete;
 
@@ -493,6 +495,29 @@ pub(super) async fn handle(
             controller,
             session,
             body,
+            &parts.headers,
+        )
+        .await;
+    }
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "threads",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+    {
+        let raw_body = to_bytes(body, BODY_LIMIT).await.ok();
+        return thread_create::handle(
+            &registry,
+            &storage,
+            controller,
+            session,
+            raw_body.as_deref(),
             &parts.headers,
         )
         .await;
