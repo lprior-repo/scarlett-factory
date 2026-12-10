@@ -262,7 +262,7 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     let metadata = row.get("metadata").cloned().unwrap_or(Value::Null);
     let source = source_row(row.get("external_source"), &metadata)?;
     let (provider_metadata, board_metadata) =
-        split_metadata(&metadata, source.as_ref().map(|s| s.provider.as_str()))?;
+        split_metadata(&metadata, source.as_ref().map(|s| s.provider.as_str()));
     Some(SplitCard {
         id,
         org_id,
@@ -495,25 +495,56 @@ fn provider_author(provider: &str, metadata: &Value) -> Option<String> {
     }
 }
 
-fn split_metadata(
-    metadata: &Value,
-    provider: Option<&str>,
-) -> Option<(Option<Value>, Option<Value>)> {
-    if metadata.is_null() {
-        return Some((None, None));
+/// `splitCardMetadata` (metadata-keys.js:58-71): falsy metadata splits to nulls; any other value
+/// contributes its `Object.entries`, where an array's entries are its indices. Never refuses.
+fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, Option<Value>) {
+    if !js_truthy(metadata) {
+        return (None, None);
     }
-    let object = metadata.as_object()?;
     let mut provider_values = Map::new();
     let mut board_values = Map::new();
-    for (key, value) in object {
-        if is_provider_key(provider, key) {
-            provider_values.insert(key.clone(), value.clone());
+    for (key, value) in js_entries(metadata) {
+        if is_provider_key(provider, &key) {
+            provider_values.insert(key, value);
         } else {
-            board_values.insert(key.clone(), value.clone());
+            board_values.insert(key, value);
         }
     }
     let source = (!provider_values.is_empty()).then_some(Value::Object(provider_values));
-    Some((source, Some(Value::Object(board_values))))
+    (source, Some(Value::Object(board_values)))
+}
+
+fn js_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_none_or(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+/// `Object.entries` over a JSON value: objects by key, arrays by index, strings by UTF-16 unit.
+fn js_entries(metadata: &Value) -> Vec<(String, Value)> {
+    match metadata {
+        Value::Object(object) => object.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (i.to_string(), v.clone()))
+            .collect(),
+        Value::String(text) => text
+            .encode_utf16()
+            .enumerate()
+            .map(|(i, unit)| {
+                (
+                    i.to_string(),
+                    Value::String(String::from_utf16_lossy(&[unit])),
+                )
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Provider metadata ownership mirrors metadata-keys.js:14-70 and each adapter's provider keys.
