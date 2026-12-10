@@ -83,8 +83,8 @@ fn next_line_start(bytes: &[u8], from: usize) -> Option<usize> {
 
 fn match_at(text: &str, start: usize) -> Option<Entry> {
     let bytes = text.as_bytes();
-    let mut index = skip_whitespace(bytes, start);
-    if let Some(after) = export_prefix(bytes, index)
+    let mut index = skip_whitespace(text, start);
+    if let Some(after) = export_prefix(text, index)
         && key_end(bytes, after) > after
     {
         index = after;
@@ -94,15 +94,16 @@ fn match_at(text: &str, start: usize) -> Option<Entry> {
     if key_stop == key_start {
         return None;
     }
-    let mut value_start = skip_whitespace(bytes, key_stop);
+    let mut value_start = skip_whitespace(text, key_stop);
     if bytes.get(value_start) == Some(&b'=') {
         value_start += 1;
-    } else if bytes.get(key_stop) == Some(&b':')
-        && bytes
-            .get(key_stop + 1)
-            .is_some_and(|byte| is_whitespace(*byte))
-    {
-        value_start = key_stop + 2;
+    } else if bytes.get(key_stop) == Some(&b':') {
+        let after_colon = key_stop.checked_add(1)?;
+        let separator = text.get(after_colon..)?.chars().next()?;
+        if !is_dotenv_whitespace(separator) {
+            return None;
+        }
+        value_start = after_colon.checked_add(separator.len_utf8())?;
     } else {
         return None;
     }
@@ -116,28 +117,23 @@ fn match_at(text: &str, start: usize) -> Option<Entry> {
 }
 
 /// `export` followed by whitespace, returning where the key starts.
-fn export_prefix(bytes: &[u8], index: usize) -> Option<usize> {
-    let rest = bytes.get(index..)?;
-    if !rest.starts_with(b"export") {
-        return None;
-    }
-    let after = index + "export".len();
-    bytes
-        .get(after)
-        .is_some_and(|byte| is_whitespace(*byte))
-        .then(|| skip_whitespace(bytes, after))
+fn export_prefix(text: &str, index: usize) -> Option<usize> {
+    let rest = text.get(index..)?.strip_prefix("export")?;
+    let after = text.len().checked_sub(rest.len())?;
+    let next = skip_whitespace(text, after);
+    (next > after).then_some(next)
 }
 
 /// A quoted value and the end of its line, when only a comment or whitespace follows the closing quote.
 fn quoted_value(text: &str, value_start: usize) -> Option<(&str, usize)> {
     let bytes = text.as_bytes();
-    let open = skip_whitespace(bytes, value_start);
+    let open = skip_whitespace(text, value_start);
     let quote = *bytes.get(open)?;
     if !matches!(quote, b'"' | b'\'' | b'`') {
         return None;
     }
     let (close, body_end) = closing_quote(bytes, open, quote)?;
-    let rest = skip_spaces(bytes, close + 1);
+    let rest = skip_inline_whitespace(text, close + 1);
     if !matches!(bytes.get(rest), None | Some(b'\n') | Some(b'#')) {
         return None;
     }
@@ -179,7 +175,7 @@ fn unquoted_value(text: &str, value_start: usize) -> (&str, usize) {
 
 /// Trims, strips one matching pair of quotes, and expands escapes in double-quoted values.
 fn finish_value(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim_matches(is_dotenv_whitespace);
     let double = trimmed.starts_with('"');
     let stripped = match trimmed.as_bytes() {
         [first, .., last] if first == last && matches!(first, b'"' | b'\'' | b'`') => {
@@ -208,20 +204,80 @@ fn key_end(bytes: &[u8], from: usize) -> usize {
         .map_or(bytes.len(), |offset| from + offset)
 }
 
-fn skip_whitespace(bytes: &[u8], from: usize) -> usize {
-    bytes[from..]
-        .iter()
-        .position(|byte| !is_whitespace(*byte))
-        .map_or(bytes.len(), |offset| from + offset)
+fn skip_whitespace(text: &str, from: usize) -> usize {
+    skip_matching(text, from, is_dotenv_whitespace)
 }
 
-fn skip_spaces(bytes: &[u8], from: usize) -> usize {
-    bytes[from..]
-        .iter()
-        .position(|byte| !matches!(byte, b' ' | b'\t'))
-        .map_or(bytes.len(), |offset| from + offset)
+fn skip_inline_whitespace(text: &str, from: usize) -> usize {
+    skip_matching(text, from, |character| {
+        !matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+            && is_dotenv_whitespace(character)
+    })
 }
 
-fn is_whitespace(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c)
+fn skip_matching(text: &str, from: usize, predicate: impl FnMut(char) -> bool) -> usize {
+    let Some(suffix) = text.get(from..) else {
+        return from;
+    };
+    match text
+        .len()
+        .checked_sub(suffix.trim_start_matches(predicate).len())
+    {
+        Some(position) => position,
+        None => from,
+    }
+}
+
+/// The whitespace set used by JavaScript's regular expressions and String.trim.
+fn is_dotenv_whitespace(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0009}'..='\u{000d}'
+            | ' '
+            | '\u{00a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+            | '\u{feff}'
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dotenv_recognizes_ecmascript_whitespace_outside_quotes() {
+        let mut values = HashMap::new();
+        parse_into(
+            &mut values,
+            concat!(
+                "\u{feff}BOM=one\n",
+                "\u{00a0}INDENT=two\n",
+                "SEP\u{2003}=three\n",
+                "COLON:\u{00a0}four\n",
+                "export\u{202f}EXPORTED=five\n",
+                "QUOTED=\u{00a0}\"six\"\u{00a0}# comment\n",
+                "INSIDE=\"\u{00a0} seven \u{00a0}\"\n",
+                "NEL=\u{0085}eight\u{0085}\n",
+                "AFTER=nine\n",
+            ),
+        );
+        let expected = HashMap::from([
+            ("AFTER".into(), "nine".into()),
+            ("BOM".into(), "one".into()),
+            ("COLON".into(), "four".into()),
+            ("EXPORTED".into(), "five".into()),
+            ("INDENT".into(), "two".into()),
+            ("INSIDE".into(), "\u{00a0} seven \u{00a0}".into()),
+            ("NEL".into(), "\u{0085}eight\u{0085}".into()),
+            ("QUOTED".into(), "six".into()),
+            ("SEP".into(), "three".into()),
+        ]);
+        assert_eq!(values, expected);
+    }
 }
