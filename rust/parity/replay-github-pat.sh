@@ -23,6 +23,7 @@ original_root=$(realpath -e -- "$1")
 candidate=$(realpath -e -- "$2")
 rust_anything=$(command -v rust-anything) || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
 rust_anything=$(realpath -e -- "$rust_anything")
+node_bin=$(realpath -e -- "$(command -v node)") || { printf 'Missing node.\n' >&2; exit 2; }
 for tool in curl jq realpath tail psql; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
@@ -72,7 +73,7 @@ for case_name in "${cases[@]}"; do
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=github-pat-native-replay)
     report=$work/$name.replay.json
-    if ! "${clean[@]}" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
+    if ! "${clean[@]}" "$node_bin" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
         cat "$report" >&2
         exit 1
     fi
