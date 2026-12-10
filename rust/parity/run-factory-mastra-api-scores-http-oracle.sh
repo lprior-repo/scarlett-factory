@@ -58,8 +58,18 @@ run_inner() {
                else
                  try ($body|fromjson) catch ($body|{"_text":.})
                end),
-         headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+         headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}' | jq -c 'walk(if type == "object" then with_entries(if (.key == "createdAt" or .key == "updatedAt") and (.value | type == "string") and (.value | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$")) then .value = "<iso-timestamp>" else . end) elif type == "string" then gsub("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z";"<iso-timestamp>") else . end)'
     done <"$input"
+  }
+  seed_private_agents() {
+    curl -fsS --max-time 10 -X POST -H 'Content-Type: application/json' \
+      --data-binary '{"id":"private-agent","name":"Private Agent","instructions":"Be helpful","model":{"provider":"openai","name":"gpt-4o-mini"},"autoPublish":false}' \
+      http://127.0.0.1:4127/api/stored/agents >/dev/null
+    curl -fsS --max-time 10 -X POST -H 'Content-Type: application/json' \
+      --data-binary '{"id":"published-private-agent","name":"Published Private Agent","instructions":"Be helpful","model":{"provider":"openai","name":"gpt-4o-mini"},"autoPublish":true}' \
+      http://127.0.0.1:4127/api/stored/agents >/dev/null
+    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -XAtq -v ON_ERROR_STOP=1 \
+      -c "UPDATE mastra_agents SET \"authorId\"='other-author', visibility='private' WHERE id IN ('private-agent','published-private-agent')" >/dev/null
   }
   for kind in original native; do
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
@@ -68,6 +78,9 @@ run_inner() {
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
       FACTORY_STATE_SECRET=oracle-local-only TMPDIR="$LAB" \
       "$ROOT/regen-factory-mastra-api-scores.sh" "$APP" --check
+    start_app "$kind"
+    seed_private_agents
+    stop_app
     start_app "$kind"
     replay >"$LAB/$kind.jsonl"
     pg_dump -h 127.0.0.1 -p 54339 -U factory --schema-only --no-owner -t mastra_scorers scarlett_rust_parity \

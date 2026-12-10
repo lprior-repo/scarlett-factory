@@ -893,7 +893,11 @@ fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
 
 /// Original `c.req.json()` failure: the V8 SyntaxError text for the body, as the stored
 /// routes report it.
-fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
+pub(super) fn malformed_json(
+    bytes: &[u8],
+    error: &serde_json::Error,
+    headers: &HeaderMap,
+) -> Response {
     let text = String::from_utf8_lossy(bytes);
     let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
     native_json(
