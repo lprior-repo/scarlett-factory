@@ -912,7 +912,7 @@ fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) 
 }
 
 /// Zod's root-object failure for a JSON body that parsed to a non-object value.
-fn root_not_object(received: &str, headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn root_not_object(received: &str, headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
@@ -921,7 +921,7 @@ fn root_not_object(received: &str, headers: &axum::http::HeaderMap) -> Response 
 }
 
 /// zod's `received` name for a serde-parsed body value.
-fn value_received(payload: &Value) -> &'static str {
+pub(super) fn value_received(payload: &Value) -> &'static str {
     match payload {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
