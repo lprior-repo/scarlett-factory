@@ -148,6 +148,15 @@ fn speaker(role: &str) -> Speaker {
     }
 }
 
+/// A stored-history input item in the shape Mastra replays into the Responses input.
+pub(super) fn provider_message(turn: &Turn<'_>) -> Value {
+    if turn.role == "user" {
+        json!({"role":"user","content":[{"type":"input_text","text":turn.text}]})
+    } else {
+        json!({"role":turn.role,"content":turn.text})
+    }
+}
+
 pub(super) fn stored_message(role: &str, text: &str, created_at: i64) -> Value {
     json!({
         "id":STABLE_UUID,
