@@ -297,7 +297,7 @@ async fn check_run(
         &provider,
         &link,
         start.card,
-        metadata.cloned(),
+        metadata,
         false,
     )
     .await?
