@@ -1,7 +1,3 @@
-//! Restart fixture for the always-on reconcile worker: two worker instances over one shared lease
-//! and one shared store converge without duplicate mutations, and a stop drains the sweep in
-//! flight. The store records every `sync_card` write so a duplicated mutation is observable.
-
 use std::collections::{BTreeMap, HashMap};
 use std::future::pending;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
