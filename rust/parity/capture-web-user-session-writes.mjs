@@ -178,11 +178,13 @@ if (!native) {
   }
 }
 
-for (const [name, session, headers] of startCases) {
-  if (name === "startWrongMethodGet") {
-    await call(name, "GET", start(session), undefined, { ...origin, "content-type": "application/json" });
-  } else {
-    await post(name, start(session), {}, headers);
+if (!native) {
+  for (const [name, session, headers] of startCases) {
+    if (name === "startWrongMethodGet") {
+      await call(name, "GET", start(session), undefined, { ...origin, "content-type": "application/json" });
+    } else {
+      await post(name, start(session), {}, headers);
+    }
   }
 }
 

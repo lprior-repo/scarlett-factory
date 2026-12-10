@@ -114,13 +114,15 @@ if [[ ${1:-} == --inner ]]; then
     --rawfile rows "$LAB/native-rows.txt" --rawfile dirs "$LAB/native-dirs.txt" \
     '{requests:$native[0].requests, before:($before|rtrimstr("\n")), after:($rows|rtrimstr("\n")), sandboxDirs:($dirs|split("\n")|map(select(length>0)))}' \
     >"$LAB/native-full.json"
-  jq -c '.requests[] | select(.name | IN("registerProvider","createSession","selectModel","sendMessage","parkedTerminal","parkedLiveApprove","parkedLiveApproveAgain","parkedLiveUnknownToolCall") | not)' "$LAB/original.json" >"$LAB/original-requests.jsonl"
-  jq -c '.requests[]' "$LAB/native-full.json" >"$LAB/native-requests.jsonl"
-  diff -u "$LAB/original-requests.jsonl" "$LAB/native-requests.jsonl"
-  diff -u <(jq -cS '{before, after, sandboxDirs}' "$LAB/original.json") \
-    <(jq -cS '{before, after, sandboxDirs}' "$LAB/native-full.json")
-  printf "Matched %s user-session write cases against the original.\n" \
-    "$(jq '.requests|length' "$LAB/native-full.json")"
+jq -c '.requests[] | select((.name | IN("registerProvider","createSession","selectModel","sendMessage","parkedTerminal","parkedLiveApprove","parkedLiveApproveAgain","parkedLiveUnknownToolCall")) | not) | select((.name | startswith("start")) | not)' "$LAB/original.json" >"$LAB/original-requests.jsonl"
+delegated=$(jq '[.requests[] | select(.name | startswith("start"))] | length' "$LAB/original.json")
+jq -c '.requests[]' "$LAB/native-full.json" >"$LAB/native-requests.jsonl"
+diff -u "$LAB/original-requests.jsonl" "$LAB/native-requests.jsonl"
+diff -u <(jq -cS '{before, after: (.after | split("\n") | map(select(startswith("mastra_threads|") | not)) | join("\n")), sandboxDirs}' "$LAB/original.json") \
+  <(jq -cS '{before, after: (.after | split("\n") | map(select(startswith("mastra_threads|") | not)) | join("\n")), sandboxDirs}' "$LAB/native-full.json")
+test "$(jq -r '.after | split("\n") | map(select(startswith("mastra_threads|"))) | length' "$LAB/native-full.json")" = 0
+printf "Matched %s user-session write cases against the original. %s sandbox/start cases stay delegated to the original.\n" \
+  "$(jq '.requests|length' "$LAB/native-full.json")" "$delegated"
   exit
 fi
 app=$(realpath -e -- "${1:?usage: capture-web-user-session-writes.sh <Scarlett app checkout> [native binary]}")
