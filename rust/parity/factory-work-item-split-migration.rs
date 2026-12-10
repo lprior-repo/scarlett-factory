@@ -3,7 +3,7 @@
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::{Connection as _, PgConnection, PgPool, types::Json};
+use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::factory_metrics_storage::SplitWindow;
 

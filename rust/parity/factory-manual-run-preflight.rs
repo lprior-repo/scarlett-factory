@@ -308,6 +308,7 @@ async fn check_run(
     let draft_is_external = externally_authored(external_source, metadata);
     let mut target = run_target(
         &mut conn,
+        window,
         project,
         &provider,
         &link,
@@ -321,6 +322,7 @@ async fn check_run(
         copy_legacy_card_on(&mut conn, window, LOCAL, start.card).await?;
         target = run_target(
             &mut conn,
+            window,
             project,
             &provider,
             &link,

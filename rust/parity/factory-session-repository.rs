@@ -375,18 +375,18 @@ pub(super) async fn run_target(
     new_card_metadata: Option<Value>,
     copy_attempted: bool,
 ) -> Result<RunTarget, sqlx::Error> {
-    let mut stored = sqlx::query_as::<_, StoredCard>(CARD)
+    let stored = sqlx::query_as::<_, StoredCard>(CARD)
         .bind(LOCAL)
         .bind(None::<&str>)
         .bind(card_id)
         .fetch_optional(&mut *conn)
         .await?;
-    let card = match card {
-        Some(card) if card.joined => card,
-        Some(card) => {
+    let card = match stored {
+        Some(stored) if stored.card.joined => stored.card,
+        Some(stored) => {
             return Ok(RunTarget::MissingWorkItem {
                 board_id: card_id.to_owned(),
-                work_item_id: card.work_item_id,
+                work_item_id: stored.work_item_id,
             });
         }
         None if !copy_attempted && needs_legacy_card(conn, LOCAL, card_id).await? => {

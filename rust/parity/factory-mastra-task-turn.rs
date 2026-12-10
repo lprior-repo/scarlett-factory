@@ -10,7 +10,6 @@ use factory_turn::turn_task_tools::{TaskListHandle, TaskToolDefinition, TaskTool
 use factory_turn::turn_tools::ToolFuture;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::sync::Arc;
 
 /// The task list of one memory-backed thread.
 pub(super) struct ThreadTaskList {
