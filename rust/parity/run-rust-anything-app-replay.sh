@@ -84,10 +84,10 @@ done
 
 if [[ -n ${RUST_ANYTHING_BIN:-} ]]; then
   recorder=$(command -v -- "$RUST_ANYTHING_BIN") || { printf 'Rust Anything CLI not found: %s\n' "$RUST_ANYTHING_BIN" >&2; exit 2; }
-elif command -v mise >/dev/null; then
-  recorder=$(mise exec node@20.20.2 -- which rust-anything)
+elif [[ -x $HOME/.local/share/mise/installs/node/20.20.2/bin/rust-anything ]]; then
+  recorder=$HOME/.local/share/mise/installs/node/20.20.2/bin/rust-anything
 else
-  recorder=$(command -v rust-anything) || { printf 'Missing rust-anything (or mise with Node 20)\n' >&2; exit 2; }
+  recorder=$(command -v rust-anything) || { printf 'Missing rust-anything (set RUST_ANYTHING_BIN or install it under Node 20.20.2)\n' >&2; exit 2; }
 fi
 recorder=$(realpath -e -- "$recorder")
 node_bin=$(dirname -- "$recorder")
@@ -139,6 +139,7 @@ if [[ $schema_mode == sql-fallback ]]; then
   reset=$(jq -er '.effects.db_reset' "$case_dir/repo/rust/app-cases/rust-anything.json")
   printf -v quoted_schema '%q' "$schema_sql"
   reset+=" && psql \"\$DATABASE_URL\" -v ON_ERROR_STOP=1 -f $quoted_schema"
+  reset+=" && psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -f $quoted_schema"
   jq --arg reset "$reset" '.effects.db_reset = $reset' \
     "$case_dir/repo/rust/app-cases/rust-anything.json" \
     >"$case_dir/rust-anything.json.tmp"
@@ -195,6 +196,8 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv REPLAY_CASE "$case_name" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT "$database_port" --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv DATABASE_URL "$database_url" \
+  --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
+  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes \
   --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
   "${ui_env[@]}" \

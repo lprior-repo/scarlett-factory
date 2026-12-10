@@ -99,12 +99,12 @@ pub(super) fn provider_request(
     if !instructions.is_empty() {
         rig_turns.push(RigTurn {
             speaker: Speaker::System,
-            text: instructions,
+            parts: std::slice::from_ref(&instructions),
         });
     }
     rig_turns.extend(turns.iter().map(|turn| RigTurn {
         speaker: speaker(turn.role),
-        text: turn.text,
+        parts: std::slice::from_ref(&turn.text),
     }));
     let mode = if streaming {
         Mode::Streaming

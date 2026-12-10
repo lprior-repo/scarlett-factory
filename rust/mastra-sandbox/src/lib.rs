@@ -6,6 +6,7 @@
 //! The retirement coordinator (locks, teardown, memo eviction, provider calls) is not
 //! ported; see `rust/MAP.md`.
 
+pub mod local_command;
 pub mod local_sandbox;
 pub mod retirement;
 pub mod sandbox_release;

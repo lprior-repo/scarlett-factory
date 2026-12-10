@@ -4,15 +4,33 @@ set -euo pipefail
 if [[ ${1:-} == --inner ]]; then
   run_inner() {
     local server=''
-    pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+    pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+    pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
     cleanup() {
       [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
       pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
     }
     trap cleanup EXIT
     createdb -T template0 -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+    setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+      SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+      FACTORY_STATE_SECRET=ui-native-only-local PORT=4127 HOST=127.0.0.1 \
+      MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$LAB/schema.log" 2>&1 &
+    server=$!
+    for _ in $(seq 1 300); do
+      curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1 && break
+      kill -0 "$server" || { cat "$LAB/schema.log" >&2; return 1; }
+      sleep .2
+    done
+    curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null || { cat "$LAB/schema.log" >&2; return 1; }
+    kill -TERM -- -"$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+    server=''
     setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
       MASTRACODE_UI_DIST="$DIST" \
       MASTRA_SKIP_DOTENV=true RUST_ANYTHING_FALLBACK_LOG="$LAB/fallback.log" \

@@ -13,7 +13,7 @@ if (($# != 3)); then
 fi
 db_port=${SCARLETT_PARITY_DB_PORT:-54339}
 original_port=${SCARLETT_PARITY_ORIGINAL_PORT:-4137}
-expected_db=postgres://factory:factory@127.0.0.1:$db_port/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:$db_port/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Use the disposable Scarlett parity database.\n' >&2
   exit 2

@@ -3,9 +3,11 @@
 mod catalog_environment;
 mod health_mode;
 mod launch_environment;
+mod launch_root;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
+#[cfg(not(feature = "native-only"))]
 #[path = "original.rs"]
 mod generated_original;
 #[path = "../../parity/factory-units.rs"]
@@ -30,18 +32,46 @@ use axum::{
 };
 use dev::environment;
 use factory_spa::UiDist;
-use original::shutdown_signal;
+use launch_root::shutdown_signal;
+use mastra_sandbox::local_sandbox::{LocalFactorySandbox, SandboxEnv};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
-/// Test-only trust root for the GitHub API client (the lab's fixture certificate).
+/// Test-only trust root for the GitHub API client (the lab's fixture certificate), honored only in native-only parity launches.
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
+    if !launch_root::native_only() {
+        return Ok(None);
+    }
     let Some(path) = std::env::var_os("SCARLETT_PARITY_GITHUB_CA_FILE") else {
         return Ok(None);
     };
     Ok(Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?))
 }
 
+#[cfg(feature = "native-only")]
+fn disposable_database_url() -> Result<String, Box<dyn Error>> {
+    launch_environment::var("DATABASE_URL")
+        .filter(|url| !url.trim().is_empty())
+        .ok_or_else(|| "DATABASE_URL is required".into())
+}
+
+// Matches the shell guards: scarlett_rust_parity, or the per-run scarlett_rust_parity_<pid>_<rand>.
+fn is_parity_database_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("scarlett_rust_parity") else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(ids) = rest.strip_prefix('_') else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let mut parts = ids.split('_');
+    matches!((parts.next(), parts.next(), parts.next()), (Some(pid), Some(rand), None) if digits(pid) && digits(rand))
+}
+
+#[cfg(not(feature = "native-only"))]
 fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
         return Err("the Rust front door requires the isolated Scarlett parity database".into());
@@ -57,42 +87,70 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         }
         return Ok(database_url);
     }
-    let port = database_url
+    let (port, database) = database_url
         .strip_prefix("postgres://factory:factory@127.0.0.1:")
-        .and_then(|value| value.strip_suffix("/scarlett_rust_parity"))
+        .and_then(|value| value.split_once('/'))
         .ok_or("the Rust front door requires the isolated Scarlett parity database")?;
+    if !is_parity_database_name(database) {
+        return Err("the Rust front door requires the isolated Scarlett parity database".into());
+    }
     if port.parse::<u16>().is_err() {
         return Err("the Rust front door requires a loopback parity database port".into());
     }
     Ok(database_url)
 }
 mod original {
+    #[cfg(feature = "native-only")]
+    use std::convert::Infallible;
+
     use axum::{
         extract::{Request, State},
         http::StatusCode,
         response::{IntoResponse, Response},
     };
 
+    #[cfg(not(feature = "native-only"))]
     use super::generated_original;
-    pub(super) use generated_original::{report_fallbacks, shutdown_signal};
+
+    /// Native-only builds have no comparison process, so the variant cannot be constructed there.
+    #[cfg(not(feature = "native-only"))]
+    type ComparisonProcess = generated_original::Original;
+    #[cfg(feature = "native-only")]
+    type ComparisonProcess = Infallible;
 
     #[derive(Clone)]
     pub enum Original {
-        Comparison(generated_original::Original),
+        #[cfg_attr(feature = "native-only", allow(dead_code))]
+        Comparison(ComparisonProcess),
         Disabled,
     }
 
     pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
         match original {
-            Original::Comparison(original) => {
-                generated_original::proxy(State(original), request).await
+            Original::Comparison(process) => comparison_proxy(process, request).await,
+            Original::Disabled => {
+                drop(request);
+                (
+                    StatusCode::NOT_IMPLEMENTED,
+                    axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
+                )
+                    .into_response()
             }
-            Original::Disabled => (
-                StatusCode::NOT_IMPLEMENTED,
-                axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
-            )
-                .into_response(),
         }
+    }
+
+    #[cfg(not(feature = "native-only"))]
+    async fn comparison_proxy(
+        original: generated_original::Original,
+        mut request: Request,
+    ) -> Response {
+        super::units::restore_raw_uri(&mut request);
+        generated_original::proxy(State(original), request).await
+    }
+
+    #[cfg(feature = "native-only")]
+    async fn comparison_proxy(original: Infallible, _request: Request) -> Response {
+        match original {}
     }
 }
 
@@ -220,7 +278,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
     }
-    launch_environment::load(generated_original::root())?;
+    launch_environment::load(launch_root::root())?;
     let database_url = disposable_database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
         Some(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
@@ -229,6 +287,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(1);
         }
     };
+    let sandboxes = sandbox_factory()?;
     let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
         eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
         std::process::exit(1);
@@ -312,7 +371,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
             }
         });
-    original::report_fallbacks();
+    launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
@@ -321,7 +380,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ));
     let integration_readiness =
         units::IntegrationReadiness::start(pool.clone(), sandbox_env_key.clone()).await;
-    let native_only = generated_original::native_only();
+    let native_only = launch_root::native_only();
     let mcp_configuration = units::mcp_metadata::discover();
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
@@ -347,6 +406,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
+    #[cfg(feature = "native-only")]
+    let original = original::Original::Disabled;
+    #[cfg(not(feature = "native-only"))]
     let original = if native_only {
         original::Original::Disabled
     } else {
@@ -355,6 +417,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let route_again_wake = units::RouteAgainWake::default();
+    let live_runs = Arc::new(factory_live_sessions::live_runs::LiveRunRegistry::default());
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
     let backfill = (std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
@@ -390,6 +453,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             split_window,
             integrations,
             session_repository_registered: session_repository_registered(&source_control_config),
+            version_control_configured: source_control_config.github.is_some()
+                || source_control_config.gitlab.is_some(),
             native_features,
             mcp_configuration: mcp_configuration.clone(),
             absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
@@ -400,6 +465,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
             integrations_readiness: integration_readiness,
+            sessions: Arc::new(dev::session_runtime::SessionRegistry::new(sandboxes)),
             cold_model_catalog: native_features
                 && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
                 && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
@@ -446,6 +512,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.subscribe(),
     )
     .layer(axum::Extension(route_again_wake))
+    .layer(axum::Extension(live_runs))
     .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
@@ -458,10 +525,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         )),
         None => app,
     };
-    let serving = axum::serve(listener, app).with_graceful_shutdown(async move {
-        let mut shutdown = http_shutdown;
-        drop(shutdown.wait_for(|stopped| *stopped).await);
-    });
+    let app = tower::ServiceBuilder::new()
+        .map_request(units::route_on_hono_path)
+        .service(app);
+    let serving = axum::serve(listener, axum::ServiceExt::into_make_service(app))
+        .with_graceful_shutdown(async move {
+            let mut shutdown = http_shutdown;
+            drop(shutdown.wait_for(|stopped| *stopped).await);
+        });
     let serving = std::future::IntoFuture::into_future(serving);
     tokio::pin!(serving);
     let result = tokio::select! {
@@ -480,6 +551,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(backfill) = backfill {
         drop(backfill.await);
     }
+    #[cfg(not(feature = "native-only"))]
     if let original::Original::Comparison(process) = original {
         process.stop();
     }
@@ -532,4 +604,20 @@ async fn drain_dispatch_worker(
             ))
         }
     }
+}
+
+/// The local sandbox factory: the original `src/mastra/index.ts` environment, with the
+/// sandbox root from `MASTRACODE_LOCAL_SANDBOX_ROOT` (else `<home>/.mastracode/web/sandboxes`).
+fn sandbox_factory() -> Result<LocalFactorySandbox, Box<dyn Error>> {
+    let host = mastra_sandbox::local_sandbox::host_env(launch_environment::var);
+    let home = host.get("HOME").cloned().unwrap_or_default();
+    let env_root = launch_environment::var(mastra_sandbox::local_sandbox::ROOT_ENV_KEY);
+    let root = mastra_sandbox::local_sandbox::resolve_root(None, env_root.as_deref(), &home);
+    let session_root = root.clone();
+    Ok(LocalFactorySandbox::new(
+        root,
+        SandboxEnv::PerSession(Box::new(move |session_id| {
+            mastra_sandbox::local_sandbox::scarlett_session_env(&host, &session_root, session_id).1
+        })),
+    ))
 }

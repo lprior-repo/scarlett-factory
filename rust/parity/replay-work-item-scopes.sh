@@ -5,13 +5,14 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The scoped-card replay requires the isolated Scarlett parity database.\n' >&2
     exit 2
@@ -50,13 +51,7 @@ start_server() {
     PORT=$port RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
         setsid "$@" >"$recording/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
-        if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$server" || break
-        sleep 0.2
-    done
-    cat -- "$recording/$label.log" >&2
-    return 1
+    wait_ready "$base/health" "$server" || { cat -- "$recording/$label.log" >&2; return 1; }
 }
 
 verify_snapshot() {
@@ -235,8 +230,48 @@ verify_filter_options() {
 
 source "$source_dir/work-item-cursor-checks.sh"
 
+# Retired Review placements: redundant ones read as Work (`pr-review` for `review`), kept ones stay
+# on Review and turn off cursors (base.js:1445); finished-split legacy rows are never listed.
+verify_legacy_review() {
+    local label=$1 prefix=$recording/$1.review project tag status
+    local uri=$base/web/factory/projects/a1000000-0000-4000-8000-0000000000
+    curl -fsS --max-time 10 "${uri}51/work-items" >"$prefix.51.json"
+    jq -e 'keys == ["workItems"] and
+        [.workItems[].id | split("-") | last] == ["000000051004","000000051003","000000051002","000000051001"] and
+        [.workItems[].board] == ["work","work","work","work"] and
+        [.workItems[].stages] == [["pr-review"],["canceled"],["pr-review","intake"],["done"]] and
+        [.workItems[].stageHistory | map(.stage)] == [["review"],[],[],["pr-review","done"]] and
+        .workItems[0].workItem.sources[0].externalId == "issue:dept:foreign-scope-51" and
+        all(.workItems[]; .title | startswith("Legacy review card"))' "$prefix.51.json"
+    curl -fsS --max-time 10 "${uri}52/work-items" >"$prefix.52.json"
+    jq -e 'keys == ["cursor","workItems"] and [.workItems[].board] == ["work","work"] and
+        [.workItems[].stages] == [["intake"],["done"]] and
+        .workItems[1].stageHistory[0].stage == "pr-review"' "$prefix.52.json"
+    jq 'del(.cursor)' "$prefix.52.json" >"$prefix.52.cards.json"
+    for project in 53 54; do
+        curl -fsS --max-time 10 -D "$prefix.$project.headers" "${uri}$project/work-items" >"$prefix.$project.json"
+        curl -fsS --max-time 10 "${uri}$project/work-items?since=1" | cmp -- "$prefix.$project.json" -
+        tag=$(board_header "$prefix.$project.headers" etag)
+        [[ $tag == 'W/"'*.*'"' ]]
+        : >"$prefix.cached"
+        status=$(curl -fsS --max-time 10 -w '%{http_code}' -o "$prefix.cached" -H "If-None-Match: ${tag#W/}" \
+            "${uri}$project/work-items?since=$(date +%s%3N)")
+        [[ $status == 304 && ! -s $prefix.cached ]]
+    done
+    jq -e 'keys == ["workItems"] and [.workItems[].board] == ["work","work","review"] and
+        [.workItems[].stages] == [["intake"],["pr-review"],["review"]] and
+        [.workItems[].stageHistory | map(.stage)] == [[],["pr-review"],["review"]]' "$prefix.53.json"
+    jq -e 'keys == ["workItems"] and [.workItems[].board] == ["review"]' "$prefix.54.json"
+    if [[ $label == native ]]; then
+        for project in 51 52.cards 53 54; do
+            cmp -- "$recording/original.review.$project.json" "$prefix.$project.json"
+        done
+    fi
+}
+
 seed_versioned_board() {
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-cursor-fixtures.sh"; work_item_cursor_fixtures_sql)
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-legacy-review-fixtures.sh"; work_item_legacy_review_fixtures_sql)
 }
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-scopes-fixtures.sh"; work_item_scopes_fixtures_sql)
@@ -253,13 +288,14 @@ verify_snapshot original
 verify_session_cards original
 verify_uncached_board original
 verify_versioned_board original
+verify_legacy_review original
 stop_server
 seed_versioned_board
 
 cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-inputs.jsonl" \
     "$source_dir/work-item-sessions-inputs.jsonl" "$source_dir/work-item-cursor-inputs.jsonl" \
     "$source_dir/work-item-activity-inputs.jsonl" "$source_dir/work-item-filter-options-inputs.jsonl" \
-    >"$recording/inputs.jsonl"
+    "$source_dir/work-item-legacy-review-inputs.jsonl" >"$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name work-item-scopes --http --no-traps \
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$recording"
@@ -268,7 +304,7 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 103 and .total == 103 and .fallback.names == []' "$report" || {
+jq -e '.passed == 118 and .total == 118 and .fallback.names == []' "$report" || {
     cat -- "$report"
     exit 1
 }
@@ -281,6 +317,7 @@ verify_snapshot native
 verify_session_cards native
 verify_uncached_board native
 verify_versioned_board native
+verify_legacy_review native
 [[ ! -s $recording/native.journal ]]
 stop_server
 seed_versioned_board

@@ -4,12 +4,13 @@ set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 
 if (($# != 3)); then
   printf 'usage: %s ORIGINAL_LAB NATIVE_BINARY GITLAB_PROJECTS_FIXTURE\n' "${0##*/}" >&2
   exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Run against the exact opted-in disposable Scarlett parity database.\n' >&2
   exit 2
@@ -106,13 +107,7 @@ stop_fixture() {
 }
 cleanup() { stop_server; stop_fixture; }
 trap cleanup EXIT
-ready=false
-for ((attempt=0; attempt<150; attempt++)); do
-  if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:4128/health >/dev/null 2>&1; then ready=true; break; fi
-  kill -0 "$server_pid" 2>/dev/null || break
-  sleep .1
-done
-if [[ $ready != true ]]; then cat "$seed_log" >&2; printf 'Original server failed to create schema/become ready.\n' >&2; exit 1; fi
+wait_ready http://127.0.0.1:4128/health "$server_pid" --noproxy '*' || { cat "$seed_log" >&2; printf 'Original server failed to create schema/become ready.\n' >&2; exit 1; }
 stop_server
 for table in intake_source_subscriptions intake_org_settings audit_events; do
   "${psql_run[@]}" -Atqc "SELECT to_regclass('$table') IS NOT NULL" | grep -qx t || {
@@ -124,13 +119,7 @@ fixture_log=$work/gitlab-projects.jsonl
 : >"$fixture_log"
 env -i "PATH=$work/no-node" "HOME=$work/home" "$fixture" "$fixture_log" >"$work/fixture.stdout" 2>"$work/fixture.stderr" &
 fixture_pid=$!
-ready=false
-for ((attempt=0; attempt<100; attempt++)); do
-  if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:43935/health >/dev/null 2>&1; then ready=true; break; fi
-  kill -0 "$fixture_pid" 2>/dev/null || break
-  sleep .1
-done
-if [[ $ready != true ]]; then cat "$work/fixture.stderr" >&2; printf 'GitLab projects fixture failed to become ready.\n' >&2; exit 1; fi
+wait_ready http://127.0.0.1:43935/health "$fixture_pid" --noproxy '*' || { cat "$work/fixture.stderr" >&2; printf 'GitLab projects fixture failed to become ready.\n' >&2; exit 1; }
 
 # Remove only the fixed synthetic fixture rows, preserve all other orgs and settings,
 # and seed one local-org case plus an unrelated-org sentinel for every mode/case.
@@ -205,13 +194,7 @@ start_mode() {
       PORT=4128 HOST=127.0.0.1 "$native_wrapper" >"$log" 2>&1 &
   fi
   server_pid=$!
-  local ready=false
-  for ((attempt=0; attempt<150; attempt++)); do
-    if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:4128/health >/dev/null 2>&1; then ready=true; break; fi
-    kill -0 "$server_pid" 2>/dev/null || break
-    sleep .1
-  done
-  if [[ $ready != true ]]; then cat "$log" >&2; printf '%s server failed to become ready.\n' "$mode" >&2; return 1; fi
+  wait_ready http://127.0.0.1:4128/health "$server_pid" --noproxy '*' || { cat "$log" >&2; printf '%s server failed to become ready.\n' "$mode" >&2; return 1; }
 }
 
 for case_name in rename duplicate conflict; do

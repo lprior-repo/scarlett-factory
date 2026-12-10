@@ -42,6 +42,9 @@ pub struct StartSession {
     pub user_id: String,
     pub factory_project_id: Option<String>,
     pub project_repository_id: Option<String>,
+    /// Whether the org has a version-control integration, which the workspace sandbox the
+    /// route starts is built from. Without one the shipped workspace has no sandbox.
+    pub sandbox_available: bool,
 }
 
 /// The controller session operations the start needs beyond opening a conversation.
@@ -113,7 +116,7 @@ where
             open_user_session_conversation(controller, session, &resource_id)?
         }
     };
-    if !live.has_sandbox_start() {
+    if !session.sandbox_available || !live.has_sandbox_start() {
         return Ok(false);
     }
     live.start_sandbox()?;

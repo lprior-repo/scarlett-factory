@@ -214,3 +214,61 @@ fn bounded_error_string_form_keeps_short_details_and_stays_valid_utf8() {
     assert!(shortened.starts_with(&"a".repeat(199)));
     assert!(shortened.ends_with(&"b".repeat(1_797)));
 }
+
+#[test]
+fn local_command_matches_original_vectors() -> TestResult {
+    use mastra_sandbox::local_command::{CommandOptions, execute};
+    use mastra_sandbox::local_sandbox::LocalSandboxSpec;
+
+    let host_path = std::env::var("PATH").ok();
+    for case in items(&fixture("local_command.json")?)? {
+        let name = str_of(case, "name")?;
+        let command = str_of(case, "command")?;
+        let owned_args: Vec<String> = items(&case["args"])?
+            .iter()
+            .map(|arg| arg.as_str().unwrap_or_default().to_owned())
+            .collect();
+        let args: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+        let spec = LocalSandboxSpec {
+            id: "parity".to_owned(),
+            working_directory: "/".to_owned(),
+            timeout_ms: 30_000,
+            env: BTreeMap::from([("SANDBOX".to_owned(), "yes".to_owned())]),
+        };
+        let options = CommandOptions {
+            cwd: case["opts"]["cwd"].as_str(),
+            env: None,
+            timeout_ms: case["opts"]["timeoutMs"].as_u64(),
+        };
+        let expected = &case["result"];
+        if expected.get("threw").is_some() {
+            assert!(
+                execute(host_path.as_deref(), &spec, command, &args, options).is_err(),
+                "{name}: original rejects the call"
+            );
+            continue;
+        }
+        let result = execute(host_path.as_deref(), &spec, command, &args, options)?;
+        assert_eq!(result.command, str_of(expected, "command")?, "{name}");
+        assert_eq!(i64::from(result.exit_code), expected["exitCode"].as_i64().ok_or("exitCode")?, "{name}");
+        assert_eq!(result.success, expected["success"].as_bool().ok_or("success")?, "{name}");
+        assert_eq!(result.killed, expected["killed"].as_bool().ok_or("killed")?, "{name}");
+        assert_eq!(result.timed_out, expected["timedOut"].as_bool().ok_or("timedOut")?, "{name}");
+        assert_eq!(result.stderr, str_of(expected, "stderr")?, "{name}");
+        assert_eq!(result.stdout_truncated, expected["stdoutTruncated"].as_bool().ok_or("stdoutTruncated")?, "{name}");
+        assert_eq!(result.stderr_truncated, expected["stderrTruncated"].as_bool().ok_or("stderrTruncated")?, "{name}");
+        assert_eq!(result.stdout_dropped_bytes as u64, expected["stdoutDroppedBytes"].as_u64().ok_or("stdoutDroppedBytes")?, "{name}");
+        assert_eq!(result.stderr_dropped_bytes as u64, expected["stderrDroppedBytes"].as_u64().ok_or("stderrDroppedBytes")?, "{name}");
+        match &expected["stdout"] {
+            Value::Object(summary) => {
+                let bytes = result.stdout.len() as u64;
+                assert_eq!(Some(bytes), summary["bytes"].as_u64(), "{name}");
+                assert_eq!(Some(result.stdout.chars().count() as u64), summary["chars"].as_u64(), "{name}");
+                assert!(result.stdout.starts_with(str_of(&expected["stdout"], "head")?), "{name}");
+                assert!(result.stdout.ends_with(str_of(&expected["stdout"], "tail")?), "{name}");
+            }
+            _ => assert_eq!(result.stdout, str_of(expected, "stdout")?, "{name}"),
+        }
+    }
+    Ok(())
+}

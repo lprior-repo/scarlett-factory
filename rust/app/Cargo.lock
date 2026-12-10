@@ -661,8 +661,11 @@ dependencies = [
  "indexmap",
  "mastra-agent",
  "mastra-contracts",
+ "mastra-harness",
  "mastra-memory",
  "mastra-pg",
+ "mastra-sandbox",
+ "mastra-sessions",
  "mastra-settings",
  "reqwest 0.12.28",
  "rig-core",
@@ -681,7 +684,9 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "tower",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -877,10 +882,12 @@ dependencies = [
 name = "factory-live-sessions"
 version = "0.1.0"
 dependencies = [
+ "mastra-agent",
  "mastra-contracts",
  "mastra-sessions",
  "mastra-workspace",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1874,6 +1881,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mastra-harness"
+version = "0.1.0"
+dependencies = [
+ "factory-turn",
+ "futures-executor",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mastra-memory"
 version = "0.1.0"
 dependencies = [
@@ -1901,6 +1918,14 @@ dependencies = [
  "thiserror",
  "tokio",
  "unicode-normalization",
+]
+
+[[package]]
+name = "mastra-sandbox"
+version = "0.1.0"
+dependencies = [
+ "mastra-workspace",
+ "serde_json",
 ]
 
 [[package]]
@@ -2988,9 +3013,9 @@ dependencies = [
 
 [[package]]
 name = "rig-http"
-version = "0.47.2"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d10b99f1b145617c76292507290ac44dd719c41dae0b0fe765157da5c07ec58"
+checksum = "06e3c63862bb7f08460f95815ee82dc883a59409883c4e60aa19ade0556864a8"
 dependencies = [
  "bytes",
  "futures",
@@ -3500,11 +3525,10 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "simd_cesu8"
-version = "1.2.0"
+version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11031e251abf8611c80f460e19dbdeb54a66db918e49c65a7065b46ac7aec520"
+checksum = "51d61a816cde498a2e06c57cadc42c3f2f149eadcaf9e18ab388d4190d683873"
 dependencies = [
- "rustc_version",
  "simdutf8",
 ]
 
@@ -4133,9 +4157,9 @@ checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
 
 [[package]]
 name = "unicode-segmentation"
-version = "1.13.3"
+version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "unicode-width"

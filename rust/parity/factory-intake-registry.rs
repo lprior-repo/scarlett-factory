@@ -352,6 +352,26 @@ async fn snapshot(
     })
 }
 
+/// Whether cards stored on `review` stay there (`reviewBoardInUse`, base.js:825-835): the project
+/// stores a board of its own under the key (`ownReviewBoard`, project-boards.js:24-42), or the
+/// retired Review board still holds an open card (`readReviewBoardInUse`, legacy-review.js:21-54).
+pub(super) async fn review_board_in_use(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, RegistryError> {
+    let scope = Scope { org, project };
+    if load_boards(connection, scope, Some(REVIEW))
+        .await?
+        .iter()
+        .any(|board| !board.untouched_review())
+    {
+        return Ok(true);
+    }
+    let split = Split::status(connection).await?;
+    Ok(split.review_in_use(connection, scope).await?)
+}
+
 /// Reads Work without seeding or migrating; the caller has checked the project is ready.
 pub(super) async fn load_work_board(
     connection: &mut PgConnection,

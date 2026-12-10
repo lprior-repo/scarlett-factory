@@ -130,3 +130,6 @@
 {"name":"session-create-session-private-unreachable","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"reach-private-session\"}","headers":{"content-type":"application/json"}}
 {"name":"session-create-session-visible-addressed","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"reach-visible-session\"}","headers":{"content-type":"application/json"}}
 {"name":"session-create-resource-with-thread","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"resourceId\":\"local\",\"threadId\":\"missing-thread\"}","headers":{"content-type":"application/json"}}
+{"name":"transcript-post-not-get","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages","body":"{}"}
+{"name":"transcript-put-not-get","method":"PUT","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages","body":"{}"}
+{"name":"transcript-delete-not-get","method":"DELETE","path":"/api/agent-controller/code/sessions/missing-session/threads/missing-thread/messages"}
