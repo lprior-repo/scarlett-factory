@@ -1,0 +1,4101 @@
+{
+  "requests": [
+    {
+      "name": "get_cold",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": null,
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_cold_clear",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": null,
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_set_openai",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "get_after_set",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_factory_set_groq",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "factory",
+        "selected": {
+          "provider": "groq",
+          "model": "whisper-large-v3"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "groq",
+          "model": "whisper-large-v3"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "get_factory_after_set",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "factory",
+        "selected": {
+          "provider": "groq",
+          "model": "whisper-large-v3"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "groq",
+          "model": "whisper-large-v3"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "get_user_after_factory_set",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_invalid_model",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_unknown_provider",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_missing_model",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_empty_provider",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_empty_model",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_null_model",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_no_provider",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_not_object",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_array",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_null_body",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_malformed_json",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_empty_body",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_clear_with_model",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": null,
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "get_after_clear_with_model",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": null,
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_number_factory_id",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_empty_factory_id",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected { provider, model }."
+      }
+    },
+    {
+      "name": "put_missing_factory",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "factory_project_not_found"
+      }
+    },
+    {
+      "name": "put_foreign_factory",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "factory_project_not_found"
+      }
+    },
+    {
+      "name": "put_org_scope_factory",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "get_missing_factory",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "factory_project_not_found"
+      }
+    },
+    {
+      "name": "get_foreign_factory",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "factory_project_not_found"
+      }
+    },
+    {
+      "name": "get_empty_factory_id",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "get_unknown_model_saved",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "put_unknown_origin",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "get_unknown_origin",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "get_external_host",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "put_external_host",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "get_loopback_origin",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "transcribe_text_plain",
+      "status": 415,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected an audio recording."
+      }
+    },
+    {
+      "name": "transcribe_no_content_type",
+      "status": 415,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Expected an audio recording."
+      }
+    },
+    {
+      "name": "transcribe_wrong_content_type_case",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_empty_audio",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Recording is empty."
+      }
+    },
+    {
+      "name": "transcribe_oversized",
+      "status": 413,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Recording is too long to transcribe."
+      }
+    },
+    {
+      "name": "transcribe_openai",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "put_set_rejected",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "gpt-4o-transcribe"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "gpt-4o-transcribe"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "transcribe_rejected_key",
+      "status": 502,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Transcription failed: the speech-to-text provider rejected the API key."
+      }
+    },
+    {
+      "name": "put_set_unavailable",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "gpt-4o-mini-transcribe"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "gpt-4o-mini-transcribe"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "transcribe_provider_unavailable",
+      "status": 502,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Transcription failed: the speech-to-text provider is unavailable, try again shortly."
+      }
+    },
+    {
+      "name": "put_set_groq_unreachable",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "groq",
+          "model": "whisper-large-v3"
+        },
+        "canEdit": true,
+        "effective": null,
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "transcribe_groq_unreachable",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Voice input needs a groq API key. Add one or pick another model in Settings → Models → Voice input."
+      }
+    },
+    {
+      "name": "put_clear_final",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": null,
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "transcribe_no_key",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "live_batch",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "mode": "batch"
+      }
+    },
+    {
+      "name": "live_unknown_origin",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "transcribe_unknown_origin",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "live_external_host",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "put_set_mistral",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "mistral",
+          "model": "voxtral-mini-latest"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "mistral",
+          "model": "voxtral-mini-latest"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "live_mistral_unreachable",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "mode": "batch"
+      }
+    },
+    {
+      "name": "transcribe_mistral_unreachable",
+      "status": 502,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "error": "Transcription failed: the speech-to-text provider returned an error."
+      }
+    },
+    {
+      "name": "put_clear_before_rate_limit",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "scope": "user",
+        "selected": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "canEdit": true,
+        "effective": {
+          "provider": "openai",
+          "model": "whisper-1"
+        },
+        "models": [
+          {
+            "provider": "openai",
+            "model": "whisper-1",
+            "label": "OpenAI Whisper"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-transcribe",
+            "label": "OpenAI GPT-4o Transcribe"
+          },
+          {
+            "provider": "openai",
+            "model": "gpt-4o-mini-transcribe",
+            "label": "OpenAI GPT-4o mini Transcribe"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3-turbo",
+            "label": "Groq Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "groq",
+            "model": "whisper-large-v3",
+            "label": "Groq Whisper Large v3"
+          },
+          {
+            "provider": "deepgram",
+            "model": "nova-3",
+            "label": "Deepgram Nova-3"
+          },
+          {
+            "provider": "mistral",
+            "model": "voxtral-mini-latest",
+            "label": "Mistral Voxtral Mini"
+          },
+          {
+            "provider": "alibaba",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash"
+          },
+          {
+            "provider": "alibaba-cn",
+            "model": "qwen3-asr-flash",
+            "label": "Alibaba Qwen3 ASR Flash (China)"
+          },
+          {
+            "provider": "scaleway",
+            "model": "whisper-large-v3",
+            "label": "Scaleway Whisper Large v3"
+          },
+          {
+            "provider": "nvidia",
+            "model": "openai/whisper-large-v3",
+            "label": "Nvidia Whisper Large v3"
+          },
+          {
+            "provider": "nearai",
+            "model": "openai/whisper-large-v3",
+            "label": "NEAR AI Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3-turbo",
+            "label": "evroc Whisper Large v3 Turbo"
+          },
+          {
+            "provider": "evroc",
+            "model": "openai/whisper-large-v3",
+            "label": "evroc Whisper Large v3"
+          },
+          {
+            "provider": "evroc",
+            "model": "KBLab/kb-whisper-large",
+            "label": "evroc KB-Whisper Large"
+          }
+        ],
+        "keys": [
+          {
+            "provider": "openai",
+            "envVar": "OPENAI_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "groq",
+            "envVar": "GROQ_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "deepgram",
+            "envVar": "DEEPGRAM_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "mistral",
+            "envVar": "MISTRAL_API_KEY",
+            "saved": true,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "alibaba-cn",
+            "envVar": "DASHSCOPE_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "scaleway",
+            "envVar": "SCALEWAY_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nvidia",
+            "envVar": "NVIDIA_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "nearai",
+            "envVar": "NEARAI_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          },
+          {
+            "provider": "evroc",
+            "envVar": "EVROC_API_KEY",
+            "saved": false,
+            "fromEnv": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_0",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_1",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_2",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_3",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_4",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_5",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_6",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_7",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_8",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_9",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_10",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_11",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": {
+        "text": "fixture transcript",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    },
+    {
+      "name": "transcribe_rate_limit_12",
+      "status": 429,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": "60",
+        "cache-control": null
+      },
+      "body": {
+        "error": "voice_rate_limited"
+      }
+    },
+    {
+      "name": "settings_unregistered_method",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=UTF-8",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": "404 Not Found"
+    },
+    {
+      "name": "live_unregistered_method",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": "\n<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Mastra Server</title>\n    <style>\n      * { box-sizing: border-box; }\n\n      body {\n        margin: 0;\n        padding: 0;\n        background-color: #0a0a0a;\n        color: #e4e4e7;\n        font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;\n        min-height: 100vh;\n        line-height: 1.6;\n      }\n\n      .page {\n        max-width: 720px;\n        margin: 0 auto;\n        padding: 3rem 1.5rem 4rem;\n      }\n\n      header {\n        margin-bottom: 2.5rem;\n      }\n\n      header h1 {\n        font-size: 1.75rem;\n        font-weight: 600;\n        margin: 0 0 0.25rem;\n        color: #fff;\n      }\n\n      header p {\n        color: #71717a;\n        font-size: 0.9rem;\n        margin: 0;\n      }\n\n      .status-bar {\n        display: flex;\n        align-items: center;\n        gap: 0.5rem;\n        margin-top: 1rem;\n        font-size: 0.8rem;\n        color: #a1a1aa;\n      }\n\n      .status-dot {\n        width: 8px;\n        height: 8px;\n        border-radius: 50%;\n        background: #22c55e;\n        flex-shrink: 0;\n      }\n\n      section {\n        margin-bottom: 2rem;\n      }\n\n      section h2 {\n        font-size: 0.75rem;\n        font-weight: 600;\n        text-transform: uppercase;\n        letter-spacing: 0.05em;\n        color: #71717a;\n        margin: 0 0 0.75rem;\n      }\n\n      .card {\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .card + .card {\n        margin-top: 0.75rem;\n      }\n\n      .card-row {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.75rem 1rem;\n        gap: 0.75rem;\n      }\n\n      .card-row + .card-row {\n        border-top: 1px solid #27272a;\n      }\n\n      .card-row-left {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        min-width: 0;\n      }\n\n      .method {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.7rem;\n        font-weight: 600;\n        padding: 2px 6px;\n        border-radius: 4px;\n        flex-shrink: 0;\n      }\n\n      .method-get { background: #052e16; color: #4ade80; }\n      .method-post { background: #172554; color: #60a5fa; }\n\n      .endpoint-path {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        color: #d4d4d8;\n        white-space: nowrap;\n        overflow: hidden;\n        text-overflow: ellipsis;\n      }\n\n      .endpoint-desc {\n        font-size: 0.75rem;\n        color: #71717a;\n        flex-shrink: 0;\n      }\n\n      .curl-block {\n        position: relative;\n        background: #111113;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .curl-block + .curl-block {\n        margin-top: 0.75rem;\n      }\n\n      .curl-label {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.5rem 1rem;\n        border-bottom: 1px solid #27272a;\n        font-size: 0.75rem;\n        color: #a1a1aa;\n      }\n\n      .copy-btn {\n        background: none;\n        border: 1px solid #3f3f46;\n        border-radius: 4px;\n        color: #a1a1aa;\n        font-size: 0.7rem;\n        padding: 2px 8px;\n        cursor: pointer;\n        font-family: inherit;\n        transition: all 0.15s;\n      }\n\n      .copy-btn:hover {\n        background: #27272a;\n        color: #e4e4e7;\n      }\n\n      .curl-code {\n        padding: 0.75rem 1rem;\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        line-height: 1.5;\n        color: #d4d4d8;\n        overflow-x: auto;\n        white-space: pre;\n        margin: 0;\n      }\n\n      .curl-code .c-cmd { color: #a78bfa; }\n      .curl-code .c-flag { color: #60a5fa; }\n      .curl-code .c-url { color: #fbbf24; }\n      .curl-code .c-str { color: #4ade80; }\n\n      .links-grid {\n        display: grid;\n        grid-template-columns: 1fr 1fr;\n        gap: 0.75rem;\n      }\n\n      .link-card {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        padding: 0.875rem 1rem;\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        color: #d4d4d8;\n        text-decoration: none;\n        font-size: 0.85rem;\n        transition: all 0.15s;\n      }\n\n      .link-card:hover {\n        background: #1f1f23;\n        border-color: #3f3f46;\n        color: #fff;\n      }\n\n      .link-icon {\n        flex-shrink: 0;\n        width: 18px;\n        height: 18px;\n        color: #71717a;\n      }\n\n      .link-card:hover .link-icon { color: #a1a1aa; }\n\n      footer {\n        margin-top: 3rem;\n        padding-top: 1.5rem;\n        border-top: 1px solid #1c1c1f;\n        font-size: 0.75rem;\n        color: #52525b;\n      }\n\n      @media (max-width: 480px) {\n        .page { padding: 2rem 1rem 3rem; }\n        header h1 { font-size: 1.5rem; }\n        .links-grid { grid-template-columns: 1fr; }\n        .endpoint-desc { display: none; }\n      }\n    </style>\n  </head>\n  <body>\n    <div class=\"page\">\n      <header>\n        <h1>Mastra Server</h1>\n        <p>Your server is running. Use the endpoints below to get started.</p>\n        <div class=\"status-bar\">\n          <span class=\"status-dot\"></span>\n          <span id=\"base-url\"></span>\n        </div>\n      </header>\n\n      <section>\n        <h2>Quick Start</h2>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Check server health</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/health\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"health\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>List your agents</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/api/agents\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"api/agents\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Chat with an agent</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -X POST <base>/api/agents/:agent-id/generate -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/generate\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Stream an agent response</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -N -X POST <base>/api/agents/:agent-id/stream -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-N -X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/stream\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n      </section>\n\n      <section>\n        <h2>API Endpoints</h2>\n        <div class=\"card\">\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/agents</span>\n            </div>\n            <span class=\"endpoint-desc\">List all agents</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/generate</span>\n            </div>\n            <span class=\"endpoint-desc\">Generate a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/stream</span>\n            </div>\n            <span class=\"endpoint-desc\">Stream a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/workflows</span>\n            </div>\n            <span class=\"endpoint-desc\">List all workflows</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/workflows/:id/start</span>\n            </div>\n            <span class=\"endpoint-desc\">Run a workflow</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/tools</span>\n            </div>\n            <span class=\"endpoint-desc\">List all tools</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/tools/:id/execute</span>\n            </div>\n            <span class=\"endpoint-desc\">Execute a tool</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/memory/threads</span>\n            </div>\n            <span class=\"endpoint-desc\">List memory threads</span>\n          </div>\n        </div>\n      </section>\n\n      <section>\n        <h2>Resources</h2>\n        <div class=\"links-grid\">\n          <a href=\"https://mastra.ai/docs\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>\n            Documentation\n          </a>\n          <a href=\"https://mastra.ai/docs/server-db/custom-api-routes\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 18l6-6-6-6\"/><path d=\"M8 6l-6 6 6 6\"/></svg>\n            Custom API Routes\n          </a>\n          <a href=\"https://mastra.ai/docs/agents/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 1v4m0 14v4m-7.8-15.4 2.8 2.8m9.6 9.6 2.8 2.8M1 12h4m14 0h4M4.2 19.8l2.8-2.8m9.6-9.6 2.8-2.8\"/></svg>\n            Agents Guide\n          </a>\n          <a href=\"https://mastra.ai/docs/workflows/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 3 21 3 21 8\"/><line x1=\"4\" y1=\"20\" x2=\"21\" y2=\"3\"/><polyline points=\"21 16 21 21 16 21\"/><line x1=\"15\" y1=\"15\" x2=\"21\" y2=\"21\"/><line x1=\"4\" y1=\"4\" x2=\"9\" y2=\"9\"/></svg>\n            Workflows Guide\n          </a>\n        </div>\n      </section>\n\n      <footer>\n        Powered by <a href=\"https://mastra.ai\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#71717a;\">Mastra</a>\n      </footer>\n    </div>\n\n    <script>\n      (function() {\n        var base = location.origin;\n        document.getElementById('base-url').textContent = base;\n\n        var els = document.querySelectorAll('[data-url]');\n        for (var i = 0; i < els.length; i++) {\n          els[i].textContent = base + '/' + els[i].getAttribute('data-url');\n        }\n\n        var tpls = document.querySelectorAll('[data-tpl]');\n        for (var i = 0; i < tpls.length; i++) {\n          tpls[i].setAttribute('data-tpl', tpls[i].getAttribute('data-tpl').replace(/<base>/g, base));\n        }\n      })();\n\n      function copyCode(btn) {\n        var pre = btn.closest('.curl-block').querySelector('.curl-code');\n        var text = pre.getAttribute('data-tpl');\n        if (!navigator.clipboard || !navigator.clipboard.writeText) {\n          btn.textContent = 'Unavailable';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n          return;\n        }\n        navigator.clipboard.writeText(text).then(function() {\n          btn.textContent = 'Copied!';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        }).catch(function() {\n          btn.textContent = 'Failed';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        });\n      }\n    </script>\n  </body>\n</html>\n"
+    },
+    {
+      "name": "transcribe_unregistered_method",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=UTF-8",
+        "retry-after": null,
+        "cache-control": null
+      },
+      "body": "404 Not Found"
+    }
+  ],
+  "provider": [
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-031624180447",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.ogg",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-054443230386",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-009203263763",
+      "parts": [
+        {
+          "name": "model",
+          "value": "gpt-4o-transcribe"
+        },
+        {
+          "name": "file",
+          "filename": "audio.wav",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-075610035195",
+      "parts": [
+        {
+          "name": "model",
+          "value": "gpt-4o-mini-transcribe"
+        },
+        {
+          "name": "file",
+          "filename": "audio.mp3",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-075610035195",
+      "parts": [
+        {
+          "name": "model",
+          "value": "gpt-4o-mini-transcribe"
+        },
+        {
+          "name": "file",
+          "filename": "audio.mp3",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-003750952152",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-082279498168",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-055287727199",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-042684996399",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-015066441595",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-059541615233",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-022244434178",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-047001556261",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-001422978805",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-097695383755",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-067427068922",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-064842955576",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "authorization": "Bearer synthetic-local-openai",
+      "userAgent": "OpenAI/JS 6.49.0",
+      "type": "multipart/form-data; boundary=----formdata-undici-013479304705",
+      "parts": [
+        {
+          "name": "model",
+          "value": "whisper-1"
+        },
+        {
+          "name": "file",
+          "filename": "audio.webm",
+          "length": 12,
+          "sha1": "5d14db2ad2a98b19684056f10ad4c76f4a3b876d"
+        }
+      ]
+    }
+  ],
+  "before": {
+    "voice_settings": [],
+    "credentials": [
+      {
+        "orgId": "local",
+        "userId": "local",
+        "provider": "openai-codex",
+        "type": "api_key"
+      },
+      {
+        "orgId": "local",
+        "userId": null,
+        "provider": "groq",
+        "type": "api_key"
+      },
+      {
+        "orgId": "local",
+        "userId": "local",
+        "provider": "mistral",
+        "type": "api_key"
+      }
+    ]
+  },
+  "after": {
+    "voice_settings": [
+      {
+        "orgId": "local",
+        "userId": "factory-project:00000000-0000-4000-8000-000000000061",
+        "provider": "groq",
+        "model": "whisper-large-v3"
+      },
+      {
+        "orgId": "local",
+        "userId": "local",
+        "provider": "openai",
+        "model": "whisper-1"
+      }
+    ],
+    "credentials": [
+      {
+        "orgId": "local",
+        "userId": "local",
+        "provider": "openai-codex",
+        "type": "api_key"
+      },
+      {
+        "orgId": "local",
+        "userId": null,
+        "provider": "groq",
+        "type": "api_key"
+      },
+      {
+        "orgId": "local",
+        "userId": "local",
+        "provider": "mistral",
+        "type": "api_key"
+      }
+    ]
+  }
+}
