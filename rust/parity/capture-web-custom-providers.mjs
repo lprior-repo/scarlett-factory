@@ -62,4 +62,5 @@ await remove("delete_unknown_id_org_scope", "capture-missing", "?scope=org");
 await remove("delete_known_id", "capture-renamed");
 await check("check_saved_after_delete", {previousId: "capture-renamed"});
 await send("settings_after", "GET", api);
+await send("unsupported_method_put", "PUT", api);
 process.stdout.write(json(rows));
