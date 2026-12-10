@@ -228,6 +228,10 @@ impl GithubAppAuth {
 
     /// The installation's access token. Octokit's auth-app reuses a minted token until its
     /// 59-minute cache TTL lapses (`cache.js`), and this also stops at GitHub's `expires_at`.
+    pub(crate) async fn installation_access_token(&self, installation_id: f64) -> Option<String> {
+        self.installation_token(installation_id).await
+    }
+
     async fn installation_token(&self, installation_id: f64) -> Option<String> {
         let key = js_number_string(installation_id);
         if let Some(token) = locked(&self.lookups.tokens).get(&key, Instant::now()) {
