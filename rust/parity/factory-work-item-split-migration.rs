@@ -3,7 +3,7 @@
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgConnection, PgPool, types::Json};
+use sqlx::{Connection as _, PgConnection, PgPool, types::Json};
 
 use super::factory_metrics_storage::SplitWindow;
 
@@ -149,6 +149,32 @@ pub(super) async fn copy_legacy_card(
     }
     drop(connection);
     copy_legacy_row(pool, window, &row).await
+}
+
+/// Copies the legacy card on a connection the caller already holds, in its own transaction:
+/// a unique race is the original's benign no-op. It never acquires from the pool, so a
+/// request holding a connection can copy without a nested acquire.
+pub(super) async fn copy_legacy_card_owned(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    org_id: &str,
+    card_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = connection.begin().await?;
+    match copy_legacy_card_on(&mut transaction, window, org_id, card_id).await {
+        Ok(copied) => {
+            transaction.commit().await?;
+            Ok(copied)
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
 }
 
 /// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
@@ -372,9 +398,16 @@ fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceR
         .unwrap_or_default();
     let url = optional_text(source, "url");
     let provider = integration_id.clone();
-    let key = provider_key(&provider, &source_type, url.as_deref(), metadata);
-    let state = provider_state(&provider, metadata);
-    let author = provider_author(&provider, metadata);
+    // workItemProviderAdapter (providers/index.js:27-30) picks the Slack adapter for every
+    // slack-thread source, whatever its integration; `provider` stays the integration id.
+    let adapter = if source_type == "slack-thread" {
+        "slack"
+    } else {
+        provider.as_str()
+    };
+    let key = provider_key(adapter, &source_type, url.as_deref(), metadata);
+    let state = provider_state(adapter, metadata);
+    let author = provider_author(adapter, metadata);
     let provider_external_id = format!("{source_type}:{workspace_prefix}{raw_external_id}");
     let source_key = format!("{integration_id}:{source_type}:{workspace_prefix}{raw_external_id}");
     Some(Some(SourceRow {
@@ -866,7 +899,11 @@ fn unique_violation(error: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+use super::*;
+
+    use serde_json::json;
+
+    use super::source_row;
 
     /// Expected halves come from the shipped `splitCardMetadata` (metadata-keys.js:58-70) run under
     /// node: `(provider, board)`, with `None` for JS `null`.
@@ -930,5 +967,23 @@ mod tests {
                 "metadata {metadata} provider {provider:?}"
             );
         }
+    }
+
+    #[test]
+    fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
+        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
+        // adapter, which returns null key and state (providers/slack.js:7-12).
+        let source = json!({
+            "integrationId": "slack-conn-1",
+            "type": "slack-thread",
+            "externalId": "1712345.0001"
+        });
+        let metadata = json!({"identifier": "ENG-42", "state": "open"});
+        let row = source_row(Some(&source), &metadata)
+            .flatten()
+            .expect("slack-thread source is a row");
+        assert_eq!(row.provider, "slack-conn-1");
+        assert_eq!(row.key, None);
+        assert_eq!(row.state, None);
     }
 }

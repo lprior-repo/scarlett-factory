@@ -682,13 +682,7 @@ async fn intake_rules_or_original(
     use factory_intake_rules::IntakeRouteList;
 
     if request.method() == Method::POST {
-        return factory_intake_route_edit::create(
-            State(original),
-            Extension(storage),
-            path,
-            request,
-        )
-        .await;
+        return factory_intake_route_edit::create(Extension(storage), path, request).await;
     }
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
