@@ -148,6 +148,7 @@ impl Provider for RigProvider {
         Ok(ProviderReply {
             status: reply.status,
             body: parse_json(&reply.body)?,
+            raw: String::from_utf8_lossy(&reply.body).into_owned(),
         })
     }
 }
@@ -158,6 +159,7 @@ impl AsyncProvider for RigHttp {
         Ok(ProviderReply {
             status: reply.status,
             body: parse_json(&reply.body)?,
+            raw: String::from_utf8_lossy(&reply.body).into_owned(),
         })
     }
 }

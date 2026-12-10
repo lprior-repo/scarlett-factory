@@ -52,15 +52,23 @@ where
             }
             let body = serde_json::from_slice(&bytes)
                 .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
-            return Ok(ProviderReply { status, body });
+            return Ok(ProviderReply {
+                status,
+                body,
+                raw: String::from_utf8_lossy(&bytes).into_owned(),
+            });
         }
         let mut reducer = StreamReducer::new();
+        let mut raw = String::new();
         while let Some(chunk) = body.next().await {
-            reducer.push(&chunk?, self.observer)?;
+            let chunk = chunk?;
+            raw.push_str(&String::from_utf8_lossy(&chunk));
+            reducer.push(&chunk, self.observer)?;
         }
         Ok(ProviderReply {
             status,
             body: reducer.finish()?,
+            raw,
         })
     }
 }

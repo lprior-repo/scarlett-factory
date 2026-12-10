@@ -58,6 +58,7 @@ impl AsyncProvider for ScriptedProvider {
                 "stop_sequence": null,
                 "usage": {"input_tokens": 3, "output_tokens": 2},
             }),
+            raw: String::new(),
         })
     }
 }

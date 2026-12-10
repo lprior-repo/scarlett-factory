@@ -602,7 +602,12 @@ dependencies = [
  "chrono-tz",
  "cron",
  "factory-github",
+ "factory-live-sessions",
+ "factory-rig",
+ "factory-sandbox",
+ "factory-stream",
  "factory-turn",
+ "factory-turn-pg",
  "flate2",
  "form_urlencoded",
  "futures-util",
@@ -610,6 +615,7 @@ dependencies = [
  "icu_collator",
  "icu_locale",
  "indexmap",
+ "mastra-agent",
  "mastra-contracts",
  "mastra-memory",
  "mastra-pg",
@@ -760,14 +766,103 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-board-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mastra-contracts",
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-board-workflow"
+version = "0.1.0"
+dependencies = [
+ "factory-board-engine",
+ "mastra-contracts",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-decisions"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "mastra-contracts",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-feed"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
+ "factory-decisions",
+ "futures-util",
  "hmac 0.13.0",
+ "icu_collator",
+ "icu_locale",
  "mastra-contracts",
+ "regex",
  "ryu-js",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "factory-live-sessions"
+version = "0.1.0"
+dependencies = [
+ "mastra-contracts",
+ "mastra-sessions",
+ "mastra-workspace",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-rig"
+version = "0.1.0"
+dependencies = [
+ "factory-sandbox",
+ "factory-turn",
+ "futures",
+ "rig-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "factory-sandbox"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "factory-stream"
+version = "0.1.0"
+dependencies = [
+ "factory-feed",
+ "mastra-sessions",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -775,13 +870,34 @@ name = "factory-turn"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chrono",
+ "factory-sandbox",
  "futures-executor",
  "futures-util",
  "http",
+ "regex",
+ "reqwest 0.12.28",
  "rig-agent",
  "rig-core",
  "rig-reqwest",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "factory-turn-pg"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "factory-turn",
+ "mastra-pg",
+ "serde_json",
+ "sqlx",
+ "thiserror",
  "tokio",
 ]
 
@@ -1627,6 +1743,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "mastra-agent"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "icu_collator",
+ "icu_locale",
+ "regex",
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mastra-contracts"
 version = "0.1.0"
 dependencies = [
@@ -1653,6 +1782,7 @@ dependencies = [
 name = "mastra-pg"
 version = "0.1.0"
 dependencies = [
+ "factory-board-workflow",
  "icu_collator",
  "icu_provider",
  "icu_provider_blob",
@@ -1666,6 +1796,19 @@ dependencies = [
  "thiserror",
  "tokio",
  "unicode-normalization",
+]
+
+[[package]]
+name = "mastra-sessions"
+version = "0.1.0"
+
+[[package]]
+name = "mastra-workspace"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2177,6 +2320,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -2196,12 +2340,14 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams 0.4.2",
  "web-sys",
  "webpki-roots 1.0.12",
 ]
@@ -2246,7 +2392,7 @@ dependencies = [
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm-streams",
+ "wasm-streams 0.5.0",
  "web-sys",
 ]
 
@@ -2289,6 +2435,7 @@ dependencies = [
  "mime_guess",
  "ordered-float",
  "rig-http",
+ "rig-reqwest",
  "schemars",
  "serde",
  "serde_json",
@@ -3520,6 +3667,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasm-streams"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
