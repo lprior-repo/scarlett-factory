@@ -12,7 +12,7 @@ use super::super::factory_projects::is_uuid;
 use super::super::factory_session_mutations::retire_session;
 use super::super::{ProjectReads, native_json};
 use super::input::{
-    ConnectionInput, RepositoryLinkInput, RepositoryUpdateInput, parse_connection_input,
+    RepositoryLinkInput, RepositoryUpdateInput,
     parse_repository_link_input, parse_repository_update_input,
 };
 
@@ -71,17 +71,6 @@ struct Found {
 
 fn date_string(value: &chrono::DateTime<chrono::Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-
-fn connection_dto(row: &ConnectionRow) -> Value {
-    json!({
-        "id": row.id,
-        "factoryProjectId": row.factory_project_id,
-        "integrationId": row.integration_id,
-        "installationId": row.installation_id,
-        "createdByUserId": row.created_by_user_id,
-        "createdAt": date_string(&row.created_at)
-    })
 }
 
 fn link_dto(row: &LinkRow) -> Value {
@@ -263,91 +252,6 @@ fn parse_body(bytes: &[u8]) -> Option<Value> {
 
 fn request_from(parts: axum::http::request::Parts, bytes: axum::body::Bytes) -> Request {
     Request::from_parts(parts, axum::body::Body::from(bytes))
-}
-
-pub(super) async fn create_connection(
-    storage: &ProjectReads,
-    project_id: &str,
-    request: Request,
-) -> Response {
-    let headers = request.headers().clone();
-    if !is_uuid(project_id) {
-        return error(StatusCode::NOT_FOUND, "Project not found", &headers);
-    }
-    match project_exists(&storage.pool, project_id).await {
-        Ok(true) => {}
-        Ok(false) => return error(StatusCode::NOT_FOUND, "Project not found", &headers),
-        Err(e) => return internal("project source-control connection create", &e, &headers),
-    }
-    let (parts, bytes) = match read_body(request).await {
-        Body::Read(parts, bytes) => (parts, bytes),
-        Body::TooLarge(headers) => return too_large(&headers),
-    };
-    let body = parse_body(&bytes);
-    let headers = parts.headers;
-    let Some(input) = parse_connection_input(body.as_ref()) else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "invalid_source_control_connection",
-            &headers,
-        );
-    };
-    if !storage
-        .integrations
-        .contains(&input.integration_id.as_str())
-    {
-        return error(
-            StatusCode::NOT_FOUND,
-            "Source-control integration not found",
-            &headers,
-        );
-    }
-    match create_connection_row(&storage.pool, project_id, &input).await {
-        Ok(Some(connection)) => native_json(
-            StatusCode::CREATED,
-            json!({ "connection": connection }),
-            &headers,
-        ),
-        Ok(None) => error(
-            StatusCode::NOT_FOUND,
-            "Source-control installation not found",
-            &headers,
-        ),
-        Err(e) => internal("project source-control connection create", &e, &headers),
-    }
-}
-
-async fn create_connection_row(
-    pool: &PgPool,
-    project_id: &str,
-    input: &ConnectionInput,
-) -> Result<Option<Value>, sqlx::Error> {
-    let installation = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM source_control_installations \
-         WHERE id = $1::uuid AND integration_id = $2 AND org_id = $3)",
-    )
-    .bind(&input.installation_id)
-    .bind(&input.integration_id)
-    .bind(LOCAL)
-    .fetch_one(pool)
-    .await?;
-    if !installation {
-        return Ok(None);
-    }
-    let row = sqlx::query_as::<_, ConnectionRow>(&format!(
-        "INSERT INTO factory_project_source_control_connections AS c \
-         (id, factory_project_id, integration_id, installation_id, created_by_user_id, created_at) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, date_trunc('milliseconds', clock_timestamp())) \
-         ON CONFLICT (factory_project_id, integration_id, installation_id) DO UPDATE \
-         SET factory_project_id = EXCLUDED.factory_project_id RETURNING {CONNECTION_COLUMNS}"
-    ))
-    .bind(project_id)
-    .bind(&input.integration_id)
-    .bind(&input.installation_id)
-    .bind(LOCAL)
-    .fetch_one(pool)
-    .await;
-    Ok(Some(connection_dto(&row?)))
 }
 
 pub(super) async fn delete_connection(
@@ -706,7 +610,7 @@ mod tests {
     use serde_json::Value;
 
     use super::super::input::{
-        parse_connection_input, parse_repository_link_input, parse_repository_update_input,
+        parse_repository_link_input, parse_repository_update_input,
     };
     use super::*;
 
@@ -741,33 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn connection_and_link_payloads_match_the_pinned_shapes() {
-        let connection = ConnectionRow {
-            id: "5c000000-0000-4000-8000-0000000000d1".to_owned(),
-            factory_project_id: "5c000000-0000-4000-8000-0000000000c2".to_owned(),
-            integration_id: "github".to_owned(),
-            installation_id: "5c000000-0000-4000-8000-0000000000a1".to_owned(),
-            created_by_user_id: "local".to_owned(),
-            created_at: time(),
-        };
-        let (status, body) = pinned("connection_created");
-        assert_eq!(status, 201);
-        let native = connection_dto(&connection);
-        let native = native.as_object().expect("object");
-        let pinned_connection = body["connection"].as_object().expect("object");
-        assert_eq!(
-            native.keys().collect::<Vec<_>>(),
-            pinned_connection.keys().collect::<Vec<_>>()
-        );
-        for key in [
-            "factoryProjectId",
-            "integrationId",
-            "installationId",
-            "createdByUserId",
-        ] {
-            assert_eq!(native[key], pinned_connection[key], "{key}");
-        }
-        assert_eq!(native["createdAt"], "2026-02-02T10:01:00.123Z");
+    fn link_payload_matches_the_pinned_shape() {
 
         let link = LinkRow {
             id: "5c000000-0000-4000-8000-0000000000e1".to_owned(),
@@ -813,8 +691,6 @@ mod tests {
                 .map(|row| (row["status"].as_u64().expect("status"), row["body"].clone()))
                 .expect("pinned request")
         };
-        let malformed = serde_json::Value::Null;
-        assert!(parse_connection_input(Some(&malformed)).is_none());
         assert_eq!(body("connection_null_body").0, 400);
         assert!(parse_repository_link_input(Some(&serde_json::json!({}))).is_none());
         assert_eq!(body("repository_link_empty_object").0, 400);

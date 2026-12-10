@@ -138,7 +138,8 @@ done
 (( ready )) || { cat "$LAB/pg.log" >&2; exit 1; }
 
 # App lab: uid 0 in its own userns+netns (binds 443 for the fixture), PG reached via socket.
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --uid 0 --gid 0 --cap-add ALL \
+mkdir -p "$LAB/tmp"
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --uid 0 --gid 0 --cap-add ALL \
   --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
   --proc /proc --dev /dev \
   --ro-bind "$LAB/hosts" /etc/hosts --ro-bind "$LAB/nsswitch.conf" /etc/nsswitch.conf \

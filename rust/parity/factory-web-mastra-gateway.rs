@@ -43,7 +43,7 @@ pub(super) async fn connect(
     }
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    if !domain.credential_writes_ready().await {
+    if !domain.credentials_ready().await {
         return factory_web_provider_key::unavailable(headers);
     }
     let scope = match read_scope(body, headers).await {
@@ -77,7 +77,7 @@ pub(super) async fn credits(
         return factory_web_provider_key::unauthorized(request.headers());
     }
     let headers = request.headers();
-    if !domain.credential_writes_ready().await {
+    if !domain.credentials_ready().await {
         return factory_web_provider_key::unavailable(headers);
     }
     gateway_error(headers, SIGN_IN_REQUIRED, StatusCode::BAD_REQUEST)

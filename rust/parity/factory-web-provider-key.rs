@@ -47,7 +47,7 @@ pub(super) async fn handle(
     }
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    if !domain.credential_writes_ready().await {
+    if !domain.credentials_ready().await {
         return unavailable(headers);
     }
     let Some(provider) = path_provider(parts.uri.path()) else {

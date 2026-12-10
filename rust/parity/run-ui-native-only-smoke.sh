@@ -4,7 +4,8 @@ set -euo pipefail
 if [[ ${1:-} == --inner ]]; then
   run_inner() {
     local server=''
-    pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+    pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+    pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
     cleanup() {
       [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
       pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
