@@ -245,6 +245,14 @@ The intake cursor decode in `factory_intake_reads.rs` reproduces the original `d
 | `luna-gitlab-webhook-secret-rejects-invalid-token` | 401 `{"error":"unauthorized","message":"Invalid GitLab webhook token"}` | 404 plain | Luna slice: webhook secret not configured in the replay environment |
 | `luna-github-webhook-secret-rejects-invalid-signature` | 401 `{"error":"unauthorized","message":"Invalid GitHub webhook signature"}` | 401 `{"error":"unauthorized","message":"GitHub webhook secret is not configured"}` | Luna slice: webhook secret not configured in the replay environment |
 
+## Agent generate family slice (land/agent-generate, 2026-12-10)
+
+Merged the agent-generate family into `land/agent-generate` off `origin/main` `bae3ba85`: `port/agent-generate-variants` (`378eea52`) is the final superset — it carries `port/agent-generate-on-harness` and `snap/agent-generate-vnext` (both `d694a35a`) and `port/agent-generate-native` (`348b5771`) by ancestry. `port/agent-generate-land2` (`df039009`) and `port/agent-generate-land3` (`e72060b5`) are parallel slices whose content the variants tree subsumes (land3's turn-wire redaction kept), merged on top. The superseded native-only parity leftovers were dropped. `port/agent-generate-l7` (`c1b82c16`) diverged and stayed out. Post-merge integration restored the `ProviderReply.raw` wiring, the captured retry outcome shape (`isRetryable`, `responseBody`), and the rig-based turn tool registry API in the replay tests.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed `20261205`, at `89dabde8`, Rust Anything 5.2.0, toolchain 1.97.1).
+
+Verify on the landed tree: `rust/app` clippy `--all-targets -D warnings` clean, 359 tests passing (19 ignored). `factory-turn` 150 tests passing — `sandbox_runner_cancel` needs the `SCARLETT_SANDBOX_WORKTREE`, `SCARLETT_SANDBOX_TEMP`, `SCARLETT_CARGO`, and `SCARLETT_RUSTC` environment `run-slice-03-approved-tool.sh` exports. `mastra-pg` and `mastra-harness` suites pass.
+
 ## Unit gate checks
 
 20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
