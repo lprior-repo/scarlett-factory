@@ -13,7 +13,7 @@ pub(super) fn code_agent_stream_error(turns: &[Turn<'_>], headers: &HeaderMap) -
     let events = [
         json!({"type":"start","runId":STABLE_UUID,"from":"AGENT","payload":{"id":"code-agent","messageId":STABLE_UUID}}),
         json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":{"error":{"message":format!("Processor workflow code-agent-input-processor failed with status: failed — {CODE_AGENT_STREAM_CAUSE}; step processor:observational-memory: {CODE_AGENT_STREAM_CAUSE}"),"domain":"AGENT","category":"USER","code":"PROCESSOR_WORKFLOW_FAILED","details":{},"cause":{"message":CODE_AGENT_STREAM_CAUSE,"domain":"MASTRA_MEMORY","category":"USER","code":"OBSERVATIONAL_MEMORY_THREAD_ID_REQUIRED","details":{"status":400}}}}}),
-        json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":{"messageId":STABLE_UUID,"stepResult":{"reason":"error","isContinued":false,"warnings":[]},"metadata":{},"output":{"text":"","toolCalls":[],"usage":{"inputTokens":0,"outputTokens":0,"totalTokens":0},"steps":[]},"messages":{"all":messages.clone(),"user":messages,"nonUser":[]}}}),
+        json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":{"messageId":STABLE_UUID,"stepResult":{"reason":"error","isContinued":false,"warnings":[]},"metadata":{},"output":{"text":"","toolCalls":[],"usage":{"inputTokens":0,"outputTokens":0,"totalTokens":0},"steps":[]},"messages":{"all":messages,"user":messages,"nonUser":[]}}}),
     ];
     let mut body = String::new();
     for event in events {

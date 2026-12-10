@@ -9,6 +9,7 @@ license = "Apache-2.0"
 indexmap = "2"
 log = "0.4"
 factory-board-workflow = { path = "../factory-board-workflow" }
+mastra-memory = { path = "../mastra-memory" }
 mastra-contracts = { path = "../mastra-contracts" }
 mastra-memory = { path = "../mastra-memory" }
 serde = { version = "1", features = ["derive"] }

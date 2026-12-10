@@ -4,7 +4,7 @@
 
 use axum::body::{HttpBody, to_bytes};
 
-use axum::extract::{Extension, Request, State};
+use axum::extract::{Extension, Request};
 
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
@@ -12,11 +12,9 @@ use axum::response::{IntoResponse, Response};
 
 use serde_json::{Value, json};
 
-use super::factory_mastra_api_builder::json_parse_message;
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
-use super::{
-    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
-};
+use super::{ProjectReads, local_mutation_request, native_json, native_raw_json};
 
 #[path = "factory-mastra-api-agent-generate/anthropic.rs"]
 mod anthropic;
@@ -24,30 +22,42 @@ mod anthropic;
 mod code_agent;
 #[path = "factory-mastra-api-agent-generate/completion.rs"]
 mod completion;
+#[path = "factory-mastra-api-agent-generate/deprecated.rs"]
+mod deprecated;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
 mod memory;
+pub(super) use deprecated::{gone_stream_vnext, refused_stream_ui};
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
 mod openai;
+#[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
+mod openai_diagnostic;
 #[path = "factory-mastra-api-agent-generate/provider.rs"]
 mod provider;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
+#[path = "factory-mastra-api-agent-generate/stream.rs"]
+mod stream;
+#[path = "factory-mastra-api-agent-generate/stream_events.rs"]
+mod stream_events;
 #[path = "factory-mastra-api-agent-generate/tokenx.rs"]
 mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
 mod usage;
 
-use anthropic::{
-    anthropic_generate_body, anthropic_request, anthropic_stream_response, anthropic_stream_result,
-};
+use anthropic::anthropic_generate_body;
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
+use factory_turn::provider::WireRequest;
+use factory_turn::responses_tool_loop;
+use factory_turn::responses_tool_projection::{Context, project};
+use factory_turn::rig_http::RigHttp;
+use factory_turn::turn_wire::WireKind;
 use memory::Memory;
+use openai::generate_result;
 pub(super) use openai::output_text;
-use openai::{generate_body, generate_result, stream_response, stream_result};
 pub(super) use provider::post_responses;
-use provider::{Provider, post_provider};
-use request::{Turns, active_tools_are_inert, parse_turns, provider_message};
+use provider::provider_http;
+use request::{Turns, active_tool_definitions, parse_turns, provider_request};
 use usage::js_numbers;
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -72,22 +82,7 @@ fn received_type(value: &Value) -> &'static str {
     }
 }
 
-/// JavaScript `Number#toString` for the doubles the shipped app puts in error text.
-fn js_number_text(value: f64) -> String {
-    if value.abs() >= 1e21 || (value != 0.0 && value.abs() < 1e-6) {
-        let text = format!("{value:e}");
-        return match text.split_once('e') {
-            Some((mantissa, exponent)) if !exponent.starts_with('-') => {
-                format!("{mantissa}e+{exponent}")
-            }
-            _ => text,
-        };
-    }
-    format!("{value}")
-}
-
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -100,11 +95,8 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let Some((agent_id, action)) = parse_path(&path) else {
-        if is_extra_segment(&path) {
-            return plain_not_found(&headers);
-        }
-        return original::proxy(State(original), request).await;
+    let Some((agent_id, action, framing)) = parse_path(&path) else {
+        return plain_not_found(&headers);
     };
     let Some(agent) = super::factory_mastra_api_agents::registry()
         .get("agents")
@@ -120,7 +112,7 @@ pub(super) async fn handle(
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return plain_not_found(&headers);
     }
-    let (parts, body) = request.into_parts();
+    let body = request.into_body();
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -142,14 +134,15 @@ pub(super) async fn handle(
     let input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(input) => input,
         Err(error) => {
-            let message = json_parse_message(&bytes, &error);
+            let text = String::from_utf8_lossy(&bytes);
+            let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
             return invalid_request(&headers, "body", &message);
         }
     };
     let turns = match parse_turns(&input) {
         Turns::Native(turns) => turns,
         Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
-        Turns::MissingMessages => {
+        Turns::EmptyMessages => {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"Argument \"messages\" is required"}),
@@ -163,9 +156,7 @@ pub(super) async fn handle(
                 &headers,
             );
         }
-        Turns::Proxy => {
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-        }
+        Turns::Unsupported => return unavailable(&headers),
     };
     if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
         return invalid_request(
@@ -177,9 +168,9 @@ pub(super) async fn handle(
             ),
         );
     }
-    if !active_tools_are_inert(&input, &agent) {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-    }
+    let Some(tools) = active_tool_definitions(&input, &agent) else {
+        return unavailable(&headers);
+    };
     let model = match input.get("model") {
         None => "",
         Some(model) => match model.as_str() {
@@ -213,60 +204,61 @@ pub(super) async fn handle(
             &headers,
         );
     };
+    let provider_name = provider;
     let provider = match provider {
-        "openai" => Provider::OpenAi,
-        "anthropic" => Provider::Anthropic,
+        "openai" => WireKind::OpenAi,
+        "anthropic" => WireKind::Anthropic,
         _ => {
-            if let Some((status, error)) =
-                super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)
-            {
-                return native_json(status, json!({"error":error}), &headers);
+            if let Some(error) = provider::unsafe_gateway_override() {
+                return provider_transport_error(error, &headers);
+            }
+            if let Some(response) = missing_key_response(
+                provider,
+                model,
+                agent_id,
+                model_id,
+                action == "stream",
+                &turns,
+                &headers,
+            ) {
+                return response;
             }
             if let Some((status, error)) =
                 super::factory_mastra_model_dispatch::unknown_provider_error(provider, model)
             {
                 return native_json(status, json!({"error":error}), &headers);
             }
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            return native_unavailable(&headers);
         }
     };
-    let agent_instructions = agent.get("instructions").and_then(Value::as_str);
+    let agent_instructions = agent
+        .get("instructions")
+        .and_then(Value::as_str)
+        .map(|text| request::system_texts([text]));
     let instructions = match input.get("instructions") {
         None | Some(Value::Null | Value::Bool(false)) => agent_instructions,
         Some(Value::String(text)) if text.is_empty() => agent_instructions,
         Some(Value::Number(number)) if number.as_f64() == Some(0.0) => agent_instructions,
-        Some(Value::String(text)) => Some(text.as_str()),
-        Some(Value::Array(items)) => match items.as_slice() {
-            [Value::String(text)] if !text.is_empty() => Some(text.as_str()),
-            _ => {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-            }
-        },
-        Some(Value::Object(object))
-            if object.len() == 1 && object.get("text").is_some_and(Value::is_string) =>
-        {
-            let message = serde_json::to_string_pretty(object).unwrap_or_default();
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":format!(
-                    "Expected role \"system\" but saw undefined for message {message}"
-                )}),
-                &headers,
-            );
-        }
-        Some(Value::Bool(true)) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Cannot use 'in' operator to search for 'content' in true"}),
-                &headers,
-            );
-        }
+        Some(Value::String(text)) => Some(request::system_texts([text.as_str()])),
+        Some(Value::Bool(true)) => return invalid_instruction("true", &headers),
         Some(Value::Number(number)) => {
-            let text = js_number_text(number.as_f64().unwrap_or_default());
+            let mut buffer = ryu_js::Buffer::new();
+            return invalid_instruction(
+                buffer.format(number.as_f64().unwrap_or_default()),
+                &headers,
+            );
+        }
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<&str>>>()
+            .map(request::system_texts),
+        Some(object @ Value::Object(map)) if !map.contains_key("role") => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":format!(
-                    "Cannot use 'in' operator to search for 'content' in {text}"
+                    "Expected role \"system\" but saw undefined for message {}",
+                    serde_json::to_string_pretty(object).unwrap_or_default()
                 )}),
                 &headers,
             );
@@ -274,38 +266,32 @@ pub(super) async fn handle(
         Some(_) => None,
     };
     let Some(instructions) = instructions else {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        return unavailable(&headers);
     };
-    let mut memory_run = if input.get("memory").is_some() {
-        if action != "generate" {
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-        }
-        if turns.iter().any(|turn| turn.parts.len() != 1) {
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-        }
+    let is_stream = action == "stream";
+    if !tools.is_empty()
+        && (is_stream || input.get("memory").is_some() || !matches!(provider, WireKind::OpenAi))
+    {
+        return unavailable(&headers);
+    }
+    let memory = if input.get("memory").is_some() {
         let call = memory::Call {
             provider,
             agent_id,
             model_id,
-            instructions,
+            instructions: &instructions,
+            stream: is_stream,
         };
         match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
             Ok(Some(memory)) => Some(memory),
-            Ok(None) => {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-            }
+            Ok(None) => return unavailable(&headers),
             Err(response) => return response,
         }
     } else {
         None
     };
-    if agent_id == "code-agent" && memory_run.is_none() {
+    if agent_id == "code-agent" && memory.is_none() {
         if action == "stream" {
-            if turns.iter().any(|turn| {
-                !matches!(turn.role, "user" | "assistant" | "system") || turn.parts.len() != 1
-            }) {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-            }
             return code_agent_stream_error(&turns, &headers);
         }
         return native_json(
@@ -314,173 +300,245 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let mut provider_body = match (&mut memory_run, provider) {
-        (Some(Memory::Stored(run)), _) => run.body.take(),
-        (Some(Memory::Ephemeral { .. }) | None, Provider::OpenAi) => {
-            let mut provider_input = Vec::with_capacity(turns.len() + 1);
-            if !instructions.is_empty() {
-                provider_input.push(json!({"role":"system","content":instructions}));
-            }
-            provider_input.extend(turns.iter().filter_map(provider_message));
-            json!({"input":provider_input,"model":model_id})
-        }
-        (Some(Memory::Ephemeral { .. }) | None, Provider::Anthropic) => {
-            if instructions.is_empty() || turns.iter().any(|turn| turn.parts.len() != 1) {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-            }
-            anthropic_request(
-                model_id,
-                vec![json!({"type":"text","text":instructions})],
-                &turns,
-            )
-        }
-    };
-    let is_stream = action == "stream";
-    if is_stream {
-        provider_body["stream"] = Value::Bool(true);
+    if memory.is_none() && matches!(provider, WireKind::Anthropic) && instructions.is_empty() {
+        return unavailable(&headers);
     }
-    let Some(result) = post_provider(provider, &provider_body).await else {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-    };
-    let response = match result {
-        Ok(response) if response.status().is_success() => response,
-        Ok(response) => {
-            return native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":format!("Model provider returned HTTP {}", response.status().as_u16())}),
-                &headers,
-            );
+    let request_wire =
+        || provider_request(provider, model_id, &instructions, &turns, is_stream, &tools);
+    let (wire, stored, ephemeral) = match memory {
+        Some(Memory::Stored { run, wire }) => (Ok(wire), Some(run), None),
+        Some(Memory::Ephemeral { thread, resource }) => {
+            (request_wire(), None, Some((thread, resource)))
         }
+        None => (request_wire(), None, None),
+    };
+    let mut wire = match wire {
+        Ok(wire) => wire,
         Err(error) => {
-            tracing::warn!(%error, "native model provider request failed");
+            tracing::warn!(%error, "native model provider body failed");
             return native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":"Model provider request failed"}),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":error.to_string()}),
                 &headers,
             );
         }
     };
-    let provider_headers = response.headers().clone();
-    let raw = match response.bytes().await {
-        Ok(raw) => raw,
-        Err(error) => {
-            tracing::warn!(%error, "native model provider response failed");
-            return native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":"Model provider response failed"}),
+    let http = match provider_http(provider, &mut wire) {
+        None => {
+            return missing_key_response(
+                provider_name,
+                model,
+                agent_id,
+                model_id,
+                is_stream,
+                &turns,
                 &headers,
-            );
+            )
+            .unwrap_or_else(|| unavailable(&headers));
         }
+        Some(Ok(http)) => http,
+        Some(Err(error)) => return provider_transport_error(&error, &headers),
     };
-    let mut provider_response = match (provider, is_stream) {
-        (Provider::Anthropic, true) => anthropic_stream_response(&raw),
-        (Provider::OpenAi, true) => match stream_response(&raw) {
-            Some(response) => response,
-            None => {
-                return native_json(
-                    StatusCode::BAD_GATEWAY,
-                    json!({"error":"Invalid streaming response from model provider"}),
-                    &headers,
-                );
-            }
-        },
-        (_, false) => match serde_json::from_slice::<Value>(&raw) {
-            Ok(response) => response,
-            Err(_) => {
-                return native_json(
-                    StatusCode::BAD_GATEWAY,
-                    json!({"error":"Invalid response from model provider"}),
-                    &headers,
-                );
-            }
-        },
+    if is_stream {
+        let response = match http.send_stream(&wire).await {
+            Ok(response) if (200..300).contains(&response.status) => response,
+            Ok(response) => return provider_status_error(response.status, &headers),
+            Err(error) => return provider_transport_error(&error, &headers),
+        };
+        let memory = match stored {
+            Some(run) => match memory::StreamTurn::start(&storage.pool, run).await {
+                Ok(turn) => Some(turn),
+                Err(error) => {
+                    tracing::warn!(%error, "native agent stream memory preparation failed");
+                    return memory::storage_failure(&headers);
+                }
+            },
+            None => None,
+        };
+        return stream::relay(stream::RelayInput {
+            provider,
+            upstream: response,
+            agent_id,
+            model_id,
+            turns: &turns,
+            headers: &headers,
+            retry: matches!(provider, WireKind::OpenAi).then_some((http, wire)),
+            memory,
+            framing,
+        })
+        .await;
+    }
+    let response = match http.send_raw(&wire).await {
+        Ok(response) if (200..300).contains(&response.status) => response,
+        Ok(response) => return provider_status_error(response.status, &headers),
+        Err(error) => return provider_transport_error(&error, &headers),
+    };
+    let provider_headers = response.headers;
+    let Ok(mut provider_response) = serde_json::from_slice::<Value>(&response.body) else {
+        return native_json(
+            StatusCode::BAD_GATEWAY,
+            json!({"error":"Invalid response from model provider"}),
+            &headers,
+        );
     };
     js_numbers(&mut provider_response);
-    match memory_run {
-        Some(Memory::Stored(mut run)) => {
-            run.body = provider_body;
-            return memory::complete(
-                &storage.pool,
-                run,
-                &provider_response,
-                &provider_headers,
-                &headers,
-            )
-            .await;
-        }
-        Some(Memory::Ephemeral { thread, resource }) => {
-            let body = match provider {
-                Provider::OpenAi => generate_body(
-                    model_id,
-                    &provider_body,
-                    &turns,
-                    &provider_response,
-                    &provider_headers,
-                ),
-                Provider::Anthropic => anthropic_generate_body(
-                    model_id,
-                    &provider_body,
-                    &turns,
-                    &provider_response,
-                    &provider_headers,
-                ),
-            };
-            return native_json(
-                StatusCode::OK,
-                memory::attach_ids(body, &thread, &resource),
-                &headers,
-            );
-        }
-        None => {}
+    if stored.is_none()
+        && matches!(provider, WireKind::OpenAi)
+        && responses_tool_loop::has_tool_calls(&provider_response)
+    {
+        let active = active_tool_names(&input);
+        let registered: Vec<&str> = tools
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .collect();
+        return tool_run_result(
+            &http,
+            &wire,
+            provider_response,
+            &provider_headers,
+            model_id,
+            &turns,
+            &active,
+            &registered,
+            &headers,
+        )
+        .await;
     }
-    match (provider, is_stream) {
-        (Provider::OpenAi, true) => stream_result(
-            agent_id,
+    if let Some(run) = stored {
+        return memory::complete(
+            &storage.pool,
+            run,
+            &wire.body,
+            &provider_response,
+            &provider_headers,
+            &headers,
+        )
+        .await;
+    }
+    match provider {
+        WireKind::OpenAi => generate_result(
             model_id,
+            &wire.body,
             &turns,
             &provider_response,
             &provider_headers,
             &headers,
         ),
-        (Provider::OpenAi, false) => generate_result(
-            model_id,
-            &provider_body,
-            &turns,
-            &provider_response,
-            &provider_headers,
-            &headers,
-        ),
-        (Provider::Anthropic, true) => anthropic_stream_result(
-            agent_id,
-            model_id,
-            &turns,
-            &provider_response,
-            &provider_headers,
-            &headers,
-        ),
-        (Provider::Anthropic, false) => native_json(
-            StatusCode::OK,
-            anthropic_generate_body(
+        WireKind::Anthropic => {
+            let mut body = anthropic_generate_body(
                 model_id,
-                &provider_body,
+                &wire.body,
                 &turns,
                 &provider_response,
                 &provider_headers,
-            ),
-            &headers,
-        ),
+            );
+            if let Some((thread, resource)) = ephemeral {
+                body = memory::attach_ids(body, &thread, &resource);
+            }
+            native_json(StatusCode::OK, body, &headers)
+        }
     }
 }
 
-fn parse_path(path: &str) -> Option<(&str, &str)> {
-    let rest = path.strip_prefix("/api/agents/")?;
-    let (agent_id, action) = rest.split_once('/')?;
-    (agent_id.find('/').is_none() && action.find('/').is_none()).then_some((agent_id, action))
+fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_GATEWAY,
+        json!({"error":format!("Model provider returned HTTP {status}")}),
+        headers,
+    )
 }
 
-fn is_extra_segment(path: &str) -> bool {
-    path.strip_prefix("/api/agents/")
-        .is_some_and(|rest| rest.matches('/').count() > 1)
+fn provider_transport_error(
+    error: &factory_turn::FactoryError,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    tracing::warn!(%error, "native model provider request failed");
+    native_json(
+        StatusCode::BAD_GATEWAY,
+        json!({"error":"Model provider request failed"}),
+        headers,
+    )
+}
+
+/// The names of an inert `activeTools` array. Inert requires every name to be a
+/// string with no native handler, so each call the model makes is answered as
+/// unknown, with the active names as the available tools.
+fn active_tool_names(input: &Value) -> Vec<&str> {
+    input
+        .get("activeTools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// The native Responses tool loop of a request with agent tools sent upstream,
+/// projected into the generate body of the original's multi-step run. A call
+/// to a sent agent tool has no native handler, so the route is unavailable.
+#[allow(clippy::too_many_arguments)]
+async fn tool_run_result(
+    http: &RigHttp,
+    wire: &WireRequest,
+    first: Value,
+    response_headers: &HeaderMap,
+    model_id: &str,
+    turns: &[request::Turn<'_>],
+    active: &[&str],
+    registered: &[&str],
+    headers: &HeaderMap,
+) -> Response {
+    let mut steps = match responses_tool_loop::run(
+        http,
+        wire,
+        first,
+        &|name: &str| registered.contains(&name),
+        active,
+    )
+    .await
+    {
+        Ok(steps) => steps,
+        Err(_) if !registered.is_empty() => return unavailable(headers),
+        Err(error) => return provider_transport_error(&error, headers),
+    };
+    for step in steps.rest_mut() {
+        js_numbers(&mut step.response);
+    }
+    let now = chrono::Utc::now();
+    let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let response_headers = completion::provider_headers(response_headers);
+    let user_turn_text = turns
+        .iter()
+        .rev()
+        .find(|turn| turn.role == "user")
+        .map(|turn| turn.text());
+    let user_text = user_turn_text.as_deref().unwrap_or("");
+    let ctx = Context {
+        model_id,
+        user_text,
+        created_at: &created_at,
+        timestamp: now.timestamp_millis(),
+        run_id: STABLE_UUID,
+        message_id: STABLE_UUID,
+        response_headers: &response_headers,
+    };
+    match project(&steps, &ctx) {
+        Ok(body) => native_json(StatusCode::OK, body, headers),
+        Err(error) => provider_transport_error(&error, headers),
+    }
+}
+
+fn parse_path(path: &str) -> Option<(&str, &str, stream::Framing)> {
+    let rest = path.strip_prefix("/api/agents/")?;
+    let (agent_id, action) = rest.split_once('/')?;
+    if agent_id.contains('/') {
+        return None;
+    }
+    match action {
+        "generate/vnext" => Some((agent_id, "generate", stream::Framing::Sse)),
+        "stream/vnext" => Some((agent_id, "stream", stream::Framing::RecordSeparator)),
+        _ => (!action.contains('/')).then_some((agent_id, action, stream::Framing::Sse)),
+    }
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
@@ -493,10 +551,48 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
     response
 }
 
-async fn proxy_with_body(
-    original: Original,
-    parts: axum::http::request::Parts,
-    body: axum::body::Body,
-) -> Response {
-    original::proxy(State(original), Request::from_parts(parts, body)).await
+fn invalid_instruction(value: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":format!("Cannot use 'in' operator to search for 'content' in {value}")}),
+        headers,
+    )
+}
+
+/// The original's missing-key failure for a models.dev provider, `None` when a key resolves.
+fn missing_key_response(
+    provider: &str,
+    model: &str,
+    agent_id: &str,
+    model_id: &str,
+    is_stream: bool,
+    turns: &[request::Turn<'_>],
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let (status, error) =
+        super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)?;
+    Some(if is_stream {
+        stream_events::missing_key_stream_error(
+            turns, agent_id, provider, model_id, &error, headers,
+        )
+    } else {
+        native_json(status, json!({"error":error}), headers)
+    })
+}
+
+fn unavailable(headers: &HeaderMap) -> Response {
+    if let Some(error) = provider::unsafe_gateway_override() {
+        return provider_transport_error(error, headers);
+    }
+    native_unavailable(headers)
+}
+
+fn native_unavailable(headers: &HeaderMap) -> Response {
+    // The original process can load endpoint overrides that this process cannot
+    // see. Keep unsupported generations native, including in comparison mode.
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error":"native_route_unavailable"}),
+        headers,
+    )
 }

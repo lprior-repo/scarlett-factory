@@ -1,0 +1,12 @@
+[request]
+method = "GET"
+path = "/auth/github/callback"
+
+[response]
+status = 302
+optional_headers = []
+
+[response.headers]
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+location = "/?github=connected"
+vary = "Origin"

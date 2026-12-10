@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use factory_turn::messages_provider::HttpMessagesProvider;
 use factory_turn::turn_loop::{outcome_json, run_turn};
-use factory_turn::turn_tools::ToolSet;
+use factory_turn::turn_registry::Registry;
 use factory_turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
 
@@ -181,7 +181,8 @@ fn replay_case(case: &Value) -> TestResult {
     let stop = Arc::new(AtomicBool::new(false));
     let server = serve(listener, replies, Arc::clone(&stop));
     let provider = HttpMessagesProvider::new(&format!("http://127.0.0.1:{port}"));
-    let result = run_turn(&provider, &config(), "hi", &ToolSet::new(Vec::new()));
+    let tools = Registry::new(Vec::new())?.for_turn(None)?;
+    let result = run_turn(&provider, &config(), "hi", &tools);
     stop.store(true, Ordering::SeqCst);
     let seen = server.join().map_err(|_| "stub server panicked")??;
 

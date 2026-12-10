@@ -1,22 +1,13 @@
 //! OpenAI Responses generate and stream result builders.
 use super::completion::provider_headers;
-use super::request::{Turn, stored_message, turn_messages};
+use super::openai_diagnostic as diagnostic;
+use super::request::{Turn, stored_message};
+use super::stream::StreamContext;
 use super::usage::usage;
-use super::{STABLE_UUID, native_json, native_raw_json};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use super::{STABLE_UUID, native_json};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
-
-pub(super) fn stream_response(bytes: &[u8]) -> Option<Value> {
-    std::str::from_utf8(bytes)
-        .ok()?
-        .split("\n\n")
-        .filter_map(|frame| frame.lines().find_map(|line| line.strip_prefix("data: ")))
-        .filter(|data| *data != "[DONE]")
-        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
-        .find(|event| event["type"] == "response.completed")
-        .and_then(|event| event.get("response").cloned())
-}
 
 pub(in super::super) fn output_text(response: &Value) -> Option<&str> {
     response["output"].as_array()?.iter().find_map(|item| {
@@ -36,27 +27,6 @@ pub(super) fn generate_result(
     response_headers: &HeaderMap,
     headers: &HeaderMap,
 ) -> Response {
-    native_json(
-        StatusCode::OK,
-        generate_body(
-            model_id,
-            request,
-            turns,
-            provider_response,
-            response_headers,
-        ),
-        headers,
-    )
-}
-
-/// The OpenAI generate reply body, also used for memory replies that are not stored.
-pub(super) fn generate_body(
-    model_id: &str,
-    request: &Value,
-    turns: &[Turn<'_>],
-    provider_response: &Value,
-    response_headers: &HeaderMap,
-) -> Value {
     let text = output_text(provider_response).unwrap_or_default();
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let item_id = provider_response["output"][0]["id"]
@@ -73,10 +43,11 @@ pub(super) fn generate_body(
         .rev()
         .find(|turn| turn.role != "system")
         .filter(|turn| turn.role == "assistant")
-        .and_then(|turn| turn.parts.first().copied());
+        .map(|turn| turn.text());
     let prior_at = timestamp - 1;
     let with_prior = |prior_part: fn(&str, i64) -> Value, own: Value| -> Vec<Value> {
         prior
+            .as_deref()
             .map(|text| prior_part(text, prior_at))
             .into_iter()
             .chain([own])
@@ -116,7 +87,7 @@ pub(super) fn generate_body(
     let mut messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
-        .map(|turn| stored_message(turn.role, &turn.parts, timestamp - 1))
+        .map(|turn| stored_message(turn, timestamp - 1))
         .collect();
     if prior.is_some() {
         messages.pop();
@@ -134,116 +105,218 @@ pub(super) fn generate_body(
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":[]
     });
-    body
+    native_json(StatusCode::OK, body, headers)
 }
 
-pub(super) fn stream_result(
-    agent_id: &str,
-    model_id: &str,
-    turns: &[Turn<'_>],
-    provider_response: &Value,
-    response_headers: &HeaderMap,
-    headers: &HeaderMap,
-) -> Response {
+pub(super) fn stream_payload(ctx: &StreamContext, provider_response: &Value) -> Value {
     let text = output_text(provider_response).unwrap_or_default();
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let item_id = provider_response["output"][0]["id"]
         .as_str()
         .unwrap_or_default();
-    let message_id = STABLE_UUID;
-    let run_id = STABLE_UUID;
-    let timestamp = chrono::Utc::now().timestamp_millis();
-    let timestamp_string = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let usage = usage(provider_response);
-    let provider_metadata = json!({"openai":{"responseId":response_id}});
-    let model_metadata = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"openai"});
-    let headers_metadata = provider_headers(response_headers);
-    let content = json!({
-        "type":"text",
-        "text":text,
-        "providerOptions":{"openai":{"itemId":item_id},"mastra":{"createdAt":timestamp}}
-    });
-    let response_message = json!({"role":"assistant","content":[content.clone()]});
-    let response_data = json!({
-        "id":response_id,
-        "timestamp":timestamp_string,
-        "modelId":model_id,
-        "headers":headers_metadata,
-        "messages":[response_message]
-    });
-    let output_step = json!({
-        "content":[content.clone()],
-        "usage":usage,
-        "warnings":[],
-        "response":response_data,
-        "providerMetadata":provider_metadata
-    });
-    let output = json!({
-        "text":text,
-        "toolCalls":[],
-        "usage":usage,
-        "steps":[output_step]
-    });
-    let input_messages = turn_messages(turns, timestamp);
-    let assistant_message = json!({
-        "role":"assistant",
-        "content":[content.clone()]
-    });
-    let mut all_messages = input_messages.clone();
-    all_messages.push(assistant_message.clone());
-    let messages = json!({
-        "all":all_messages,
-        "user":input_messages,
-        "nonUser":[assistant_message]
-    });
-    let metadata = json!({
-        "providerMetadata":provider_metadata,
-        "id":response_id,
-        "timestamp":timestamp_string,
-        "modelId":model_id,
-        "headers":headers_metadata,
-        "modelMetadata":model_metadata
-    });
-    let step_payload = json!({
-        "messageId":message_id,
-        "stepResult":{"reason":"stop","isContinued":false},
+    let raw_reason = provider_response
+        .pointer("/incomplete_details/reason")
+        .and_then(Value::as_str);
+    let reason = match raw_reason {
+        Some("max_output_tokens") => "length",
+        Some("content_filter") => "content-filter",
+        Some(_) => "other",
+        None => "stop",
+    };
+    stream_step(
+        ctx,
+        response_id,
+        text,
+        Some((item_id, usage(provider_response))),
+        reason,
+        raw_reason,
+    )
+}
+
+pub(super) fn failed_stream_payload(ctx: &StreamContext, response_id: &str, text: &str) -> Value {
+    stream_step(ctx, response_id, text, None, "error", None)
+}
+
+fn stream_step(
+    ctx: &StreamContext,
+    response_id: &str,
+    text: &str,
+    success: Option<(&str, Value)>,
+    reason: &str,
+    raw_reason: Option<&str>,
+) -> Value {
+    let mut step_result = json!({"reason":reason,"isContinued":false});
+    if let Some(raw_reason) = raw_reason {
+        step_result["rawReason"] = json!(raw_reason);
+    }
+    let provider_metadata = success
+        .as_ref()
+        .map(|_| json!({"openai":{"responseId":response_id}}));
+    let (output, non_user) =
+        stream_output(ctx, response_id, text, success, provider_metadata.as_ref());
+    let model_metadata =
+        json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":"openai"});
+    let messages = ctx.messages(&non_user);
+    // Key order is part of the wire bytes: providerMetadata leads the object.
+    let mut metadata = json!({});
+    if let Some(provider_metadata) = provider_metadata {
+        metadata["providerMetadata"] = provider_metadata;
+    }
+    metadata["id"] = json!(response_id);
+    metadata["timestamp"] = json!(ctx.timestamp_string);
+    metadata["modelId"] = json!(ctx.model_id);
+    metadata["headers"] = ctx.provider_headers.clone();
+    metadata["modelMetadata"] = model_metadata;
+    json!({
+        "messageId":STABLE_UUID,
+        "stepResult":step_result,
         "metadata":metadata,
         "output":output,
         "messages":messages,
         "processorRetryCount":0
-    });
-    let mut finish_payload = step_payload.clone();
-    finish_payload["stopCause"] = json!("model_finished");
-    let mut body = String::new();
-    for event in [
-        json!({"type":"start","runId":run_id,"from":"AGENT","payload":{"id":agent_id,"messageId":message_id}}),
-        json!({"runId":run_id,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":message_id,"startedAt":timestamp,"modelId":model_id,"provider":"openai","request":{}}}),
-        json!({"type":"text-start","runId":run_id,"from":"AGENT","payload":{"id":item_id,"providerMetadata":{"openai":{"itemId":item_id}}}}),
-        json!({"type":"text-delta","runId":run_id,"from":"AGENT","payload":{"id":item_id,"text":text}}),
-        json!({"type":"text-end","runId":run_id,"from":"AGENT","payload":{"type":"text-end","id":item_id,"providerMetadata":{"openai":{"itemId":item_id}}}}),
-        json!({"type":"step-finish","runId":run_id,"from":"AGENT","payload":step_payload}),
-        json!({"type":"finish","runId":run_id,"from":"AGENT","payload":finish_payload}),
-    ] {
-        body.push_str("data: ");
-        body.push_str(&serde_json::to_string(&event).unwrap_or_default());
-        body.push_str("\n\n");
-    }
-    body.push_str("data: [DONE]\n\n");
-    let mut response = native_raw_json(StatusCode::OK, body, headers);
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream"),
-    );
-    response
+    })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_only_completed_responses_stream_event() {
-        let body = b"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\"}}\n\ndata: [DONE]\n\n";
-        assert_eq!(stream_response(body), Some(json!({"id":"resp_test"})));
+fn stream_output(
+    ctx: &StreamContext,
+    response_id: &str,
+    text: &str,
+    success: Option<(&str, Value)>,
+    provider_metadata: Option<&Value>,
+) -> (Value, Vec<Value>) {
+    let (item_id, usage) =
+        success.map_or_else(|| (None, json!({})), |(id, usage)| (Some(id), usage));
+    let mut content = Vec::new();
+    if !text.is_empty() || item_id.is_some() {
+        // Key order is part of the wire bytes: openai precedes mastra.
+        let mut provider_options = json!({});
+        if let Some(item_id) = item_id {
+            provider_options["openai"] = json!({"itemId":item_id});
+        }
+        provider_options["mastra"] = json!({"createdAt":ctx.timestamp});
+        let text_part = json!({"type":"text","text":text,"providerOptions":provider_options});
+        content.push(text_part);
     }
+    let non_user = if content.is_empty() {
+        vec![]
+    } else {
+        vec![json!({"role":"assistant","content":content})]
+    };
+    let response_data = json!({
+        "id":response_id,
+        "timestamp":ctx.timestamp_string,
+        "modelId":ctx.model_id,
+        "headers":ctx.provider_headers,
+        "messages":non_user
+    });
+    let mut step = json!({"content":content,"usage":usage,"warnings":[],"response":response_data});
+    if let Some(metadata) = provider_metadata {
+        step["providerMetadata"] = metadata.clone();
+    } else {
+        step["finishReason"] = json!("error");
+    }
+    (
+        json!({"text":text,"toolCalls":[],"usage":usage,"steps":[step]}),
+        non_user,
+    )
+}
+
+pub(super) struct FailedEvent {
+    pub(super) payload: Value,
+    pub(super) retryable: bool,
+}
+
+impl FailedEvent {
+    pub(super) fn from_frame(frame: Value) -> Option<Self> {
+        match frame["type"].as_str() {
+            Some("response.failed") if diagnostic::failed(&frame) => Self::response_failure(&frame),
+            Some("error") if diagnostic::nested_error(&frame) => {
+                let error = project_fields(&frame["error"], &["type", "code", "message", "param"]);
+                let data = json!({"type":"error","sequence_number":frame["sequence_number"],"error":error});
+                Some(Self::provider_error(&error, error["type"].as_str()?, data))
+            }
+            Some("error") if diagnostic::flat_error(&frame) => {
+                let data = project_fields(
+                    &frame,
+                    &["type", "sequence_number", "code", "message", "param"],
+                );
+                Some(Self::provider_error(&frame, "error", data))
+            }
+            _ => Some(Self {
+                payload: diagnostic::invalid_terminal(frame),
+                retryable: false,
+            }),
+        }
+    }
+
+    fn response_failure(frame: &Value) -> Option<Self> {
+        let response = &frame["response"];
+        let error = &response["error"];
+        error.as_object()?;
+        let mut body = project_fields(response, &["incomplete_details", "service_tier"]);
+        if let Some(details) = response["incomplete_details"].as_object() {
+            body["incomplete_details"] = json!({"reason":details.get("reason")});
+        }
+        body["error"] = project_fields(error, &["code", "message"]);
+        let data = json!({"type":"response.failed","sequence_number":frame["sequence_number"],"response":body});
+        Some(Self::provider_error(error, "response.failed", data))
+    }
+
+    fn provider_error(error: &Value, kind: &str, data: Value) -> Self {
+        let code = error["code"].as_str();
+        let status = failure_status(code.unwrap_or_default(), kind);
+        let retryable = code != Some("insufficient_quota")
+            && kind != "insufficient_quota"
+            && (matches!(status, 408 | 409 | 429) || status >= 500);
+        let mut payload = json!({"type":"error","error":{
+            "message":error["message"],"name":"Error","type":kind,
+            "statusCode":status,"isRetryable":retryable,"data":data
+        }});
+        if let Some(code) = code {
+            payload["error"]["code"] = json!(code);
+        }
+        Self { payload, retryable }
+    }
+}
+
+fn project_fields(value: &Value, keys: &[&str]) -> Value {
+    Value::Object(
+        keys.iter()
+            .filter_map(|&key| Some((key.to_owned(), value.get(key)?.clone())))
+            .collect(),
+    )
+}
+
+fn failure_status(code: &str, kind: &str) -> u16 {
+    if code.len() == 3
+        && code.bytes().all(|byte| byte.is_ascii_digit())
+        && let Ok(status @ 400..=599) = code.parse::<u16>()
+    {
+        return status;
+    }
+    [
+        ("insufficient_quota", 429),
+        ("rate_limit", 429),
+        ("authentication", 401),
+        ("permission", 403),
+        ("not_found", 404),
+        ("invalid", 400),
+        ("bad_request", 400),
+        ("context_length", 400),
+        ("overload", 503),
+        ("timeout", 504),
+    ]
+    .into_iter()
+    .find_map(|(keyword, status)| {
+        [code, kind]
+            .iter()
+            .any(|discriminator| {
+                discriminator
+                    .as_bytes()
+                    .windows(keyword.len())
+                    .any(|part| part.eq_ignore_ascii_case(keyword.as_bytes()))
+            })
+            .then_some(status)
+    })
+    .unwrap_or(500)
 }

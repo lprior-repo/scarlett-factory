@@ -1,13 +1,7 @@
 //! Mastra memory threads and messages (`mastra_threads`, `mastra_messages`).
 //!
-//! Thread upsert and every read are scoped by `resourceId`, matching the shipped
-//! `@mastra/pg` thread storage (`dist/index.js:13968-14035`).
-//!
-//! Message save is the one deliberately unscoped write. It matches the shipped
-//! `saveMessages` (`dist/index.js:14705-14770`): `ON CONFLICT (id)` rewrites `thread_id`,
-//! `content`, `role`, `type` and `resourceId` of an existing row with the same id, while
-//! `createdAt` is left alone. Callers must mint a fresh id per message; reusing an id
-//! that belongs to another thread moves that row.
+//! Every read and write is scoped by resource. A message ID must not be used
+//! to move an existing message to another thread or resource.
 
 use serde_json::Value;
 use sqlx::PgPool;
@@ -15,9 +9,12 @@ use sqlx::PgPool;
 /// Failure of a memory storage operation.
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
-    /// A message named a thread id that does not exist (any resource).
+    /// A message named a thread that does not exist for this resource.
     #[error("Thread {0} not found")]
     ThreadNotFound(String),
+    /// The given message ID is already owned by another thread or resource.
+    #[error("Message belongs to a different thread")]
+    MessageScope,
     /// The underlying query or transaction failed.
     #[error("memory storage query failed: {0}")]
     Database(#[from] sqlx::Error),
@@ -64,7 +61,10 @@ impl Order {
 /// Upserts a thread. An existing thread with the same id is updated only when it
 /// belongs to `new.resource_id` (`dist/index.js:13968-14035`). Returns the thread JSON,
 /// or `None` when the id is owned by another resource.
-pub async fn create_thread(pool: &PgPool, new: NewThread<'_>) -> Result<Option<Value>, MemoryError> {
+pub async fn create_thread(
+    pool: &PgPool,
+    new: NewThread<'_>,
+) -> Result<Option<Value>, MemoryError> {
     sqlx::query_scalar::<_, Value>(
         r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
            VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW())
@@ -81,6 +81,28 @@ pub async fn create_thread(pool: &PgPool, new: NewThread<'_>) -> Result<Option<V
     .map_err(Into::into)
 }
 
+/// Creates an empty thread if needed without overwriting existing thread metadata.
+/// Returns false if another resource owns the ID.
+pub async fn ensure_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<bool, MemoryError> {
+    let inserted = sqlx::query(
+        r#"INSERT INTO mastra_threads (id, "resourceId", title, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
+           VALUES ($1,$2,'',NOW(),NOW(),NOW(),NOW()) ON CONFLICT (id) DO NOTHING"#,
+    )
+    .bind(thread_id)
+    .bind(resource_id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if inserted != 0 {
+        return Ok(true);
+    }
+    thread_exists(pool, thread_id, resource_id).await
+}
+
 /// Reads a thread owned by `resource_id` as thread JSON.
 pub async fn get_thread(
     pool: &PgPool,
@@ -88,7 +110,7 @@ pub async fn get_thread(
     resource_id: &str,
 ) -> Result<Option<Value>, MemoryError> {
     sqlx::query_scalar::<_, Value>(
-        r#"SELECT jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char("createdAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+        r#"SELECT jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
            FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
     )
     .bind(thread_id)
@@ -99,7 +121,11 @@ pub async fn get_thread(
 }
 
 /// Whether a thread with `thread_id` exists for `resource_id`.
-pub async fn thread_exists(pool: &PgPool, thread_id: &str, resource_id: &str) -> Result<bool, MemoryError> {
+pub async fn thread_exists(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<bool, MemoryError> {
     sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(SELECT 1 FROM mastra_threads WHERE id = $1 AND "resourceId" = $2)"#,
     )
@@ -110,36 +136,37 @@ pub async fn thread_exists(pool: &PgPool, thread_id: &str, resource_id: &str) ->
     .map_err(Into::into)
 }
 
-/// Saves messages in one transaction, following the shipped unscoped `ON CONFLICT (id)`
-/// rewrite (`dist/index.js:14705-14770`; see the module docs). Every referenced thread
-/// must exist, checked by id alone as upstream does. Each touched thread's `updatedAt`
-/// is bumped to the save time.
+/// Saves the full batch in one transaction. Updating the scoped thread rows first
+/// locks their ownership for the write; a conflict elsewhere rolls back the batch.
 pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result<(), MemoryError> {
     if messages.is_empty() {
         return Ok(());
     }
-    let mut threads: Vec<&str> = Vec::new();
-    for message in messages {
-        if !threads.contains(&message.thread_id) {
-            threads.push(message.thread_id);
-        }
-    }
-    for thread_id in &threads {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mastra_threads WHERE id = $1)")
-                .bind(thread_id)
-                .fetch_one(pool)
-                .await?;
-        if !exists {
-            return Err(MemoryError::ThreadNotFound((*thread_id).to_owned()));
-        }
-    }
+    let mut threads: Vec<_> = messages
+        .iter()
+        .map(|message| (message.thread_id, message.resource_id))
+        .collect();
+    threads.sort_unstable();
+    threads.dedup();
     let mut tx = pool.begin().await?;
+    for (thread_id, resource_id) in threads {
+        let updated = sqlx::query(
+            r#"UPDATE mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1 AND "resourceId"=$2"#,
+        )
+        .bind(thread_id)
+        .bind(resource_id)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(MemoryError::ThreadNotFound(thread_id.to_owned()));
+        }
+    }
     for message in messages {
-        sqlx::query(
+        let saved = sqlx::query(
             r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
                VALUES ($1,$2,$3,$4,'v2',COALESCE($5::timestamptz,NOW()),COALESCE($5::timestamptz,NOW()),$6)
-               ON CONFLICT (id) DO UPDATE SET thread_id=EXCLUDED.thread_id,content=EXCLUDED.content,role=EXCLUDED.role,type=EXCLUDED.type,"resourceId"=EXCLUDED."resourceId""#,
+               ON CONFLICT (id) DO UPDATE SET content=EXCLUDED.content,role=EXCLUDED.role,type=EXCLUDED.type
+               WHERE mastra_messages.thread_id=EXCLUDED.thread_id AND mastra_messages."resourceId"=EXCLUDED."resourceId""#,
         )
         .bind(message.id)
         .bind(message.thread_id)
@@ -149,19 +176,20 @@ pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result
         .bind(message.resource_id)
         .execute(&mut *tx)
         .await?;
-    }
-    for thread_id in &threads {
-        sqlx::query(r#"UPDATE mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1"#)
-            .bind(thread_id)
-            .execute(&mut *tx)
-            .await?;
+        if saved.rows_affected() == 0 {
+            return Err(MemoryError::MessageScope);
+        }
     }
     tx.commit().await?;
     Ok(())
 }
 
 /// Counts the messages of a thread owned by `resource_id`.
-pub async fn count_messages(pool: &PgPool, thread_id: &str, resource_id: &str) -> Result<i64, MemoryError> {
+pub async fn count_messages(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<i64, MemoryError> {
     sqlx::query_scalar::<_, i64>(
         r#"SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2"#,
     )
@@ -184,15 +212,23 @@ pub async fn list_messages(
     order: Order,
 ) -> Result<Vec<Value>, MemoryError> {
     let direction = order.sql();
+    // Keep the original content's property order for serialized part fingerprints.
     let statement = format!(
-        r#"SELECT jsonb_build_object('id', id, 'content', content::jsonb, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId") || CASE WHEN type IS NOT NULL AND type <> 'v2' THEN jsonb_build_object('type', type) ELSE '{{}}'::jsonb END FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
+        r#"SELECT json_build_object('id', id, 'content', content::json, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
     );
-    sqlx::query_scalar::<_, Value>(&statement)
+    let mut messages = sqlx::query_scalar::<_, Value>(&statement)
         .bind(thread_id)
         .bind(resource_id)
         .bind(limit)
         .bind(offset)
         .fetch_all(pool)
-        .await
-        .map_err(Into::into)
+        .await?;
+    for message in &mut messages {
+        if matches!(message["type"].as_str(), None | Some("v2"))
+            && let Some(message) = message.as_object_mut()
+        {
+            message.shift_remove("type");
+        }
+    }
+    Ok(messages)
 }

@@ -53,7 +53,8 @@ cargo_home=${CARGO_HOME:?CARGO_HOME must name the shared cargo cache}
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
 host_tmp="$HOME/.cache/tmp"
 mkdir -p -- "$host_tmp"
-export TMPDIR="$host_tmp"
+export TMPDIR="${TMPDIR:-$host_tmp}"
+export PGPORT=$PG_PORT
 replay_only=${SCARLETT_REPLAY_ONLY:-}
 # Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
 run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
@@ -116,6 +117,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
   --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
+  --setenv FAKE_PROVIDER_SERVER "${FAKE_PROVIDER_SERVER:-}" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
   --setenv PGHOST 127.0.0.1 --setenv PG_PORT "$PG_PORT" --setenv PGPORT ${PG_PORT} --setenv PGUSER factory --setenv PGPASSWORD factory \
@@ -358,6 +360,9 @@ run_case() {
       ;;
     replay-provider-capability-source.sh)
       bash "$script"
+      ;;
+    replay-factory-tool-run.sh)
+      bash "$script" "$LAB" "$CANDIDATE"
       ;;
     replay-whole-schema.sh)
       bash "$script" "$LAB"

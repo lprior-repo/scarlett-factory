@@ -839,6 +839,26 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/generate/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/streamVNext",
+            any(factory_mastra_api_agent_generate::gone_stream_vnext),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
             "/api/auth/capabilities",
             any(factory_mastra_api_auth::capabilities),
         )
@@ -846,6 +866,14 @@ pub fn router(
         .route(
             "/auth/me",
             any(factory_mastra_api_auth::deployer_current_user),
+        )
+        .route(
+            "/auth/github/connect",
+            any(factory_mastra_api_auth::github_connect),
+        )
+        .route(
+            "/auth/github/callback",
+            any(factory_mastra_api_auth::github_callback),
         )
         .route(
             "/api/background-tasks/stream",
