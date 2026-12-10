@@ -848,6 +848,14 @@ pub fn router(
             any(factory_mastra_api_auth::deployer_current_user),
         )
         .route(
+            "/auth/github/connect",
+            any(factory_mastra_api_auth::github_connect),
+        )
+        .route(
+            "/auth/github/callback",
+            any(factory_mastra_api_auth::github_callback),
+        )
+        .route(
             "/api/background-tasks/stream",
             any(factory_mastra_api_background_tasks::handle),
         )

@@ -149,6 +149,8 @@
     "luna-gitlab-webhook-secret-rejects-invalid-token",
     "luna-mcp-public-url",
     "luna-gitlab-access-token-base-url-token-type",
-    "auth-me"
+    "auth-me",
+    "auth-github-connect",
+    "auth-github-callback"
   ]
 }
