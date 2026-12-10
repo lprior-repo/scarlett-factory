@@ -103,22 +103,34 @@ pub(super) async fn handle(
                 request.headers(),
             )
         }
+        ("/web/intake/sources" | "/web/intake/items", "GET")
+            if plain_loopback_request(&request)
+                && !storage.integrations.is_empty()
+                && !fake_intake_provider_enabled() =>
+        {
+            super::factory_intake_reads::handle(
+                State(original_state),
+                axum::Extension(storage),
+                request,
+            )
+            .await
+        }
         ("/web/intake/sources", "GET") if plain_loopback_request(&request) => {
-            if storage.integrations.is_empty() || fake_intake_provider_enabled() {
+            if fake_intake_provider_enabled() {
+                original::proxy(State(original_state), request).await
+            } else {
                 native_json(
                     StatusCode::OK,
                     json!({"sources":[], "failures":[]}),
                     request.headers(),
                 )
-            } else {
-                original::proxy(State(original_state), request).await
             }
         }
         ("/web/intake/items", "GET") if plain_loopback_request(&request) => {
-            if storage.integrations.is_empty() || fake_intake_provider_enabled() {
-                empty_items(request.headers(), request.uri().query())
-            } else {
+            if fake_intake_provider_enabled() {
                 original::proxy(State(original_state), request).await
+            } else {
+                empty_items(request.headers(), request.uri().query())
             }
         }
         _ => original::proxy(State(original_state), request).await,
