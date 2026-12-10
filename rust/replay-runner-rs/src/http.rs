@@ -148,14 +148,17 @@ pub async fn open_stream(
     receipts: &mut Vec<Receipt>,
 ) -> Result<SseReader, ReplayError> {
     let url = join_url(&plan.base_url, path);
-    let response = client
-        .get(&url)
-        .timeout(std::time::Duration::from_millis(plan.stream_timeout_ms))
-        .send()
-        .await
-        .map_err(|error| ReplayError::Stream {
-            message: format!("open stream failed: {error}"),
-        })?;
+    let response = timeout(
+        Duration::from_millis(plan.stream_timeout_ms),
+        client.get(&url).send(),
+    )
+    .await
+    .map_err(|_| ReplayError::Stream {
+        message: format!("open stream timed out after {}ms", plan.stream_timeout_ms),
+    })?
+    .map_err(|error| ReplayError::Stream {
+        message: format!("open stream failed: {error}"),
+    })?;
     let status = response.status();
     if !status.is_success() {
         return Err(ReplayError::Stream {
@@ -381,7 +384,13 @@ fn decode_line(line: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_line;
+    use super::{build_client, decode_line, open_stream, read_until};
+    use crate::plan::ReplayPlan;
+    use serde_json::json;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use tokio::time::Duration;
 
     #[test]
     fn decode_line_strips_line_terminators() {
@@ -390,5 +399,68 @@ mod tests {
         assert_eq!(decode_line(b"\n"), "");
         assert_eq!(decode_line(b"\r\n"), "");
         assert_eq!(decode_line(b"bare"), "bare");
+    }
+
+    fn plan_for(base_url: &str) -> ReplayPlan {
+        ReplayPlan {
+            base_url: base_url.to_owned(),
+            db_url: String::new(),
+            server_command: Vec::new(),
+            workdir: std::env::temp_dir(),
+            result_sql: String::new(),
+            readiness_path: String::from("/health"),
+            intake_path: String::from("/intake"),
+            intake_body: json!({}),
+            tool_call_event: String::from("tool_call"),
+            approval_event: String::from("approval_decision"),
+            ready_timeout_ms: 1_000,
+            ready_poll_ms: 10,
+            stream_timeout_ms: 500,
+            row_wait_ms: 0,
+            prepare_path: None,
+            prepare_body: None,
+            stream_path: None,
+            approval_path: None,
+            approval_body: None,
+            read_path: None,
+            stream_end_type: String::from("agent_end"),
+            approval_request_type: String::from("tool_approval_required"),
+        }
+    }
+
+    #[tokio::test]
+    async fn slow_stream_survives_past_the_open_timeout() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let base_url = format!("http://{}", listener.local_addr()?);
+        let server = thread::spawn(move || -> Result<(), std::io::Error> {
+            let (mut socket, _) = listener.accept()?;
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request);
+            socket.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            )?;
+            for (index, kind) in ["bootstrap", "tick", "tick", "done"].iter().enumerate() {
+                if index > 0 {
+                    thread::sleep(Duration::from_millis(300));
+                }
+                let line = format!("data: {{\"type\":\"{kind}\"}}\n\n");
+                if socket.write_all(line.as_bytes()).is_err() {
+                    return Ok(());
+                }
+                socket.flush()?;
+            }
+            Ok(())
+        });
+
+        let plan = plan_for(&base_url);
+        let client = build_client()?;
+        let mut receipts = Vec::new();
+        let mut events = Vec::new();
+        let mut reader = open_stream(&client, &plan, "/stream", &mut receipts).await?;
+        let found = read_until(&mut reader, &plan, "done", &mut receipts, &mut events).await?;
+        assert!(found, "the stop event must arrive after 900ms");
+        server.join().map_err(|_| "stub thread panicked")??;
+        Ok(())
     }
 }

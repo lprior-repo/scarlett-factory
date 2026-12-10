@@ -30,12 +30,13 @@
 - `KEEP=1 MASTRACODE_UI_DIST=<dx build output> bash rust/parity/run-slice-02-replay.sh` with the native-only front door: the 15-step report at `/home/lewis/.cache/tmp/slice-02.lT4fZl/report.json` passes, including `read_sse_until_approval`, `post_approval` (refused), `read_sse_to_end`, tool start/decision assertions, durable rows across a real process restart, and an identical transcript API payload after restart. Database result for thread `slice02`: user message, assistant tool part `output-denied`, final assistant text `Loopback replay stream.` The first lab run exposed a real race (`agent_end` before the final row commit); `row_wait_ms` polling fixed it and a unit test fails without it.
 - Browser: after the restart, the fresh Dioxus build served by the native app renders `/factories/<project>/workspaces/slice02/threads/slice02` with `signal / Run the locked test.`, `Assistant / Tool run_cargo_test · output-denied`, and `Assistant / Loopback replay stream.` Screenshot captured; no client 404s.
 - Configured Rig endpoint smoke: native app on a second port with `SCARLETT_TURN_PROVIDER_URL=http://127.0.0.1:11001/v1`, model `qwen4-35b-a3b`; one real streamed turn ended with `agent_end` and persisted assistant text `rig-ok`. No third-party effects.
+- Review fix M1: `open_stream` no longer applies reqwest's request-wide timeout to the long-lived SSE body. A header-phase timeout still bounds `send()`, and `read_until`'s per-event budget reports a silent stream. The regression `slow_stream_survives_past_the_open_timeout` passes on the fixed runner and fails on the old one with `error decoding response body` (0.50 s), verified in a `/tmp` copy. Fresh lab report `/home/lewis/.cache/tmp/slice-02.gfyake/report.json`, 15/15.
 - Adversarial break: a temp worktree copy of this diff replaced the turn body with an immediate error. The same lab failed its decisive step (`read_sse_until_approval`), and every dependent step failed; the worktree and target were removed.
 
 ## Review
 
 - Exact diff `git diff 7c431e8b..1b26daea`, source SHA `1b26daea`, original receipt `rust/parity/factory-controller-approval-original.json`, replay report `/home/lewis/.cache/tmp/slice-02.lT4fZl/report.json`, and commands sent to the 3090 reviewer for an independent rerun.
-- Verdict: pending at the time of writing; merge waits on it and authorization.
+- Verdict: `APPROVE` from the 3090 reviewer (`code-review-3090`, 11m49s) for implementation commit `1b26daea`, with one minor defect: the SSE request-wide timeout masked the per-event timeout. M1 is fixed (runner tests 19 unit + 2 + 1, clippy clean, lab 15/15); a focused re-check of the fix commit and merge authorization are pending.
 
 ## Known boundaries
 
