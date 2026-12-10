@@ -8,6 +8,12 @@ Measured on local `main` `a4083ef8` — `463a87fb` (the locked-build-sandbox sta
 
 **Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched.** The wire shim `index.cjs` and original `eligibility.ts`, removed by `049d691d` when the Velvet workers cut over to Rust, were restored by the config-providers slice (`202f05b0`), so `behavior` and `rust-anything report` resolve the unit's JS bridge and the original-vs-port comparison runs again.
 
+## Acceptance boundary
+
+These are scoped replay results for the recorded revisions and cases, not the current migration acceptance ledger. A passing unit gate or a native-only replay with zero fallback does not establish whole-app parity or measure how much of the shipped Factory has been ported.
+
+For cutover, use the [migration map](../MAP.md) and [shipped Mastra inventory](../MASTRA-INVENTORY.md) together. Match the shipped Factory package’s mounted routes and runtime surfaces to original recordings and native evidence. On the same candidate commit, require `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass without waivers, plus the Node-free release checks in the map. This report records no whole-app lift or cutover pass.
+
 ## Integration slices merge (gap/integrations, 2026-12-10)
 
 Merged `gap/integrations` (tip `548b761a`, merge-base `5b69bd52`, 37 commits) into local `main` at `a4083ef8`. The branch ports the integration surface natively — Jira platform status and direct routes, Platform connect-tools listings and setup responses, integration readiness with boot decrypt-all and a fail-closed 503 guard, GitHub PAT status/clear routes with `LocalFactoryAuth` request auth, the Slack inbound webhook, and incident.io/Vanta/audit-portal route replay — each with an origin-recorded replay (`rust/parity/record-*.sh`, `replay-*.sh`) wired into `run-all-replays.sh`. The merge was clean: `factory-router.rs` auto-merged with both sides' route registrations preserved. The merged tree re-verified at `a4083ef8` — `cargo check --workspace` clean, `cargo test` 324 passed / 0 failed / 19 ignored (main binary, +7 from the integrations) plus 9 in the second binary, `cargo clippy --all-targets -D warnings` clean, app replay 134/134 with 0.0 fallback rate, and the `review-approval-rs` unit gate 289/289 behavior cases plus 50 fresh and 50 perturbed held-out inputs (seed `20261205`).
