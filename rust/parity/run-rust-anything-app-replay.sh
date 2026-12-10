@@ -91,6 +91,13 @@ else
 fi
 recorder=$(realpath -e -- "$recorder")
 node_bin=$(dirname -- "$recorder")
+if [[ -n ${RUST_ANYTHING_BIN:-} ]]; then
+  node_dir=$(command -v node) || { printf 'Node binary not found for the Rust Anything CLI\n' >&2; exit 2; }
+else
+  node_dir=$(mise exec node@20.20.2 -- which node) || { printf 'Node 20.20.2 not available for the Rust Anything CLI\n' >&2; exit 2; }
+fi
+node_dir=$(dirname -- "$(realpath -e -- "$node_dir")")
+[[ -x $node_dir/node ]] || { printf 'Node executable not found: %s\n' "$node_dir/node" >&2; exit 2; }
 database_port=${SCARLETT_REPLAY_PG_PORT:-54347}
 database_url="postgres://factory:factory@127.0.0.1:$database_port/scarlett_rust_parity"
 
@@ -180,7 +187,7 @@ chmod 700 "$shim"
 
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --bind "$case_dir" "$case_dir" --proc /proc --dev /dev \
-  --setenv PATH "$node_bin:$PATH" \
+  --setenv PATH "$node_bin:$node_dir:$PATH" \
   --setenv HOME "$case_dir/home" --setenv TMPDIR "$case_dir/tmp" \
   --setenv LAB "$case_dir" --setenv CASES_REPO "$case_dir/repo" \
   --setenv CANDIDATE "$shim" --setenv RECORDER "$recorder" \
