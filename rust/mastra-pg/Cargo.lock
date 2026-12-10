@@ -715,6 +715,7 @@ dependencies = [
 name = "mastra-pg"
 version = "0.1.0"
 dependencies = [
+ "factory-board-engine",
  "factory-board-workflow",
  "icu_collator",
  "icu_provider",

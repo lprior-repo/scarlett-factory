@@ -342,7 +342,13 @@ where
 impl RunStore for WorkflowRunStore<'_> {
     fn get(&self, run_id: &str) -> Result<Option<Value>, String> {
         let item = run_item(run_id)?;
-        block_on_async(self.workflow.load(item)).map_err(|e| e.to_string())
+        let snapshot =
+            block_on_async(self.workflow.load(item)).map_err(|e| e.to_string())?;
+        Ok(snapshot.and_then(|snapshot| {
+            snapshot
+                .pointer("/context/phase/payload")
+                .cloned()
+        }))
     }
 
     fn put(&self, run_id: &str, payload: Value) -> Result<(), String> {
