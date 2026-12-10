@@ -91,7 +91,7 @@ else
 fi
 recorder=$(realpath -e -- "$recorder")
 node_bin=$(dirname -- "$recorder")
-database_port=54347
+database_port=${SCARLETT_REPLAY_PG_PORT:-54347}
 database_url="postgres://factory:factory@127.0.0.1:$database_port/scarlett_rust_parity"
 
 schema_mode=native
@@ -113,6 +113,14 @@ mkdir -p "$case_dir/home" "$case_dir/tmp" "$case_dir/repo/rust"
 cleanup() { rm -rf -- "$case_dir"; }
 trap cleanup EXIT
 cp -a "$source_cases" "$case_dir/repo/rust/"
+
+tape="$case_dir/repo/rust/app-cases/rust-anything.json"
+recorded_db_port=$(jq -r '.effects.db_reset | capture("127\\.0\\.0\\.1:(?<p>[0-9]+)/").p' "$tape")
+if [[ $recorded_db_port != "$database_port" ]]; then
+  jq --arg old "$recorded_db_port" --arg new "$database_port" \
+    '.effects.db_reset |= gsub($old; $new)' "$tape" >"$case_dir/rust-anything.json.tmp"
+  mv -- "$case_dir/rust-anything.json.tmp" "$tape"
+fi
 
 if [[ $schema_mode == sql-fallback ]]; then
   if [[ -z $schema_sql ]]; then
