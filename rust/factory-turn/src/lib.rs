@@ -29,6 +29,7 @@ pub mod reply_credential;
 pub mod request;
 pub(crate) mod retry;
 pub mod routed_model_defaults;
+pub mod sandbox_tool_runner;
 pub mod suspension_mirror;
 pub mod text_token_estimate;
 pub mod thread_history;

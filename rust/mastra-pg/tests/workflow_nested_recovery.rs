@@ -78,14 +78,26 @@ async fn terminal_parent_cancels_only_child_with_unchanged_status_and_no_live_dr
     let children = "nested-v2-children";
     let finished = "nested-v2-finished-parent";
     let active = "nested-v2-active-parent";
-    for (flow, id, status) in [
+    let seeded = [
         (finished, "parent", "success"),
         (active, "parent", "running"),
         (children, "nested-v2-cancel", "running"),
         (children, "nested-v2-live", "running"),
         (children, "nested-v2-raced", "suspended"),
         (children, "nested-v2-skip", "running"),
-    ] {
+    ];
+    for (flow, id, _) in seeded {
+        sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2")
+            .bind(flow)
+            .bind(id)
+            .execute(&pool)
+            .await?;
+        sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\"=$1")
+            .bind(id)
+            .execute(&pool)
+            .await?;
+    }
+    for (flow, id, status) in seeded {
         seed_v2(&pool, flow, id, status).await?;
     }
     assert!(

@@ -1,0 +1,80 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/dist/sandbox",
+  "unit": "sandbox-env.js",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "sandbox-env-rs",
+  "exports": [
+    {
+      "name": "appliedSandboxEnv",
+      "file": "sandbox-env.js",
+      "line": 68,
+      "params": [
+        {
+          "name": "sandbox",
+          "ts_type": "object",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Record<string, string>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "maskSandboxEnvValues",
+      "file": "sandbox-env.js",
+      "line": 56,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "env",
+          "ts_type": "Record<string, string> | undefined",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "attachSandboxEnvRefresh",
+      "file": "sandbox-env.js",
+      "line": 82,
+      "reason": "takes or returns a function"
+    },
+    {
+      "name": "resolveSandboxEnv",
+      "file": "sandbox-env.js",
+      "line": 7,
+      "reason": "uses `SandboxEnvStore`, a type the bridge cannot see through: a class or library type crosses as a plain JSON object"
+    },
+    {
+      "name": "resolveSandboxEnvOrEmpty",
+      "file": "sandbox-env.js",
+      "line": 25,
+      "reason": "uses `SandboxEnvStore`, a type the bridge cannot see through: a class or library type crosses as a plain JSON object"
+    },
+    {
+      "name": "sandboxBuildContext",
+      "file": "sandbox-env.js",
+      "line": 43,
+      "reason": "uses `SandboxEnv`, a type the bridge cannot see through: a class or library type crosses as a plain JSON object"
+    }
+  ],
+  "messages": true
+}

@@ -761,6 +761,24 @@ async fn integration_status_or_original(
     original::proxy(State(original), request).await
 }
 
+async fn jira_status_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    use factory_platform_jira_status::Plan;
+    match factory_platform_jira_status::plan(&request) {
+        Plan::Respond(response) => return response,
+        Plan::List(listing) => {
+            if let Some(response) = listing.respond().await {
+                return response;
+            }
+        }
+        Plan::Delegate => {}
+    }
+    integration_status_or_original(State(original), Extension(storage), request).await
+}
+
 pub fn router(
     projects: ProjectReads,
     feed: Arc<Feed>,
@@ -769,6 +787,7 @@ pub fn router(
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> Router {
     let boards = factory_board_routes::router(original.clone());
+    let integration_readiness = Arc::clone(&projects.integrations_readiness);
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     // GET implicitly handles HEAD in Axum; explicitly leave HEAD on the comparison path.
     Router::new()
@@ -1018,20 +1037,37 @@ pub fn router(
         )
         .route("/web/github/webhook", post(factory_webhooks::github))
         .route("/web/gitlab/webhook", post(factory_webhooks::gitlab))
-        .route("/web/gitlab/status", any(gitlab::handle))
-        .route("/web/gitlab/projects", any(gitlab::handle_projects))
+        .route(
+            "/web/gitlab/status",
+            integration_readiness.guard("gitlab", any(gitlab::handle)),
+        )
+        .route(
+            "/web/gitlab/projects",
+            integration_readiness.guard("gitlab", any(gitlab::handle_projects)),
+        )
+        .route(
+            "/web/integrations/platform/connect-tools",
+            any(factory_platform_connect::handle),
+        )
+        .route(
+            "/web/integrations/platform/connect-tools/tools",
+            any(factory_platform_connect::handle),
+        )
         .route(
             "/web/gitlab/projects/registration",
-            any(gitlab::handle_registration),
+            integration_readiness.guard("gitlab", any(gitlab::handle_registration)),
         )
         .route(
             "/web/gitlab/subscriptions",
-            any(gitlab::handle_subscriptions),
+            integration_readiness.guard("gitlab", any(gitlab::handle_subscriptions)),
         )
-        .route("/web/gitlab/issues/{issue_id}", any(gitlab::handle_issue))
+        .route(
+            "/web/gitlab/issues/{issue_id}",
+            integration_readiness.guard("gitlab", any(gitlab::handle_issue)),
+        )
         .route(
             "/web/gitlab/projects/{id}/prs/{number}",
-            any(gitlab::handle_merge_request),
+            integration_readiness.guard("gitlab", any(gitlab::handle_merge_request)),
         )
         .route(
             "/api/observability/{*path}",
@@ -1200,11 +1236,18 @@ pub fn router(
             any(factory_model_preferences::handle),
         )
         .route("/web/linear/status", any(integration_status_or_original))
-        .route("/web/github/status", any(factory_status_voice::handle))
+        .route(
+            "/web/github/status",
+            integration_readiness.guard("github", any(factory_status_voice::handle)),
+        )
+        .route(
+            "/web/github/pat",
+            integration_readiness.guard("github", any(factory_github_pat::handle)),
+        )
         .route("/web/status", any(factory_status_voice::handle))
         .route("/web/voice/settings", any(factory_status_voice::handle))
         .merge(factory_web_voice::routes())
-        .route("/web/jira/status", any(integration_status_or_original))
+        .route("/web/jira/status", any(jira_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(factory_intake_catalog::handle))
         .route("/web/intake/config", any(factory_intake_catalog::handle))
@@ -1647,6 +1690,9 @@ pub fn router(
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(Arc::new(
             factory_mastra_api_agent_controller::Registry::new(shutdown),
+        )))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_agent_controller::TurnRuntime::from_env(projects.pool.clone()),
         )))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))

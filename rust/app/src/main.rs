@@ -299,6 +299,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         launch_environment::var("MASTRA_DEPLOYMENT_ID")
             .is_some_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
+    let integration_readiness =
+        units::IntegrationReadiness::start(pool.clone(), sandbox_env_key.clone()).await;
     let native_only = generated_original::native_only();
     let mcp_configuration = units::mcp_metadata::discover();
     let native_features =
@@ -377,6 +379,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             cold_run_queue: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
+            integrations_readiness: integration_readiness,
             cold_model_catalog: native_features
                 && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
                 && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
