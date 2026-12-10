@@ -70,16 +70,23 @@ pub(super) use turn::TurnRuntime;
 use std::sync::Arc;
 
 use axum::{
-    Extension,
-    body::to_bytes,
-    extract::{Request, State},
+    body::{Body, to_bytes},
+    extract::{Extension, Request, State},
     http::{Method, StatusCode},
     response::Response,
 };
 use serde_json::{Value, json};
 
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
+use mastra_pg::thread_session_store::load_thread;
+use ring::error::Unspecified;
+use ring::rand::{SecureRandom, SystemRandom};
+use sqlx::PgPool;
+
+use super::factory_request_auth::resolve_request_auth;
 use super::{
-    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
+    Original, ProjectReads, factory_session_reads, local_mutation_request, native_json, original,
+    plain_loopback_request,
 };
 
 const BODY_LIMIT: usize = 4_718_592;
@@ -153,6 +160,205 @@ fn validation_failure(contract: BodyContract, body: Option<&Value>) -> Option<Va
             )
         })
     })
+}
+
+/// Reports a non-empty body that `JSON.parse` rejects, as Factory's body parser does.
+fn malformed_body(bytes: &[u8]) -> Option<Value> {
+    json_parse_error(&String::from_utf8_lossy(bytes)).map(|message| {
+        json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]})
+    })
+}
+
+fn random_uuid(random: &dyn SecureRandom) -> Result<String, Unspecified> {
+    let mut bytes = [0_u8; 16];
+    random.fill(&mut bytes)?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
+
+/// Builds the response Mastra gives for a session created without addressing ids.
+fn create_session_response(random: &dyn SecureRandom) -> Result<Value, Unspecified> {
+    Ok(json!({
+        "controllerId":"code",
+        "sessionId":"",
+        "resourceId":"",
+        "threadId":random_uuid(random)?,
+    }))
+}
+
+/// Builds the response for a session created on a resource: its id is the resource id.
+fn resource_session_response(
+    resource_id: &str,
+    random: &dyn SecureRandom,
+) -> Result<Value, Unspecified> {
+    Ok(json!({
+        "controllerId":"code",
+        "sessionId":resource_id,
+        "resourceId":resource_id,
+        "threadId":random_uuid(random)?,
+    }))
+}
+
+/// The body-addressed create's native answer, or `None` when Mastra must answer. The session
+/// target is the session id, else the resource id; the resource target is the resource id.
+/// Mastra's create honors an addressed thread id, so that create stays with Mastra.
+async fn addressed_create(
+    storage: &ProjectReads,
+    original: &Original,
+    session_id: Option<&str>,
+    resource_id: Option<&str>,
+    thread_id: Option<&str>,
+) -> Option<(StatusCode, Value)> {
+    let integrations = storage
+        .cold_session_integrations
+        .or_else(|| matches!(original, Original::Disabled).then_some(storage.integrations))?;
+    match factory_session_reads::create_reachable(
+        &storage.pool,
+        session_id.or(resource_id),
+        resource_id,
+        integrations,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return Some((StatusCode::NOT_FOUND, json!({"error":"Session not found"})));
+        }
+        Err(error) => {
+            eprintln!("Native controller create fallback: {error}");
+            return None;
+        }
+    }
+    if resource_id.is_none()
+        && let Some(session_id) = session_id
+    {
+        match factory_session_reads::create_ownership_unavailable(
+            &storage.pool,
+            session_id,
+            integrations,
+        )
+        .await
+        {
+            Ok(true) => {
+                return Some((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Factory session ownership is unavailable."}),
+                ));
+            }
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("Native controller create fallback: {error}");
+                return None;
+            }
+        }
+    }
+    let target = session_id.or(resource_id)?;
+    if let Some(thread_id) = thread_id {
+        return Some(
+            match create_addressed_thread(&storage.pool, target, resource_id, thread_id).await {
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("Native controller thread create failed: {error}");
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"error creating controller session"}),
+                    )
+                }
+            },
+        );
+    }
+    match resource_session_response(target, &SystemRandom::new()) {
+        Ok(response) => Some((StatusCode::OK, response)),
+        Err(_) => Some((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"error creating controller session"}),
+        )),
+    }
+}
+
+/// Mastra's `createSession` with a `threadId` (agent-controller-uT4kW9LT.js:7761-7773): a thread
+/// of another resource fails the create, the session's resource switches to a thread it owns, and
+/// a missing thread is created with the initial metadata of `#create` (2337-2395).
+async fn create_addressed_thread(
+    pool: &PgPool,
+    target: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+) -> Result<(StatusCode, Value), sqlx::Error> {
+    let resource = match resource_id {
+        Some(resource) => resource.to_owned(),
+        None => thread_resource(pool, target)
+            .await?
+            .unwrap_or_else(|| target.to_owned()),
+    };
+    let stored = match thread_resource(pool, thread_id).await? {
+        Some(stored) => stored,
+        None => {
+            let Some(metadata) = initial_thread_metadata() else {
+                return Ok((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error creating controller session"}),
+                ));
+            };
+            sqlx::query(
+                r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
+                   VALUES ($1,$2,'',$3,NOW(),NOW(),NOW(),NOW()) ON CONFLICT (id) DO NOTHING"#,
+            )
+            .bind(thread_id)
+            .bind(&resource)
+            .bind(metadata)
+            .execute(pool)
+            .await?;
+            thread_resource(pool, thread_id).await?.unwrap_or_default()
+        }
+    };
+    if stored != resource {
+        return Ok((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": format!("Thread not found: {thread_id}")}),
+        ));
+    }
+    Ok((
+        StatusCode::OK,
+        json!({
+            "controllerId":"code",
+            "sessionId":target,
+            "resourceId":resource,
+            "threadId":thread_id,
+        }),
+    ))
+}
+
+async fn thread_resource(pool: &PgPool, thread_id: &str) -> Result<Option<String>, sqlx::Error> {
+    Ok(load_thread(pool, thread_id)
+        .await?
+        .and_then(|thread| thread.resource_id))
+}
+
+/// `#create`'s metadata for a session's first thread (2337-2395): startup mode, the model under
+/// persistence version 2, and the owner. The model is the builtin openai build mode's default.
+fn initial_thread_metadata() -> Option<Value> {
+    let (_, pack) = mastra_settings::packs::get_builtin_mode_pack("openai")?;
+    let model = pack.models.get("build")?.as_str()?;
+    Some(json!({
+        "currentModeId":"build",
+        "currentModelId":model,
+        "modelPersistenceVersion":2,
+        "ownerId":"mastra-code",
+        "createdBy":"mastra-code",
+    }))
 }
 
 fn json_kind(value: &Value) -> &'static str {
@@ -579,6 +785,7 @@ pub(super) async fn handle(
         )
         .await;
     }
+    let viewer = resolve_request_auth(&request);
     let (parts, body) = request.into_parts();
     if parts.method == Method::POST
         && let [
@@ -815,10 +1022,16 @@ pub(super) async fn handle(
             &parts.headers,
         );
     }
-    if let Some(contract) = contract
-        && let Some(error) = validation_failure(contract, parsed_body.as_ref())
-    {
-        return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
+    if let Some(contract) = contract {
+        let malformed = match (raw_body.as_deref(), parsed_body.as_ref()) {
+            (Some(bytes), None) if !bytes.is_empty() => malformed_body(bytes),
+            _ => None,
+        };
+        if let Some(error) =
+            malformed.or_else(|| validation_failure(contract, parsed_body.as_ref()))
+        {
+            return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
+        }
     }
     if parts.method == Method::POST
         && let [
@@ -930,6 +1143,53 @@ pub(super) async fn handle(
             controller_not_found(id),
             &parts.headers,
         );
+    }
+    if path.ends_with("/sessions") {
+        // Factory's auth gate answers 401 `unauthorized` for a non-local request
+        // (`auth.js:683`). A body-addressed create then passes the reach guard of
+        // `session-access.js:173-181`, which answers 404 `Session not found` when the viewer
+        // cannot reach the session or resource.
+        if viewer.is_err() {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                &parts.headers,
+            );
+        }
+        let addressed = |key: &str| {
+            parsed_body
+                .as_ref()
+                .and_then(|body| body.get(key))
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+        };
+        let session_id = addressed("sessionId");
+        let resource_id = addressed("resourceId");
+        if session_id.is_none() && resource_id.is_none() {
+            // Empty ids address an anonymous session; Mastra still creates a thread with a fresh id.
+            let Ok(response) = create_session_response(&SystemRandom::new()) else {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error creating controller session"}),
+                    &parts.headers,
+                );
+            };
+            return native_json(StatusCode::OK, response, &parts.headers);
+        }
+        let thread_id = addressed("threadId");
+        if let Some((status, response)) = addressed_create(
+            &storage,
+            &original_state,
+            session_id,
+            resource_id,
+            thread_id,
+        )
+        .await
+        {
+            return native_json(status, response, &parts.headers);
+        }
+        let body = raw_body.map_or_else(Body::empty, Body::from);
+        return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
     }
     let session_id = segments.get(5).copied().map_or("", |value| value);
     let (status, error) = if path.ends_with("/owner") {

@@ -8,9 +8,17 @@ license = "Apache-2.0"
 [dependencies]
 mastra-memory = { path = "../mastra-memory" }
 mastra-pg = { path = "../mastra-pg" }
+mastra-settings = { path = "../mastra-settings" }
+url = "2"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
-serde_json = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+thiserror = "2"
 tokio = { version = "1", features = ["sync", "time"] }
+xxhash-rust = { version = "0.8.21", features = ["xxh32"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "=0.10.4"
+iana-time-zone = "0.1"
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -21,4 +29,4 @@ panic = "deny"
 unwrap_used = "deny"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }

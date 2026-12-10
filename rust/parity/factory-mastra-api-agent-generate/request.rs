@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 /// Mastra filters the agent's tools by `activeTools`; a request with no
 /// overlapping names sends no tools upstream and runs the tool-less path.
-/// An absent or non-string `activeTools` keeps the proxied path.
+/// An absent list, or a list with a non-string entry, keeps the proxied path.
 pub(super) fn active_tools_are_inert(input: &Value, agent: &Value) -> bool {
     let Some(active) = input.get("activeTools").and_then(Value::as_array) else {
         return false;
@@ -39,12 +39,12 @@ pub(super) enum Turns<'a> {
     Native(Vec<Turn<'a>>),
     Invalid,
     Failed(String),
-    Proxy,
+    Unsupported,
 }
 
 pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
     match input.get("messages") {
-        Some(Value::String(text)) if text.is_empty() => Turns::Proxy,
+        Some(Value::String(text)) if text.is_empty() => Turns::Unsupported,
         Some(Value::String(text)) => Turns::Native(vec![Turn { role: "user", text }]),
         Some(Value::Array(messages)) => parse_message_array(messages),
         _ => Turns::Invalid,
@@ -71,15 +71,15 @@ pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
         };
         let text = match &message["content"] {
             Value::String(text) => text.as_str(),
-            Value::Array(_) if raw_role == "tool" => return Turns::Proxy,
+            Value::Array(_) if raw_role == "tool" => return Turns::Unsupported,
             Value::Array(parts) if role != "system" => match parts.as_slice() {
                 [part] if part["type"] == "text" => match part["text"].as_str() {
                     Some(text) => text,
-                    None => return Turns::Proxy,
+                    None => return Turns::Unsupported,
                 },
-                _ => return Turns::Proxy,
+                _ => return Turns::Unsupported,
             },
-            Value::Array(_) => return Turns::Proxy,
+            Value::Array(_) => return Turns::Unsupported,
             _ => return Turns::Invalid,
         };
         turns.push(Turn { role, text });

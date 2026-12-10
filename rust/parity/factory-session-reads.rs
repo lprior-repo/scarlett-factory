@@ -13,6 +13,7 @@ const LOCAL: &str = "local";
 /// double-precision, so larger page numbers or sizes are left to it.
 pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
+
 #[derive(sqlx::FromRow)]
 struct Session {
     org_id: String,
@@ -64,6 +65,55 @@ const PROJECT_SQL: &str =
 
 pub(super) const COUNT_SQL: &str =
     "SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2";
+
+
+/// The body-addressed controller create's guard (`session-access.js` `addressed` with
+/// `canReachSession` for the session and `canReachResource` for the resource). Each id is `None`
+/// when absent or empty. `false` is the guard's `404 Session not found`.
+pub(super) async fn create_reachable(
+    pool: &PgPool,
+    session_id: Option<&str>,
+    resource_id: Option<&str>,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if let Some(session_id) = session_id {
+        if session_row(pool, session_id, integrations)
+            .await?
+            .is_some_and(|session| !can_view(&session))
+        {
+            return Ok(false);
+        }
+        let resource = match thread_row(pool, session_id).await? {
+            Some(Thread {
+                resource_id: Some(resource),
+            }) => resource,
+            _ => session_id.to_owned(),
+        };
+        if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
+            return Ok(false);
+        }
+    }
+    match resource_id {
+        Some(resource_id) => reaches_resource(pool, resource_id, integrations).await,
+        None => Ok(true),
+    }
+}
+
+/// The `@mastra/factory` credential policy's `Factory session ownership is unavailable.`: a
+/// bearer-authenticated body-addressed create whose session id names no Factory source session
+/// and no thread. A UUID id is a Factory project the policy can still resolve, so it is not
+/// reported here.
+pub(super) async fn create_ownership_unavailable(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if is_uuid(session_id) {
+        return Ok(false);
+    }
+    Ok(session_row(pool, session_id, integrations).await?.is_none()
+        && thread_row(pool, session_id).await?.is_none())
+}
 
 pub(super) async fn thread_row(pool: &PgPool, id: &str) -> Result<Option<Thread>, sqlx::Error> {
     sqlx::query_as::<_, Thread>(THREAD_SQL)
