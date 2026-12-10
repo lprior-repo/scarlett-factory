@@ -1,8 +1,8 @@
 # Offline native package review (opt-in)
 
 This is a release-artifact checklist, not a service installer or a production
-cutover. The current `scarlett.service` still starts `npm run dev`. Do not
-change that unit or reuse its environment or database to qualify this package.
+cutover. This checklist does not establish how Scarlett is deployed. Do not
+reuse a deployed service's configuration or database to qualify this package.
 
 ## Inputs and build receipt
 
