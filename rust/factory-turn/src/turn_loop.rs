@@ -1,6 +1,20 @@
 //! The tool loop: send a step, dispatch its tool calls in order, feed the
-//! results back, and stop at a final answer or at the step limit.
+//! results back, and stop at a final answer or at the step limit. The control
+//! flow is rig's `AgentRun`; the wire messages sent to the provider stay this
+//! crate's, since they must match the original byte for byte.
 
+use std::collections::BTreeSet;
+
+use futures_executor::block_on;
+use rig_agent::run::{
+    AgentRun, AgentRunStep, ModelTurn, ModelTurnOutcome, PendingToolCall, PromptError, TurnPolicy,
+};
+use rig_core::completion::AssistantMessage;
+use rig_core::completion::Usage;
+use rig_core::completion::message::{
+    AssistantContent, CallId, Message as RigMessage, ToolCall, ToolFunction, ToolName,
+};
+use rig_core::tool::{ToolContext, ToolExecutionError, ToolResult};
 use serde_json::{Value, json};
 
 use crate::FactoryError;
@@ -9,6 +23,7 @@ use crate::retry::is_retryable;
 use crate::turn_messages::{Message, Part, Role, ToolOutput, to_outcome, upsert};
 use crate::turn_tools::{ToolSet, unknown_tool_message};
 use crate::turn_wire::{ModelConfig, ModelStep, build_request, parse_step};
+use rig_core::wire::Mode;
 
 /// The most model steps one turn may take.
 pub const MAX_STEPS: usize = 5;
@@ -48,43 +63,76 @@ pub fn run_turn(
         .api_key
         .as_deref()
         .ok_or(TurnFailure::MissingApiKey)?;
+    let mut run = AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS);
     let mut messages: Vec<Message> = Vec::new();
+    let mut text = String::new();
+    let mut finish_reason = "stop";
     let mut steps = 0;
     loop {
-        let request = build_request(config, api_key, prompt, &messages, tools);
-        let reply = provider.send(&request).map_err(TurnFailure::Other)?;
-        if !(200..300).contains(&reply.status) {
-            return Err(api_error(reply));
-        }
-        let step = parse_step(&reply.body).map_err(TurnFailure::Other)?;
-        steps += 1;
-        let text = step_text(&step);
-        let calls: Vec<Part> = step
-            .parts
-            .iter()
-            .filter(|part| matches!(part, Part::ToolCall { .. }))
-            .cloned()
-            .collect();
-        let finish_reason = step.stop.finish_reason();
-        upsert(
-            &mut messages,
-            Message {
-                role: Role::Assistant,
-                parts: step.parts,
-            },
-        );
-        if calls.is_empty() {
-            return Ok(finished(text, finish_reason, steps, messages));
-        }
-        upsert(
-            &mut messages,
-            Message {
-                role: Role::Tool,
-                parts: dispatch(tools, &calls),
-            },
-        );
-        if steps == MAX_STEPS {
-            return Ok(finished(text, "tool-calls", steps, messages));
+        match run.next_step() {
+            Ok(AgentRunStep::CallModel { .. }) => {
+                let request = build_request(config, api_key, prompt, &messages, tools, Mode::Unary)
+                    .map_err(TurnFailure::Other)?;
+                let reply = provider.send(&request).map_err(TurnFailure::Other)?;
+                if !(200..300).contains(&reply.status) {
+                    return Err(api_error(reply));
+                }
+                let step = parse_step(&reply.body).map_err(TurnFailure::Other)?;
+                steps += 1;
+                text = step_text(&step);
+                finish_reason = step.stop.finish_reason();
+                let turn = model_turn(&step, &reply.body)?;
+                upsert(
+                    &mut messages,
+                    Message {
+                        role: Role::Assistant,
+                        parts: step.parts,
+                    },
+                );
+                match run.model_response(turn).map_err(run_error)? {
+                    ModelTurnOutcome::Continue { .. } => {}
+                    ModelTurnOutcome::NeedsResolution(_) | ModelTurnOutcome::TurnRetried => {
+                        return Err(TurnFailure::Other(FactoryError::new(
+                            "tool-call resolution is not used by this turn",
+                        )));
+                    }
+                }
+            }
+            Ok(AgentRunStep::CallTools { calls }) => {
+                let mut answers = Vec::with_capacity(calls.len());
+                let mut parts = Vec::with_capacity(calls.len());
+                for call in calls {
+                    let PendingToolCall::Execute(call) = call else {
+                        return Err(TurnFailure::Other(FactoryError::new(
+                            "tool call arguments are not a JSON object",
+                        )));
+                    };
+                    let input = call.arguments();
+                    let result = run_tool(tools, call.name(), &input);
+                    parts.push(Part::ToolResult {
+                        id: call.id().to_string(),
+                        name: call.name().to_string(),
+                        input,
+                        output: to_output(&result),
+                    });
+                    answers.push(call.answer(result));
+                }
+                run.answer_all(answers).map_err(run_error)?;
+                upsert(
+                    &mut messages,
+                    Message {
+                        role: Role::Tool,
+                        parts,
+                    },
+                );
+            }
+            Ok(AgentRunStep::Done(_)) => {
+                return Ok(finished(text, finish_reason, steps, messages));
+            }
+            Err(PromptError::MaxTurns { .. }) => {
+                return Ok(finished(text, "tool-calls", steps, messages));
+            }
+            Err(error) => return Err(run_error(error)),
         }
     }
 }
@@ -125,30 +173,66 @@ fn api_error(reply: ProviderReply) -> TurnFailure {
     }
 }
 
-/// Runs each call in the order the model made them. A failing or unknown tool
-/// yields an error result for the model rather than ending the turn.
-fn dispatch(tools: &ToolSet, calls: &[Part]) -> Vec<Part> {
-    calls
-        .iter()
-        .filter_map(|call| match call {
-            Part::ToolCall { id, name, input } => Some(Part::ToolResult {
-                id: id.clone(),
-                name: name.clone(),
-                input: input.clone(),
-                output: run_tool(tools, name, input),
-            }),
-            _ => None,
-        })
-        .collect()
+fn run_error(error: PromptError) -> TurnFailure {
+    TurnFailure::Other(FactoryError::new(error.to_string()))
 }
 
-fn run_tool(tools: &ToolSet, name: &str, input: &Value) -> ToolOutput {
-    match tools.find(name) {
-        None => ToolOutput::ErrorText(unknown_tool_message(name, &tools.names())),
-        Some(tool) => match tool.handler.call(input) {
-            Ok(value) => ToolOutput::Json(value),
-            Err(error) => ToolOutput::ErrorText(error.0),
-        },
+/// The step as rig's model turn. Every tool name the model called is made
+/// executable, so an unknown name reaches dispatch and is answered there, in
+/// order with its siblings, rather than stopping the turn for resolution.
+fn model_turn(step: &ModelStep, raw: &Value) -> Result<ModelTurn, TurnFailure> {
+    let mut choice = Vec::with_capacity(step.parts.len());
+    let mut executable = BTreeSet::new();
+    for part in &step.parts {
+        match part {
+            Part::Text(text) => choice.push(AssistantContent::text(text.clone())),
+            Part::ToolCall { id, name, input } => {
+                let call_id = CallId::from_wire(id.clone());
+                let tool_name = ToolName::new(name.clone()).map_err(|_| {
+                    TurnFailure::Other(FactoryError::new("tool call without a name"))
+                })?;
+                executable.insert(name.clone());
+                choice.push(AssistantContent::ToolCall(ToolCall::new(
+                    call_id,
+                    ToolFunction::new(tool_name, input.clone()),
+                )));
+            }
+            Part::ToolResult { .. } => {}
+        }
+    }
+    let policy = TurnPolicy::new(executable, None, None)
+        .map_err(|error| TurnFailure::Other(FactoryError::new(error.to_string())))?;
+    Ok(ModelTurn::new(
+        AssistantMessage::new(choice.clone()),
+        choice,
+        Usage::default(),
+        policy,
+        raw.clone(),
+    ))
+}
+
+/// Runs one call through the registry. A name nothing is registered under is
+/// answered with the model-facing text the original gives for it.
+fn run_tool(tools: &ToolSet, name: &ToolName, input: &Value) -> ToolResult {
+    let name = name.as_str();
+    if !tools.contains(name) {
+        let available: Vec<&str> = tools.names().collect();
+        return ToolResult::failed(
+            ToolExecutionError::not_found(format!("no tool named `{name}` is registered"))
+                .with_model_feedback(unknown_tool_message(name, &available)),
+        );
+    }
+    let mut context = ToolContext::default();
+    block_on(tools.execute(name, input.to_string(), &mut context))
+}
+
+/// The tool result as the transcript records it.
+fn to_output(result: &ToolResult) -> ToolOutput {
+    match result.error() {
+        Some(error) => {
+            ToolOutput::ErrorText(error.model_feedback().unwrap_or(error.message()).to_owned())
+        }
+        None => ToolOutput::Json(result.output().as_json().cloned().unwrap_or(Value::Null)),
     }
 }
 
