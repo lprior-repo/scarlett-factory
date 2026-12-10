@@ -270,6 +270,8 @@ mod factory_project_source_control_routes;
 mod factory_projects;
 #[path = "factory-platform-connect.rs"]
 mod factory_platform_connect;
+#[path = "factory-platform-jira-status.rs"]
+mod factory_platform_jira_status;
 #[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;

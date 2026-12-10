@@ -761,6 +761,24 @@ async fn integration_status_or_original(
     original::proxy(State(original), request).await
 }
 
+async fn jira_status_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    use factory_platform_jira_status::Plan;
+    match factory_platform_jira_status::plan(&request) {
+        Plan::Respond(response) => return response,
+        Plan::List(listing) => {
+            if let Some(response) = listing.respond().await {
+                return response;
+            }
+        }
+        Plan::Delegate => {}
+    }
+    integration_status_or_original(State(original), Extension(storage), request).await
+}
+
 pub fn router(
     projects: ProjectReads,
     feed: Arc<Feed>,
@@ -1229,7 +1247,7 @@ pub fn router(
         .route("/web/status", any(factory_status_voice::handle))
         .route("/web/voice/settings", any(factory_status_voice::handle))
         .merge(factory_web_voice::routes())
-        .route("/web/jira/status", any(integration_status_or_original))
+        .route("/web/jira/status", any(jira_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(factory_intake_catalog::handle))
         .route("/web/intake/config", any(factory_intake_catalog::handle))
