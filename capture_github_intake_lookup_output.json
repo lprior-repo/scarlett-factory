@@ -1,0 +1,1509 @@
+{
+  "cases": [
+    {
+      "name": "unsupported_url",
+      "url": "https://example.com/issue/1",
+      "connections": [],
+      "issueState": null,
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [],
+      "result": {
+        "kind": "value"
+      }
+    },
+    {
+      "name": "unsupported_url_malformed",
+      "url": "https://github.com/bad url",
+      "connections": [],
+      "issueState": null,
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [],
+      "result": {
+        "kind": "value"
+      }
+    },
+    {
+      "name": "not_linked",
+      "url": "https://github.com/myorg/myrepo/issues/42",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "otherorg/otherrepo",
+                "externalId": "789"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": null,
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "not_linked"
+        }
+      }
+    },
+    {
+      "name": "no_linked_repos",
+      "url": "https://github.com/myorg/myrepo/issues/42",
+      "connections": [],
+      "issueState": null,
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "not_linked"
+        }
+      }
+    },
+    {
+      "name": "issue_found_trusted",
+      "url": "https://github.com/myorg/myrepo/issues/42",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Fix the thing",
+        "url": "https://github.com/myorg/myrepo/issues/42",
+        "state": "open",
+        "author": "alice",
+        "createdAt": "2026-01-15T10:00:00Z",
+        "assignees": [
+          {
+            "login": "bob"
+          }
+        ],
+        "labels": [
+          {
+            "name": "bug"
+          },
+          {
+            "name": "priority:high"
+          }
+        ]
+      },
+      "prState": null,
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 42
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "alice"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Fix the thing",
+          "url": "https://github.com/myorg/myrepo/issues/42",
+          "facts": {
+            "item.labels": [
+              "bug",
+              "priority:high"
+            ],
+            "item.title": "Fix the thing",
+            "item.author": "alice",
+            "item.key": "myorg/myrepo#42",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "issue_found_not_trusted",
+      "url": "https://github.com/myorg/myrepo/issues/43",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Feature request",
+        "url": "https://github.com/myorg/myrepo/issues/43",
+        "state": "open",
+        "author": "charlie",
+        "createdAt": "2026-01-16T12:00:00Z",
+        "assignees": [],
+        "labels": [
+          {
+            "name": "feature"
+          }
+        ]
+      },
+      "prState": null,
+      "permission": "read",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 43
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "charlie"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Feature request",
+          "url": "https://github.com/myorg/myrepo/issues/43",
+          "facts": {
+            "item.labels": [
+              "feature"
+            ],
+            "item.title": "Feature request",
+            "item.author": "charlie",
+            "item.key": "myorg/myrepo#43",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "issue_found_no_author",
+      "url": "https://github.com/myorg/myrepo/issues/44",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Anonymous issue",
+        "url": "https://github.com/myorg/myrepo/issues/44",
+        "state": "open",
+        "author": null,
+        "createdAt": "2026-01-17T14:00:00Z",
+        "assignees": [],
+        "labels": []
+      },
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 44
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Anonymous issue",
+          "url": "https://github.com/myorg/myrepo/issues/44",
+          "facts": {
+            "item.labels": [],
+            "item.title": "Anonymous issue",
+            "item.key": "myorg/myrepo#44",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "pr_found_trusted",
+      "url": "https://github.com/myorg/myrepo/pull/99",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": null,
+      "prState": {
+        "title": "Add feature",
+        "url": "https://github.com/myorg/myrepo/pull/99",
+        "state": "open",
+        "author": "alice",
+        "createdAt": "2026-01-18T09:00:00Z",
+        "assignees": [],
+        "labels": [
+          {
+            "name": "feature"
+          }
+        ],
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [
+          {
+            "login": "bob"
+          },
+          {
+            "login": "carol"
+          }
+        ],
+        "headBranch": "feature-branch",
+        "baseBranch": "main"
+      },
+      "permission": "admin",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchPullRequestState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 99
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "alice"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Add feature",
+          "url": "https://github.com/myorg/myrepo/pull/99",
+          "facts": {
+            "item.labels": [
+              "feature"
+            ],
+            "item.title": "Add feature",
+            "item.author": "alice",
+            "item.key": "myorg/myrepo#99",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "pullRequest.trusted": true,
+            "pullRequest.fromFactory": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "pull_request",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "pr_found_draft",
+      "url": "https://github.com/myorg/myrepo/pull/100",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": null,
+      "prState": {
+        "title": "Draft PR",
+        "url": "https://github.com/myorg/myrepo/pull/100",
+        "state": "open",
+        "author": "dave",
+        "createdAt": "2026-01-19T11:00:00Z",
+        "assignees": [],
+        "labels": [],
+        "draft": true,
+        "merged": false,
+        "requestedReviewers": [],
+        "headBranch": "draft-branch",
+        "baseBranch": "main"
+      },
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchPullRequestState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 100
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "dave"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Draft PR",
+          "url": "https://github.com/myorg/myrepo/pull/100",
+          "facts": {
+            "item.labels": [],
+            "item.title": "Draft PR",
+            "item.author": "dave",
+            "item.key": "myorg/myrepo#100",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "pullRequest.trusted": true,
+            "pullRequest.fromFactory": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "pull_request",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "pr_found_merged",
+      "url": "https://github.com/myorg/myrepo/pull/101",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": null,
+      "prState": {
+        "title": "Merged PR",
+        "url": "https://github.com/myorg/myrepo/pull/101",
+        "state": "closed",
+        "author": "alice",
+        "createdAt": "2026-01-20T13:00:00Z",
+        "assignees": [],
+        "labels": [
+          {
+            "name": "done"
+          }
+        ],
+        "draft": false,
+        "merged": true,
+        "requestedReviewers": [],
+        "headBranch": "merged-branch",
+        "baseBranch": "main"
+      },
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchPullRequestState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 101
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "alice"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Merged PR",
+          "url": "https://github.com/myorg/myrepo/pull/101",
+          "facts": {
+            "item.labels": [
+              "done"
+            ],
+            "item.title": "Merged PR",
+            "item.author": "alice",
+            "item.key": "myorg/myrepo#101",
+            "item.state": "merged",
+            "item.assignees": [],
+            "item.trusted": true,
+            "pullRequest.trusted": true,
+            "pullRequest.fromFactory": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "pull_request",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "issues_url_actually_pr",
+      "url": "https://github.com/myorg/myrepo/issues/200",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": null,
+      "prState": {
+        "title": "PR via issues URL",
+        "url": "https://github.com/myorg/myrepo/issues/200",
+        "state": "open",
+        "author": "eve",
+        "createdAt": "2026-01-21T15:00:00Z",
+        "assignees": [],
+        "labels": [],
+        "draft": false,
+        "merged": false,
+        "requestedReviewers": [],
+        "headBranch": "pr-branch",
+        "baseBranch": "main"
+      },
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 200
+          }
+        },
+        {
+          "op": "fetchPullRequestState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 200
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "eve"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "PR via issues URL",
+          "url": "https://github.com/myorg/myrepo/issues/200",
+          "facts": {
+            "item.labels": [],
+            "item.title": "PR via issues URL",
+            "item.author": "eve",
+            "item.key": "myorg/myrepo#200",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "pullRequest.trusted": true,
+            "pullRequest.fromFactory": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "pull_request",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "not_found",
+      "url": "https://github.com/myorg/myrepo/issues/999",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": null,
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 999
+          }
+        },
+        {
+          "op": "fetchPullRequestState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 999
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "not_found"
+        }
+      }
+    },
+    {
+      "name": "trust_lookup_error",
+      "url": "https://github.com/myorg/myrepo/issues/50",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Issue with trust error",
+        "url": "https://github.com/myorg/myrepo/issues/50",
+        "state": "open",
+        "author": "frank",
+        "createdAt": "2026-01-22T17:00:00Z",
+        "assignees": [],
+        "labels": []
+      },
+      "prState": null,
+      "permission": null,
+      "permissionError": "network error",
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 50
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "frank"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Issue with trust error",
+          "url": "https://github.com/myorg/myrepo/issues/50",
+          "facts": {
+            "item.labels": [],
+            "item.title": "Issue with trust error",
+            "item.author": "frank",
+            "item.key": "myorg/myrepo#50",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "permission_null",
+      "url": "https://github.com/myorg/myrepo/issues/51",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Issue with null permission",
+        "url": "https://github.com/myorg/myrepo/issues/51",
+        "state": "open",
+        "author": "grace",
+        "createdAt": "2026-01-23T19:00:00Z",
+        "assignees": [],
+        "labels": []
+      },
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 51
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "grace"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Issue with null permission",
+          "url": "https://github.com/myorg/myrepo/issues/51",
+          "facts": {
+            "item.labels": [],
+            "item.title": "Issue with null permission",
+            "item.author": "grace",
+            "item.key": "myorg/myrepo#51",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "case_insensitive_url",
+      "url": "https://github.com/MyOrg/MyRepo/issues/52",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Case insensitive test",
+        "url": "https://github.com/MyOrg/MyRepo/issues/52",
+        "state": "open",
+        "author": "henry",
+        "createdAt": "2026-01-24T21:00:00Z",
+        "assignees": [],
+        "labels": []
+      },
+      "prState": null,
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 52
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "henry"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Case insensitive test",
+          "url": "https://github.com/MyOrg/MyRepo/issues/52",
+          "facts": {
+            "item.labels": [],
+            "item.title": "Case insensitive test",
+            "item.author": "henry",
+            "item.key": "MyOrg/MyRepo#52",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "MyOrg/MyRepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "url_with_query",
+      "url": "https://github.com/myorg/myrepo/issues/53?focus=discussion",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "URL with query",
+        "url": "https://github.com/myorg/myrepo/issues/53",
+        "state": "open",
+        "author": "ivan",
+        "createdAt": "2026-01-25T23:00:00Z",
+        "assignees": [],
+        "labels": []
+      },
+      "prState": null,
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 53
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "ivan"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "URL with query",
+          "url": "https://github.com/myorg/myrepo/issues/53",
+          "facts": {
+            "item.labels": [],
+            "item.title": "URL with query",
+            "item.author": "ivan",
+            "item.key": "myorg/myrepo#53",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "repository_id_number",
+      "url": "https://github.com/myorg/myrepo/issues/54",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Repo ID as number",
+        "url": "https://github.com/myorg/myrepo/issues/54",
+        "state": "open",
+        "author": "jane",
+        "createdAt": "2026-01-26T01:00:00Z",
+        "assignees": [],
+        "labels": []
+      },
+      "prState": null,
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 54
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "jane"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Repo ID as number",
+          "url": "https://github.com/myorg/myrepo/issues/54",
+          "facts": {
+            "item.labels": [],
+            "item.title": "Repo ID as number",
+            "item.author": "jane",
+            "item.key": "myorg/myrepo#54",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "unicode_digit",
+      "url": "https://github.com/myorg/myrepo/issues/４２",
+      "connections": [],
+      "issueState": null,
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [],
+      "result": {
+        "kind": "value"
+      }
+    },
+    {
+      "name": "leading_bom",
+      "url": "﻿https://github.com/myorg/myrepo/issues/55",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "BOM test",
+        "url": "https://github.com/myorg/myrepo/issues/55",
+        "state": "open",
+        "author": "kate",
+        "createdAt": "2026-01-27T03:00:00Z",
+        "assignees": [],
+        "labels": []
+      },
+      "prState": null,
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 55
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "kate"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "BOM test",
+          "url": "https://github.com/myorg/myrepo/issues/55",
+          "facts": {
+            "item.labels": [],
+            "item.title": "BOM test",
+            "item.author": "kate",
+            "item.key": "myorg/myrepo#55",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "empty_author",
+      "url": "https://github.com/myorg/myrepo/issues/56",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Empty author",
+        "url": "https://github.com/myorg/myrepo/issues/56",
+        "state": "open",
+        "author": "",
+        "createdAt": "2026-01-28T05:00:00Z",
+        "assignees": [],
+        "labels": []
+      },
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 56
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Empty author",
+          "url": "https://github.com/myorg/myrepo/issues/56",
+          "facts": {
+            "item.labels": [],
+            "item.title": "Empty author",
+            "item.key": "myorg/myrepo#56",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": false,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "null_assignees",
+      "url": "https://github.com/myorg/myrepo/issues/57",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": {
+        "title": "Null assignees",
+        "url": "https://github.com/myorg/myrepo/issues/57",
+        "state": "open",
+        "author": "leo",
+        "createdAt": "2026-01-29T07:00:00Z",
+        "assignees": null,
+        "labels": null
+      },
+      "prState": null,
+      "permission": "write",
+      "permissionError": null,
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 57
+          }
+        },
+        {
+          "op": "getRepositoryCollaboratorPermission",
+          "args": {
+            "installationId": 456,
+            "repo": "myorg/myrepo",
+            "login": "leo"
+          }
+        }
+      ],
+      "result": {
+        "kind": "value",
+        "value": {
+          "status": "found",
+          "title": "Null assignees",
+          "url": "https://github.com/myorg/myrepo/issues/57",
+          "facts": {
+            "item.labels": [],
+            "item.title": "Null assignees",
+            "item.author": "leo",
+            "item.key": "myorg/myrepo#57",
+            "item.state": "open",
+            "item.assignees": [],
+            "item.trusted": true,
+            "item.hasPullRequest": false,
+            "item.hasIssue": false,
+            "source.kind": "issue",
+            "source.integration": "github",
+            "source.provider": "github",
+            "source.repository": "myorg/myrepo"
+          }
+        }
+      }
+    },
+    {
+      "name": "connections_error",
+      "url": "https://github.com/myorg/myrepo/issues/58",
+      "connections": null,
+      "issueState": null,
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "connectionsError": "database error",
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "kind": "error",
+        "message": "database error"
+      }
+    },
+    {
+      "name": "issue_fetch_error",
+      "url": "https://github.com/myorg/myrepo/issues/59",
+      "connections": [
+        {
+          "installation": {
+            "externalId": "456"
+          },
+          "repositories": [
+            {
+              "repository": {
+                "slug": "myorg/myrepo",
+                "externalId": "123"
+              }
+            }
+          ]
+        }
+      ],
+      "issueState": null,
+      "prState": null,
+      "permission": null,
+      "permissionError": null,
+      "issueError": "rate limited",
+      "calls": [
+        {
+          "op": "listWithRepositories",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectIds": [
+              "proj-1"
+            ]
+          }
+        },
+        {
+          "op": "fetchIssueState",
+          "args": {
+            "installationId": 456,
+            "repository": "myorg/myrepo",
+            "number": 59
+          }
+        }
+      ],
+      "result": {
+        "kind": "error",
+        "message": "rate limited"
+      }
+    }
+  ]
+}
