@@ -185,6 +185,8 @@ mod factory_legacy_reroute_store;
 mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
+#[path = "factory-manual-run-start.rs"]
+mod factory_manual_run_start;
 #[path = "factory-mastra-api-agent-controller.rs"]
 mod factory_mastra_api_agent_controller;
 #[path = "factory-mastra-api-agent-generate.rs"]
