@@ -67,6 +67,7 @@ run_inner() {
     replay "$ROOT/factory-mastra-api-memory-inputs.jsonl" >"$LAB/$kind.empty.jsonl"
     psql "$database_url" -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-mastra-api-memory-seed.sh"; factory_mastra_api_memory_seed_sql) >/dev/null
     replay "$ROOT/factory-mastra-api-memory-seeded-inputs.jsonl" >"$LAB/$kind.seeded.jsonl"
+    replay "$ROOT/factory-mastra-api-memory-rejection-inputs.jsonl" >"$LAB/$kind.rejections.jsonl"
     replay "$ROOT/factory-mastra-api-memory-mutation-inputs.jsonl" >"$LAB/$kind.mutations.raw.jsonl"
     if ! jq -e -s 'length == 7 and all(.[]; .status == 200)' "$LAB/$kind.mutations.raw.jsonl" >/dev/null; then
       printf 'Expected seven successful memory mutation cases (%s)\n' "$kind" >&2
@@ -82,7 +83,7 @@ run_inner() {
         'messages', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'threadId',thread_id,'resourceId',\"resourceId\",'content',content,'role',role) ORDER BY id) FROM mastra_messages), '[]'::json),
         'resources', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'workingMemory',\"workingMemory\",'metadata',metadata) ORDER BY id) FROM mastra_resources), '[]'::json)
       )" >"$LAB/$kind.state.json"
-    cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" "$LAB/$kind.mutations.jsonl" >"$LAB/$kind.jsonl"
+    cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" "$LAB/$kind.rejections.jsonl" "$LAB/$kind.mutations.jsonl" >"$LAB/$kind.jsonl"
     stop_app
   done
   if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then

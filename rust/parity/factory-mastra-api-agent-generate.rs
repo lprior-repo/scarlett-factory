@@ -12,7 +12,7 @@ use axum::response::Response;
 
 use serde_json::{Value, json};
 
-use super::factory_mastra_api_builder::json_parse_message;
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 use super::{Original, local_mutation_request, native_json, native_raw_json, original};
 
@@ -28,19 +28,17 @@ mod openai;
 mod provider;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
-#[path = "factory-mastra-api-agent-generate/stream.rs"]
-mod stream;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
 mod usage;
 
-use anthropic::anthropic_generate_result;
+use anthropic::{anthropic_generate_result, anthropic_stream_response, anthropic_stream_result};
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
-use openai::generate_result;
 pub(super) use openai::output_text;
+use openai::{generate_result, stream_response, stream_result};
 pub(super) use provider::post_responses;
 use provider::{Provider, post_provider};
-use request::{Turns, active_tools_are_inert, parse_turns, provider_message};
+use request::{Turns, active_tools_are_inert, parse_turns, provider_request};
 use usage::js_numbers;
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -114,7 +112,8 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(input) => input,
         Err(error) => {
-            let message = json_parse_message(&bytes, &error);
+            let text = String::from_utf8_lossy(&bytes);
+            let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
             return invalid_request(&headers, "body", &message);
         }
     };
@@ -216,64 +215,32 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &headers,
         );
     }
-    let mut provider_body = match provider {
-        Provider::OpenAi => {
-            let mut provider_input = Vec::with_capacity(turns.len() + 1);
-            if !instructions.is_empty() {
-                provider_input.push(json!({"role":"system","content":instructions}));
-            }
-            provider_input.extend(turns.iter().map(provider_message));
-            json!({"input":provider_input,"model":model_id})
-        }
-        Provider::Anthropic => {
-            if instructions.is_empty() {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-            }
-            let max_tokens =
-                super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
-                    .unwrap_or(ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
-            let mut system = vec![json!({"type":"text","text":instructions})];
-            let mut messages: Vec<(&str, Vec<Value>)> = Vec::new();
-            for turn in &turns {
-                let part = json!({"type":"text","text":turn.text});
-                if turn.role == "system" {
-                    system.push(part);
-                    continue;
-                }
-                match messages.last_mut() {
-                    Some((role, content)) if *role == turn.role => content.push(part),
-                    _ => messages.push((turn.role, vec![part])),
-                }
-            }
-            let messages: Vec<Value> = messages
-                .into_iter()
-                .map(|(role, content)| json!({"role":role,"content":content}))
-                .collect();
-            json!({
-                "model":model_id,
-                "max_tokens":max_tokens,
-                "system":system,
-                "messages":messages
-            })
-        }
-    };
     let is_stream = action == "stream";
-    if is_stream {
-        provider_body["stream"] = Value::Bool(true);
-    }
-    let Some(result) = post_provider(provider, &provider_body).await else {
+    if matches!(provider, Provider::Anthropic) && instructions.is_empty() {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-    };
-    let response = match result {
-        Ok(response) if response.status().is_success() => response,
-        Ok(response) => {
+    }
+    let mut wire = match provider_request(provider, model_id, instructions, &turns, is_stream) {
+        Ok(wire) => wire,
+        Err(error) => {
+            tracing::warn!(%error, "native model provider body failed");
             return native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":format!("Model provider returned HTTP {}", response.status().as_u16())}),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":error.to_string()}),
                 &headers,
             );
         }
-        Err(error) => {
+    };
+    let response = match post_provider(provider, &mut wire).await {
+        None => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
+        Some(Ok(response)) if (200..300).contains(&response.status) => response,
+        Some(Ok(response)) => {
+            return native_json(
+                StatusCode::BAD_GATEWAY,
+                json!({"error":format!("Model provider returned HTTP {}", response.status)}),
+                &headers,
+            );
+        }
+        Some(Err(error)) => {
             tracing::warn!(%error, "native model provider request failed");
             return native_json(
                 StatusCode::BAD_GATEWAY,
@@ -282,49 +249,60 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             );
         }
     };
-    if is_stream {
-        return stream::relay(
-            provider,
-            stream::response_chunks(response),
-            agent_id,
-            model_id,
-            &turns,
-            &headers,
-        )
-        .await;
-    }
-    let provider_headers = response.headers().clone();
-    let raw = match response.bytes().await {
-        Ok(raw) => raw,
-        Err(error) => {
-            tracing::warn!(%error, "native model provider response failed");
-            return native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":"Model provider response failed"}),
-                &headers,
-            );
-        }
-    };
-    let Ok(mut provider_response) = serde_json::from_slice::<Value>(&raw) else {
-        return native_json(
-            StatusCode::BAD_GATEWAY,
-            json!({"error":"Invalid response from model provider"}),
-            &headers,
-        );
+    let provider_headers = response.headers;
+    let raw = response.body;
+    let mut provider_response = match (provider, is_stream) {
+        (Provider::Anthropic, true) => anthropic_stream_response(&raw),
+        (Provider::OpenAi, true) => match stream_response(&raw) {
+            Some(response) => response,
+            None => {
+                return native_json(
+                    StatusCode::BAD_GATEWAY,
+                    json!({"error":"Invalid streaming response from model provider"}),
+                    &headers,
+                );
+            }
+        },
+        (_, false) => match serde_json::from_slice::<Value>(&raw) {
+            Ok(response) => response,
+            Err(_) => {
+                return native_json(
+                    StatusCode::BAD_GATEWAY,
+                    json!({"error":"Invalid response from model provider"}),
+                    &headers,
+                );
+            }
+        },
     };
     js_numbers(&mut provider_response);
-    match provider {
-        Provider::OpenAi => generate_result(
+    match (provider, is_stream) {
+        (Provider::OpenAi, true) => stream_result(
+            agent_id,
             model_id,
-            &provider_body,
             &turns,
             &provider_response,
             &provider_headers,
             &headers,
         ),
-        Provider::Anthropic => anthropic_generate_result(
+        (Provider::OpenAi, false) => generate_result(
             model_id,
-            &provider_body,
+            &wire.body,
+            &turns,
+            &provider_response,
+            &provider_headers,
+            &headers,
+        ),
+        (Provider::Anthropic, true) => anthropic_stream_result(
+            agent_id,
+            model_id,
+            &turns,
+            &provider_response,
+            &provider_headers,
+            &headers,
+        ),
+        (Provider::Anthropic, false) => anthropic_generate_result(
+            model_id,
+            &wire.body,
             &turns,
             &provider_response,
             &provider_headers,

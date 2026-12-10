@@ -1,5 +1,12 @@
-//! Request input parsing: turns, activeTools, and provider message shapes.
+//! Request input parsing: turns, activeTools, and provider request bodies.
 use super::STABLE_UUID;
+use super::provider::Provider;
+use factory_turn::FactoryError;
+use factory_turn::provider::WireRequest;
+use factory_turn::rig_boundary::{
+    Exchange, Speaker, Turn as RigTurn, anthropic_body, responses_body,
+};
+use rig_core::wire::Mode;
 use serde_json::{Value, json};
 
 /// Mastra filters the agent's tools by `activeTools`; a request with no
@@ -80,11 +87,64 @@ pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
     Turns::Native(turns)
 }
 
-pub(super) fn provider_message(turn: &Turn<'_>) -> Value {
-    if turn.role == "user" {
-        json!({"role":"user","content":[{"type":"input_text","text":turn.text}]})
+/// The provider body for one model call. The instructions lead as a system turn, as the original sends them.
+pub(super) fn provider_request(
+    provider: Provider,
+    model_id: &str,
+    instructions: &str,
+    turns: &[Turn<'_>],
+    streaming: bool,
+) -> Result<WireRequest, FactoryError> {
+    let mut rig_turns = Vec::with_capacity(turns.len() + 1);
+    if !instructions.is_empty() {
+        rig_turns.push(RigTurn {
+            speaker: Speaker::System,
+            text: instructions,
+        });
+    }
+    rig_turns.extend(turns.iter().map(|turn| RigTurn {
+        speaker: speaker(turn.role),
+        text: turn.text,
+    }));
+    let mode = if streaming {
+        Mode::Streaming
     } else {
-        json!({"role":turn.role,"content":turn.text})
+        Mode::Unary
+    };
+    let api_key = provider.api_key();
+    match provider {
+        Provider::OpenAi => responses_body(
+            &api_key,
+            &Exchange {
+                model: model_id,
+                max_tokens: None,
+                turns: &rig_turns,
+            },
+            mode,
+        ),
+        Provider::Anthropic => {
+            let max_tokens =
+                super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
+                    .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
+            anthropic_body(
+                &api_key,
+                &Exchange {
+                    model: model_id,
+                    max_tokens: Some(max_tokens),
+                    turns: &rig_turns,
+                },
+                mode,
+            )
+        }
+    }
+}
+
+fn speaker(role: &str) -> Speaker {
+    match role {
+        "system" => Speaker::System,
+        "user" => Speaker::User,
+        "assistant" => Speaker::Assistant,
+        _ => unreachable!("parse_message_array admits only system, user and assistant"),
     }
 }
 

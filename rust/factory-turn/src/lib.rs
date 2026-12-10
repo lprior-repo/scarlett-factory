@@ -28,6 +28,8 @@ pub mod provider_ids;
 pub mod reply_credential;
 pub mod request;
 pub(crate) mod retry;
+pub mod rig_boundary;
+pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod sandbox_tool_runner;
 pub mod suspension_mirror;

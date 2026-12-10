@@ -13,7 +13,7 @@ use std::error::Error;
 use factory_turn::FactoryError;
 use factory_turn::provider::{Provider, ProviderReply, WireRequest};
 use factory_turn::turn_loop::{outcome_json, run_turn};
-use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet};
+use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet, tool_set as build_tool_set};
 use factory_turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
 
@@ -129,7 +129,7 @@ fn tool_set(case: &Value) -> Result<ToolSet, Box<dyn Error>> {
             handler: handler_for(name)?,
         });
     }
-    Ok(ToolSet::new(tools))
+    Ok(build_tool_set(tools)?)
 }
 
 fn model_config(case: &Value) -> ModelConfig {
