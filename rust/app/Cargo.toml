@@ -36,6 +36,7 @@ icu_locale = "=2.4.0"
 indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
 mastra-agent = { path = "../mastra-agent" }
+mastra-pg = { path = "../mastra-pg" }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }
 ring = "0.17"
 rustix = { version = "1", features = ["fs"] }
@@ -48,6 +49,7 @@ sha2 = "0.10"
 subtle = "2.6"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
 thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io"] }
 scarlett-health-rs = { path = "../scarlett-health-rs" }
