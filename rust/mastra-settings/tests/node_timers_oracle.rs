@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Replays `fixtures/node_timers/vectors.jsonl`, recorded from Node 24.14.0 by
 //! `oracle/generate_node_timers_vectors.mjs`, against `node:timers` as the plugin runtime serves it.
 //! Each vector is a plugin entry that imports or uses the timer globals; the entry reports the JSON it

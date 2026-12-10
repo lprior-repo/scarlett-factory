@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Replays `fixtures/node_async_hooks/vectors.jsonl`, recorded from Node 24.14.0 by
 //! `oracle/generate_async_hooks_vectors.mjs`, against `node:async_hooks` as the plugin runtime serves it.
 //! Each vector is a plugin entry that imports `node:async_hooks`; the entry reports the JSON it leaves in

@@ -309,10 +309,10 @@ pub fn resolve_om_role_model(input: &OmRoleInput) -> RoleModel<'_> {
     if input.controller.auto {
         return RoleModel::Auto;
     }
-    if let Some(selection) = input.controller.selection.as_deref() {
-        if !selection.is_empty() {
-            return RoleModel::Model(selection.to_owned());
-        }
+    if let Some(selection) = input.controller.selection.as_deref()
+        && !selection.is_empty()
+    {
+        return RoleModel::Model(selection.to_owned());
     }
     let concrete = input
         .settings_override

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! `NODE_DEBUG` from the app's environment reaches Node's debuglog, which writes to stderr with Node's
 //! line format. The case runs in a child process whose environment sets `NODE_DEBUG=timer`, and the
 //! parent compares the child's stderr with what Node 24.14.0 prints for `setTimeout(() => {}, 1)`.

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Replays `fixtures/node_events/vectors.jsonl`, recorded from Node 24.14.0 by
 //! `oracle/generate_node_events_vectors.mjs`, against `node:events` as the plugin runtime serves it.
 //! Each vector is a plugin entry that imports `node:events`; the entry reports the JSON it leaves in

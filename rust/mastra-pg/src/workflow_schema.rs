@@ -50,7 +50,7 @@ pub async fn initialize_workflow_schema_in(pool: &PgPool, schema: &str) -> Resul
     Ok(())
 }
 
-fn valid_schema_name(schema: &str) -> bool {
+pub(crate) fn valid_schema_name(schema: &str) -> bool {
     !schema.is_empty()
         && schema.len() <= 63
         && schema

@@ -24,6 +24,7 @@ pub mod memory_threads;
 pub mod om_lifecycle;
 pub mod om_lineage;
 pub mod om_record;
+pub mod thread_state;
 pub mod thread_store;
 pub mod source_control_session_audit;
 pub mod mastra_memory;

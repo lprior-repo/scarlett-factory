@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Replays `fixtures/node_nextick/vectors.jsonl`, recorded from Node 24.14.0 by
 //! `oracle/generate_node_nextick_vectors.mjs`, against `process.nextTick` as the plugin runtime serves it.
 //! Each vector is a plugin entry that schedules ticks and promise jobs; the entry reports the JSON it leaves

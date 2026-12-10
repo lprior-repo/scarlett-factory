@@ -11,6 +11,7 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 
 pub mod fixtures;
 
+#[allow(dead_code)]
 const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
 
 /// Builds a URL on the port the runner picked for this run (`SCARLETT_PARITY_PG_PORT`).
@@ -26,6 +27,7 @@ fn pg_test_url() -> Result<String, Box<dyn Error>> {
 
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
+#[allow(dead_code)]
 pub async fn pool() -> Result<PgPool, Box<dyn Error>> {
     if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
         || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(LAB_DATABASE)

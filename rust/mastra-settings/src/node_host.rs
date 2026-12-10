@@ -93,7 +93,7 @@ impl ModuleDef for NodeHost {
             "writeStderr",
             Function::new(ctx.clone(), |text: String| write_stderr(&text))?,
         )?;
-        exports.export("pid", Function::new(ctx.clone(), || std::process::id())?)?;
+        exports.export("pid", Function::new(ctx.clone(), std::process::id)?)?;
         Ok(())
     }
 }

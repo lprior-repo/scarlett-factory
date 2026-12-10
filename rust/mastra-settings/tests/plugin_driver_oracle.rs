@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! A plugin's ref'd interval keeps firing after its load settles, and `clearInterval` from a later callback
 //! stops it, as in Node 24.14.0 (`tests/oracle/generate_node_interval_vectors.mjs`). The case runs in a child
 //! process: the parent's stderr lines are compared with Node's, and the child waits for the timers to finish
