@@ -747,20 +747,6 @@ async fn features_or_original(
     }
 }
 
-async fn integration_status_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    request: Request,
-) -> Response {
-    if storage.absent_integration_status
-        && request.method() == Method::GET
-        && let Some(body) = factory_disabled_integrations::body(request.uri().path())
-    {
-        return native_raw_json(StatusCode::OK, body, request.headers());
-    }
-    original::proxy(State(original), request).await
-}
-
 pub fn router(
     projects: ProjectReads,
     feed: Arc<Feed>,
@@ -1191,12 +1177,15 @@ pub fn router(
             "/web/config/session-model",
             any(factory_model_preferences::handle),
         )
-        .route("/web/linear/status", any(integration_status_or_original))
+        .route("/web/linear/status", any(factory_web_integration_status::handle))
+        .route("/web/linear/status{*rest}", any(factory_web_integration_status::handle))
         .route("/web/github/status", any(factory_status_voice::handle))
         .route("/web/status", any(factory_status_voice::handle))
         .route("/web/voice/settings", any(factory_status_voice::handle))
-        .route("/web/jira/status", any(integration_status_or_original))
-        .route("/web/channel-accounts", any(integration_status_or_original))
+        .route("/web/jira/status", any(factory_web_integration_status::handle))
+        .route("/web/jira/status{*rest}", any(factory_web_integration_status::handle))
+        .route("/web/channel-accounts", any(factory_web_integration_status::handle))
+        .route("/web/channel-accounts{*rest}", any(factory_web_integration_status::handle))
         .route("/web/intake/bindings", any(factory_intake_catalog::handle))
         .route("/web/intake/config", any(factory_intake_catalog::handle))
         .route(

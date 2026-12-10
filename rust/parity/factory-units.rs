@@ -79,6 +79,8 @@ mod factory_decision_query;
 mod factory_decision_retry;
 #[path = "factory-disabled-integrations.rs"]
 mod factory_disabled_integrations;
+#[path = "factory-web-integration-status.rs"]
+mod factory_web_integration_status;
 #[path = "factory-environment.rs"]
 mod factory_environment;
 #[path = "factory-environment-patch-input.rs"]
@@ -443,7 +445,6 @@ pub struct ProjectReads {
     pub session_repository_registered: bool,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
-    pub absent_integration_status: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_run_queue: bool,
     pub sandbox_env_key: SandboxEnvKey,
