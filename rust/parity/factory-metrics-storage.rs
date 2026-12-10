@@ -5,10 +5,6 @@
 //! (boards/semantics.js). The arithmetic lives in `factory_metrics`; the route owns the window
 //! and the HTTP shape.
 //!
-//! The native slice uses previously seeded Factory Work boards whose migrations
-//! have completed. Stored/custom boards and rows requiring legacy migration
-//! or more permissive JavaScript timestamp parsing go through the original.
-//!
 //! Fidelity notes:
 //! - Stage history and stages are parsed only for cards with a factory run, as the vendor filters
 //!   before it reads them. Work-item and source linkage is checked for every row, as the vendor's
@@ -20,9 +16,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
-use serde_json::{Map, Value};
+use factory_boards::decl::{
+    BoardDecl, ExitToolDecl, Flag, GoalDecl, OutcomeDecl, PhaseDecl, RunnerDecl, SourceClosedDecl,
+};
+use factory_boards::semantics::board_phase_outcomes;
+use factory_boards::stored_board::{
+    StoredBoard as RuleBoard, StoredPhase, compile_stored_board, merge_code_behaviour,
+};
+use factory_boards::Board;
+use serde_json::{Map, Value, json};
 use sqlx::{Executor, PgConnection, PgPool, Postgres, Row};
 
+use super::factory_intake_registry::{RegistryError, registry_snapshot};
 use super::factory_metrics::{
     CardInput, FactoryMetrics, MetricsError, PhaseOutcome, StageEntry, Window,
     compute_factory_metrics,
@@ -48,6 +53,7 @@ pub(super) enum MetricsStorageError {
     MalformedRow { id: String, field: &'static str },
     UnparsableTimestamp { id: String, field: &'static str },
     UnsupportedBoard,
+    Boards(RegistryError),
     Metrics(MetricsError),
 }
 
@@ -62,6 +68,7 @@ impl std::fmt::Display for MetricsStorageError {
                 write!(f, "unsupported card {id} timestamp {field}")
             }
             Self::UnsupportedBoard => f.write_str("project needs Factory board loading"),
+            Self::Boards(error) => write!(f, "{error}"),
             Self::Metrics(error) => write!(f, "{error}"),
         }
     }
@@ -70,6 +77,12 @@ impl std::fmt::Display for MetricsStorageError {
 impl From<sqlx::Error> for MetricsStorageError {
     fn from(error: sqlx::Error) -> Self {
         Self::Sql(error)
+    }
+}
+
+impl From<RegistryError> for MetricsStorageError {
+    fn from(error: RegistryError) -> Self {
+        Self::Boards(error)
     }
 }
 
@@ -107,17 +120,196 @@ struct StoredCard {
     has_factory_run: bool,
     /// `(integration_id, source_type)` of the origin source; `None` renders as "manual".
     source: Option<(String, String)>,
+    board: Option<String>,
     stages: Vec<String>,
     stage_history: Vec<HistoryEntry>,
 }
 
-fn work_outcome(stage: &str) -> PhaseOutcome {
-    match stage {
-        "intake" => PhaseOutcome::Queued,
-        "done" => PhaseOutcome::Completed,
+fn declared<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    object.get(key).filter(|value| !value.is_null())
+}
+
+fn string_array(value: &Value) -> Option<Vec<String>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|item| item.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn text_field(object: &Map<String, Value>, key: &str) -> Option<String> {
+    declared(object, key)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+fn runner_row(value: &Value) -> RunnerDecl {
+    let Some(object) = value.as_object() else {
+        return RunnerDecl::default();
+    };
+    RunnerDecl {
+        context: text_field(object, "context"),
+        skill: text_field(object, "skill"),
+        instructions: text_field(object, "instructions"),
+        goal: declared(object, "goal")
+            .and_then(Value::as_object)
+            .map(|goal| GoalDecl {
+                objective: text_field(goal, "objective"),
+                max_runs: goal.get("maxRuns").and_then(Value::as_f64),
+            }),
+    }
+}
+
+fn exit_tool_row(value: &Value) -> ExitToolDecl {
+    match value {
+        Value::String(id) => ExitToolDecl {
+            id: id.clone(),
+            ..ExitToolDecl::default()
+        },
+        Value::Object(object) => ExitToolDecl {
+            id: object
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            auto_approve: declared(object, "autoApprove").map(|flag| match flag {
+                Value::Bool(on) => Flag::Bool(*on),
+                _ => Flag::Other,
+            }),
+            auto_approve_when: declared(object, "autoApproveWhen").cloned(),
+            unknown_keys: object
+                .keys()
+                .any(|key| !matches!(key.as_str(), "id" | "autoApprove" | "autoApproveWhen")),
+        },
+        _ => ExitToolDecl {
+            unknown_keys: true,
+            ..ExitToolDecl::default()
+        },
+    }
+}
+
+fn outcome_rows(value: &Value) -> Option<Vec<OutcomeDecl>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|item| {
+            let object = item.as_object()?;
+            Some(OutcomeDecl {
+                key: object.get("key")?.as_str()?.to_owned(),
+                label: text_field(object, "label"),
+                to: object.get("to")?.as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn phase_row(index: usize, value: &Value) -> Option<StoredPhase> {
+    let object = value.as_object()?;
+    Some(StoredPhase {
+        key: object.get("key")?.as_str()?.to_owned(),
+        position: i32::try_from(index).ok()?,
+        name: object.get("name")?.as_str()?.to_owned(),
+        description: text_field(object, "description"),
+        kind: object.get("kind")?.as_str()?.to_owned(),
+        next_phases: match declared(object, "nextPhases") {
+            Some(targets) => Some(string_array(targets)?),
+            None => None,
+        },
+        runner: declared(object, "runner").map(runner_row),
+        auto_start: object.get("autoStart").and_then(Value::as_bool).unwrap_or(false),
+        auto_start_when: declared(object, "autoStartWhen").cloned(),
+        exit_tool: declared(object, "exitTool").map(exit_tool_row),
+        tools: match declared(object, "tools") {
+            Some(tools) => string_array(tools)?,
+            None => Vec::new(),
+        },
+        outcomes: match declared(object, "outcomes") {
+            Some(outcomes) => outcome_rows(outcomes)?,
+            None => Vec::new(),
+        },
+    })
+}
+
+fn board_row(definition: &Value) -> Option<RuleBoard> {
+    let object = definition.as_object()?;
+    let phases = object
+        .get("phases")?
+        .as_array()?
+        .iter()
+        .enumerate()
+        .map(|(index, phase)| phase_row(index, phase))
+        .collect::<Option<Vec<_>>>()?;
+    Some(RuleBoard {
+        key: object.get("key")?.as_str()?.to_owned(),
+        name: object.get("name")?.as_str()?.to_owned(),
+        revision: 1,
+        created_by: "factory".to_owned(),
+        updated_by: "factory".to_owned(),
+        description: text_field(object, "description"),
+        phases,
+    })
+}
+
+fn work_code_board() -> Option<Board> {
+    let phases = super::factory_boards::WORK_CODE_PHASES
+        .iter()
+        .map(|phase| {
+            (
+                phase.key.to_owned(),
+                PhaseDecl {
+                    name: Some(phase.key.to_owned()),
+                    kind: phase.kind.to_owned(),
+                    next_phases: phase.next.iter().map(|next| (*next).to_owned()).collect(),
+                    ..PhaseDecl::default()
+                },
+            )
+        })
+        .collect();
+    Board::define(&BoardDecl {
+        id: WORK_BOARD_KEY.to_owned(),
+        name: Some("Work".to_owned()),
+        initial_phase: "intake".to_owned(),
+        source_closed: Some(SourceClosedDecl {
+            completed: super::factory_boards::WORK_SOURCE_CLOSED[0].to_owned(),
+            canceled: super::factory_boards::WORK_SOURCE_CLOSED[1].to_owned(),
+        }),
+        phases,
+        ..BoardDecl::default()
+    })
+    .ok()
+}
+
+fn board_map(rows: &[(&str, &Value)], code: &Board) -> HashMap<String, Board> {
+    let mut boards = HashMap::with_capacity(rows.len());
+    for (key, definition) in rows {
+        let compiled = if *key == WORK_BOARD_KEY {
+            board_row(definition)
+                .and_then(|row| merge_code_behaviour(&row, code).ok())
+                .map(|merged| merged.board)
+        } else {
+            board_row(definition).and_then(|row| compile_stored_board(&row, None).ok())
+        };
+        if let Some(board) = compiled {
+            boards.insert((*key).to_owned(), board);
+        }
+    }
+    boards
+}
+
+fn phase_outcome(value: &str) -> PhaseOutcome {
+    match value {
+        "completed" => PhaseOutcome::Completed,
         "canceled" => PhaseOutcome::Canceled,
-        // Includes undeclared phases and legacy Triage.
+        "queued" => PhaseOutcome::Queued,
+        "pipeline" => PhaseOutcome::Pipeline,
         _ => PhaseOutcome::Pipeline,
+    }
+}
+
+fn card_item(board: Option<&str>) -> Value {
+    match board {
+        Some(key) => json!({ "board": key }),
+        None => Value::Object(Map::new()),
     }
 }
 
@@ -126,17 +318,26 @@ fn work_outcome(stage: &str) -> PhaseOutcome {
 #[derive(Debug)]
 pub(super) struct OverviewInputs {
     cards: Vec<StoredCard>,
+    boards: HashMap<String, Board>,
 }
 
 /// Reads the project's cards, sources, and boards in the same scope as the vendor's
-/// `listShared` and `boards.load`, after the split-migration guard.
+/// `listShared` and `boards.load`.
 pub(super) async fn load_overview_inputs(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,
 ) -> Result<OverviewInputs, MetricsStorageError> {
     let sources = load_sources(pool, org_id, project_id).await?;
-    require_seeded_work(pool, org_id, project_id).await?;
+    let code = work_code_board().ok_or(MetricsStorageError::UnsupportedBoard)?;
+    let snapshot = registry_snapshot(pool, org_id, project_id).await?;
+    let rows: Vec<(&str, &Value)> = snapshot
+        .stored
+        .iter()
+        .chain(snapshot.work.iter())
+        .map(|board| (board.key.as_str(), &board.definition))
+        .collect();
+    let boards = board_map(&rows, &code);
     let rows = sqlx::query(CARDS_SQL)
         .bind(org_id)
         .bind(project_id)
@@ -162,9 +363,6 @@ pub(super) async fn load_overview_inputs(
         {
             return Err(MetricsStorageError::LegacyReviewPlacement { id });
         }
-        if board.as_deref().is_some_and(|key| key != WORK_BOARD_KEY) {
-            return Err(MetricsStorageError::UnsupportedBoard);
-        }
 
         let sessions: Value = row.try_get("sessions")?;
         let has_factory_run = has_factory_run(&id, &sessions)?;
@@ -180,15 +378,16 @@ pub(super) async fn load_overview_inputs(
             created_at_ms: created_at.timestamp_millis(),
             has_factory_run,
             source: primary.map(|s| (s.integration_id.clone(), s.source_type.clone())),
+            board,
             stages,
             stage_history,
         });
     }
-    Ok(OverviewInputs { cards })
+    Ok(OverviewInputs { cards, boards })
 }
 
 impl OverviewInputs {
-    /// `computeFactoryMetrics` over the loaded Factory Work cards.
+    /// `computeFactoryMetrics` over the loaded Factory cards.
     pub(super) fn overview_metrics(
         &self,
         window: Window,
@@ -210,12 +409,18 @@ impl OverviewInputs {
             stages.extend(card.stages.iter().map(String::as_str));
             spans.push((entry_start..entries.len(), stage_start..stages.len()));
         }
-        let inputs: Vec<CardInput<'_, ()>> = self
+        let items: Vec<Value> = self
+            .cards
+            .iter()
+            .map(|card| card_item(card.board.as_deref()))
+            .collect();
+        let inputs: Vec<CardInput<'_, &Value>> = self
             .cards
             .iter()
             .zip(&spans)
-            .map(|(card, (history, held))| CardInput {
-                board: (),
+            .zip(&items)
+            .map(|((card, (history, held)), item)| CardInput {
+                board: item,
                 created_at_ms: card.created_at_ms,
                 has_factory_run: card.has_factory_run,
                 source: card
@@ -226,8 +431,9 @@ impl OverviewInputs {
                 current_stages: &stages[held.clone()],
             })
             .collect();
-        Ok(compute_factory_metrics(&inputs, window, |_, stage| {
-            work_outcome(stage)
+        let outcome = board_phase_outcomes(&self.boards);
+        Ok(compute_factory_metrics(&inputs, window, |item, stage| {
+            phase_outcome(&outcome(item, stage))
         })?)
     }
 }
@@ -457,4 +663,162 @@ fn string_field(
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| malformed(id, field))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn phase(key: &str, kind: &str, next: &[&str]) -> Value {
+        json!({
+            "key": key,
+            "name": key,
+            "description": null,
+            "kind": kind,
+            "runner": null,
+            "nextPhases": next,
+            "autoStart": false,
+            "autoStartWhen": null,
+            "exitTool": null,
+            "tools": null,
+            "outcomes": null,
+        })
+    }
+
+    fn board(key: &str, phases: Vec<Value>) -> Value {
+        json!({
+            "key": key,
+            "name": key,
+            "description": null,
+            "phases": phases,
+        })
+    }
+
+    fn work_definition() -> Value {
+        board(
+            "work",
+            vec![
+                phase("intake", "resting", &["planning", "pr-review", "done", "canceled"]),
+                phase("planning", "working", &["execute", "intake", "done", "canceled"]),
+                phase("execute", "working", &["pr-review", "planning", "done", "canceled"]),
+                phase(
+                    "pr-review",
+                    "working",
+                    &["intake", "planning", "execute", "done", "canceled"],
+                ),
+                phase("done", "terminal", &["pr-review"]),
+                phase("canceled", "terminal", &["intake", "pr-review"]),
+            ],
+        )
+    }
+
+    fn delivery_definition() -> Value {
+        board(
+            "delivery",
+            vec![
+                phase("backlog", "resting", &["build", "shipped", "dropped"]),
+                phase("build", "working", &["shipped", "dropped", "backlog"]),
+                phase("shipped", "terminal", &[]),
+                phase("dropped", "terminal", &[]),
+            ],
+        )
+    }
+
+    fn boards_of(definitions: &[Value]) -> HashMap<String, Board> {
+        let code = work_code_board().unwrap();
+        let rows: Vec<(&str, &Value)> = definitions
+            .iter()
+            .map(|definition| (definition["key"].as_str().unwrap(), definition))
+            .collect();
+        board_map(&rows, &code)
+    }
+
+    fn outcome(
+        boards: &HashMap<String, Board>,
+        board_key: Option<&str>,
+        stage: &str,
+    ) -> PhaseOutcome {
+        let rule = board_phase_outcomes(boards);
+        phase_outcome(&rule(&card_item(board_key), stage))
+    }
+
+    #[test]
+    fn work_board_outcomes_match_the_code_definition() {
+        let boards = boards_of(&[work_definition()]);
+        assert_eq!(outcome(&boards, None, "intake"), PhaseOutcome::Queued);
+        for stage in ["planning", "execute", "pr-review"] {
+            assert_eq!(outcome(&boards, None, stage), PhaseOutcome::Pipeline, "{stage}");
+        }
+        assert_eq!(outcome(&boards, None, "done"), PhaseOutcome::Completed);
+        assert_eq!(outcome(&boards, None, "canceled"), PhaseOutcome::Canceled);
+    }
+
+    #[test]
+    fn custom_board_uses_its_own_terminal_phases() {
+        let boards = boards_of(&[work_definition(), delivery_definition()]);
+        assert_eq!(
+            outcome(&boards, Some("delivery"), "backlog"),
+            PhaseOutcome::Queued
+        );
+        assert_eq!(
+            outcome(&boards, Some("delivery"), "build"),
+            PhaseOutcome::Pipeline
+        );
+        assert_eq!(
+            outcome(&boards, Some("delivery"), "shipped"),
+            PhaseOutcome::Completed
+        );
+        assert_eq!(
+            outcome(&boards, Some("delivery"), "dropped"),
+            PhaseOutcome::Canceled
+        );
+    }
+
+    #[test]
+    fn card_without_a_board_uses_work_alongside_custom_boards() {
+        let boards = boards_of(&[work_definition(), delivery_definition()]);
+        assert_eq!(outcome(&boards, None, "intake"), PhaseOutcome::Queued);
+        assert_eq!(outcome(&boards, None, "done"), PhaseOutcome::Completed);
+    }
+
+    #[test]
+    fn unknown_phase_and_uninstalled_board_are_pipeline() {
+        let boards = boards_of(&[work_definition(), delivery_definition()]);
+        for stage in ["triage", "backlog"] {
+            assert_eq!(outcome(&boards, None, stage), PhaseOutcome::Pipeline, "{stage}");
+        }
+        for stage in ["shipped", "done", "backlog"] {
+            assert_eq!(
+                outcome(&boards, Some("ghost"), stage),
+                PhaseOutcome::Pipeline,
+                "{stage}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_stored_board_is_not_installed() {
+        let broken = board("delivery", vec![phase("backlog", "bogus", &[])]);
+        let boards = boards_of(&[broken]);
+        assert_eq!(
+            outcome(&boards, Some("delivery"), "backlog"),
+            PhaseOutcome::Pipeline
+        );
+    }
+
+    #[test]
+    fn edited_work_row_without_done_falls_back_to_its_first_terminal_phase() {
+        let edited = board(
+            "work",
+            vec![
+                phase("intake", "resting", &["planning", "finished", "canceled"]),
+                phase("planning", "working", &["finished", "canceled"]),
+                phase("finished", "terminal", &[]),
+                phase("canceled", "terminal", &[]),
+            ],
+        );
+        let boards = boards_of(&[edited]);
+        assert_eq!(outcome(&boards, None, "finished"), PhaseOutcome::Completed);
+        assert_eq!(outcome(&boards, None, "canceled"), PhaseOutcome::Canceled);
+    }
 }
