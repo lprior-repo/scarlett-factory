@@ -8,6 +8,7 @@ license = "Apache-2.0"
 [dependencies]
 indexmap = "2"
 log = "0.4"
+factory-board-workflow = { path = "../factory-board-workflow" }
 mastra-contracts = { path = "../mastra-contracts" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -17,7 +18,7 @@ unicode-normalization = "0.1.26"
 icu_collator = { version = "=2.4.0", default-features = false, features = ["serde"] }
 icu_provider_blob = { version = "=2.4.0", features = ["alloc"] }
 icu_provider = "=2.4.0"
-tokio = { version = "1", features = ["macros", "time"] }
+tokio = { version = "1", features = ["macros", "time", "rt", "rt-multi-thread"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
