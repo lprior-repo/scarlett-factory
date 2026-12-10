@@ -617,6 +617,7 @@ dependencies = [
  "indexmap",
  "mastra-agent",
  "mastra-contracts",
+ "mastra-harness",
  "mastra-memory",
  "mastra-pg",
  "reqwest 0.12.28",
@@ -1768,6 +1769,16 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-harness"
+version = "0.1.0"
+dependencies = [
+ "factory-turn",
+ "futures-executor",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

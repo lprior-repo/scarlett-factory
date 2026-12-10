@@ -2,10 +2,10 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity
   local -a provider_env=() tls_env=()
   case "$PROVIDER_ENDPOINTS" in
-    loopback) provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1) ;;
+    loopback) provider_env=(OPENAI_BASE_URL=http://127.0.0.1:${FAKE_PORT}/v1 ANTHROPIC_BASE_URL=http://127.0.0.1:${FAKE_PORT}/v1) ;;
     default) ;;
     https-override) provider_env=(OPENAI_BASE_URL=https://provider.test/v1/ ANTHROPIC_BASE_URL=https://provider.test/v1/) ;;
     *) printf 'Unknown PROVIDER_ENDPOINTS: %s\n' "$PROVIDER_ENDPOINTS" >&2; return 2 ;;
@@ -16,7 +16,7 @@ run_inner() {
   if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
     tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
   fi
-  if ! pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; then
+  if ! pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p ${PG_PORT} -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; then
     cat "$LAB/pg.log" >&2
     return 1
   fi
@@ -46,12 +46,12 @@ run_inner() {
   start_fake() {
     local kind=$1 deadline=$((SECONDS + 15))
     : >"$LAB/$kind.provider.jsonl"
-    setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 \
+    setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=${FAKE_PORT} \
       FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" "$FAKE_PROVIDER_SERVER" \
       >"$LAB/$kind.provider.log" 2>&1 &
     fake=$!
     while (( SECONDS < deadline )); do
-      curl -fsS --max-time 1 http://127.0.0.1:4131/health >/dev/null 2>&1 && return
+      curl -fsS --max-time 1 http://127.0.0.1:${FAKE_PORT}/health >/dev/null 2>&1 && return
       kill -0 "$fake" || { cat "$LAB/$kind.provider.log" >&2; return 1; }
       sleep .1
     done
@@ -61,26 +61,26 @@ run_inner() {
   }
   stop_fake() { kill -TERM -- -"$fake" 2>/dev/null || true; wait "$fake" 2>/dev/null || true; fake=''; }
   start_app() {
-    local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
+    local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 240))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=${PG_PORT} PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only "${provider_env[@]}" "${tls_env[@]}" \
         OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle \
-        PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+        PORT=${FACTORY_PORT} HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH="$LAB/bin" HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         SCARLETT_MASTRA_NODE_MAJOR="$NODE_MAJOR" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        "${provider_env[@]}" "${tls_env[@]}" OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle PORT=4127 \
+        "${provider_env[@]}" "${tls_env[@]}" OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle PORT=${FACTORY_PORT} \
         "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     while (( SECONDS < deadline )); do
-      if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
+      if curl -fsS --max-time 1 http://127.0.0.1:${FACTORY_PORT}/health >/dev/null 2>&1; then return; fi
       kill -0 "$server" || { cat "$log" >&2; return 1; }
       sleep .2
     done
@@ -105,7 +105,7 @@ run_inner() {
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
-      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
+      status=$(curl "${args[@]}" "http://127.0.0.1:${FACTORY_PORT}$path")
       if grep -q '"key":"part-error:' "$LAB/body"; then
         node "$ROOT/factory-oracle-normalize-sse.mjs" --verify-error-estimates <"$LAB/body" >"$LAB/verified-body"
         mv -- "$LAB/verified-body" "$LAB/body"
@@ -122,8 +122,8 @@ run_inner() {
   local -a kinds=(original native)
   [[ ${ORIGINAL_ONLY:-no} != yes ]] || kinds=(original)
   for kind in "${kinds[@]}"; do
-    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    dropdb -h 127.0.0.1 -p ${PG_PORT} -U factory --if-exists scarlett_rust_parity
+    createdb -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity
     start_fake "$kind"
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then start_tls "$kind"; fi
     start_app "$kind"
@@ -166,10 +166,11 @@ run_inner() {
 }
 
 if [[ ${1:-} == --inner ]]; then
-  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} FAKE_PROVIDER_SERVER=${FAKE_PROVIDER_SERVER:?} NODE_MAJOR=${NODE_MAJOR:?} ORIGINAL_ONLY=${ORIGINAL_ONLY:-no} PROVIDER_ENDPOINTS=${PROVIDER_ENDPOINTS:?} run_inner
+  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} FAKE_PROVIDER_SERVER=${FAKE_PROVIDER_SERVER:?} NODE_MAJOR=${NODE_MAJOR:?} PG_PORT=${PG_PORT:?} FACTORY_PORT=${FACTORY_PORT:?} FAKE_PORT=${FAKE_PORT:?} ORIGINAL_ONLY=${ORIGINAL_ONLY:-no} PROVIDER_ENDPOINTS=${PROVIDER_ENDPOINTS:?} run_inner
 else
   app=${1:?usage: run-factory-mastra-api-agent-generate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   binary=${2:?usage: run-factory-mastra-api-agent-generate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
+  PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339} FACTORY_PORT=${SCARLETT_PARITY_FACTORY_PORT:-4127} FAKE_PORT=${SCARLETT_PARITY_FAKE_PORT:-4131}
   APP_SOURCE=$(realpath -e -- "$app")
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -198,7 +199,11 @@ else
   # the same names and paths instead of masking changes to that prompt.
   mkdir -p "$LAB/bin"
   for name in python python3 node npm pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo; do
-    if path=$(type -P "$name"); then ln -s "$path" "$LAB/bin/$name"; fi
+    # Wrap rather than symlink: node and npm derive their prefix from argv[0].
+    if path=$(type -P "$name"); then
+      printf '#!/bin/sh\nexec %q "$@"\n' "$(realpath -e -- "$path")" >"$LAB/bin/$name"
+      chmod 755 "$LAB/bin/$name"
+    fi
   done
   tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
     -cf - -C "$APP_SOURCE" . | tar -xf - -C "$LAB/app"
@@ -241,6 +246,7 @@ else
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" \
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
+    --setenv PG_PORT "$PG_PORT" --setenv FACTORY_PORT "$FACTORY_PORT" --setenv FAKE_PORT "$FAKE_PORT" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \

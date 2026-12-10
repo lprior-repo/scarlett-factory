@@ -223,6 +223,20 @@ mod factory_mastra_api_workflows;
 mod factory_mastra_api_workspaces;
 #[path = "factory-mastra-model-dispatch.rs"]
 mod factory_mastra_model_dispatch;
+#[path = "factory-mastra-task-ids.rs"]
+mod factory_mastra_task_ids;
+#[path = "factory-mastra-task-list.rs"]
+mod factory_mastra_task_list;
+#[path = "factory-mastra-task-state.rs"]
+mod factory_mastra_task_state;
+#[path = "factory-mastra-task-store.rs"]
+mod factory_mastra_task_store;
+#[path = "factory-mastra-task-tools.rs"]
+mod factory_mastra_task_tools;
+#[path = "factory-mastra-task-turn.rs"]
+mod factory_mastra_task_turn;
+#[path = "factory-mastra-tool-input.rs"]
+mod factory_mastra_tool_input;
 #[path = "factory-metrics.rs"]
 mod factory_metrics;
 #[path = "factory-metrics-route.rs"]
