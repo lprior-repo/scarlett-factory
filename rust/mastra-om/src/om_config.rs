@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use mastra_memory::js;
 use mastra_memory::om::thresholds::{BufferTokens, Threshold};
 use serde_json::Value;
 
@@ -137,43 +138,60 @@ fn buffer_tokens(observation: &Value) -> Result<Option<BufferTokens>, ConfigErro
 }
 
 /// `parseActivationTTL`: `false`, `"auto"`, a non-negative number of milliseconds, or a duration
-/// string.
+/// string. Numbers keep their fraction (`0.5` is half a millisecond), as in the dist.
 fn parse_ttl(value: &Value, field: &'static str) -> Result<ActivationTtl, ConfigError> {
     match value {
         Value::Bool(false) => Ok(ActivationTtl::Disabled),
         Value::Number(number) => {
             let ms = number.as_f64().ok_or(ConfigError::Invalid(field))?;
             if ms.is_finite() && ms >= 0.0 {
-                Ok(ActivationTtl::Millis(ms as u64))
+                Ok(ActivationTtl::Millis(ms))
             } else {
                 Err(ConfigError::Invalid(field))
             }
         }
         Value::String(text) if text == "auto" => Ok(ActivationTtl::Auto),
-        Value::String(text) => parse_duration(text.trim(), field).map(ActivationTtl::Millis),
+        Value::String(text) => parse_duration(js::trim(text), field).map(ActivationTtl::Millis),
         _ => Err(ConfigError::Invalid(field)),
     }
 }
 
-/// A leading number and a unit: `ms`, `s`, `m`/`min`, `h`/`hr`, plus their long forms, unit
-/// compared case-insensitively.
-fn parse_duration(text: &str, field: &'static str) -> Result<u64, ConfigError> {
-    let split = text
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(text.len());
-    let (amount, unit) = text.split_at(split);
-    if !amount.starts_with(|c: char| c.is_ascii_digit()) {
+/// The dist's `^(\d+(?:\.\d+)?)\s*(unit)$` (case-insensitive), applied to an already trimmed
+/// string. A product that overflows to `Infinity` is kept, as the dist does; a non-finite amount
+/// is rejected.
+fn parse_duration(text: &str, field: &'static str) -> Result<f64, ConfigError> {
+    let bytes = text.as_bytes();
+    let int_end = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    if int_end == 0 {
         return Err(ConfigError::Invalid(field));
     }
-    let amount: f64 = amount.parse().map_err(|_| ConfigError::Invalid(field))?;
-    let multiplier = match unit.trim().to_lowercase().as_str() {
+    let mut amount_end = int_end;
+    if bytes.get(int_end) == Some(&b'.') {
+        let frac_len = bytes[int_end + 1..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if frac_len > 0 {
+            amount_end = int_end + 1 + frac_len;
+        }
+    }
+    let amount: f64 = text[..amount_end]
+        .parse()
+        .map_err(|_| ConfigError::Invalid(field))?;
+    if !amount.is_finite() {
+        return Err(ConfigError::Invalid(field));
+    }
+    let unit = text[amount_end..]
+        .trim_start_matches(js::is_js_space)
+        .to_ascii_lowercase();
+    let multiplier = match unit.as_str() {
         "ms" | "msec" | "msecs" | "millisecond" | "milliseconds" => 1.0,
         "s" | "sec" | "secs" | "second" | "seconds" => 1e3,
         "m" | "min" | "mins" | "minute" | "minutes" => 6e4,
         "h" | "hr" | "hrs" | "hour" | "hours" => 36e5,
         _ => return Err(ConfigError::Invalid(field)),
     };
-    Ok((amount * multiplier) as u64)
+    Ok(amount * multiplier)
 }
 
 /// `parseActivationTTLConfig`: a scalar TTL, or a map keyed by provider with an optional
@@ -211,7 +229,7 @@ fn parse_activate_after_idle(value: &Value) -> Result<ActivateAfterIdle, ConfigE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reflect::activation::{ModelContext, resolve_activation_ttl};
+    use crate::reflect::activation::{ActivationTtl, ModelContext, resolve_activation_ttl};
     use crate::reflect::config::{FACTORY_REFLECTION, resolve_reflect_config};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -267,7 +285,7 @@ mod tests {
         };
         assert_eq!(
             resolve_activation_ttl(&config.activate_after_idle, anthropic),
-            Some(3_600_000)
+            Some(3_600_000.0)
         );
         let google = ModelContext {
             provider: Some("google"),
@@ -275,7 +293,7 @@ mod tests {
         };
         assert_eq!(
             resolve_activation_ttl(&config.activate_after_idle, google),
-            Some(86_400_000)
+            Some(86_400_000.0)
         );
         Ok(())
     }
@@ -291,14 +309,96 @@ mod tests {
         Ok(())
     }
 
+    const ACTIVATION_TTL_CASES: &str = include_str!("../tests/fixtures/activation-ttl-cases.json");
+
+    /// The fixture's encoding of one dist TTL: `"undefined"` (absent or `false`), `"auto"`,
+    /// `"false"` (a provider disabled explicitly), or `{"ms": "<JS number text>"}`.
+    fn expected_ttl(encoded: &Value) -> Result<ActivationTtl, Box<dyn std::error::Error>> {
+        match encoded {
+            Value::String(text) if text == "undefined" || text == "false" => {
+                Ok(ActivationTtl::Disabled)
+            }
+            Value::String(text) if text == "auto" => Ok(ActivationTtl::Auto),
+            Value::Object(object) => {
+                let ms = object
+                    .get("ms")
+                    .and_then(Value::as_str)
+                    .ok_or("ttl object without ms")?;
+                Ok(ActivationTtl::Millis(ms.parse::<f64>()?))
+            }
+            other => Err(format!("unexpected ttl encoding {other}").into()),
+        }
+    }
+
     #[test]
-    fn duration_strings_match_the_dist_units() -> TestResult {
-        assert_eq!(parse_duration("5m", "f")?, 300_000);
-        assert_eq!(parse_duration("1hr", "f")?, 3_600_000);
-        assert_eq!(parse_duration("1.5 h", "f")?, 5_400_000);
-        assert_eq!(parse_duration("250ms", "f")?, 250);
-        assert!(parse_duration("5 fortnights", "f").is_err());
-        assert!(parse_duration(".5h", "f").is_err());
+    fn activate_after_idle_matches_the_recorded_dist_parser() -> TestResult {
+        let cases: Vec<Value> = serde_json::from_str(ACTIVATION_TTL_CASES)?;
+        assert!(cases.len() > 80, "fixture shrank to {} cases", cases.len());
+        for case in &cases {
+            let input = case.get("input").ok_or("case without input")?;
+            let output = case.get("output").ok_or("case without output")?;
+            let kind = output
+                .get("kind")
+                .and_then(Value::as_str)
+                .ok_or("no kind")?;
+            let parsed = parse_activate_after_idle(input);
+            match kind {
+                "error" => assert!(parsed.is_err(), "expected error for {input}"),
+                "scalar" => {
+                    let expected = expected_ttl(output.get("ttl").ok_or("no ttl")?)?;
+                    assert_eq!(
+                        parsed?,
+                        ActivateAfterIdle::Scalar(expected),
+                        "scalar for {input}"
+                    );
+                }
+                "map" => {
+                    let default = match output.get("default").ok_or("no default")? {
+                        Value::String(text) if text == "absent" => None,
+                        encoded => Some(expected_ttl(encoded)?),
+                    };
+                    let mut providers = Vec::new();
+                    for pair in output
+                        .get("providers")
+                        .and_then(Value::as_array)
+                        .ok_or("no providers")?
+                    {
+                        let key = pair.get(0).and_then(Value::as_str).ok_or("no key")?;
+                        let encoded = pair.get(1).ok_or("no provider ttl")?;
+                        providers.push((key.to_string(), expected_ttl(encoded)?));
+                    }
+                    providers.sort_by(|a, b| a.0.cmp(&b.0));
+                    let ActivateAfterIdle::Map {
+                        default: got_default,
+                        providers: mut got_providers,
+                    } = parsed?
+                    else {
+                        return Err(format!("expected a map for {input}").into());
+                    };
+                    got_providers.sort_by(|a, b| a.0.cmp(&b.0));
+                    assert_eq!(got_default, default, "default for {input}");
+                    assert_eq!(got_providers, providers, "providers for {input}");
+                }
+                other => return Err(format!("unknown kind {other}").into()),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fractional_millisecond_ttl_is_kept_not_truncated() -> TestResult {
+        assert_eq!(
+            parse_ttl(&serde_json::json!(0.5), "f")?,
+            ActivationTtl::Millis(0.5)
+        );
+        assert_eq!(
+            parse_ttl(&serde_json::json!("0.5ms"), "f")?,
+            ActivationTtl::Millis(0.5)
+        );
+        assert_eq!(
+            parse_ttl(&serde_json::json!("1.5h"), "f")?,
+            ActivationTtl::Millis(5_400_000.0)
+        );
         Ok(())
     }
 

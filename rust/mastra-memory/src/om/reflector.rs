@@ -134,7 +134,7 @@ pub fn parse_reflector_section_xml(content: &str) -> ReflectorSections {
 
 /// Byte offsets where JavaScript's `^` (multiline) matches: the start and just after each
 /// line terminator (`\n`, `\r`, U+2028, U+2029).
-fn line_starts(content: &str) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn line_starts(content: &str) -> impl Iterator<Item = usize> + '_ {
     std::iter::once(0).chain(content.char_indices().filter_map(|(index, ch)| {
         matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}').then_some(index + ch.len_utf8())
     }))
@@ -184,7 +184,7 @@ fn observation_blocks(content: &str) -> Vec<&str> {
 }
 
 /// ASCII case-insensitive search for `needle` at or after byte `from`.
-fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
+pub(crate) fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     haystack
         .as_bytes()
         .get(from..)?
