@@ -1,0 +1,633 @@
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::paths::Scope;
+use crate::{CURL, JobRequest, JobSpec, Probe, SLEEP, STAT, SandboxError};
+
+const BWRAP: &str = "/usr/bin/bwrap";
+const SH: &str = "/usr/bin/sh";
+const NAME_MAX_LEN: usize = 64;
+const ARGV_CAPACITY: usize = 64;
+const LIB64: &str = "/lib64";
+
+pub struct BwrapPlan {
+    argv: Vec<OsString>,
+    cwd: PathBuf,
+}
+
+impl BwrapPlan {
+    pub fn build(spec: &JobSpec, scope: &Scope) -> Result<Self, SandboxError> {
+        let cwd = scope.validate_cwd(scope.worktree())?;
+        ensure_present(BWRAP)?;
+        let mut argv = Vec::with_capacity(ARGV_CAPACITY);
+        argv.push(OsString::from(BWRAP));
+        argv.extend(policy_ops(scope, &cwd));
+        argv.push(OsString::from("--"));
+        argv.extend(request_ops(&spec.request)?);
+        Ok(Self { argv, cwd })
+    }
+
+    pub fn argv(&self) -> &[OsString] {
+        &self.argv
+    }
+
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+}
+
+fn policy_ops(scope: &Scope, cwd: &Path) -> Vec<OsString> {
+    let temp = scope.temp();
+    let mut argv: Vec<OsString> = Vec::with_capacity(ARGV_CAPACITY);
+    argv.extend(
+        [
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--clearenv",
+        ]
+        .into_iter()
+        .map(OsString::from),
+    );
+    argv.extend(flag_value("--proc", Path::new("/proc")));
+    argv.extend(flag_value("--dev", Path::new("/dev")));
+    argv.extend(flag_value("--tmpfs", Path::new("/tmp")));
+    argv.extend(bind_ops("--ro-bind", Path::new("/usr"), Path::new("/usr")));
+    argv.extend(
+        merged_usr_symlinks()
+            .into_iter()
+            .flat_map(|(target, link)| vec![OsString::from("--symlink"), target, link]),
+    );
+    argv.extend(bind_ops("--bind", scope.worktree(), scope.worktree()));
+    argv.extend(bind_ops("--bind", temp, temp));
+    argv.extend(dir_ops(scope));
+    argv.extend(flag_value("--chdir", cwd));
+    argv.extend(env_ops(scope));
+    argv
+}
+
+fn flag_value(flag: &str, value: &Path) -> Vec<OsString> {
+    vec![OsString::from(flag), value.as_os_str().to_owned()]
+}
+
+fn bind_ops(kind: &str, src: &Path, dest: &Path) -> Vec<OsString> {
+    vec![
+        OsString::from(kind),
+        src.as_os_str().to_owned(),
+        dest.as_os_str().to_owned(),
+    ]
+}
+
+fn merged_usr_symlinks() -> Vec<(OsString, OsString)> {
+    let mut ops = vec![
+        (OsString::from("/usr/bin"), OsString::from("/bin")),
+        (OsString::from("/usr/lib"), OsString::from("/lib")),
+    ];
+    if let Ok(target) = fs::read_link(LIB64) {
+        ops.push((absolute_target(target), OsString::from(LIB64)));
+    }
+    ops
+}
+
+fn absolute_target(target: PathBuf) -> OsString {
+    if target.is_absolute() {
+        target.into_os_string()
+    } else {
+        Path::new("/").join(target).into_os_string()
+    }
+}
+
+fn dir_ops(scope: &Scope) -> Vec<OsString> {
+    ["home", "tmp", "cargo"]
+        .into_iter()
+        .flat_map(|sub| {
+            vec![
+                OsString::from("--dir"),
+                scope.temp().join(sub).into_os_string(),
+            ]
+        })
+        .collect()
+}
+
+fn env_ops(scope: &Scope) -> Vec<OsString> {
+    let temp = scope.temp();
+    let staged_bin = temp.join("toolchain").join("bin");
+    let path_value = {
+        let mut value = staged_bin.clone().into_os_string();
+        value.push(":");
+        value.push("/usr/bin");
+        value
+    };
+    let mut argv: Vec<OsString> = Vec::with_capacity(12);
+    push_setenv(&mut argv, "PATH", path_value);
+    push_setenv(&mut argv, "HOME", temp.join("home").into_os_string());
+    push_setenv(&mut argv, "TMPDIR", temp.join("tmp").into_os_string());
+    push_setenv(&mut argv, "CARGO_HOME", temp.join("cargo").into_os_string());
+    push_setenv(
+        &mut argv,
+        "CARGO_TARGET_DIR",
+        temp.join("target").into_os_string(),
+    );
+    push_setenv(&mut argv, "CARGO_NET_OFFLINE", OsString::from("true"));
+    push_setenv(
+        &mut argv,
+        "RUSTC",
+        staged_bin.join("rustc").into_os_string(),
+    );
+    argv
+}
+
+fn push_setenv(argv: &mut Vec<OsString>, name: &str, value: OsString) {
+    argv.push(OsString::from("--setenv"));
+    argv.push(OsString::from(name));
+    argv.push(value);
+}
+
+fn request_ops(request: &JobRequest) -> Result<Vec<OsString>, SandboxError> {
+    match request {
+        JobRequest::CargoTest { package, filter } => {
+            validate_name(package, package_char)?;
+            let mut argv = cargo_ops("test", package);
+            if let Some(filter) = filter {
+                validate_name(filter, filter_char)?;
+                argv.push(OsString::from(filter.as_str()));
+            }
+            Ok(argv)
+        }
+        JobRequest::CargoCheck { package } => {
+            validate_name(package, package_char)?;
+            Ok(cargo_ops("check", package))
+        }
+        JobRequest::Probe(probe) => probe_ops(probe),
+    }
+}
+
+fn cargo_ops(subcommand: &str, package: &str) -> Vec<OsString> {
+    [
+        "cargo",
+        subcommand,
+        "--locked",
+        "--offline",
+        "--quiet",
+        "-p",
+        package,
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect()
+}
+
+fn probe_ops(probe: &Probe) -> Result<Vec<OsString>, SandboxError> {
+    match probe {
+        Probe::Stat { path } => {
+            ensure_present(STAT)?;
+            if !path.is_absolute() {
+                return Err(SandboxError::NotAbsolute { path: path.clone() });
+            }
+            Ok(vec![OsString::from(STAT), path.as_os_str().to_owned()])
+        }
+        Probe::Tcp { port } => {
+            ensure_present(CURL)?;
+            Ok([
+                CURL,
+                "--max-time",
+                "2",
+                "--silent",
+                "--output",
+                "/dev/null",
+                &format!("http://127.0.0.1:{port}/"),
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect())
+        }
+        Probe::Sleep { millis } => {
+            ensure_present(SLEEP)?;
+            Ok(vec![
+                OsString::from(SLEEP),
+                OsString::from(seconds_arg(*millis)),
+            ])
+        }
+    }
+}
+
+fn seconds_arg(millis: u64) -> String {
+    format!("{}.{:03}", millis / 1000, millis % 1000)
+}
+
+fn package_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+fn filter_char(c: char) -> bool {
+    package_char(c) || c == ':'
+}
+
+fn validate_name(value: &str, allowed: fn(char) -> bool) -> Result<(), SandboxError> {
+    let valid = !value.is_empty() && value.len() <= NAME_MAX_LEN && value.chars().all(allowed);
+    if valid {
+        Ok(())
+    } else {
+        Err(SandboxError::InvalidName {
+            value: value.to_string(),
+        })
+    }
+}
+
+fn ensure_present(path: &str) -> Result<(), SandboxError> {
+    fs::metadata(path)
+        .map(|_| ())
+        .map_err(|_| SandboxError::MissingTool {
+            path: PathBuf::from(path),
+        })
+}
+
+pub fn ensure_isolated_root() -> Result<(), SandboxError> {
+    static CHECKED: std::sync::LazyLock<Result<(), SandboxError>> =
+        std::sync::LazyLock::new(probe_isolated_root);
+    CHECKED.clone()
+}
+
+fn probe_isolated_root() -> Result<(), SandboxError> {
+    ensure_present(BWRAP)?;
+    ensure_present(SH)?;
+    let mut command = std::process::Command::new(BWRAP);
+    command
+        .arg("--unshare-all")
+        .arg("--die-with-parent")
+        .arg("--clearenv")
+        .arg("--ro-bind")
+        .arg("/usr")
+        .arg("/usr");
+    for (target, link) in merged_usr_symlinks() {
+        command.arg("--symlink").arg(target).arg(link);
+    }
+    command
+        .arg("--")
+        .arg(SH)
+        .arg("-c")
+        .arg("test -x /usr/bin/sh && test ! -e /home && test ! -e /etc/passwd");
+    let output = command.output().map_err(|error| SandboxError::Isolation {
+        message: format!("could not run the bubblewrap isolation probe: {error}"),
+    })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(SandboxError::Isolation {
+        message: format!(
+            "the bubblewrap jail does not hide the host root (status {}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+    use std::ffi::{OsStr, OsString};
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use tempfile::TempDir;
+
+    use crate::paths::Scope;
+    use crate::{AllowedRoots, JobRequest, JobSpec, Probe, SandboxError, Toolchain};
+
+    use super::{BwrapPlan, absolute_target, seconds_arg};
+
+    fn build_with(
+        request: JobRequest,
+    ) -> Result<(BwrapPlan, Scope, TempDir, TempDir), Box<dyn Error>> {
+        let worktree = TempDir::new()?;
+        let temp = TempDir::new()?;
+        let roots = AllowedRoots {
+            worktree: worktree.path().to_path_buf(),
+            temp: temp.path().to_path_buf(),
+        };
+        let scope = Scope::new(AllowedRoots {
+            worktree: roots.worktree.clone(),
+            temp: roots.temp.clone(),
+        })?;
+        let spec = JobSpec {
+            roots,
+            toolchain: Toolchain {
+                cargo: PathBuf::from("/staged/cargo"),
+                rustc: PathBuf::from("/staged/rustc"),
+            },
+            request,
+            timeout: Duration::from_secs(1),
+            output_limit_bytes: 1024,
+            staging_limit_bytes: crate::DEFAULT_STAGING_LIMIT_BYTES,
+            cpu_seconds: None,
+        };
+        let plan = BwrapPlan::build(&spec, &scope)?;
+        Ok((plan, scope, worktree, temp))
+    }
+
+    fn lib64_symlink_ops() -> Vec<OsString> {
+        match std::fs::read_link("/lib64") {
+            Ok(target) => vec![
+                OsString::from("--symlink"),
+                absolute_target(target),
+                OsString::from("/lib64"),
+            ],
+            Err(_) => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn cargo_check_argv_is_exact_policy_shape() -> Result<(), Box<dyn Error>> {
+        let (plan, scope, _worktree, _temp) = build_with(JobRequest::CargoCheck {
+            package: "tiny".into(),
+        })?;
+        let mut expected: Vec<OsString> = vec![
+            "/usr/bin/bwrap".into(),
+            "--unshare-all".into(),
+            "--die-with-parent".into(),
+            "--new-session".into(),
+            "--clearenv".into(),
+            "--proc".into(),
+            "/proc".into(),
+            "--dev".into(),
+            "/dev".into(),
+            "--tmpfs".into(),
+            "/tmp".into(),
+            "--ro-bind".into(),
+            "/usr".into(),
+            "/usr".into(),
+            "--symlink".into(),
+            "/usr/bin".into(),
+            "/bin".into(),
+            "--symlink".into(),
+            "/usr/lib".into(),
+            "/lib".into(),
+        ];
+        expected.extend(lib64_symlink_ops());
+        expected.extend(vec![
+            "--bind".into(),
+            scope.worktree().as_os_str().to_owned(),
+            scope.worktree().as_os_str().to_owned(),
+            "--bind".into(),
+            scope.temp().as_os_str().to_owned(),
+            scope.temp().as_os_str().to_owned(),
+            "--dir".into(),
+            scope.temp().join("home").into_os_string(),
+            "--dir".into(),
+            scope.temp().join("tmp").into_os_string(),
+            "--dir".into(),
+            scope.temp().join("cargo").into_os_string(),
+        ]);
+        expected.extend(vec![
+            "--chdir".into(),
+            scope.worktree().as_os_str().to_owned(),
+            "--setenv".into(),
+            "PATH".into(),
+            {
+                let mut value = scope.temp().join("toolchain").join("bin").into_os_string();
+                value.push(":");
+                value.push("/usr/bin");
+                value
+            },
+            "--setenv".into(),
+            "HOME".into(),
+            scope.temp().join("home").into_os_string(),
+            "--setenv".into(),
+            "TMPDIR".into(),
+            scope.temp().join("tmp").into_os_string(),
+            "--setenv".into(),
+            "CARGO_HOME".into(),
+            scope.temp().join("cargo").into_os_string(),
+            "--setenv".into(),
+            "CARGO_TARGET_DIR".into(),
+            scope.temp().join("target").into_os_string(),
+            "--setenv".into(),
+            "CARGO_NET_OFFLINE".into(),
+            "true".into(),
+            "--setenv".into(),
+            "RUSTC".into(),
+            scope
+                .temp()
+                .join("toolchain")
+                .join("bin")
+                .join("rustc")
+                .into_os_string(),
+            "--".into(),
+            "cargo".into(),
+            "check".into(),
+            "--locked".into(),
+            "--offline".into(),
+            "--quiet".into(),
+            "-p".into(),
+            "tiny".into(),
+        ]);
+        assert_eq!(plan.argv(), expected.as_slice());
+        Ok(())
+    }
+
+    #[test]
+    fn request_args_never_form_a_shell_string() -> Result<(), Box<dyn Error>> {
+        let (plan, _scope, _worktree, _temp) = build_with(JobRequest::CargoTest {
+            package: "tiny".into(),
+            filter: Some("mod::tests::harmless".into()),
+        })?;
+        let argv = plan.argv();
+        assert!(
+            argv.iter().all(|arg| !arg.to_string_lossy().contains(' ')),
+            "shell-joined argument found in {argv:?}"
+        );
+        let Some(dash) = argv
+            .iter()
+            .position(|arg| arg.as_os_str() == OsStr::new("--"))
+        else {
+            return Err("-- separator missing".into());
+        };
+        let tail: &[OsString] = &argv[dash + 1..];
+        assert_eq!(
+            tail,
+            [
+                OsString::from("cargo"),
+                OsString::from("test"),
+                OsString::from("--locked"),
+                OsString::from("--offline"),
+                OsString::from("--quiet"),
+                OsString::from("-p"),
+                OsString::from("tiny"),
+                OsString::from("mod::tests::harmless"),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_package_names_are_rejected() -> Result<(), Box<dyn Error>> {
+        let worktree = TempDir::new()?;
+        let temp = TempDir::new()?;
+        let scope = Scope::new(AllowedRoots {
+            worktree: worktree.path().to_path_buf(),
+            temp: temp.path().to_path_buf(),
+        })?;
+        let spec = |package: &str| JobSpec {
+            roots: AllowedRoots {
+                worktree: worktree.path().to_path_buf(),
+                temp: temp.path().to_path_buf(),
+            },
+            toolchain: Toolchain {
+                cargo: PathBuf::from("/staged/cargo"),
+                rustc: PathBuf::from("/staged/rustc"),
+            },
+            request: JobRequest::CargoCheck {
+                package: package.to_string(),
+            },
+            timeout: Duration::from_secs(1),
+            output_limit_bytes: 1024,
+            staging_limit_bytes: crate::DEFAULT_STAGING_LIMIT_BYTES,
+            cpu_seconds: None,
+        };
+        let long = "a".repeat(65);
+        for bad in [
+            "",
+            "tiny crate",
+            "tiny;rm",
+            "a/b",
+            "a.b",
+            "$x",
+            long.as_str(),
+        ] {
+            assert!(
+                matches!(
+                    BwrapPlan::build(&spec(bad), &scope),
+                    Err(SandboxError::InvalidName { value }) if value == bad
+                ),
+                "expected InvalidName for {bad:?}"
+            );
+        }
+        let boundary = "a".repeat(64);
+        assert!(BwrapPlan::build(&spec(&boundary), &scope).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_filter_names_are_rejected() -> Result<(), Box<dyn Error>> {
+        let worktree = TempDir::new()?;
+        let temp = TempDir::new()?;
+        let scope = Scope::new(AllowedRoots {
+            worktree: worktree.path().to_path_buf(),
+            temp: temp.path().to_path_buf(),
+        })?;
+        let spec = |filter: Option<&str>| JobSpec {
+            roots: AllowedRoots {
+                worktree: worktree.path().to_path_buf(),
+                temp: temp.path().to_path_buf(),
+            },
+            toolchain: Toolchain {
+                cargo: PathBuf::from("/staged/cargo"),
+                rustc: PathBuf::from("/staged/rustc"),
+            },
+            request: JobRequest::CargoTest {
+                package: "tiny".into(),
+                filter: filter.map(str::to_string),
+            },
+            timeout: Duration::from_secs(1),
+            output_limit_bytes: 1024,
+            staging_limit_bytes: crate::DEFAULT_STAGING_LIMIT_BYTES,
+            cpu_seconds: None,
+        };
+        let long = "a".repeat(65);
+        for bad in [Some(""), Some("mod test"), Some(long.as_str())] {
+            assert!(matches!(
+                BwrapPlan::build(&spec(bad), &scope),
+                Err(SandboxError::InvalidName { value }) if value == bad.unwrap_or("")
+            ));
+        }
+        assert!(BwrapPlan::build(&spec(Some("mod::tests")), &scope).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn stat_probe_requires_absolute_path() -> Result<(), Box<dyn Error>> {
+        let worktree = TempDir::new()?;
+        let temp = TempDir::new()?;
+        let scope = Scope::new(AllowedRoots {
+            worktree: worktree.path().to_path_buf(),
+            temp: temp.path().to_path_buf(),
+        })?;
+        let spec = JobSpec {
+            roots: AllowedRoots {
+                worktree: worktree.path().to_path_buf(),
+                temp: temp.path().to_path_buf(),
+            },
+            toolchain: Toolchain {
+                cargo: PathBuf::from("/staged/cargo"),
+                rustc: PathBuf::from("/staged/rustc"),
+            },
+            request: JobRequest::Probe(Probe::Stat {
+                path: PathBuf::from("src/lib.rs"),
+            }),
+            timeout: Duration::from_secs(1),
+            output_limit_bytes: 1024,
+            staging_limit_bytes: crate::DEFAULT_STAGING_LIMIT_BYTES,
+            cpu_seconds: None,
+        };
+        assert!(matches!(
+            BwrapPlan::build(&spec, &scope),
+            Err(SandboxError::NotAbsolute { path }) if path == Path::new("src/lib.rs")
+        ));
+        let outside = build_with(JobRequest::Probe(Probe::Stat {
+            path: PathBuf::from("/etc/hostname"),
+        }))?;
+        let argv = outside.0.argv();
+        assert_eq!(
+            argv[argv.len() - 2..],
+            [OsStr::new("/usr/bin/stat"), OsStr::new("/etc/hostname")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tcp_and_sleep_probe_argv_are_exact() -> Result<(), Box<dyn Error>> {
+        let tcp = build_with(JobRequest::Probe(Probe::Tcp { port: 11001 }))?;
+        let argv = tcp.0.argv();
+        assert_eq!(
+            argv[argv.len() - 7..],
+            [
+                OsStr::new("/usr/bin/curl"),
+                OsStr::new("--max-time"),
+                OsStr::new("2"),
+                OsStr::new("--silent"),
+                OsStr::new("--output"),
+                OsStr::new("/dev/null"),
+                OsStr::new("http://127.0.0.1:11001/"),
+            ]
+        );
+        let sleep = build_with(JobRequest::Probe(Probe::Sleep { millis: 1500 }))?;
+        let argv = sleep.0.argv();
+        assert_eq!(
+            argv[argv.len() - 2..],
+            [OsStr::new("/usr/bin/sleep"), OsStr::new("1.500")]
+        );
+        assert_eq!(seconds_arg(0), "0.000");
+        assert_eq!(seconds_arg(50), "0.050");
+        assert_eq!(seconds_arg(1500), "1.500");
+        assert_eq!(seconds_arg(999_999), "999.999");
+        Ok(())
+    }
+
+    #[test]
+    fn cwd_is_the_validated_worktree() -> Result<(), Box<dyn Error>> {
+        let (plan, scope, _worktree, _temp) = build_with(JobRequest::CargoCheck {
+            package: "tiny".into(),
+        })?;
+        assert_eq!(plan.cwd(), scope.worktree());
+        let argv = plan.argv();
+        let Some(position) = argv
+            .iter()
+            .position(|arg| arg.as_os_str() == OsStr::new("--chdir"))
+        else {
+            return Err("--chdir missing".into());
+        };
+        assert_eq!(argv[position + 1].as_os_str(), scope.worktree().as_os_str());
+        Ok(())
+    }
+}

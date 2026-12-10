@@ -143,6 +143,21 @@ rust-anything app replay "$lab" --build "$candidate" --json
 
 The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, audit history, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. The board catalog supports stored custom boards and retired Review when it is still in use. Individual board definitions, project rules, and metrics have narrower native coverage. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
 
+### Full path turn replay
+
+With `SCARLETT_PARITY_NATIVE_ONLY=yes` and `SCARLETT_TURN_PROVIDER_URL` set to an OpenAI-chat endpoint, the Rust front door answers `POST /api/agent-controller/code/sessions/:session/messages` and `POST .../tool-approval` itself. The turn loads thread history, streams through Rig (`SCARLETT_TURN_MODEL`, default `loopback-replay`), parks tool approvals, and writes the same typed message rows the transcript API reads. Sandbox tools appear only when `SCARLETT_SANDBOX_WORKTREE` and `SCARLETT_SANDBOX_TEMP` are both set. Without the provider variable the original proxy path is unchanged.
+
+Build the native app and the loopback fixture server, then run the lab against an isolated PostgreSQL and a loopback model:
+
+```bash
+CARGO_TARGET_DIR=$PWD/.target cargo +1.97.1 build --offline --manifest-path rust/app/Cargo.toml
+CARGO_TARGET_DIR=$PWD/.target cargo +1.97.1 build --offline --manifest-path rust/replay-runner-rs/Cargo.toml
+CARGO_TARGET_DIR=$PWD/.target cargo +1.97.1 build --offline --manifest-path rust/loopback-model-rs/Cargo.toml --example serve
+CARGO_TARGET_DIR=$PWD/.target bash rust/parity/run-slice-02-replay.sh
+```
+
+The lab creates its own disposable database, starts the native server, prepares a session, posts one message, refuses the scripted tool call, reads to `agent_end`, restarts the process, and compares durable rows and the transcript payload before and after. `KEEP=1` leaves the restarted server running for a browser check; the Dioxus build output goes in `MASTRACODE_UI_DIST`. See [the slice record](slices/02-full-path-replay.md).
+
 The wired health unit handles `GET` and `OPTIONS` only. Set `RUST_ANYTHING_UNIT_SCARLETT_HEALTH=original` in comparison mode to send those methods to the original again. `HEAD` and other methods still use the original regardless of the switch.
 
 ### Direct GitLab reads and registration
