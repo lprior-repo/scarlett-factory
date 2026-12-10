@@ -1,12 +1,11 @@
 //! OpenAI Responses generate and stream result builders.
+use super::STABLE_UUID;
 use super::completion::provider_headers;
 use super::openai_diagnostic as diagnostic;
 use super::request::{Turn, stored_message};
 use super::stream::StreamContext;
 use super::usage::usage;
-use super::{STABLE_UUID, native_json};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::http::HeaderMap;
 use serde_json::{Value, json};
 
 pub(in super::super) fn output_text(response: &Value) -> Option<&str> {
@@ -19,14 +18,13 @@ pub(in super::super) fn output_text(response: &Value) -> Option<&str> {
     })
 }
 
-pub(super) fn generate_result(
+pub(super) fn openai_generate_body(
     model_id: &str,
     request: &Value,
     turns: &[Turn<'_>],
     provider_response: &Value,
     response_headers: &HeaderMap,
-    headers: &HeaderMap,
-) -> Response {
+) -> Value {
     let text = output_text(provider_response).unwrap_or_default();
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let item_id = provider_response["output"][0]["id"]
@@ -97,14 +95,13 @@ pub(super) fn generate_result(
         "createdAt":timestamp,
         "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"openai"}}
     }));
-    let body = json!({
+    json!({
         "files":[],"finishReason":"stop","messages":messages,
         "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
         "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":[]
-    });
-    native_json(StatusCode::OK, body, headers)
+    })
 }
 
 pub(super) fn stream_payload(ctx: &StreamContext, provider_response: &Value) -> Value {
