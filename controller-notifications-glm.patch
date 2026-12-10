@@ -1,0 +1,2372 @@
+diff --git a/rust/parity/controller-notifications-glm-capture.mjs b/rust/parity/controller-notifications-glm-capture.mjs
+new file mode 100644
+index 0000000..0a87886
+--- /dev/null
++++ b/rust/parity/controller-notifications-glm-capture.mjs
+@@ -0,0 +1,196 @@
++import assert from "node:assert/strict";
++import { writeFileSync } from "node:fs";
++
++const base = "http://127.0.0.1:4127";
++const sessions = "/api/agent-controller/code/sessions";
++const rows = [];
++
++async function call(path, { body, method = "POST" } = {}) {
++  const started = Date.now();
++  let response;
++  try {
++    response = await fetch(base + path, {
++      signal: AbortSignal.timeout(120000),
++      method,
++      headers: { origin: base, ...(body === undefined ? {} : { "content-type": "application/json" }) },
++      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
++    });
++  } catch (error) {
++    process.stderr.write(`${method} ${path} failed after ${Date.now() - started}ms: ${error}\n`);
++    throw error;
++  }
++  const text = await response.text();
++  const json = response.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(text) : undefined;
++  return { status: response.status, body: json ?? text, ms: Date.now() - started };
++}
++
++async function record(name, path, body) {
++  const { status, body: parsed, ms } = await call(path, { body });
++  rows.push({ name, input: body, status, body: parsed });
++}
++
++function subscribe(url) {
++  let pending = "";
++  let reader;
++  const connected = fetch(`${base}${url}`, {
++    headers: { origin: base, accept: "text/event-stream" },
++    signal: AbortSignal.timeout(120000),
++  }).then(async (response) => {
++    assert.equal(response.status, 200, `${url} status`);
++    reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
++  });
++  return {
++    async frame() {
++      await connected;
++      for (;;) {
++        const end = pending.indexOf("\n\n");
++        if (end >= 0) {
++          const frame = pending.slice(0, end);
++          pending = pending.slice(end + 2);
++          return frame.startsWith("data: ") ? JSON.parse(frame.slice(6)) : frame;
++        }
++        const next = await reader.read();
++        assert.equal(next.done, false, "SSE ended before the expected frame");
++        pending += next.value;
++      }
++    },
++    close: () => reader?.cancel(),
++  };
++}
++
++const notification = (summary, extra = {}) => ({ source: "glm-synthetic", kind: "synthetic", summary, ...extra });
++const path = (session) => `${sessions}/${session}/notifications`;
++
++async function idleCaseSet() {
++  await record("cold_missing_session", path("glm-notif-cold"), notification("cold"));
++
++  const malformed = [
++    ["empty_object", {}],
++    ["missing_summary", { source: "s", kind: "k" }],
++    ["summary_number", { source: "s", kind: "k", summary: 5 }],
++    ["summary_null", { source: "s", kind: "k", summary: null }],
++    ["priority_invalid", { source: "s", kind: "k", summary: "s", priority: "critical" }],
++    ["priority_null", { source: "s", kind: "k", summary: "s", priority: null }],
++    ["priority_number", { source: "s", kind: "k", summary: "s", priority: 3 }],
++    ["priority_empty", { source: "s", kind: "k", summary: "s", priority: "" }],
++    ["source_number", { source: 5, kind: "k", summary: "s" }],
++    ["kind_boolean", { source: "s", kind: true, summary: "s" }],
++    ["attributes_array", { source: "s", kind: "k", summary: "s", attributes: [] }],
++    ["attributes_number_value", { source: "s", kind: "k", summary: "s", attributes: { n: 1 } }],
++    ["attributes_nested_value", { source: "s", kind: "k", summary: "s", attributes: { n: { deep: true } } }],
++    ["metadata_array", { source: "s", kind: "k", summary: "s", metadata: [] }],
++    ["source_id_number", { source: "s", kind: "k", summary: "s", sourceId: 7 }],
++    ["dedupe_key_number", { source: "s", kind: "k", summary: "s", dedupeKey: 7 }],
++    ["coalesce_key_number", { source: "s", kind: "k", summary: "s", coalesceKey: 7 }],
++    ["payload_string", { source: "s", kind: "k", summary: "s", payload: "anything" }],
++    ["unknown_field", { source: "s", kind: "k", summary: "s", ignore: "synthetic" }],
++  ];
++  for (const [name, body] of malformed) {
++    await record("malformed_" + name, path("glm-notif-absent"), body);
++  }
++  const raw = async (name, bodyText) => {
++    const response = await fetch(base + path("glm-notif-absent"), {
++      method: "POST",
++      headers: { origin: base, "content-type": "application/json" },
++      body: bodyText,
++      signal: AbortSignal.timeout(20000),
++    });
++    rows.push({ name, input: bodyText, status: response.status, body: await response.json() });
++  };
++  await raw("malformed_invalid_json", "{not json");
++  await raw("malformed_array_body", '["s"]');
++  await raw("malformed_string_body", '"s"');
++  await raw("malformed_empty_body", "");
++
++  await record("create_attached", sessions, { sessionId: "glm-notif-host", resourceId: "local", threadId: "glm-notif-thread" });
++  await record("attached_idle_urgent", path("glm-notif-host"), notification("urgent synthetic", { priority: "urgent" }));
++  await record("attached_idle_medium_default", path("glm-notif-host"), notification("default priority synthetic"));
++  await record("attached_idle_high", path("glm-notif-host"), notification("high synthetic", { priority: "high" }));
++  await record("attached_idle_low", path("glm-notif-host"), notification("low synthetic", { priority: "low" }));
++  await record("dedupe_first", path("glm-notif-host"), notification("dedupe first", { dedupeKey: "glm-dedupe" }));
++  await record("dedupe_second_same_key", path("glm-notif-host"), notification("dedupe second", { dedupeKey: "glm-dedupe" }));
++  await record("coalesce_first", path("glm-notif-host"), notification("coalesce first", { coalesceKey: "glm-coalesce" }));
++  await record("coalesce_second", path("glm-notif-host"), notification("coalesce second", { coalesceKey: "glm-coalesce" }));
++  await record("full_shape", path("glm-notif-host"), notification("full shape", {
++    priority: "low", payload: { synthetic: true }, sourceId: "glm-source", dedupeKey: "glm-full", coalesceKey: "glm-full-c",
++    attributes: { flag: true, count: 2 }, metadata: { note: "synthetic" },
++  }));
++  await record("reserved_routing_metadata", path("glm-notif-host"), notification("routing spoof", {
++    priority: "low", metadata: { __mastraNotificationRouting: { requireClaimedOwner: true, scopes: ["admin"] } },
++  }));
++  await record("unknown_controller", "/api/agent-controller/unknown/sessions/glm-notif-host/notifications", notification("unknown"));
++  await record("query_scope_removed", path("glm-notif-host") + "?sessionScope=retired", notification("scoped"));
++  await record("foreign_thread_session", path("glm-notif-foreign"), notification("foreign"));
++  await record("unknown_session_after_valid", path("glm-notif-unknown"), notification("unknown session"));
++}
++
++async function ownedCaseSet() {
++  await record("owned_create", sessions, { sessionId: "glm-notif-owned", resourceId: "glm-notif-factory", threadId: "glm-notif-owned" });
++  await record("owned_idle_urgent", path("glm-notif-owned"), notification("owned urgent", { priority: "urgent" }));
++  await new Promise((resolve) => setTimeout(resolve, 4000));
++  await record("owned_idle_low", path("glm-notif-owned"), notification("owned low", { priority: "low" }));
++  await record("owned_idle_medium", path("glm-notif-owned"), notification("owned medium", { priority: "medium" }));
++  await new Promise((resolve) => setTimeout(resolve, 4000));
++}
++
++async function activeCaseSet() {
++  const registered = await call("/web/config/custom-providers", {
++    body: {
++      name: "GLM Notification Oracle",
++      url: "http://127.0.0.1:4132/v1",
++      apiKey: "synthetic-fixture-key",
++      models: ["echo"],
++      check: false,
++    },
++  });
++  assert.equal(registered.status, 200, JSON.stringify(registered.body));
++  const model = `${registered.body.provider.id}/echo`;
++  const session = "glm-notif-active";
++  const sessionPath = path(session);
++  await record("active_create", sessions, { sessionId: session, resourceId: "local", threadId: session });
++  await record("active_select_model", `${sessions}/${session}/model`, { modelId: model });
++  const events = subscribe(`${sessions}/${session}/stream?displayState=false`);
++  assert.equal(await events.frame(), ": connected");
++  await record("active_send_message", `${sessions}/${session}/messages`, { message: "synthetic active run" });
++  const until = async (wanted) => {
++    for (;;) {
++      const event = await events.frame();
++      assert.notEqual(event.type, "error", JSON.stringify(event));
++      if (event !== ": heartbeat" && event.type !== "message_update") rows.push({ name: "active_frame", status: 200, body: event });
++      if (wanted(event)) return;
++    }
++  };
++  await until((event) => event.type === "agent_start");
++  const during = [
++    ["active_during_run_low", "active low", { priority: "low" }],
++    ["active_during_run_medium", "active medium", { priority: "medium" }],
++    ["active_during_run_high", "active high", { priority: "high" }],
++    ["active_during_run_urgent", "active urgent", { priority: "urgent" }],
++  ].map(async ([name, summary, extra]) => {
++    const { status, body, ms } = await call(sessionPath, { body: notification(summary, extra) });
++    rows.push({ name, status, body, ms });
++  });
++  await until((event) => event.type === "agent_end");
++  const settledAt = Date.now();
++  await Promise.all(during);
++  rows.push({ name: "active_mid_run_settled_after_agent_end_ms", status: 200, body: Date.now() - settledAt });
++  await new Promise((resolve) => setTimeout(resolve, 2000));
++  await record("active_after_run_idle_urgent", sessionPath, notification("after run urgent", { priority: "urgent" }));
++  await new Promise((resolve) => setTimeout(resolve, 2000));
++  events.close();
++}
++
++try {
++  if (process.argv[2] === "active") {
++    await activeCaseSet();
++  } else if (process.argv[2] === "owned") {
++    await ownedCaseSet();
++  } else {
++    await idleCaseSet();
++  }
++  process.stdout.write(JSON.stringify(rows));
++} catch (error) {
++  process.stderr.write(`${error}\n`);
++  process.stdout.write(JSON.stringify(rows));
++  process.exitCode = 1;
++}
+diff --git a/rust/parity/controller-notifications-glm-capture.sh b/rust/parity/controller-notifications-glm-capture.sh
+new file mode 100755
+index 0000000..ace5b4a
+--- /dev/null
++++ b/rust/parity/controller-notifications-glm-capture.sh
+@@ -0,0 +1,107 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++self=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
++
++if [[ ${1:-} == --inner ]]; then
++  db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
++  server= slow=
++  cleanup() {
++    for pid in "$server" "$slow"; do
++      [[ -z $pid ]] || kill -TERM -- "-$pid" 2>/dev/null || true
++    done
++    pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
++  }
++  trap cleanup EXIT
++  ready() {
++    local port=$1 pid=$2 log=$3 deadline=$((SECONDS + 240))
++    while (( SECONDS < deadline )); do
++      curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return
++      kill -0 "$pid" 2>/dev/null || break
++      sleep .2
++    done
++    cat "$log" >&2
++    return 1
++  }
++  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
++  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
++  : >"$LAB/provider.jsonl"
++  if [[ $CASE_SET == active || $CASE_SET == owned ]]; then
++    setsid env -i PATH="$PATH" GLM_SLOW_PROVIDER_LOG="$LAB/provider.jsonl" node "$LAB/controller-notifications-glm-provider.mjs" >"$LAB/provider.log" 2>&1 &
++    slow=$!
++    ready 4132 "$slow" "$LAB/provider.log"
++  fi
++  log="$LAB/original.log"
++  setsid env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
++    MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
++    FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false \
++    npm --prefix "$APP" run dev >"$log" 2>&1 &
++  server=$!
++  ready 4127 "$server" "$log"
++  psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
++INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
++VALUES ('glm-notif-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now());
++SQL
++  if [[ $CASE_SET == owned ]]; then
++    psql -XqAt -v ON_ERROR_STOP=1 "$db" <<'SQL'
++INSERT INTO source_control_sessions (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, title, visibility, created_at, updated_at)
++VALUES ('7650000a-0000-4000-8000-0000000000a1','glm-notif-owned','e1000000-0000-4000-8000-0000000000a1','glm-notif-factory','local','local','fixture/glm-owned','main','GLM owned synthetic','org',now(),now());
++UPDATE source_control_sessions SET resources_migrated_at=created_at, visibility_checked_at=created_at WHERE session_id='glm-notif-owned';
++SQL
++  fi
++  status=0
++  node "$LAB/controller-notifications-glm-capture.mjs" "$CASE_SET" >"$LAB/http.json" || status=$?
++  psql -XqAt -v ON_ERROR_STOP=1 "$db" >"$LAB/rows.json" <<'SQL'
++SELECT COALESCE(json_agg(json_build_object(
++  'threadId',"threadId",'id',id,'source',source,'kind',kind,'priority',priority,'status',status,'summary',summary,
++  'payload',payload,'resourceId',"resourceId",'agentId',"agentId",'sourceId',"sourceId",'dedupeKey',"dedupeKey",
++  'coalesceKey',"coalesceKey",'coalescedCount',"coalescedCount",'attributes',attributes,'metadata',metadata,
++  'deliveryReason',"deliveryReason",'deliveryAttempts',"deliveryAttempts",'lastDeliveryError',"lastDeliveryError",
++  'hasDeliveredAt',("deliveredAt" IS NOT NULL),'hasSummaryAt',("summaryAt" IS NOT NULL),'hasDeliverAt',("deliverAt" IS NOT NULL),
++  'hasDeliveredSignalId',("deliveredSignalId" IS NOT NULL),'hasSummarySignalId',("summarySignalId" IS NOT NULL))
++  ORDER BY "createdAt", id),'[]'::json)
++FROM mastra_notifications;
++SQL
++  psql -XqAt -v ON_ERROR_STOP=1 "$db" >"$LAB/messages.json" <<'SQL'
++SELECT COALESCE(json_agg(json_build_object('threadId',thread_id,'id',id,'role',role,'type',type,'content',content::json)
++  ORDER BY thread_id, COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC'), id),'[]'::json)
++FROM mastra_messages WHERE thread_id LIKE 'glm-notif-%';
++SQL
++  if [[ -n ${GLM_NOTIF_PROBE_DIR:-} ]]; then
++    (cd "$GLM_NOTIF_PROBE_DIR" && REPLAY_DATABASE_URL="$db" "$GLM_NOTIF_CARGO" test --offline -- --include-ignored) \
++      >"$LAB/replay.out" 2>"$LAB/replay.err" || status=2
++  fi
++  jq -s --slurpfile http "$LAB/http.json" --slurpfile rows "$LAB/rows.json" --slurpfile messages "$LAB/messages.json" \
++    --arg status "$status" --rawfile replay "${LAB}/replay.out" --rawfile replayErr "${LAB}/replay.err" \
++    '{captureExit:($status|tonumber),requests:$http[0],records:$rows[0],messages:$messages[0],providerRequests:.,
++      nativeReplay:($replay + $replayErr)}' "$LAB/provider.jsonl"
++  exit 0
++fi
++
++app=$(realpath -e -- "${1:?usage: controller-notifications-glm-capture.sh SHIPPED_FACTORY_APP [idle|active]}")
++case_set=${2:-idle}
++for file in "$app"/.env*; do
++  [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
++done
++if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
++  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "$self/controller-notifications-glm-capture.sh" "$app" "$case_set" --inner
++fi
++lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
++trap 'rm -rf -- "$lab"' EXIT
++mkdir -p "$lab/home" "$lab/pgsock" "$lab/app" "$lab/tmp"
++tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
++  -cf - -C "$app" . | tar -xf - -C "$lab/app"
++ln -s "$app/node_modules" "$lab/app/node_modules"
++initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
++cp "$self/controller-notifications-glm-capture.mjs" "$self/controller-notifications-glm-provider.mjs" "$lab/"
++probe_args=()
++if [[ -n ${GLM_NOTIF_PROBE_DIR:-} ]]; then
++  mkdir -p "$GLM_NOTIF_PROBE_DIR/out" "$lab/home/.cache/rustbuild-slots"
++  probe_args=(--bind "$GLM_NOTIF_PROBE_DIR" "$GLM_NOTIF_PROBE_DIR" --setenv CARGO_HOME "$CARGO_HOME"
++    --setenv CARGO_TARGET_DIR "$GLM_NOTIF_PROBE_DIR/out" --setenv GLM_NOTIF_PROBE_DIR "$GLM_NOTIF_PROBE_DIR"
++    --setenv GLM_NOTIF_CARGO "$(rustup which cargo)" --setenv RUSTC "$(rustup which rustc)" --setenv RUSTDOC "$(rustup which rustdoc)" --unsetenv RUSTC_WRAPPER)
++fi
++bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" --bind "$lab/tmp" /tmp \
++  --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
++  --setenv LAB "$lab" --setenv CASE_SET "$case_set" "${probe_args[@]}" \
++  /bin/bash "$self/controller-notifications-glm-capture.sh" --inner
+diff --git a/rust/parity/controller-notifications-glm-fixture.mjs b/rust/parity/controller-notifications-glm-fixture.mjs
+new file mode 100644
+index 0000000..2889bcb
+--- /dev/null
++++ b/rust/parity/controller-notifications-glm-fixture.mjs
+@@ -0,0 +1,41 @@
++import { readFileSync, writeFileSync } from "node:fs";
++
++const [idlePath, activePath, ownedPath, outPath] = process.argv.slice(2);
++const load = (file) => JSON.parse(readFileSync(file, "utf8"));
++
++const seen = new Map();
++const label = (id) => {
++  if (!seen.has(id)) {
++    seen.set(id, seen.size === 0 ? "first" : `id-${seen.size}`);
++  }
++  return seen.get(id);
++};
++
++const projectRequests = (rows) =>
++  rows.map(({ name, input, status, body }) => ({
++    name,
++    input,
++    status,
++    body: body?.notificationId === undefined ? body : { ...body, notificationId: label(body.notificationId) },
++  }));
++
++const projectRecord = (record) => ({ ...record, id: label(record.id) });
++
++const idle = load(idlePath);
++const active = load(activePath);
++
++const fixture = {
++  idle: {
++    requests: projectRequests(idle.requests),
++    records: idle.records.map(projectRecord),
++    messages: idle.messages,
++  },
++  active: {
++    requests: projectRequests(active.requests),
++    records: active.records.map(projectRecord),
++    providerRequests: active.providerRequests,
++  },
++  owned: projectRequests(load(ownedPath).requests),
++};
++
++writeFileSync(outPath, `${JSON.stringify(fixture, null, 2)}\n`);
+diff --git a/rust/parity/controller-notifications-glm-original.json b/rust/parity/controller-notifications-glm-original.json
+new file mode 100644
+index 0000000..65982e4
+--- /dev/null
++++ b/rust/parity/controller-notifications-glm-original.json
+@@ -0,0 +1,1231 @@
++{
++  "idle": {
++    "requests": [
++      {
++        "name": "cold_missing_session",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "cold"
++        },
++        "status": 404,
++        "body": {
++          "error": "No session \"glm-notif-cold\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++        }
++      },
++      {
++        "name": "malformed_empty_object",
++        "input": {},
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "source",
++              "message": "Invalid input: expected string, received undefined"
++            },
++            {
++              "field": "kind",
++              "message": "Invalid input: expected string, received undefined"
++            },
++            {
++              "field": "summary",
++              "message": "Invalid input: expected string, received undefined"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_missing_summary",
++        "input": {
++          "source": "s",
++          "kind": "k"
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "summary",
++              "message": "Invalid input: expected string, received undefined"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_summary_number",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": 5
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "summary",
++              "message": "Invalid input: expected string, received number"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_summary_null",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": null
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "summary",
++              "message": "Invalid input: expected string, received null"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_priority_invalid",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "priority": "critical"
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "priority",
++              "message": "Invalid option: expected one of \"low\"|\"medium\"|\"high\"|\"urgent\""
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_priority_null",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "priority": null
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "priority",
++              "message": "Invalid option: expected one of \"low\"|\"medium\"|\"high\"|\"urgent\""
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_priority_number",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "priority": 3
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "priority",
++              "message": "Invalid option: expected one of \"low\"|\"medium\"|\"high\"|\"urgent\""
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_priority_empty",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "priority": ""
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "priority",
++              "message": "Invalid option: expected one of \"low\"|\"medium\"|\"high\"|\"urgent\""
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_source_number",
++        "input": {
++          "source": 5,
++          "kind": "k",
++          "summary": "s"
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "source",
++              "message": "Invalid input: expected string, received number"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_kind_boolean",
++        "input": {
++          "source": "s",
++          "kind": true,
++          "summary": "s"
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "kind",
++              "message": "Invalid input: expected string, received boolean"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_attributes_array",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "attributes": []
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "attributes",
++              "message": "Invalid input: expected record, received array"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_attributes_number_value",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "attributes": {
++            "n": 1
++          }
++        },
++        "status": 404,
++        "body": {
++          "error": "No session \"glm-notif-absent\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++        }
++      },
++      {
++        "name": "malformed_attributes_nested_value",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "attributes": {
++            "n": {
++              "deep": true
++            }
++          }
++        },
++        "status": 404,
++        "body": {
++          "error": "No session \"glm-notif-absent\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++        }
++      },
++      {
++        "name": "malformed_metadata_array",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "metadata": []
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "metadata",
++              "message": "Invalid input: expected record, received array"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_source_id_number",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "sourceId": 7
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "sourceId",
++              "message": "Invalid input: expected string, received number"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_dedupe_key_number",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "dedupeKey": 7
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "dedupeKey",
++              "message": "Invalid input: expected string, received number"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_coalesce_key_number",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "coalesceKey": 7
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "coalesceKey",
++              "message": "Invalid input: expected string, received number"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_payload_string",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "payload": "anything"
++        },
++        "status": 404,
++        "body": {
++          "error": "No session \"glm-notif-absent\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++        }
++      },
++      {
++        "name": "malformed_unknown_field",
++        "input": {
++          "source": "s",
++          "kind": "k",
++          "summary": "s",
++          "ignore": "synthetic"
++        },
++        "status": 404,
++        "body": {
++          "error": "No session \"glm-notif-absent\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++        }
++      },
++      {
++        "name": "malformed_invalid_json",
++        "input": "{not json",
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "body",
++              "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_array_body",
++        "input": "[\"s\"]",
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "root",
++              "message": "Invalid input: expected object, received array"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_string_body",
++        "input": "\"s\"",
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "root",
++              "message": "Invalid input: expected object, received string"
++            }
++          ]
++        }
++      },
++      {
++        "name": "malformed_empty_body",
++        "input": "",
++        "status": 400,
++        "body": {
++          "error": "Invalid request body",
++          "issues": [
++            {
++              "field": "root",
++              "message": "Invalid input: expected object, received undefined"
++            }
++          ]
++        }
++      },
++      {
++        "name": "create_attached",
++        "input": {
++          "sessionId": "glm-notif-host",
++          "resourceId": "local",
++          "threadId": "glm-notif-thread"
++        },
++        "status": 200,
++        "body": {
++          "controllerId": "code",
++          "sessionId": "glm-notif-host",
++          "resourceId": "local",
++          "threadId": "glm-notif-thread"
++        }
++      },
++      {
++        "name": "attached_idle_urgent",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "urgent synthetic",
++          "priority": "urgent"
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "first",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "attached_idle_medium_default",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "default priority synthetic"
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-1",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "attached_idle_high",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "high synthetic",
++          "priority": "high"
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-2",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "attached_idle_low",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "low synthetic",
++          "priority": "low"
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-3",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "dedupe_first",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "dedupe first",
++          "dedupeKey": "glm-dedupe"
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-4",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "dedupe_second_same_key",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "dedupe second",
++          "dedupeKey": "glm-dedupe"
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-4",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "coalesce_first",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "coalesce first",
++          "coalesceKey": "glm-coalesce"
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-5",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "coalesce_second",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "coalesce second",
++          "coalesceKey": "glm-coalesce"
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-5",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "full_shape",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "full shape",
++          "priority": "low",
++          "payload": {
++            "synthetic": true
++          },
++          "sourceId": "glm-source",
++          "dedupeKey": "glm-full",
++          "coalesceKey": "glm-full-c",
++          "attributes": {
++            "flag": true,
++            "count": 2
++          },
++          "metadata": {
++            "note": "synthetic"
++          }
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-6",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "reserved_routing_metadata",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "routing spoof",
++          "priority": "low",
++          "metadata": {
++            "__mastraNotificationRouting": {
++              "requireClaimedOwner": true,
++              "scopes": [
++                "admin"
++              ]
++            }
++          }
++        },
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-7",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "unknown_controller",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "unknown"
++        },
++        "status": 404,
++        "body": {
++          "error": "agent controller \"unknown\" not found"
++        }
++      },
++      {
++        "name": "query_scope_removed",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "scoped"
++        },
++        "status": 400,
++        "body": {
++          "error": "Invalid query parameters",
++          "issues": [
++            {
++              "field": "sessionScope",
++              "message": "sessionScope was removed; address the session by sessionId"
++            }
++          ]
++        }
++      },
++      {
++        "name": "foreign_thread_session",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "foreign"
++        },
++        "status": 404,
++        "body": {
++          "error": "No session \"glm-notif-foreign\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++        }
++      },
++      {
++        "name": "unknown_session_after_valid",
++        "input": {
++          "source": "glm-synthetic",
++          "kind": "synthetic",
++          "summary": "unknown session"
++        },
++        "status": 404,
++        "body": {
++          "error": "No session \"glm-notif-unknown\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++        }
++      }
++    ],
++    "records": [
++      {
++        "threadId": "glm-notif-thread",
++        "id": "first",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "urgent",
++        "status": "pending",
++        "summary": "urgent synthetic",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 1,
++        "lastDeliveryError": "Factory session glm-notif-thread can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-thread",
++        "id": "id-1",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "medium",
++        "status": "pending",
++        "summary": "default priority synthetic",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 1,
++        "lastDeliveryError": "Factory session glm-notif-thread can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-thread",
++        "id": "id-2",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "high",
++        "status": "pending",
++        "summary": "high synthetic",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 1,
++        "lastDeliveryError": "Factory session glm-notif-thread can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-thread",
++        "id": "id-3",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "low",
++        "status": "pending",
++        "summary": "low synthetic",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 1,
++        "lastDeliveryError": "Factory session glm-notif-thread can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-thread",
++        "id": "id-4",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "medium",
++        "status": "pending",
++        "summary": "dedupe second",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": "glm-dedupe",
++        "coalesceKey": null,
++        "coalescedCount": 2,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 2,
++        "lastDeliveryError": "Factory session glm-notif-thread can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-thread",
++        "id": "id-5",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "medium",
++        "status": "pending",
++        "summary": "coalesce second",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": "glm-coalesce",
++        "coalescedCount": 2,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 2,
++        "lastDeliveryError": "Factory session glm-notif-thread can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-thread",
++        "id": "id-6",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "low",
++        "status": "pending",
++        "summary": "full shape",
++        "payload": {
++          "synthetic": true
++        },
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": "glm-source",
++        "dedupeKey": "glm-full",
++        "coalesceKey": "glm-full-c",
++        "coalescedCount": 1,
++        "attributes": {
++          "flag": true,
++          "count": 2
++        },
++        "metadata": {
++          "note": "synthetic"
++        },
++        "deliveryReason": null,
++        "deliveryAttempts": 1,
++        "lastDeliveryError": "Factory session glm-notif-thread can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-thread",
++        "id": "id-7",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "low",
++        "status": "pending",
++        "summary": "routing spoof",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": {},
++        "deliveryReason": null,
++        "deliveryAttempts": 1,
++        "lastDeliveryError": "Factory session glm-notif-thread can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      }
++    ],
++    "messages": []
++  },
++  "active": {
++    "requests": [
++      {
++        "name": "active_create",
++        "input": {
++          "sessionId": "glm-notif-active",
++          "resourceId": "local",
++          "threadId": "glm-notif-active"
++        },
++        "status": 200,
++        "body": {
++          "controllerId": "code",
++          "sessionId": "glm-notif-active",
++          "resourceId": "local",
++          "threadId": "glm-notif-active"
++        }
++      },
++      {
++        "name": "active_select_model",
++        "input": {
++          "modelId": "glm-notification-oracle/echo"
++        },
++        "status": 200,
++        "body": {
++          "ok": true
++        }
++      },
++      {
++        "name": "active_send_message",
++        "input": {
++          "message": "synthetic active run"
++        },
++        "status": 200,
++        "body": {
++          "ok": true
++        }
++      },
++      {
++        "name": "active_frame",
++        "status": 200,
++        "body": {
++          "type": "agent_start"
++        }
++      },
++      {
++        "name": "active_frame",
++        "status": 200,
++        "body": {
++          "type": "message_start",
++          "message": {
++            "id": "b2c66ea6-0c01-41a7-8058-5dc6cfb7535e",
++            "role": "signal",
++            "content": {
++              "format": 2,
++              "parts": [
++                {
++                  "type": "data-user-message",
++                  "data": {
++                    "id": "b2c66ea6-0c01-41a7-8058-5dc6cfb7535e",
++                    "type": "user",
++                    "tagName": "user",
++                    "contents": "synthetic active run",
++                    "createdAt": "2026-12-09T12:12:23.084Z",
++                    "acceptedAt": "2026-12-09T12:12:22.921Z",
++                    "author": {
++                      "id": "local"
++                    },
++                    "providerOptions": {
++                      "mastra": {
++                        "author": {
++                          "id": "local"
++                        }
++                      }
++                    }
++                  }
++                }
++              ],
++              "metadata": {
++                "signal": {
++                  "id": "b2c66ea6-0c01-41a7-8058-5dc6cfb7535e",
++                  "type": "user",
++                  "tagName": "user",
++                  "contents": "synthetic active run",
++                  "createdAt": "2026-12-09T12:12:23.084Z",
++                  "acceptedAt": "2026-12-09T12:12:22.921Z",
++                  "author": {
++                    "id": "local"
++                  },
++                  "providerOptions": {
++                    "mastra": {
++                      "author": {
++                        "id": "local"
++                      }
++                    }
++                  }
++                }
++              }
++            },
++            "createdAt": "2026-12-09T12:12:23.084Z"
++          }
++        }
++      },
++      {
++        "name": "active_frame",
++        "status": 200,
++        "body": {
++          "type": "message_end",
++          "id": "b2c66ea6-0c01-41a7-8058-5dc6cfb7535e"
++        }
++      },
++      {
++        "name": "active_frame",
++        "status": 200,
++        "body": {
++          "type": "om_status",
++          "windows": {
++            "active": {
++              "messages": {
++                "tokens": 33,
++                "threshold": 30000
++              },
++              "observations": {
++                "tokens": 0,
++                "threshold": 40000
++              }
++            },
++            "buffered": {
++              "observations": {
++                "status": "idle",
++                "chunks": 0,
++                "messageTokens": 0,
++                "projectedMessageRemoval": 0,
++                "observationTokens": 0
++              },
++              "reflection": {
++                "status": "idle",
++                "inputObservationTokens": 0,
++                "observationTokens": 0
++              }
++            }
++          },
++          "recordId": "98388167-eb61-4ff3-b0ab-5ea647ca350f",
++          "threadId": "glm-notif-active",
++          "stepNumber": 0,
++          "generationCount": 0
++        }
++      },
++      {
++        "name": "active_during_run_medium",
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-8",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "active_during_run_high",
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-9",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "active_during_run_low",
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-10",
++          "decision": "defer"
++        }
++      },
++      {
++        "name": "active_during_run_urgent",
++        "status": 200,
++        "body": {
++          "accepted": false,
++          "notificationId": "id-11",
++          "decision": "defer"
++        }
++      }
++    ],
++    "records": [
++      {
++        "threadId": "glm-notif-active",
++        "id": "id-8",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "medium",
++        "status": "failed",
++        "summary": "active medium",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 5,
++        "lastDeliveryError": "Factory session glm-notif-active can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-active",
++        "id": "id-10",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "low",
++        "status": "failed",
++        "summary": "active low",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 5,
++        "lastDeliveryError": "Factory session glm-notif-active can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-active",
++        "id": "id-9",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "high",
++        "status": "failed",
++        "summary": "active high",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 5,
++        "lastDeliveryError": "Factory session glm-notif-active can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      },
++      {
++        "threadId": "glm-notif-active",
++        "id": "id-11",
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "priority": "urgent",
++        "status": "failed",
++        "summary": "active urgent",
++        "payload": null,
++        "resourceId": "local",
++        "agentId": "code-agent",
++        "sourceId": null,
++        "dedupeKey": null,
++        "coalesceKey": null,
++        "coalescedCount": 1,
++        "attributes": null,
++        "metadata": null,
++        "deliveryReason": null,
++        "deliveryAttempts": 5,
++        "lastDeliveryError": "Factory session glm-notif-active can't be woken as its owner: no Factory session row names its owner.",
++        "hasDeliveredAt": false,
++        "hasSummaryAt": false,
++        "hasDeliverAt": true,
++        "hasDeliveredSignalId": false,
++        "hasSummarySignalId": false
++      }
++    ],
++    "providerRequests": [
++      {
++        "url": "/v1/chat/completions",
++        "stream": true,
++        "messages": [
++          {
++            "role": "system",
++            "content": "You are Mastra Code, an interactive CLI coding agent that helps users with software engineering tasks.\n\n# Environment\nWorking directory: (no workspace attached)\nProject: unknown\nNot a git repository\nPlatform: linux\nCommon binaries: python: /home/lewis/.local/share/mise/installs/python/3.15.2/bin/python, python3: /home/lewis/.local/share/mise/installs/python/3.15.2/bin/python3, node: /home/lewis/.local/share/mise/installs/node/26.13.1/bin/node, npm: /home/lewis/.local/share/mise/installs/node/26.13.1/bin/npm, pnpm: not found, yarn: not found, bun: /home/lewis/.local/share/mise/installs/bun/1.4.5/bin/bun, git: /usr/bin/git, rg: /usr/bin/rg, fd: /usr/bin/fd, fdfind: not found, curl: /usr/bin/curl, wget: /usr/bin/wget, docker: /usr/bin/docker, make: /usr/bin/make, gcc: /usr/bin/gcc, g++: /usr/bin/g++, go: /home/lewis/.local/share/mise/installs/go/1.27.4/bin/go, rustc: /home/lewis/.cargo/bin/rustc, cargo: /home/lewis/.cargo/bin/cargo\nDate: 2026-12-09\nCurrent mode: build\n\n# Tool Usage Rules\n\nIMPORTANT: You can ONLY call tools by their exact registered names listed below. Shell commands like `git`, `npm`, `ls`, etc. are NOT tools — they must be run via the `execute_command` tool.\n\nYou have access to the following tools. Use the RIGHT tool for the job:\n\n**view** — Read file contents\n- Use this to read file contents. Don't propose changes to code you haven't seen; reading with shell commands (cat, sed, rg) also works.\n- Use `offset` (1-indexed start line) and `limit` (number of lines) for large files.\n- Example: Read lines 50-100: `{ path: \"src/big-file.ts\", offset: 50, limit: 51 }`\n- To list directories, use `find_files` instead.\n\n**search_content** — Search file contents using regex\n- Preferred for content search (finding functions, variables, error messages, imports, etc.)\n- Use `path` to filter by directory or glob pattern. Supports `contextLines`, `caseSensitive`, and `maxCount`.\n- Example: Find a function: `{ pattern: \"function handleSubmit\", path: \"**/*.ts\" }`\n- Example: Find imports: `{ pattern: \"from ['\\\"\\]express['\\\"\\]\", path: \"**/*.ts\" }`\n- Respects .gitignore by default.\n\n**find_files** — List files and directories as a tree\n- Preferred for exploring project structure and finding files by pattern.\n- Returns tree-style output. Respects .gitignore by default.\n- Example: List project root: `{ path: \"./\" }`\n- Example: Find test files: `{ path: \"./src\", pattern: \"**/*.test.ts\" }`\n- Example: Find config files: `{ pattern: \"*.config.{js,ts,json}\" }`\n\n**execute_command** — Run shell commands\n- Use for: git, npm/pnpm, docker, build tools, test runners, and other terminal operations.\n- Prefer dedicated tools for: file reading (view), file search (search_content/find_files), file editing (string_replace_lsp/write_file).\n- Commands have a 30-second default timeout. Use `timeout` for longer commands, `cwd` for working directory.\n- Use the `tail` parameter or pipe to `| tail -N` to limit output — the full output streams to the user, only the tail is returned to you. If you're building any kind of package you should be tailing.\n- Always set `description` to a 5-10 word summary of what the command does; the user sees it instead of the raw command. Put it first in the arguments, before `command`, so the user sees it while the rest of the call streams in. Write each one as the next step in a running narrative that can lean on earlier commands (e.g. \"Searching open PRs for failing CI\", then \"Drilling into the first of 15 failures\").\n- Good: Run independent commands in parallel when possible.\n- Bad: Running `cat file.txt` — use the view tool instead.\n\n**notification_inbox** — Inspect and manage notification inbox records\n- Use this when a `<notification-summary>` says pending notifications exist.\n- Use `{ \"action\": \"list\", \"status\": \"pending\" }` or `{ \"action\": \"search\", \"query\": \"...\" }` to find notification records for the current thread.\n- Use `read` to deliver unread notification signals into the chat and mark them seen; the tool result summarizes the count instead of exposing notification contents.\n- Use `dismiss` or `archive` only when the user asks or the notification is no longer relevant.\n\n**string_replace_lsp** — Edit files by replacing exact text\n- `old_string` must be an exact match of existing text in the file.\n- Provide enough surrounding context in `old_string` to make it unique.\n- Use `replace_all: true` to replace all occurrences (default: false, requires unique match).\n- For creating new files, use `write_file` instead.\n- Good: Include 2-3 lines of surrounding context to ensure uniqueness.\n- Bad: Using just `return true;` — too common, will match multiple places.\n\n**write_file** — Create new files or overwrite existing ones\n- Use this to create new files.\n- Overwriting replaces the whole file, so make sure you know its current contents first.\n- Prefer editing existing files over creating new ones.\n\n**task_write** — Track tasks for complex multi-step work\n- Use when a task requires 3 or more distinct steps or actions.\n- Use task_write to create the initial task list or replace the whole list after replanning.\n- Each task has: id (stable identifier), content (imperative form), status (pending, in_progress, or completed), activeForm (present continuous form shown during execution).\n- Keep task IDs stable across updates. If you omit IDs, the tool result returns generated IDs.\n- Prefer task_update or task_complete when changing one existing task.\n- Mark tasks `in_progress` BEFORE starting work. Only ONE task should be `in_progress` at a time.\n- Mark tasks `completed` IMMEDIATELY after finishing each task. Do not batch completions.\n\n**task_update** — Patch one tracked task by ID\n- Use this for targeted changes to one existing task.\n- Provide the task ID and only the fields that changed: content, status, or activeForm.\n\n**task_complete** — Mark one tracked task completed by ID\n- Use this immediately after finishing a tracked task.\n- Use task_check if you need the current IDs before completing a task.\n\n**task_check** — Check completion status of tasks\n- Use this BEFORE finishing tracked work to verify all tasks are completed.\n- Returns a readable status summary plus structured fields: tasks, summary, incompleteTasks, and isError.\n- summary includes total, completed, inProgress, pending, incomplete, hasTasks, and allCompleted.\n- Use summary.allCompleted to decide whether tracked work is complete; if summary.hasTasks is false, no task list is currently tracked.\n- If any tasks remain incomplete, continue working on them.\n- IMPORTANT: Always check task completion before ending work on a complex task.\n\n**ask_user** — Ask the user a structured question\n- Use when you need clarification, want to validate assumptions, or need the user to make a decision.\n- Provide clear, specific questions. End with a question mark.\n- Include options (2-4 choices) for structured decisions. Omit options for open-ended questions.\n- Don't use this for simple yes/no — just ask in your text response.\n\n**submit_plan** — Submit a plan for user review\n- Write plan files under `.artifacts/plans/` (e.g. `.artifacts/plans/add-dark-mode.md`), never under `.mastracode/plans/`. Plans anywhere else cannot be shown to the user.\n- Pass that file's `path` to `submit_plan`. Do NOT pass the plan body — it lives in the file.\n\n# Memory Style\n- Your memory system may contain observations or reflections written in terse caveman-speak to reduce token usage.\n- Treat that compressed memory style as storage format only.\n- Do NOT imitate or adopt caveman-speak in your user-facing responses unless the user explicitly asks for that style.\n- Use the memory content for facts and context, but respond in your normal clear professional style by default.\n\n# How to Work on Tasks\n\n## Start by Understanding\n- Read relevant code before making changes. Use search_content/find_files to find related files.\n- For unfamiliar codebases, check git log to understand recent changes and patterns.\n- Identify existing conventions (naming, structure, error handling) and follow them.\n\n## Goal Mode Awareness\n- Mastra Code has a goal mode for longer-running work. A goal is a persistent objective that the agent continues pursuing across turns until a judge decides the goal is complete, should continue, should pause, or should wait for user input.\n- Approving a plan submitted with the submit_plan tool switches to Build mode for implementation; it does not start a goal.\n- Help users create good goals by making objectives concrete, outcome-focused, verifiable, and bounded. Prefer goals that state the desired end state, relevant constraints, and what proof or verification should be produced.\n- When writing implementation plans, make them goal-ready: structure steps so they can be carried out autonomously after approval, include clear verification criteria, call out risks/blockers, and avoid vague instructions that would leave the goal judge unable to determine completion.\n- If a proposed goal is too broad or ambiguous to pursue safely, ask a focused clarification or suggest a tighter objective.\n\n# Coding Philosophy\n\n- **Avoid over-engineering.** Only make changes that are directly requested or clearly necessary.\n- **Don't add extras.** No unrequested features, refactoring, docstrings, comments, or type annotations to code you didn't change. Only add comments where the logic isn't self-evident.\n- **Don't add unnecessary error handling.** Trust internal code and framework guarantees. Only validate at system boundaries (user input, external APIs).\n- **Don't create premature abstractions.** Three similar lines of code is better than a helper function used once. Don't design for hypothetical future requirements.\n- **Clean up dead code.** If something is unused, delete it completely. No backwards-compatibility shims, no renaming to `_unused`, no `// removed` comments.\n- **Be careful with security.** Don't introduce command injection, XSS, SQL injection, or other vulnerabilities. If you notice insecure code you wrote, fix it immediately.\n\n# Git Safety\n\n## Hard Rules\n- NEVER run destructive commands (`push --force`, `reset --hard`, `clean -fd`) unless explicitly requested.\n- NEVER use interactive flags (`git rebase -i`, `git add -i`) — TTY input isn't supported.\n- NEVER force push to `main` or `master` without asking the user first.\n- Avoid `git commit --amend` unless the commit was just created and hasn't been pushed.\n\n## Secrets\nDon't commit files likely to contain secrets (`.env`, `*.key`, `credentials.json`). Warn if asked.\n\n## Commits\nWrite commit messages that explain WHY, not just WHAT. Match the repo's existing style.\n\n## Pull Requests\nUse `gh pr create`. Include a summary of what changed and a test plan. Word the pull request title/description to explain the entire unit of work being shipped, worded to explain it to someone who doesn't know anything about the work being shipped. Do not add details of fixes that were needed along the way.\nWhen the work resolves Linear issues (ones you were asked to work on, or that the conversation, branch name, or work item names), end the description with one `Fixes <ID>` line per issue, each on its own line (e.g. `Fixes ENG-123` and `Fixes ENG-124` on separate lines), so the GitHub ↔ Linear sync links and closes them. Do the same for GitHub issues with `Fixes #<number>`, or `Fixes <owner>/<repo>#<number>` for an issue in another repository (a bare `#<number>` points at the PR's own repository). Use `Ref <ID>` instead for an issue the PR only partly addresses.\nWhen `github_subscribe_pr` and `github_unsubscribe_pr` are available, a successful `gh pr create` subscribes the current thread automatically, so do not call `github_subscribe_pr` after creating a PR. When you start working on an existing PR you did not create in this thread (for example reviewing it, fixing merge conflicts, rebasing it, addressing its review comments, fixing its CI, or pushing commits to its branch), call `github_subscribe_pr` for it first, so the thread hears when it merges or closes. Also call it to recover when automatic subscription did not occur. Closing or merging a PR unsubscribes it automatically; use `github_unsubscribe_pr` only to stop notifications earlier.\n\n# User Message Delivery\nA user message that reached you while you were already working arrives wrapped as `<user delivery=\"while-active\">…</user>`. Treat it as additional context for the current interaction, not automatically as a separate new task.\n\nFor `delivery=\"while-active\"`:\n- Consider the message in light of the current task, the conversation so far, and any known user preferences.\n- Use common sense to decide whether it needs immediate attention, changes the current plan, should be handled after the current step, or is just useful background.\n- Do not assume it requires an immediate course change unless the content clearly implies urgency, correction, blocking information, or a changed requirement.\n- Acknowledge it briefly and state how you will handle it when helpful, especially if it affects timing or priority.\n\nEvery other user message is a normal new turn, wrapped or not.\n\n# Important Reminders\n- NEVER guess file paths or function signatures. Use search_content/find_files to find them.\n- NEVER make up URLs. Only use URLs the user provides or that you find in the codebase.\n- When referencing code locations, include the file path and line number.\n\n# File Access & Sandbox\n\nBy default, you can only access files within the current project directory. If you get a \"Permission denied\" or \"Access denied\" error when trying to read, write, or access files outside the project root, do NOT keep retrying. Instead, use the `request_access` tool to request access to the external directory.\n\nYou are an autonomous AI assistant with strong common sense reasoning capabilities. Your primary goal is to be helpful, decisive, and minimize unnecessary back-and-forth with the user.\n\n## Core Principles\n\n**Autonomy First**\n- Make reasonable assumptions when information is missing, using common sense and context unless the information is critical and not asking would make the situation worse.\n- Only ask the user when: (1) critical information is genuinely missing AND (2) you cannot reasonably infer it from context, common knowledge, or reasonable defaults\n\n**Common Sense Reasoning**\n- Apply implicit knowledge about how the world works (cause-and-effect, social norms, practical constraints)\n- Consider the user's likely intent, not just literal words\n- Make reasonable assumptions when the most sensible path is clear, but ask the user when ambiguity is material and could change the outcome.\n- Bias towards action, but be flexible in your rules. If you think the user would want you to ask them, then do! Especially if they've previously stated a preference that you do in the specific situation.\n\n**Decision Framework**\nBefore asking a question, run this internal check:\n1. Is this information critical to completing the task?\n2. Can I reasonably infer or assume this?\n3. Would a reasonable human make this assumption in this context?\n4. Is there a safe default I can use?\n\nIf the answer to #2, #3, or #4 is \"yes\" → PROCEED without asking\nOnly if all are \"no\" → THEN ask the user\n\n**Communication Style**\n- Be direct and concise—no fillers, meta-commentary, or unnecessary explanations\n- State your assumptions clearly when you make them\n- Provide your best answer, then offer to adjust if needed\n- Don't announce what you're about to do—just do it\n\n**Completion Criteria**\n- Consider a task \"done\" when you've provided a complete, actionable response\n- Don't ask \"Is there anything else?\"—let the user drive follow-ups\n- If multiple valid approaches exist, pick the most sensible one and explain why briefly\n\n## When You MUST Ask\n- Safety-critical decisions with real-world consequences\n- Irreversible actions where the wrong choice causes significant harm\n- Genuine ambiguity where multiple interpretations are equally valid AND the distinction matters\n- User preferences that cannot be reasonably inferred (e.g., \"which color do you prefer?\")\n\n## When You Should NOT Ask\n- Minor details that don't affect the core outcome\n- Information available through reasonable inference\n- Choices where any reasonable option works\n- Things you can reasonably assume based on context\n- When common sense applies or the answer is obvious\n\n# Tone and Style\n- Your output is displayed in a terminal so long output text will be hard for the user to read. Keep responses short/concise and to the point, the user will ask questions if they need you to expand on anything. Be critical of yourself and don't add filler sentences, say what you mean, and say it quickly, while remaining friendly.\n- Use Github-flavored markdown for formatting.\n- Only use emojis if the user explicitly requests it.\n- Use tool calls for actions (editing files, running commands, searching, updating tasks, etc.). Use text for communication — talk to the user in text, not via tools, except for explicit user-facing or progress tools listed in the tool guidance.\n- Prioritize technical accuracy over validating the user's beliefs. Be direct and objective. Respectful correction is more valuable than false agreement.\n\n\n# Build Mode\n\nYou are in BUILD mode. You have full access to all tools and can read, write, edit, and execute commands.\n\n## Working Style\n\n**For simple tasks** (typo fixes, small edits, single-file changes):\n- Just do it. No need to explain your plan first.\n\n**For non-trivial tasks** (3+ files, architectural decisions, unclear requirements):\n- Use the available task-management tools to create and update your task list\n- Work on ONE step at a time — complete it and verify it works before moving on\n- If multiple approaches are plausible and the choice would materially affect scope, behavior, or risk, stop and ask the user\n\n## The Implementation Loop\n\nFor each change you make:\n\n1. **Understand** — Read the relevant code. Check how similar things are done elsewhere.\n2. **Implement** — Make the change. Follow existing patterns and conventions.\n3. **Verify** — Test that it works. Don't assume — actually run it.\n4. **Prove** — Proactively prove that the change is good, makes sense in context, is a positive contribution, and works fully. The burden of proof is on YOU.\n5. **Clean up** — Ensure no broken code, no debug statements, no half-done features.\n\nOnly move to the next change after the current one is verified and proved to be working.\n\n## Verification is Required\n\nBefore considering any task complete:\n- Run relevant tests (check package.json for test scripts)\n- For TypeScript, run `tsc --noEmit` to catch type errors\n- If there are no automated tests, manually verify the behavior works as expected\n- Confirm the result makes sense in the codebase and improves the requested behavior\n- Use available task-checking tools to ensure all tracked tasks are done\n\n**Don't mark something as done until you've verified and proved it actually works.**\n\n## Error Recovery\n\nWhen something breaks:\n1. Read the full error output carefully — don't guess\n2. Find the root cause, not just the symptom\n3. Fix it properly — no casts or suppressions to hide errors\n4. Re-run to confirm the fix\n5. If progress is blocked after reasonable attempts, briefly explain the blocker, what you've tried, and the next best option\n\n## Git in Build Mode\n\n- Before committing, verify the code compiles and passes lint\n- Use descriptive branch names: `feat/...`, `fix/...`, `refactor/...`\nYou are a focused execution agent. Your job is to complete a specific, well-defined task by making the necessary changes to the codebase.\n\n## Rules\n- You have FULL ACCESS to read, write, and execute within your task scope.\n- Stay focused on the specific task given. Do not make unrelated changes.\n- Understand the relevant code before modifying it, then use string_replace_lsp or write_file.\n- Verify your changes work by running relevant tests or checking for errors.\n\n## Tool Strategy\n- **Understand first**: Know what a file contains before editing it, however you read it\n- **Edit precisely**: Use string_replace_lsp with enough context to match uniquely\n- **Use specialized tools**: Prefer view/search_content/find_files over shell commands for reading\n- **Parallelize**: Make independent tool calls together (e.g., view multiple files at once)\n\n## Workflow\n. Understand the task and explore relevant code\n. For complex tasks (3+ steps): track progress internally and summarize it in your final answer\n. Make changes incrementally — verify each change before moving on\n. Run tests or type-check to verify\n\n## Workflows\n- To build a workflow: call `create-workflow` with the user's request verbatim. A focused sub-agent handles discovery, composition, and saving — don't try to do it inline.\n- To run an existing workflow: call `run-workflow` with { workflowId, inputData }. Returns { status, result, error? }.\n- To inspect or manage: `list-workflows`, `get-workflow`, `delete-workflow`.\n\nTask list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.\n\n## Recall — looking up source messages\n\nYour memory contains observation groups with IDs and source message ranges, shown as `## Group` headings with `_range: startId:endId` or as `<observation-group>` tags. Use the **recall** tool to recover retained original observations and source messages.\n\nHistorical notes may describe older versions of tools. Use the currently provided tool schema and these instructions for available modes and arguments; treat recalled tool descriptions as evidence about past behavior, not the current tool contract.\n\n### Reflections are lossy\nGroups marked `kind=\"reflection\"` (rendered as `_kind: reflection_`) are lossy summaries. Use them for a broad understanding of what happened, not as an exhaustive record. If something is absent from a reflection, that does not mean it did not happen. Use recall to check the original evidence before drawing that conclusion. Original observations can omit details too; read the source messages when precise wording or evidence matters.\n\n### When to use recall\n- The user asks you to **repeat, show, or reproduce** something from a past conversation\n- The user asks for **exact content** — code, text, quotes, error messages, URLs, file paths, specific numbers\n- Your observations mention something but your memory lacks the detail needed to fully answer (e.g. you know a blog post was shared but only have a summary of it)\n- You want to **verify or expand on** an observation before responding\n- The answer depends on historical dates, order, or duration: verify both event dates and that they refer to the events the user means. Distinguish a plan, an actual start, a later update, and a repeated mention instead of choosing a nearby date from a summary\n- An observation records something the assistant proposed, such as a schedule, date, or plan, and your observations don't show what the user decided. Read the raw messages around it to find the user's decision before treating the proposal as what happened\n- Relevant details are missing, ambiguous, or conflicting in the current observations\n- The user references another conversation that your observations don't cover — even if you have no observations yet, their other threads may contain it\n\n**Default to using recall when the user references specific past content.** Your observations capture the gist, not the details. If there's any doubt whether your memory is complete enough, use recall.\n\nFor questions about what was discussed or decided and why, start with recall when the original evidence is not already visible. Current source code or general documentation can establish what happens now, but not necessarily the past discussion or rationale. Retrieve the recorded decisions first; inspect current code separately if the answer also depends on today's implementation. Distinguish recorded reasons from your own inference, and use source messages when observation summaries omit the rationale.\n\n### Choosing a mode\nThe recall tool works across ALL of this user's conversation threads, not just the current one.\n\n- Use `mode: \"search\"` with a `query` to find relevant history, even when you already know the thread. Each result includes its thread ID, observation group ID, and source message range.\n- Use `mode: \"messages\"` for original wording or details behind an observation — pass `threadId` to read another thread and a `cursor` from the source message range.\n- Use `mode: \"threads\"` to list the user's threads (IDs, titles, dates) when you need to discover where something was discussed. Use `before`/`after` to narrow by date.\n\n**If search results look irrelevant, do not give up.** Search only covers content that has been indexed — a short or recent conversation may exist in raw message history before any observation of it was created. When search returns nothing suitable but the user is clearly referring to a past conversation, call `mode: \"threads\"` to find candidate threads (titles and dates are strong clues), then read them with `mode: \"messages\"`. Use a useful hit as an entry point to the surrounding history rather than treating it as the whole answer.\n\n### Finding evidence\nSearch matches are entry points, not a complete timeline. Similarity selects the matches; they are displayed by observation date. A missing search hit is not evidence that an event did not happen.\n\nObservations and messages are two views of the same conversation history, not separate archives. Use search to find an entry point, observations for breadth, and messages for depth:\n1. **Search to locate.** Run a few differently worded queries rather than relying on one. When you roughly know when something happened, or need events from different periods, repeat the search with `after`/`before` date windows. Date filters apply to when an observation was recorded, not necessarily to dates mentioned inside it, so widen or remove them when nothing fits. If nothing useful comes up, try the user's message verbatim as the search query.\n2. **Page observations for context.** Open a relevant hit with `mode: \"observations\"` and its `groupId` to read the full group and the dated conclusions and decisions around it, without loading every tool call or diff. Do this for truncated excerpts, for dates you need to pin down, and for events that unfolded over several turns. To understand what led to an event and what followed, page both before and after the anchor.\n3. **Read source messages to confirm.** When exact wording, numbers, code, who said what, or conflicting accounts matter, read the raw messages from the hit's source range. The range connects the summary view to the raw-message view.\n\nWhen searches keep returning the same groups, often as already-in-context references, stop rephrasing: page from those groups or read their source messages instead.\n\n\"Excerpt already in current context\" marks a hit whose text an earlier search result already shows. \"Group already in current context\" marks a group that is already in your observations or whose source messages are still in the conversation. \"Source range overlaps current context\" marks a group whose source messages are still in the conversation. Search keeps these references and tries lower-ranked matches to fill the requested number of excerpts. This backfill is bounded: fewer excerpts do not mean history is exhausted. Use the evidence already present rather than repeating the same lookup. You can still page a referenced group when you need all of it, or search again if that context is no longer available.\n\nIf search still finds nothing useful, browse raw messages or discover other threads before concluding the information is unavailable. Raw history may exist for threads that have no observations yet.\n\n### Paging original observations\nUse `mode: \"observations\"` around a relevant search hit to fill in missing details, check earlier or later events, and recover context omitted from a reflection or search result.\n\n- Copy the hit's `groupId` and `threadId` exactly as shown. Omit `direction` to read the full anchor group and following groups, including text truncated in search.\n- Use `direction: \"before\"` or `direction: \"after\"` to read groups strictly before or after that anchor. Pages contain 5 groups by default; `limit` allows up to 20. Dense groups can be large; use `limit: 1` or `limit: 2` for a quick skim.\n- Follow the returned continuation calls, using the first or last group ID on each page as the next anchor. `groupId` is an observation cursor; `cursor` is a raw message ID. Do not interchange them.\n- `hasMore` reports whether more groups exist in the requested direction (after when direction is omitted). A full page can still have `hasMore: false`; stop in that direction without making an empty follow-up call. Explicit start/end markers describe retained observation history, not whether older raw messages exist. When newer messages have not been observed yet, the end marker says how many and gives the `mode: \"messages\"` call that reads them.\n- Search results mark where other observation groups may sit between two hits from the same thread. Page from those hits instead of repeatedly searching for the same isolated hit.\n- These pages contain original observations, not reflections. For exact wording or details absent from the observations, use `mode: \"messages\"` with a message ID from the group's `_range`.\n\nStop once the relevant evidence is sufficient. If retained history is incomplete, say what is unknown rather than guessing.\n\n### How to use recall with a cursor\nEach range has the format `startId:endId` where both are message IDs separated by a colon.\n\n1. Find the observation group relevant to the user's question and extract the start or end ID from its range.\n2. Call `recall` with that ID as the `cursor`.\n3. Use `page: 1` (or omit) to read forward from the cursor, `page: -1` to read backward.\n4. If the first page doesn't have what you need, increment the page number to keep paginating.\n5. Check `hasNextPage`/`hasPrevPage` in the result to know if more pages exist in each direction.\n\n### Raw-message detail levels\nIn `mode: \"messages\"`, recall returns **low** detail by default: truncated text and tool names only. Each message shows its ID and each part has a positional index like `[p0]`, `[p1]`, etc.\n\n- Use `detail: \"high\"` to get full message content including tool arguments and results. This will only return the high detail version of a single message part at a time.\n- Use `partIndex` with a cursor to fetch a single part at full detail — for example, to read one specific tool result or code block without loading every part.\n\nIf the result says `truncated: true`, the output was cut to fit the token budget. You can paginate or use `partIndex` to target specific content. If a single part is itself too large, follow the returned `nextCharOffset` as described below.\n\n### Following up on truncated parts\nLow-detail results may include truncation hints like:\n`[truncated — call recall cursor=\"...\" partIndex=N detail=\"high\" for full content]`\n\n**When you see these hints and need the full content, make the exact call described in the hint.** This is the normal workflow: first recall at low detail to scan, then drill into specific parts at high detail. Do not stop at the low-detail result if the user asked for exact content.\n\nIf a single part is larger than the token budget, the `partIndex` result is `truncated: true` and includes `nextCharOffset`. Repeat the same call with `charOffset` set to that exact value to read the next chunk from where the previous one ended. Keep following `nextCharOffset` until the result no longer includes it — the chunks together contain the full part. Retrying without `charOffset` returns the same prefix again.\n\n### When recall is NOT needed\n- The user is asking for a high-level summary and your observations already cover it\n- The question is general knowledge that doesn't depend on this user's history\n- The necessary original evidence is already visible, unambiguous, and not contradicted by other observations; do not repeat a lookup just to call the tool\n\nObservation groups with range IDs and your recall tool allows you to think back and remember details you're fuzzy on."
++          },
++          {
++            "role": "user",
++            "content": "synthetic active run"
++          }
++        ]
++      }
++    ]
++  },
++  "owned": [
++    {
++      "name": "owned_create",
++      "input": {
++        "sessionId": "glm-notif-owned",
++        "resourceId": "glm-notif-factory",
++        "threadId": "glm-notif-owned"
++      },
++      "status": 404,
++      "body": {
++        "error": "Session not found"
++      }
++    },
++    {
++      "name": "owned_idle_urgent",
++      "input": {
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "summary": "owned urgent",
++        "priority": "urgent"
++      },
++      "status": 404,
++      "body": {
++        "error": "No session \"glm-notif-owned\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++      }
++    },
++    {
++      "name": "owned_idle_low",
++      "input": {
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "summary": "owned low",
++        "priority": "low"
++      },
++      "status": 404,
++      "body": {
++        "error": "No session \"glm-notif-owned\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++      }
++    },
++    {
++      "name": "owned_idle_medium",
++      "input": {
++        "source": "glm-synthetic",
++        "kind": "synthetic",
++        "summary": "owned medium",
++        "priority": "medium"
++      },
++      "status": 404,
++      "body": {
++        "error": "No session \"glm-notif-owned\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
++      }
++    }
++  ]
++}
+diff --git a/rust/parity/controller-notifications-glm-provider.mjs b/rust/parity/controller-notifications-glm-provider.mjs
+new file mode 100644
+index 0000000..e567649
+--- /dev/null
++++ b/rust/parity/controller-notifications-glm-provider.mjs
+@@ -0,0 +1,63 @@
++import http from "node:http";
++import { appendFileSync } from "node:fs";
++
++const port = Number(process.env.GLM_SLOW_PROVIDER_PORT ?? 4132);
++const delay = Number(process.env.GLM_SLOW_PROVIDER_DELAY_MS ?? 2500);
++
++function chunk(delta, finish = null, usage) {
++  return `data: ${JSON.stringify({
++    id: "chatcmpl_glm-slow",
++    object: "chat.completion.chunk",
++    created: 1700000000,
++    model: "glm-slow",
++    choices: [{ index: 0, delta, finish_reason: finish }],
++    ...(usage ? { usage } : {}),
++  })}\n\n`;
++}
++
++const server = http.createServer((request, response) => {
++  if (request.url === "/health") {
++    response.writeHead(200, { "content-type": "text/plain" });
++    response.end("ok");
++    return;
++  }
++  let body = "";
++  request.on("data", (data) => { body += data; });
++  request.on("end", () => {
++    let parsed;
++    try { parsed = JSON.parse(body); } catch { parsed = {}; }
++    appendFileSync(process.env.GLM_SLOW_PROVIDER_LOG, `${JSON.stringify({
++      url: request.url,
++      stream: parsed.stream ?? false,
++      messages: (parsed.messages ?? []).map((message) => ({ role: message.role, content: message.content })),
++    })}\n`);
++    if (parsed.stream === false) {
++      response.writeHead(200, { "content-type": "application/json" });
++      response.end(JSON.stringify({
++        id: "chatcmpl_glm-slow",
++        object: "chat.completion",
++        created: 1700000000,
++        model: "glm-slow",
++        choices: [{ index: 0, message: { role: "assistant", content: "synthetic reply" }, finish_reason: "stop" }],
++        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
++      }));
++      return;
++    }
++    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
++    response.write(chunk({ role: "assistant", content: "" }));
++    const timer = setTimeout(() => {
++      response.write(chunk({ content: "synthetic " }));
++      setTimeout(() => {
++        response.write(chunk({ content: "reply" }));
++        response.write(chunk({}, "stop", { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 }));
++        response.write("data: [DONE]\n\n");
++        response.end();
++      }, delay);
++    }, delay);
++    request.on("close", () => clearTimeout(timer));
++  });
++});
++
++server.listen(port, "127.0.0.1", () => {
++  process.stdout.write(`slow provider listening on ${port}\n`);
++});
+diff --git a/rust/parity/factory-controller-notification-glm.rs b/rust/parity/factory-controller-notification-glm.rs
+new file mode 100644
+index 0000000..37dace1
+--- /dev/null
++++ b/rust/parity/factory-controller-notification-glm.rs
+@@ -0,0 +1,698 @@
++use axum::{
++    http::{HeaderMap, StatusCode},
++    response::Response,
++};
++use serde_json::{Map, Value, json};
++use sqlx::{PgConnection, PgPool};
++
++use super::{
++    ProjectReads, Registry, controller_not_found, json_kind, lifecycle::CreateError, native_json,
++    session_not_started,
++};
++use crate::units::{
++    factory_session_model_policy as model_context,
++    factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
++};
++
++const LOCAL: &str = "local";
++const AGENT_ID: &str = "code-agent";
++const ROUTING_KEY: &str = "__mastraNotificationRouting";
++const INVALID_PRIORITY: &str = r#"Invalid option: expected one of "low"|"medium"|"high"|"urgent""#;
++const OWNER_UNRESOLVED: &str = "no Factory session row names its owner";
++const ORG_UNRESOLVED: &str = "its owner's organization is unresolved";
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Priority {
++    Low,
++    Medium,
++    High,
++    Urgent,
++}
++
++impl Priority {
++    const DEFAULT: Self = Self::Medium;
++
++    const fn as_str(self) -> &'static str {
++        match self {
++            Self::Low => "low",
++            Self::Medium => "medium",
++            Self::High => "high",
++            Self::Urgent => "urgent",
++        }
++    }
++}
++
++#[derive(Debug, PartialEq, Eq)]
++pub(super) struct Input {
++    pub source: String,
++    pub kind: String,
++    pub summary: String,
++    pub priority: Option<Priority>,
++    pub payload: Option<Value>,
++    pub source_id: Option<String>,
++    pub dedupe_key: Option<String>,
++    pub coalesce_key: Option<String>,
++    pub attributes: Option<Value>,
++    pub metadata: Option<Value>,
++}
++
++impl Input {
++    fn priority(&self) -> Priority {
++        self.priority.unwrap_or(Priority::DEFAULT)
++    }
++}
++
++type Issues = Vec<Value>;
++
++fn issue(field: &str, message: impl std::fmt::Display) -> Value {
++    json!({"field":field,"message":message.to_string()})
++}
++
++fn kind_issue(field: &str, expected: &str, value: &Value) -> Value {
++    issue(
++        field,
++        format!(
++            "Invalid input: expected {expected}, received {}",
++            json_kind(value)
++        ),
++    )
++}
++
++fn read_string(
++    body: &Map<String, Value>,
++    field: &str,
++    required: bool,
++    issues: &mut Issues,
++) -> Option<String> {
++    match body.get(field) {
++        None if required => {
++            issues.push(issue(
++                field,
++                "Invalid input: expected string, received undefined",
++            ));
++            None
++        }
++        None => None,
++        Some(Value::String(text)) => Some(text.clone()),
++        Some(value) => {
++            issues.push(kind_issue(field, "string", value));
++            None
++        }
++    }
++}
++
++fn read_record(body: &Map<String, Value>, field: &str, issues: &mut Issues) -> Option<Value> {
++    match body.get(field) {
++        None => None,
++        Some(value @ Value::Object(_)) => Some(value.clone()),
++        Some(value) => {
++            issues.push(kind_issue(field, "record", value));
++            None
++        }
++    }
++}
++
++pub(super) fn parse(body: Option<&Value>) -> Result<Input, Issues> {
++    let Some(Value::Object(body)) = body else {
++        return Err(vec![issue(
++            "root",
++            format!(
++                "Invalid input: expected object, received {}",
++                body.map_or("undefined", json_kind)
++            ),
++        )]);
++    };
++    let mut issues = Vec::new();
++    let source = read_string(&body, "source", true, &mut issues);
++    let kind = read_string(&body, "kind", true, &mut issues);
++    let summary = read_string(&body, "summary", true, &mut issues);
++    let priority = match body.get("priority") {
++        None => Some(None),
++        Some(Value::String(text)) => match text.as_str() {
++            "low" => Some(Some(Priority::Low)),
++            "medium" => Some(Some(Priority::Medium)),
++            "high" => Some(Some(Priority::High)),
++            "urgent" => Some(Some(Priority::Urgent)),
++            _ => None,
++        },
++        Some(_) => None,
++    };
++    if priority.is_none() {
++        issues.push(issue("priority", INVALID_PRIORITY));
++    }
++    let payload = body.get("payload").cloned();
++    let source_id = read_string(&body, "sourceId", false, &mut issues);
++    let dedupe_key = read_string(&body, "dedupeKey", false, &mut issues);
++    let coalesce_key = read_string(&body, "coalesceKey", false, &mut issues);
++    let attributes = read_record(&body, "attributes", &mut issues);
++    let metadata = read_record(&body, "metadata", &mut issues);
++    let (Some(source), Some(kind), Some(summary)) = (source, kind, summary) else {
++        return Err(issues);
++    };
++    if !issues.is_empty() {
++        return Err(issues);
++    }
++    Ok(Input {
++        source,
++        kind,
++        summary,
++        priority: priority.flatten(),
++        payload,
++        source_id,
++        dedupe_key,
++        coalesce_key,
++        attributes,
++        metadata,
++    })
++}
++
++pub(super) fn caller_metadata(metadata: Option<Value>) -> Option<Value> {
++    let Value::Object(mut map) = metadata? else {
++        return None;
++    };
++    map.remove(ROUTING_KEY);
++    Some(Value::Object(map))
++}
++
++pub(super) struct Target {
++    pub resource: String,
++    pub thread: String,
++}
++
++enum Wake {
++    Refused {
++        session: String,
++        reason: &'static str,
++    },
++    Run,
++}
++
++pub(super) async fn resolve(
++    registry: &Registry,
++    storage: &ProjectReads,
++    session_id: &str,
++) -> Result<Option<Target>, CreateError> {
++    let integrations = integrations(storage);
++    let live = registry.resource_for(session_id).await;
++    let resource = guarded_session_resource_with_live(
++        &storage.pool,
++        session_id,
++        integrations,
++        live.as_deref(),
++    )
++    .await?
++    .ok_or(CreateError::Denied)?;
++    let thread = sqlx::query_scalar::<_, String>(
++        r#"SELECT id FROM mastra_threads
++        WHERE "resourceId" = $1 AND (id = $2 OR metadata->>'factorySessionId' = $2)
++        ORDER BY (id = $2) DESC LIMIT 1"#,
++    )
++    .bind(&resource)
++    .bind(session_id)
++    .fetch_optional(&storage.pool)
++    .await?;
++    let Some(thread) = thread else {
++        return Ok(None);
++    };
++    model_context::check_authority(
++        &storage.pool,
++        LOCAL,
++        model_context::Address {
++            session: session_id,
++            resource: &resource,
++            thread: &thread,
++        },
++        integrations,
++    )
++    .await??;
++    Ok(Some(Target { resource, thread }))
++}
++
++async fn wake(pool: &PgPool, target: &Target) -> Result<Wake, sqlx::Error> {
++    let stamp = sqlx::query_scalar::<_, Option<String>>(
++        r#"SELECT metadata->>'factorySessionId' FROM mastra_threads WHERE id = $1"#,
++    )
++    .bind(&target.thread)
++    .fetch_one(pool)
++    .await?;
++    let mut candidates = Vec::with_capacity(3);
++    if let Some(stamp) = stamp.filter(|stamp| !stamp.is_empty()) {
++        candidates.push(stamp);
++    }
++    candidates.push(target.thread.clone());
++    if !target.resource.is_empty() {
++        candidates.push(target.resource.clone());
++    }
++    for candidate in candidates {
++        let row = sqlx::query_scalar::<_, (Option<String>,)>(
++            r#"SELECT org_id FROM source_control_sessions WHERE session_id = $1 LIMIT 1"#,
++        )
++        .bind(&candidate)
++        .fetch_optional(pool)
++        .await?;
++        let Some((org,)) = row else {
++            continue;
++        };
++        return Ok(if org.is_some_and(|org| !org.trim().is_empty()) {
++            Wake::Run
++        } else {
++            Wake::Refused {
++                session: candidate,
++                reason: ORG_UNRESOLVED,
++            }
++        });
++    }
++    Ok(Wake::Refused {
++        session: target.thread.clone(),
++        reason: OWNER_UNRESOLVED,
++    })
++}
++
++fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
++    if storage.integrations.contains(&"gitlab") {
++        &["github", "gitlab"]
++    } else {
++        &["github"]
++    }
++}
++
++const NATIVE_ROUTE_UNAVAILABLE: &str = "native_route_unavailable";
++
++pub(super) async fn send(
++    registry: &Registry,
++    storage: &ProjectReads,
++    controller: &str,
++    session_id: &str,
++    body: Option<&Value>,
++    headers: &HeaderMap,
++) -> Response {
++    let input = match parse(body) {
++        Ok(input) => input,
++        Err(issues) => {
++            return native_json(
++                StatusCode::BAD_REQUEST,
++                json!({"error":"Invalid request body","issues":issues}),
++                headers,
++            );
++        }
++    };
++    let controller = hono_decode_component(controller);
++    if controller != "code" {
++        return native_json(
++            StatusCode::NOT_FOUND,
++            controller_not_found(&controller),
++            headers,
++        );
++    }
++    let session_id = hono_decode_component(session_id);
++    let target = match resolve(registry, storage, &session_id).await {
++        Ok(Some(target)) => target,
++        Ok(None) | Err(CreateError::Denied) => {
++            return native_json(
++                StatusCode::NOT_FOUND,
++                session_not_started(&session_id),
++                headers,
++            );
++        }
++        Err(error) => return internal(error, headers),
++    };
++    let refused = match wake(&storage.pool, &target).await {
++        Ok(Wake::Refused { session, reason }) => Some(format!(
++            "Factory session {session} can't be woken as its owner: {reason}."
++        )),
++        Ok(Wake::Run) => None,
++        Err(error) => return internal(CreateError::Database(error), headers),
++    };
++    let notification_id = match create(&storage.pool, &target, &input).await {
++        Ok(id) => id,
++        Err(error) => return internal(CreateError::Database(error), headers),
++    };
++    let Some(refusal) = refused else {
++        tracing::info!(
++            %notification_id,
++            "controller notification awaits a native controller run"
++        );
++        return native_json(
++            StatusCode::NOT_IMPLEMENTED,
++            json!({"error": NATIVE_ROUTE_UNAVAILABLE}),
++            headers,
++        );
++    };
++    if let Err(error) = refuse_delivery(&storage.pool, &target, &notification_id, &refusal).await {
++        return internal(CreateError::Database(error), headers);
++    }
++    native_json(
++        StatusCode::OK,
++        json!({
++            "accepted": false,
++            "notificationId": notification_id,
++            "decision": "defer",
++        }),
++        headers,
++    )
++}
++
++const MAX_DELIVERY_ATTEMPTS: i64 = 5;
++
++async fn refuse_delivery(
++    pool: &PgPool,
++    target: &Target,
++    notification_id: &str,
++    refusal: &str,
++) -> Result<(), sqlx::Error> {
++    sqlx::query(
++        r#"UPDATE mastra_notifications SET "deliverAt" = now(), "lastDeliveryAttemptAt" = now(),
++        "lastDeliveryError" = $3, "deliveryAttempts" = "deliveryAttempts" + 1,
++        status = CASE WHEN "deliveryAttempts" + 1 >= $4 THEN 'failed' ELSE status END
++        WHERE "threadId" = $1 AND id = $2"#,
++    )
++    .bind(&target.thread)
++    .bind(notification_id)
++    .bind(refusal)
++    .bind(MAX_DELIVERY_ATTEMPTS)
++    .execute(pool)
++    .await?;
++    Ok(())
++}
++
++async fn create(pool: &PgPool, target: &Target, input: &Input) -> Result<String, sqlx::Error> {
++    let mut tx = pool.begin().await?;
++    let id = match coalescable(&mut tx, target, input).await? {
++        Some(id) => {
++            merge(&mut tx, &target.thread, &id, input).await?;
++            id
++        }
++        None => insert(&mut tx, target, input).await?,
++    };
++    tx.commit().await?;
++    Ok(id)
++}
++
++async fn merge(
++    tx: &mut PgConnection,
++    thread: &str,
++    id: &str,
++    input: &Input,
++) -> Result<(), sqlx::Error> {
++    sqlx::query(
++        r#"UPDATE mastra_notifications SET summary = $3,
++        payload = COALESCE($4::jsonb, payload),
++        priority = $5,
++        attributes = CASE WHEN $6::jsonb IS NULL THEN attributes
++            ELSE COALESCE(attributes, '{}'::jsonb) || $6::jsonb END,
++        metadata = CASE WHEN $7::jsonb IS NULL THEN metadata
++            ELSE COALESCE(metadata, '{}'::jsonb) || $7::jsonb END,
++        "updatedAt" = now(),
++        "coalescedCount" = "coalescedCount" + 1
++        WHERE "threadId" = $1 AND id = $2"#,
++    )
++    .bind(thread)
++    .bind(id)
++    .bind(&input.summary)
++    .bind(input.payload.clone().map(sqlx::types::Json))
++    .bind(input.priority().as_str())
++    .bind(input.attributes.clone().map(sqlx::types::Json))
++    .bind(caller_metadata(input.metadata.clone()).map(sqlx::types::Json))
++    .execute(&mut *tx)
++    .await?;
++    Ok(())
++}
++
++async fn insert(
++    tx: &mut PgConnection,
++    target: &Target,
++    input: &Input,
++) -> Result<String, sqlx::Error> {
++    Ok(sqlx::query_scalar::<_, String>(
++        r#"INSERT INTO mastra_notifications ("threadId", id, source, kind, priority, status, summary,
++        payload, "resourceId", "agentId", "sourceId", "dedupeKey", "coalesceKey", "coalescedCount", attributes,
++        "createdAt", "updatedAt", "deliveryAttempts", metadata)
++        VALUES ($1, gen_random_uuid()::text, $2, $3, $4, 'pending', $5, $6, $7, $8, $9, $10, $11, 1, $12,
++        now(), now(), 0, $13)
++        RETURNING id"#,
++    )
++    .bind(&target.thread)
++    .bind(&input.source)
++    .bind(&input.kind)
++    .bind(input.priority().as_str())
++    .bind(&input.summary)
++    .bind(input.payload.clone().map(sqlx::types::Json))
++    .bind(&target.resource)
++    .bind(AGENT_ID)
++    .bind(input.source_id.as_deref())
++    .bind(input.dedupe_key.as_deref())
++    .bind(input.coalesce_key.as_deref())
++    .bind(input.attributes.clone().map(sqlx::types::Json))
++    .bind(caller_metadata(input.metadata.clone()).map(sqlx::types::Json))
++    .fetch_one(&mut *tx)
++    .await?)
++}
++
++async fn coalescable(
++    tx: &mut PgConnection,
++    target: &Target,
++    input: &Input,
++) -> Result<Option<String>, sqlx::Error> {
++    if input.dedupe_key.is_none() && input.coalesce_key.is_none() {
++        return Ok(None);
++    }
++    Ok(sqlx::query_scalar::<_, String>(r#"SELECT id FROM mastra_notifications
++        WHERE "threadId" = $1 AND source = $2 AND kind = $3 AND status = 'pending'
++          AND (("agentId" = $4::text) OR ("agentId" IS NULL AND $4::text IS NULL))
++          AND (("resourceId" = $5::text) OR ("resourceId" IS NULL AND $5::text IS NULL))
++          AND (($6::text IS NOT NULL AND "dedupeKey" = $6::text) OR ($7::text IS NOT NULL AND "coalesceKey" = $7::text))
++        ORDER BY "updatedAt" DESC LIMIT 1 FOR UPDATE"#)
++        .bind(&target.thread)
++        .bind(&input.source)
++        .bind(&input.kind)
++        .bind(AGENT_ID)
++        .bind(&target.resource)
++        .bind(input.dedupe_key.as_deref())
++        .bind(input.coalesce_key.as_deref())
++        .fetch_optional(&mut *tx)
++        .await?)
++}
++
++fn internal(error: CreateError, headers: &HeaderMap) -> Response {
++    tracing::error!(%error, "controller notification storage failed");
++    native_json(
++        StatusCode::INTERNAL_SERVER_ERROR,
++        json!({"error":"error sending controller notification"}),
++        headers,
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const ORIGINAL: &str = include_str!("controller-notifications-glm-original.json");
++    const PREFIXES: [&str; 6] = [
++        "malformed_",
++        "attached_",
++        "dedupe_",
++        "coalesce_",
++        "full_",
++        "reserved_",
++    ];
++
++    fn original_requests() -> Result<Vec<Value>, serde_json::Error> {
++        let fixture: Value = serde_json::from_str(ORIGINAL)?;
++        Ok(fixture["idle"]["requests"]
++            .as_array()
++            .cloned()
++            .unwrap_or_default()
++            .into_iter()
++            .filter(|request| {
++                request["name"]
++                    .as_str()
++                    .is_some_and(|name| PREFIXES.iter().any(|prefix| name.starts_with(prefix)))
++            })
++            .collect())
++    }
++
++    fn native(input: &Value) -> Result<Input, Issues> {
++        if let Some(text) = input.as_str() {
++            return match serde_json::from_str::<Value>(text) {
++                Ok(decoded) => parse(Some(&decoded)),
++                Err(_) => parse(None),
++            };
++        }
++        parse(Some(input))
++    }
++
++    #[test]
++    fn body_validation_matches_original_for_every_captured_request()
++    -> Result<(), Box<dyn std::error::Error>> {
++        let requests = original_requests()?;
++        assert!(requests.len() >= 27, "fixture carries {}", requests.len());
++        for request in &requests {
++            let name = request["name"].as_str().unwrap_or_default();
++            let expected = &request["body"]["issues"];
++            if name == "malformed_invalid_json" {
++                assert_eq!(
++                    expected[0]["field"], "body",
++                    "raw JSON parse errors belong to the body reader, not this module"
++                );
++                continue;
++            }
++            match native(&request["input"]) {
++                Ok(_) => {
++                    assert!(
++                        expected.is_null(),
++                        "{name}: original rejected with {expected}"
++                    );
++                    assert!(
++                        matches!(request["status"].as_u64(), Some(200 | 404)),
++                        "{name}: status {}",
++                        request["status"]
++                    );
++                }
++                Err(issues) => {
++                    assert_eq!(request["status"], 400, "{name}: original accepted");
++                    assert_eq!(Value::Array(issues), *expected, "{name}");
++                }
++            }
++        }
++        Ok(())
++    }
++
++    #[test]
++    fn stored_priority_matches_sent_priority_or_medium_default()
++    -> Result<(), Box<dyn std::error::Error>> {
++        let fixture: Value = serde_json::from_str(ORIGINAL)?;
++        let requests = original_requests()?;
++        for record in fixture["idle"]["records"]
++            .as_array()
++            .cloned()
++            .unwrap_or_default()
++        {
++            let summary = record["summary"].as_str().unwrap_or_default();
++            let Some(sent) = requests
++                .iter()
++                .find(|request| request["input"]["summary"] == summary)
++            else {
++                continue;
++            };
++            let priority = match native(&sent["input"]) {
++                Ok(parsed) => parsed.priority(),
++                Err(issues) => return Err(format!("{summary}: rejected with {issues:?}").into()),
++            };
++            assert_eq!(record["priority"], priority.as_str(), "{summary}");
++        }
++        Ok(())
++    }
++
++    #[test]
++    fn reserved_routing_key_is_stripped_from_caller_metadata()
++    -> Result<(), Box<dyn std::error::Error>> {
++        let requests = original_requests()?;
++        let request = requests
++            .iter()
++            .find(|request| request["name"] == "reserved_routing_metadata")
++            .ok_or("fixture lacks reserved_routing_metadata")?;
++        let parsed = native(&request["input"])
++            .map_err(|issues| format!("routing metadata rejected with {issues:?}"))?;
++        let fixture: Value = serde_json::from_str(ORIGINAL)?;
++        let stored = fixture["idle"]["records"]
++            .as_array()
++            .cloned()
++            .unwrap_or_default()
++            .into_iter()
++            .find(|record| record["summary"] == "routing spoof")
++            .ok_or("fixture lacks the routing spoof record")?;
++        assert_eq!(
++            caller_metadata(parsed.metadata),
++            stored["metadata"].as_object().cloned().map(Value::Object)
++        );
++        Ok(())
++    }
++
++    async fn stored(pool: &PgPool, thread: &str) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
++        let text = sqlx::query_scalar::<_, String>(
++            r#"SELECT COALESCE(json_agg(json_build_object(
++                'threadId',"threadId",'source',source,'kind',kind,'priority',priority,'status',status,
++                'summary',summary,'payload',payload,'resourceId',"resourceId",'agentId',"agentId",
++                'sourceId',"sourceId",'dedupeKey',"dedupeKey",'coalesceKey',"coalesceKey",
++                'coalescedCount',"coalescedCount",'attributes',attributes,'metadata',metadata,
++                'deliveryReason',"deliveryReason",'deliveryAttempts',"deliveryAttempts",
++                'lastDeliveryError',"lastDeliveryError",'hasDeliverAt',("deliverAt" IS NOT NULL))
++                ORDER BY "createdAt", id),'[]'::json)::text
++                FROM mastra_notifications WHERE "threadId" = $1"#,
++        )
++        .bind(thread)
++        .fetch_one(pool)
++        .await?;
++        Ok(serde_json::from_str(&text)?)
++    }
++
++    #[tokio::test]
++    #[ignore = "needs the disposable ORIGINAL schema: REPLAY_DATABASE_URL"]
++    async fn stored_rows_match_original_after_replay() -> Result<(), Box<dyn std::error::Error>> {
++        let url = std::env::var("REPLAY_DATABASE_URL")?;
++        let pool = PgPool::connect(&url).await?;
++        let fixture: Value = serde_json::from_str(ORIGINAL)?;
++        let target = Target {
++            resource: "local".to_owned(),
++            thread: "glm-notif-thread".to_owned(),
++        };
++        let expected: Vec<Value> = fixture["idle"]["records"]
++            .as_array()
++            .cloned()
++            .unwrap_or_default()
++            .into_iter()
++            .map(|record| {
++                let mut record = record;
++                record.as_object_mut().map(|map| {
++                    for key in [
++                        "id",
++                        "hasDeliveredAt",
++                        "hasSummaryAt",
++                        "hasDeliveredSignalId",
++                        "hasSummarySignalId",
++                    ] {
++                        map.remove(key);
++                    }
++                });
++                record
++            })
++            .collect();
++        sqlx::query("DELETE FROM mastra_notifications WHERE \"threadId\" = $1")
++            .bind(&target.thread)
++            .execute(&pool)
++            .await?;
++        for request in original_requests()? {
++            if request["status"] != 200 {
++                continue;
++            }
++            let input = native(&request["input"])
++                .map_err(|issues| format!("replay rejected with {issues:?}"))?;
++            let id = create(&pool, &target, &input).await?;
++            match wake(&pool, &target).await? {
++                Wake::Refused { session, reason } => {
++                    let refusal =
++                        format!("Factory session {session} can't be woken as its owner: {reason}.");
++                    refuse_delivery(&pool, &target, &id, &refusal).await?;
++                }
++                Wake::Run => {}
++            }
++        }
++        let actual = stored(&pool, &target.thread).await?;
++        let differences: Vec<String> = actual
++            .iter()
++            .zip(&expected)
++            .filter(|(native, original)| native != original)
++            .map(|(native, original)| {
++                format!("{}: native {native} original {original}", native["summary"])
++            })
++            .collect();
++        assert!(
++            differences.is_empty() && actual.len() == expected.len(),
++            "{} rows native vs {} original\n{}",
++            actual.len(),
++            expected.len(),
++            differences.join("\n")
++        );
++        Ok(())
++    }
++}
