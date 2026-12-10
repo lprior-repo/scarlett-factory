@@ -1,6 +1,7 @@
 # Slice 03: approved tool execution
 
 - Implementation commit: `a7b6f374`
+- Review follow-up: `38b2b40f` (loopback content matcher) plus the docs commit that records it.
 - Parent and stack base: `fc8c5455` (slice 02 tip)
 - Fetched `origin/main`: `a42778ba` (2026-12-10); ancestor of this branch, no rebase required.
 - Worktree: `/home/lewis/src/isoloated/slice-03-approved-tool`, branch `slice/03-approved-tool`
@@ -28,10 +29,11 @@
 - The tool ran under the slice 01 jail (`SCARLETT_SANDBOX_WORKTREE`/`SCARLETT_SANDBOX_TEMP` set, `factory-sandbox` bwrap supervisor): the stdout is real `cargo test --locked --offline` output for `approved_tool_fixture`, no unsandboxed fallback.
 - No `output-denied` row: the lab's refusal-leak count was 0.
 - Adversarial break: `cp -r` of the worktree to `/tmp/slice-03-break`, `sed` the approval body to `false`, run with `LAB=/tmp/slice-03-break-lab SCARLETT_REPLAY_PORT=4535 SCARLETT_REPLAY_PG_PORT=55445`. Decisive failure: `assert_durable_row` and `assert_row_after_restart` both fail with `RowContainsMissing { text: "test result: ok", rows: 3 }`; the tool part is `state: "output-denied"`, the lab's refusal-leak count is 1, and the lab exits 1. Temp copies removed afterwards.
+- Content-matcher break: rsync the worktree to `/tmp/slice03-novtool` (excluding `.git` and `target/`), remove `chat.extend(tool_rows)` from `rust/factory-turn/src/controller_turn.rs`, rebuild `dev` into `/tmp/slice03-novtool-target`, and run the lab with `LAB=/tmp/slice03-novtool-lab2 SCARLETT_REPLAY_PORT=4539 SCARLETT_REPLAY_PG_PORT=55449`. The tool still runs (`tool_start` and `tool_end` receipts show `test result: ok`), but the follow-up provider request carries no tool result, so `x2_turn_final_text.jsonl`'s `matchContains` is unsatisfied and loopback answers 404 `fixture_not_found`. The Rig stream error propagates through `step(...)?` out of the controller run, and the turn handler (`rust/parity/factory-controller-turn.rs:249-252`, included as `mod turn` from `factory-mastra-api-agent-controller.rs`) emits `error` and `agent_end` with `reason: "error"`, bypassing `persist_rows`. Report `passed: false`, lab exit 1; `assert_durable_row` and `assert_row_after_restart` both fail with `RowMissing` (zero rows for thread `slice03`). Temp copy, target, and labs removed afterwards.
 
 ## Review
 
-- Independent 3090 review of implementation `a7b6f374`: `APPROVE`. One observability flag: the shipped replay did not tie the second provider request to the tool output (an independent recording proxy proved the tool message was sent, but the fixture would still have answered without it). Addressed by the `matchContains` fixture and loopback test; a focused re-check is pending.
+- Independent 3090 review of implementation `a7b6f374`: `APPROVE`. One observability flag: the shipped replay did not tie the second provider request to the tool output (an independent recording proxy proved the tool message was sent, but the fixture would still have answered without it). Addressed by the `matchContains` fixture and loopback test (`38b2b40f`); focused re-check dispatched to the 3090 reviewer pool on diff `457c361c..HEAD`, verdict pending.
 
 ## Known boundaries
 
