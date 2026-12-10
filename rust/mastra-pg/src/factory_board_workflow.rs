@@ -1,4 +1,5 @@
-//! The Factory board's single, repeating phase step using legacy workflow snapshots.
+use ::factory_board_workflow::RunStore;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::error::Error;
 
@@ -296,4 +297,94 @@ fn suspended_result(snapshot: Value) -> Result<Value, FactoryBoardWorkflowError>
         "runId": run_id, "status": SUSPENDED, "steps": steps, "input": input,
         "stepExecutionPath": [], "suspended": [["phase"]], "suspendPayload": { "phase": {} },
     }))
+}
+
+pub struct WorkflowRunStore<'a> {
+    workflow: &'a FactoryBoardWorkflow<'a>,
+    owner_id: &'a str,
+    clock: &'a AtomicU64,
+    input_counter: &'a AtomicU64,
+}
+
+impl<'a> WorkflowRunStore<'a> {
+    pub fn new(
+        workflow: &'a FactoryBoardWorkflow<'a>,
+        owner_id: &'a str,
+        clock: &'a AtomicU64,
+        input_counter: &'a AtomicU64,
+    ) -> Self {
+        Self {
+            workflow,
+            owner_id,
+            clock,
+            input_counter,
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.clock.fetch_add(1, Ordering::SeqCst)
+    }
+}
+
+fn run_item(run_id: &str) -> Result<&str, String> {
+    run_id
+        .strip_prefix("factory-board:")
+        .ok_or_else(|| format!("run id is not a board run: {run_id}"))
+}
+
+fn block_on_async<F>(future: F) -> F::Output
+where
+    F: Future,
+{
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(future))
+}
+
+impl RunStore for WorkflowRunStore<'_> {
+    fn get(&self, run_id: &str) -> Result<Option<Value>, String> {
+        let item = run_item(run_id)?;
+        let snapshot =
+            block_on_async(self.workflow.load(item)).map_err(|e| e.to_string())?;
+        Ok(snapshot.and_then(|snapshot| {
+            snapshot
+                .pointer("/context/phase/payload")
+                .cloned()
+        }))
+    }
+
+    fn put(&self, run_id: &str, payload: Value) -> Result<(), String> {
+        let item = run_item(run_id)?;
+        let state = RunState::deserialize(&payload).map_err(|e| e.to_string())?;
+        block_on_async(async {
+            match self.workflow.load(item).await.map_err(|e| e.to_string())? {
+                None => {
+                    self.workflow
+                        .start_if_missing(item, self.owner_id, &state, || self.now())
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                Some(_) => {
+                    let input_id = format!(
+                        "board-input-{}",
+                        self.input_counter.fetch_add(1, Ordering::SeqCst)
+                    );
+                    self.workflow
+                        .resume(
+                            item,
+                            self.owner_id,
+                            &input_id,
+                            || self.now(),
+                            async move |_, _, _, _| Ok(Some(state)),
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn delete(&self, run_id: &str) -> Result<(), String> {
+        let item = run_item(run_id)?;
+        block_on_async(self.workflow.delete(item, self.owner_id)).map_err(|e| e.to_string())
+    }
 }
