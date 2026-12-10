@@ -15,6 +15,8 @@ pub enum ReplayError {
     IntakeRequest { message: String },
     #[error("intake returned status {status}")]
     IntakeStatus { status: u16 },
+    #[error("prepare returned status {status}")]
+    PrepareStatus { status: u16 },
     #[error("no SSE stream available: {message}")]
     StreamUnavailable { message: String },
     #[error("SSE stream failed: {message}")]
@@ -31,4 +33,14 @@ pub enum ReplayError {
     Stop { message: String },
     #[error("http client build failed: {message}")]
     Client { message: String },
+    #[error("approval request failed: {message}")]
+    Approval { message: String },
+    #[error("approval returned status {status}")]
+    ApprovalStatus { status: u16 },
+    #[error("read request failed: {message}")]
+    ReadApi { message: String },
+    #[error("read returned status {status}")]
+    ReadStatus { status: u16 },
+    #[error("read payload diverged: {message}")]
+    ReadDiverged { message: String },
 }

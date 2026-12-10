@@ -11,6 +11,7 @@ use crate::plan::ReplayPlan;
 pub enum StepKind {
     StartServer,
     WaitReady,
+    PrepareSession,
     PostIntake,
     ReadSse,
     AssertToolCallEvent,
@@ -19,6 +20,11 @@ pub enum StepKind {
     RestartServer,
     WaitReadyAfterRestart,
     AssertRowAfterRestart,
+    ReadSseUntilApproval,
+    PostApproval,
+    ReadSseToEnd,
+    ReadApiBeforeRestart,
+    AssertReadAfterRestart,
 }
 
 pub const ALL_STEPS: &[StepKind] = &[
@@ -39,6 +45,7 @@ impl StepKind {
         match self {
             StepKind::StartServer => "start_server",
             StepKind::WaitReady => "wait_ready",
+            StepKind::PrepareSession => "prepare_session",
             StepKind::PostIntake => "post_intake",
             StepKind::ReadSse => "read_sse",
             StepKind::AssertToolCallEvent => "assert_tool_call_event",
@@ -47,6 +54,11 @@ impl StepKind {
             StepKind::RestartServer => "restart_server",
             StepKind::WaitReadyAfterRestart => "wait_ready_after_restart",
             StepKind::AssertRowAfterRestart => "assert_row_after_restart",
+            StepKind::ReadSseUntilApproval => "read_sse_until_approval",
+            StepKind::PostApproval => "post_approval",
+            StepKind::ReadSseToEnd => "read_sse_to_end",
+            StepKind::ReadApiBeforeRestart => "read_api_before_restart",
+            StepKind::AssertReadAfterRestart => "assert_read_after_restart",
         }
     }
 }
@@ -67,12 +79,42 @@ pub enum StepOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Receipt {
-    ServerStarted { pid: u32, command: Vec<String> },
-    Ready { status: u16, attempts: u32 },
-    IntakePost { status: u16, request_body: Value },
-    SseEvent { name: String, data: String },
-    DurableRow { sql: String, rows: Vec<Value> },
-    ServerRestarted { stopped_pid: u32, pid: u32 },
+    ServerStarted {
+        pid: u32,
+        command: Vec<String>,
+    },
+    Ready {
+        status: u16,
+        attempts: u32,
+    },
+    PreparePost {
+        status: u16,
+        request_body: serde_json::Value,
+    },
+    IntakePost {
+        status: u16,
+        request_body: Value,
+    },
+    SseEvent {
+        name: String,
+        data: String,
+    },
+    DurableRow {
+        sql: String,
+        rows: Vec<Value>,
+    },
+    ServerRestarted {
+        stopped_pid: u32,
+        pid: u32,
+    },
+    ApprovalPost {
+        status: u16,
+        request_body: Value,
+    },
+    ApiRead {
+        path: String,
+        body: Value,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -21,7 +21,16 @@ struct Setup {
     ready_timeout_ms: Option<u64>,
     ready_poll_ms: Option<u64>,
     stream_timeout_ms: Option<u64>,
+    row_wait_ms: Option<u64>,
     intake_body: Option<Value>,
+    prepare_path: Option<String>,
+    prepare_body: Option<Value>,
+    stream_path: Option<String>,
+    approval_path: Option<String>,
+    approval_body: Option<Value>,
+    read_path: Option<String>,
+    stream_end_type: Option<String>,
+    approval_request_type: Option<String>,
 }
 
 fn setup() -> Result<Setup, String> {
@@ -39,7 +48,16 @@ fn setup() -> Result<Setup, String> {
         ready_timeout_ms: None,
         ready_poll_ms: None,
         stream_timeout_ms: None,
+        row_wait_ms: None,
         intake_body: None,
+        prepare_path: None,
+        prepare_body: None,
+        stream_path: None,
+        approval_path: None,
+        approval_body: None,
+        read_path: None,
+        stream_end_type: None,
+        approval_request_type: None,
     };
     let mut index = 0;
     while index < args.len() {
@@ -65,7 +83,16 @@ fn setup() -> Result<Setup, String> {
             "--ready-timeout-ms" => setup.ready_timeout_ms = Some(parse_u64(flag, value)?),
             "--ready-poll-ms" => setup.ready_poll_ms = Some(parse_u64(flag, value)?),
             "--stream-timeout-ms" => setup.stream_timeout_ms = Some(parse_u64(flag, value)?),
+            "--row-wait-ms" => setup.row_wait_ms = Some(parse_u64(flag, value)?),
             "--intake-body" => setup.intake_body = Some(parse_json(flag, value)?),
+            "--prepare-path" => setup.prepare_path = Some(value.clone()),
+            "--prepare-body" => setup.prepare_body = Some(parse_json(flag, value)?),
+            "--stream-path" => setup.stream_path = Some(value.clone()),
+            "--approval-path" => setup.approval_path = Some(value.clone()),
+            "--approval-body" => setup.approval_body = Some(parse_json(flag, value)?),
+            "--read-path" => setup.read_path = Some(value.clone()),
+            "--stream-end-type" => setup.stream_end_type = Some(value.clone()),
+            "--approval-request-type" => setup.approval_request_type = Some(value.clone()),
             other => return Err(format!("unknown flag: {other}")),
         }
         index += 2;
@@ -109,8 +136,35 @@ fn apply_overrides(plan: &mut ReplayPlan, setup: &Setup) {
     if let Some(value) = setup.stream_timeout_ms {
         plan.stream_timeout_ms = value;
     }
+    if let Some(value) = setup.row_wait_ms {
+        plan.row_wait_ms = value;
+    }
     if let Some(value) = &setup.intake_body {
         plan.intake_body = value.clone();
+    }
+    if let Some(value) = &setup.prepare_path {
+        plan.prepare_path = Some(value.clone());
+    }
+    if let Some(value) = &setup.prepare_body {
+        plan.prepare_body = Some(value.clone());
+    }
+    if let Some(value) = &setup.stream_path {
+        plan.stream_path = Some(value.clone());
+    }
+    if let Some(value) = &setup.approval_path {
+        plan.approval_path = Some(value.clone());
+    }
+    if let Some(value) = &setup.approval_body {
+        plan.approval_body = Some(value.clone());
+    }
+    if let Some(value) = &setup.read_path {
+        plan.read_path = Some(value.clone());
+    }
+    if let Some(value) = &setup.stream_end_type {
+        plan.stream_end_type = value.clone();
+    }
+    if let Some(value) = &setup.approval_request_type {
+        plan.approval_request_type = value.clone();
     }
 }
 

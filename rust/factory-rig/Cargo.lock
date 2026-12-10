@@ -238,6 +238,7 @@ version = "0.1.0"
 dependencies = [
  "factory-sandbox",
  "factory-turn",
+ "futures",
  "rig-core",
  "serde",
  "serde_json",

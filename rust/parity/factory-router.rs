@@ -1648,6 +1648,9 @@ pub fn router(
         .layer(Extension(Arc::new(
             factory_mastra_api_agent_controller::Registry::new(shutdown),
         )))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_agent_controller::TurnRuntime::from_env(projects.pool.clone()),
+        )))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(Extension(projects))

@@ -25,6 +25,8 @@ impl MatchSpec {
 pub struct FixtureEntry {
     match_spec: MatchSpec,
     response: FixtureResponse,
+    times: Option<usize>,
+    delay_ms: u64,
 }
 
 impl FixtureEntry {
@@ -34,6 +36,10 @@ impl FixtureEntry {
 
     pub fn response(&self) -> &FixtureResponse {
         &self.response
+    }
+
+    pub fn delay_ms(&self) -> u64 {
+        self.delay_ms
     }
 
     fn model(&self) -> Option<&str> {
@@ -68,6 +74,10 @@ pub struct Fixtures {
 struct RawEntry {
     #[serde(rename = "match", default)]
     match_spec: MatchSpec,
+    #[serde(default)]
+    times: Option<usize>,
+    #[serde(default, rename = "delayMs")]
+    delay_ms: u64,
     response: RawResponse,
 }
 
@@ -170,6 +180,32 @@ impl Fixtures {
         self.entries.iter().find(|entry| entry.matches(request))
     }
 
+    /// The first entry matching `request` that still has uses left, taking
+    /// one use from `used` (a per-entry consumed count).
+    pub fn find_taking(&self, request: &Value, used: &mut [usize]) -> Option<usize> {
+        let index = self.entries.iter().enumerate().position(|(index, entry)| {
+            entry.matches(request) && entry.times.is_none_or(|times| used[index] < times)
+        })?;
+        used[index] += 1;
+        Some(index)
+    }
+
+    pub fn response_at(&self, index: usize) -> &FixtureResponse {
+        &self.entries[index].response
+    }
+
+    pub fn delay_at(&self, index: usize) -> u64 {
+        self.entries[index].delay_ms
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn entry_count(&self) -> usize {
         self.entries.len()
     }
@@ -190,8 +226,16 @@ fn parse_entry(line: usize, text: &str) -> Result<FixtureEntry, LoopbackError> {
     let raw: RawEntry =
         serde_json::from_str(text).map_err(|source| LoopbackError::FixtureLine { line, source })?;
     let response = raw.response.into_response(line)?;
+    if raw.times == Some(0) {
+        return Err(LoopbackError::FixtureShape {
+            line,
+            message: "times must be at least 1".to_owned(),
+        });
+    }
     Ok(FixtureEntry {
         match_spec: raw.match_spec,
         response,
+        times: raw.times,
+        delay_ms: raw.delay_ms,
     })
 }

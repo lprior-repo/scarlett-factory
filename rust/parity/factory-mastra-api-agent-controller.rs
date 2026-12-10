@@ -62,6 +62,10 @@ mod steer;
 mod active_run;
 #[path = "factory-mastra-api-agent-controller-approval.rs"]
 mod approval;
+#[path = "factory-controller-turn.rs"]
+mod turn;
+
+pub(super) use turn::TurnRuntime;
 
 use std::sync::Arc;
 
@@ -815,6 +819,31 @@ pub(super) async fn handle(
         && let Some(error) = validation_failure(contract, parsed_body.as_ref())
     {
         return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
+    }
+    if parts.method == Method::POST
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "messages",
+        ] = segments.as_slice()
+        && matches!(&original_state, Original::Disabled)
+        && let Some(runtime) = parts.extensions.get::<Arc<turn::TurnRuntime>>().cloned()
+        && runtime.enabled()
+    {
+        return turn::handle_message(
+            &runtime,
+            &registry,
+            &storage,
+            controller,
+            session,
+            parsed_body.as_ref(),
+            &parts.headers,
+        )
+        .await;
     }
     if matches!(parts.method, Method::POST | Method::PUT)
         && let [
