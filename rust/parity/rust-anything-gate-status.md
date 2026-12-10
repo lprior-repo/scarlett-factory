@@ -183,6 +183,50 @@ export RUSTC_WRAPPER=
 cd /home/lewis/src/isoloated/gap-config-providers
 ```
 
+## Intake, voice, and status slice (gap/intake-voice, 2026-12-10)
+
+Measured on the `gap/intake-voice` worktree: `origin/main` `a42778ba` plus one lab commit that repoints the recorded `db_reset` effect at the slice's disposable PostgreSQL port (54347 → 55456). Rust Anything 5.2.0, PostgreSQL 18. The native app creates the pinned schema on first boot, so the replay runs against the recorded empty-database state. The cluster was initialized with `initdb -U factory --auth-local=trust --auth-host=scram-sha-256` and started on `127.0.0.1:55456` with a private socket directory.
+
+```sh
+export CARGO_HOME=/cache/cargo-shared
+export CARGO_TARGET_DIR=/home/lewis/src/scarlett-port-lab/gap-intake-voice-target
+export PGHOST=127.0.0.1 PGPORT=55456 PGUSER=factory PGPASSWORD=factory
+export DATABASE_URL=postgres://factory:factory@127.0.0.1:55456/scarlett_rust_parity
+export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+export FACTORY_STATE_SECRET=scarlett-isolated-recording
+export SCARLETT_PARITY_DISPOSABLE_DB=yes
+export SCARLETT_PARITY_NATIVE_ONLY=yes
+export MASTRA_TELEMETRY_DISABLED=1
+
+cargo build --offline --locked --manifest-path rust/app/Cargo.toml
+mise exec node@20.20.2 -- rust-anything app replay . --build "$CARGO_TARGET_DIR/debug/dev" --port 4547 --json
+```
+
+**Full replay: 129/134 cases passed; 0 cases answered by the original (fallback rate 0.0%).** No recorded case targets the intake, voice, or status routes, so this slice is verified by the embedded parity suites rather than replay cases.
+
+### Slice routes: native status at `a42778ba`
+
+| Route | Method | Native response | Serving path |
+|---|---|---|---|
+| `/web/intake/label-routes` | GET, PUT | 410 `{"error":"label_routes_removed", ...}` | `factory_intake_catalog.rs::removed_label_routes` |
+| `/web/intake/sources` | GET | native source list, or `{"sources":[],"failures":[]}` when none configured | `factory_intake_catalog.rs::handle`, delegating to `factory_intake_reads::handle` when integrations are configured |
+| `/web/intake/items` | GET | native item page, or `{"items":[],"nextCursor":null,"failures":[]}` | `factory_intake_catalog.rs::handle`, delegating to `factory_intake_reads::handle` when integrations are configured |
+| `/web/voice/transcribe` | POST | native transcription result | `factory_web_voice.rs::transcribe` |
+| `/web/voice/live-session` | POST | native live-session mint | `factory_web_voice.rs::live_session` |
+| `/web/status` | GET | 200 `{"problems":[]}` | `factory_status_voice.rs` |
+
+The intake cursor decode in `factory_intake_reads.rs` reproduces the original `decodeCursor` (lenient base64url, object-of-strings shape, empty and absent cursor accepted). The voice and intake-reads parity suites pin these responses to the recorded originals: `cargo test` passes 317 tests, and `cargo clippy --all-targets -- -D warnings` is clean.
+
+### Remaining replay failures (outside this slice)
+
+| Case | Expected | Got | Cause and owner |
+|---|---|---|---|
+| `factory-ui` | 200 Mastra Studio bytes, `cache-control: no-cache`, `text/html; charset=utf-8` | native welcome HTML, no `cache-control` | Studio SPA slice: the original Studio distribution is not wired into the native server |
+| `luna-mcp-public-url` | 200 discovery JSON | 404 | Luna slice: replay needs the recording lab's MCP authorization-server and public URL settings |
+| `luna-gitlab-access-token-base-url-token-type` | 200 JSON status | HTML fallback | Luna slice: recording used the loopback GitLab fixture |
+| `luna-gitlab-webhook-secret-rejects-invalid-token` | 401 `{"error":"unauthorized","message":"Invalid GitLab webhook token"}` | 404 plain | Luna slice: webhook secret not configured in the replay environment |
+| `luna-github-webhook-secret-rejects-invalid-signature` | 401 `{"error":"unauthorized","message":"Invalid GitHub webhook signature"}` | 401 `{"error":"unauthorized","message":"GitHub webhook secret is not configured"}` | Luna slice: webhook secret not configured in the replay environment |
+
 ## Unit gate checks
 
 20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
