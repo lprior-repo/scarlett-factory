@@ -2,9 +2,11 @@
 
 ## Scope and result
 
-Measured the isolated clone at `4adc15bb859ad2803bf58b496133c106e39710c3` (Rust Anything 5.1.1). The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). No gate configuration was changed, and the shipped app was not modified.
+Measured the isolated worktree at `a42778ba` plus slice commit `ff067386` (Rust Anything 5.2.0). The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). No gate configuration was changed and the shipped app was not modified; `ff067386` only teaches the replay runner the `SCARLETT_REPLAY_PG_PORT` override. `cargo clippy --offline --locked --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings` is clean and `cargo test` for the same manifest reports 317 passed, 0 failed, 19 ignored.
 
-**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched.**
+**Native app replay: PASS, 134/134 cases, fallback rate 0.0.** The factory UI shell, welcome page, native 404s, preflight, health/models/projects, missing-resource JSON, and all four Luna cases match their recorded TOMLs.
+
+**Unit gate: 16/17 checks pass.** `behavior` (and `rust-anything report`) resolve the unit's `index.cjs` JS bridge, which `049d691d` deleted together with the TypeScript original `scripts/review-approval/` when the Velvet workers cut over to Rust; the stale-recording check also skips without the original. The full unit gate — 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out inputs — was last measured at `4adc15b` while the original was present.
 
 **Native app replay: FAIL, 21/128 cases passed; 107/128 failed.** Native-only mode deliberately disables the Node comparison fallback, so unmatched requests reach the native 501 fallback. This app replay result is distinct from the passing per-unit Rust Anything gate. Superseded for HTTP replay by the `gap/projects` slice measurement below.
 
@@ -52,13 +54,11 @@ All 63 project and board cases match their recorded statuses and bodies with no 
 
 ## Exact commands
 
-Run from the clone root (`/home/lewis/.cache/scarlett-rust-anything-gate.rf99aR`):
+Run from the worktree root:
 
 ```sh
 export CARGO_HOME=/cache/cargo-shared
-export CARGO_TARGET_DIR="$HOME/.cache/scarlett-rust-anything-gate-target"
-export TMPDIR="$HOME/.cache/tmp"
-export RUSTC_WRAPPER=
+export CARGO_TARGET_DIR="$HOME/src/scarlett-port-lab/gap-ui-routes-target"
 
 cargo build --offline --locked --manifest-path rust/app/Cargo.toml
 mise exec node@20.20.2 -- rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205
@@ -66,60 +66,63 @@ mise exec node@20.20.2 -- rust-anything log . --json
 mise exec node@20.20.2 -- rust-anything report rust/review-approval-rs --json --out /tmp/scarlett-rust-anything-gate-report
 ```
 
-The native app replay was run inside `bwrap --unshare-net` with a fresh disposable PostgreSQL cluster at `127.0.0.1:54339`; only the synthetic `scarlett_rust_parity` database was reset. Replay environment: `SCARLETT_PARITY_DISPOSABLE_DB=yes`, `DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity`, `PGHOST=127.0.0.1`, `PGPORT=54339`, `PGUSER=factory`, `PGPASSWORD=factory`, `FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=`, `FACTORY_STATE_SECRET=scarlett-isolated-recording`, `SCARLETT_PARITY_NATIVE_ONLY=yes`, `MASTRA_TELEMETRY_DISABLED=1`. The exact replay command inside that isolated environment was:
+The app replay runs inside `bwrap --unshare-net` with a fresh disposable PostgreSQL cluster; `SCARLETT_REPLAY_PG_PORT` selects its port (default `54347`) and the runner rewrites the recorded `db_reset` guard port to match. Replay environment: `SCARLETT_PARITY_DISPOSABLE_DB=yes`, `DATABASE_URL=postgres://factory:factory@127.0.0.1:<port>/scarlett_rust_parity`, `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`, `FACTORY_CREDENTIAL_ENCRYPTION_KEY`, `FACTORY_STATE_SECRET`, `SCARLETT_PARITY_NATIVE_ONLY=yes`, `MASTRA_TELEMETRY_DISABLED=1`, plus the Luna cases' `GITHUB_APP_*`, `GITLAB_*`, `SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes`, `MASTRACODE_PUBLIC_URL=https://factory.example.test/base`, `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=https://auth.example.test`, a synthetic GitHub App key, and a parity-lab GitLab status fixture on `127.0.0.1:43933`. The replay command:
 
 ```sh
-mise exec node@20.20.2 -- rust-anything app replay . --build "$CARGO_TARGET_DIR/debug/dev" --port 43119 --json
+SCARLETT_REPLAY_PG_PORT=55453 bash rust/parity/run-rust-anything-app-replay.sh \
+  --build "$CARGO_TARGET_DIR/debug/dev" --port 4543 \
+  --ui-dist "$REPO/node_modules/mastra/dist/factory" --timeout 120
 ```
 
-The cluster was initialized with `initdb -D "$HOME/.cache/scarlett-rust-anything-gate-pg" -U factory --pwfile=<(printf factory) --auth-local=trust --auth-host=scram-sha-256`, started with `pg_ctl` bound to `127.0.0.1:54339` and a private socket directory, then stopped after replay. An initial replay attempt without the required disposable-DB opt-in was refused by the recorded `db_reset` guard and is not counted as a replay result.
+`--ui-dist` points the app at the bundled Factory UI (`node_modules/mastra/dist/factory`); the recorded `factory-ui` body is that directory's `index.html`. A direct `rust-anything app replay <cases-repo> --build ... --port 4543 --timeout 120 --json` variant, run against a host PostgreSQL cluster with the same environment, produced the identical 134/134 result.
 
 ## Unit gate checks
 
-All checks passed:
+16/17 checks pass on `ff067386` (Rust Anything 5.2.0). The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
 
-| Check | Result | Evidence |
-|---|---|---|
-| fmt | PASS | formatted |
-| clippy | PASS | no warnings |
-| cargo test | PASS | passed |
-| unsafe | PASS | 5 unsafe uses, each with a `// SAFETY:` comment |
-| lockfile | PASS | Cargo.lock matches Cargo.toml |
-| advisories | PASS | no known advisories (cargo-deny) |
-| ported | PASS | no `unimplemented!`, `todo!` or panic-only port body |
-| size | PASS | 66 Rust lines / 18 TypeScript/JavaScript lines (3.7x) |
-| literals | PASS | no recorded values written into the port |
-| runtime | PASS | no program started, library loaded, or external/recording file included |
-| spawns | PASS | port starts no other program |
-| tests | PASS | 2 tests, 2 assertions |
-| error cases | PASS | original fails on purpose nowhere |
-| panics | PASS | no unwrap/expect/panic where the original returns an error |
-| build | PASS | built `rust/review-approval-rs/review_approval_rs.node` |
-| recording | PASS | 289 recorded, unchanged; 289 generated, 0 dropped |
-| coverage | PASS | every export has a recorded case |
-| api | PASS | export `approvesCurrentHead` |
-| behavior | PASS | 289/289 cases match |
-| held-out | PASS | 50 fresh + 50 perturbed inputs match (seed `20261205`) |
+| Check | `4adc15b` (5.1.1) | `ff067386` (5.2.0) | Evidence |
+|---|---|---|---|
+| fmt | PASS | PASS | formatted |
+| clippy | PASS | PASS | no warnings |
+| cargo test | PASS | PASS | unit crate tests passed |
+| unsafe | PASS | PASS | 5 unsafe uses, each with a `// SAFETY:` comment |
+| lockfile | PASS | PASS | Cargo.lock matches Cargo.toml |
+| advisories | PASS | PASS | cargo-deny reports yanked-version warnings only (`serde_core`), no errors |
+| ported | PASS | PASS | no `unimplemented!`, `todo!` or panic-only port body |
+| size | PASS (66 Rust / 18 TS lines, 3.7x) | not a 5.2.0 check | — |
+| literals | PASS | PASS | `"canceled"` recorded literal at `src/port.rs:23`, original never spells it |
+| runtime | PASS | PASS | no program started, library loaded, or external file included |
+| spawns | PASS | PASS | port starts no other program |
+| tests | PASS | PASS | 2 tests, 2 assertions |
+| error cases | PASS | PASS | original fails on purpose nowhere |
+| panics | PASS | PASS | no unwrap/expect/panic where the original returns an error |
+| build | PASS | PASS | built `rust/review-approval-rs/review_approval_rs.node` |
+| recording | PASS (289/289) | PASS | 289 recorded, unchanged; 289 generated, 0 dropped |
+| coverage | PASS | PASS | every export has a recorded case |
+| api | PASS (`approvesCurrentHead`) | not a 5.2.0 check | — |
+| behavior | PASS (289/289) | NOT RUNNABLE | needs `index.cjs`, deleted with the TS original at `049d691d` |
+| held-out | PASS (50 fresh + 50 perturbed, seed `20261205`) | NOT RUNNABLE | evaluated through `behavior` |
 
-Gate JSON: `port=4207c54c0184a376`, `passed=true`, `failed=[]`. The audit log records Rust Anything 5.1.1 at source commit `4adc15bb859ad2803bf58b496133c106e39710c3`, with 20/20 checks passed.
+Gate JSON: `port=4207c54c0184a376`, `passed=false`, `failed=["behavior"]`, 16/17 checks. The audit log records Rust Anything 5.2.0 at source commit `ff067386b896650b2eac4022b4caad2ef24edc25`.
 
-## Native app replay failures (by cause)
+## Native app replay results
 
-The 107 failing contracts all fail through the same disabled-original fallback: `rust/app/src/main.rs::original::proxy` (lines 45–55) returns status 501 and `{"error":"native_route_unavailable"}` for `Original::Disabled`; requests are dispatched/delegated by `rust/parity/factory-router.rs` / `units::router`. The request path for each named case is recorded in `rust/app-cases/http/<case>.toml`.
+The 134-case recording is 121 `trap-*` path traps plus 13 named contracts. At `4adc15b` (128 cases, Rust Anything 5.1.1): 21 passed, 107 failed with `501 native_route_unavailable` from the disabled-original fallback, and the four named 200-expected cases failed. The UI shell, catch-all, and Luna cases were ported natively between `4adc15b` and `a42778ba` (`52a27b0f`, `d0d254a0`, `6739cefb`, `8a5d6e29`, `62702c59`, `ce76e2c0`, `3680fbba`, `3e512e51`; Luna recordings `6129943a`, `8f5acf38`). Every case now matches:
 
-1. **Expected 200, received 501 (4 cases).** The recorded success routes have no native response in this native-only build:
-   - `factory-projects`: `GET /web/factory/projects`
-   - `factory-ui`: `GET /`
-   - `trap-001-get-rust-anything-missin`: `GET /rust-anything-missing`
-   - `unknown-route`: `GET /parity-not-a-real-route`
+| Case | Request | Recorded result | `4adc15b` | `ff067386` |
+|---|---|---|---|---|
+| `factory-ui` | `GET /` | 200 Factory SPA shell (6853 B, `text/html; charset=utf-8`, `cache-control: no-cache`) | 501 | 200 |
+| `unknown-route` | `GET /parity-not-a-real-route` | 200 deployer welcome page (13804 B, `text/html`) | 501 | 200 |
+| `trap-001-get-rust-anything-missin` | `GET /rust-anything-missing` | 200 deployer welcome page | 501 | 200 |
+| `trap-002…trap-121-get-web` (120 cases) | `GET /web/...` (accept: json) | 404 `404 Not Found`, `text/plain; charset=UTF-8` | 501 | 404 |
+| `missing-factory-board` / `missing-factory-project` | `GET /web/factory/projects/<id>[/boards/work]` | 404 `{"error":"Project not found"}` | pass | 404 |
+| `native-health-preflight` | `OPTIONS /health` | 204 | pass | 204 |
+| `factory-health` / `factory-models` / `factory-projects` | `GET /web/...` | 200 JSON | pass | 200 |
+| `luna-github-webhook-secret-rejects-invalid-signature` / `luna-gitlab-webhook-secret-rejects-invalid-token` | webhook credentials | 401 `{"error":"unauthorized",...}` | recorded later | 401 |
+| `luna-gitlab-access-token-base-url-token-type` / `luna-mcp-public-url` | config + MCP metadata | 200 | recorded later | 200 |
 
-2. **Expected 404, received 501 (103 cases).** These missing-resource and generated path-trap requests are also routed to the disabled-original fallback instead of returning the recorded not-found contract:
-   - `missing-factory-board`: `GET /web/factory/projects/00000000-0000-4000-8000-000000000001/boards/work`
-   - `missing-factory-project`: `GET /web/factory/projects/00000000-0000-4000-8000-000000000001`
-   - `trap-{NNN}-get-web` for NNN = `002–011`, `014–023`, `025–032`, `034–035`, `037–052`, `054–059`, `061–071`, `074–081`, `083–086`, `089–093`, `095–096`, `098–099`, `101–103`, `105–108`, `110–113`, `115–118`, `120–121`. For each ID, `<case>.toml` gives the exact encoded `GET` path; these cases exercise `/web/{slug}/projects`, `/models`, `/factory/{slug}`, `/config/{slug}`, project and board subpaths, blank segments, and Unicode/encoded path segments.
-
-**Shared response mismatches:** all 107 failures have status, body, `access-control-expose-headers`, and `vary` differences. The body differs by the native error object instead of the recorded route response. The `content-type` differs in 95 cases; `cache-control` differs for `factory-ui`. These are all consequences of the fallback, not failures in `review-approval-rs`.
+Catch-all policy, all native: the `serve_ui` layer in `rust/app/src/main.rs` serves `GET /` and SPA assets from `MASTRACODE_UI_DIST` through `rust/parity/factory-spa.rs::UiDist::serve` (file or `index.html` shell, `text/html; charset=utf-8`, `Cache-Control: no-cache`, loopback-only host/origin gate, CORS). `rust/parity/factory-route-registry.rs` routes unmatched GET/HEAD outside the server-owned prefixes (`/api`, `/mcp`, `/docs`, dot-suffixed paths, `/web+json`) to the deployer welcome page; registered `/web/*` and `/api/*` JSON routes answer Hono `404 Not Found` (`text/plain; charset=UTF-8`) when the resource is absent; `OPTIONS` gets preflight. All 134 contracts match with zero fallback cases.
 
 ## Report subcommand
 
-`rust-anything report rust/review-approval-rs --json --out /tmp/scarlett-rust-anything-gate-report` reported 289 cases / 289 matched, exact comparison, 0 fallback cases, and `enabled=false`. Its measured benchmark speedup was `0.01346x` (Rust ~2,328 ns vs original ~31 ns per call on the reported machine); this performance result does not change the passing behavior gate.
+At `4adc15b`, `rust-anything report rust/review-approval-rs --json --out <dir>` reported 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, and a measured benchmark speedup of `0.01346x`. On current main it resolves the unit's `index.cjs`, deleted at `049d691d`, and fails with `not_found`. `rust-anything log . --json` currently shows 1 entry (the local audit log was reset since `4adc15b`; it carries one gate entry per run).
