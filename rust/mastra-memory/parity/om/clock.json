@@ -1,0 +1,85 @@
+{
+ "nowMs": 1796126400000,
+ "process": [
+  {
+   "name": "empty observations stamp now",
+   "input": {
+    "observations": "",
+    "createdMs": [
+     1796119200000
+    ]
+   },
+   "lastObservedAtMs": 1796126400000
+  },
+  {
+   "name": "newest createdAt plus one ms",
+   "input": {
+    "observations": "obs",
+    "createdMs": [
+     1796119200000,
+     1796119205000
+    ]
+   },
+   "lastObservedAtMs": 1796119205001
+  },
+  {
+   "name": "no createdAt falls back to now plus one",
+   "input": {
+    "observations": "obs",
+    "createdMs": [
+     null
+    ]
+   },
+   "lastObservedAtMs": 1796126400001
+  },
+  {
+   "name": "epoch createdAt is falsy and skipped",
+   "input": {
+    "observations": "obs",
+    "createdMs": [
+     0,
+     1796119200000
+    ]
+   },
+   "lastObservedAtMs": 1796119200001
+  },
+  {
+   "name": "all epoch createdAt falls back to now",
+   "input": {
+    "observations": "obs",
+    "createdMs": [
+     0
+    ]
+   },
+   "lastObservedAtMs": 1796126400001
+  },
+  {
+   "name": "absent createdAt mixed with set",
+   "input": {
+    "observations": "obs",
+    "createdMs": [
+     null,
+     1796119205000,
+     null
+    ]
+   },
+   "lastObservedAtMs": 1796119205001
+  }
+ ],
+ "resourceBoundary": [
+  {
+   "name": "absent lastObservedAt uses now",
+   "input": {
+    "lastObservedMs": null
+   },
+   "boundaryMs": 1796126400000
+  },
+  {
+   "name": "given lastObservedAt is used",
+   "input": {
+    "lastObservedMs": 1796119205000
+   },
+   "boundaryMs": 1796119205000
+  }
+ ]
+}
