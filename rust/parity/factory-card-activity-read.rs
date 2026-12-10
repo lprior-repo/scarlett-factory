@@ -3,7 +3,7 @@
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use serde_json::{Value, json};
 
-use super::factory_js_fault::{JsFault, includes_done};
+use super::factory_js_fault::{JsFault, field, includes_done};
 
 pub(super) fn since(input: Option<&str>) -> Option<i64> {
     let input = input?;
@@ -20,6 +20,23 @@ pub(super) fn since(input: Option<&str>) -> Option<i64> {
         .ok()
         .filter(|time| time.timestamp_subsec_millis() < 1000)
         .map(|time| time.timestamp_millis())
+}
+
+/// The `findLast` of `card.stageHistory` for an entry whose `stage` is `done`, from the end, as
+/// `doneAt` reads it (routes/work-item-activity.js:5-8). A null entry throws on its `stage` read.
+fn done_entry(history: Option<&Value>) -> Result<Option<&Value>, JsFault> {
+    let entries = match history {
+        None => return Err(JsFault::UndefinedProperty("findLast")),
+        Some(Value::Null) => return Err(JsFault::NullProperty("findLast")),
+        Some(Value::Array(entries)) => entries,
+        Some(_) => return Err(JsFault::NotAFunction("card.stageHistory.findLast")),
+    };
+    for entry in entries.iter().rev() {
+        if field(Some(entry), "stage")?.and_then(Value::as_str) == Some("done") {
+            return Ok(Some(entry));
+        }
+    }
+    Ok(None)
 }
 
 /// Use only after the storage guard proves the built-in Work definition, whose completed stage
@@ -60,20 +77,7 @@ pub(super) fn body<'a>(
         if !includes_done(card.get("stages"))? {
             continue;
         }
-        let Some(history) = card["stageHistory"].as_array() else {
-            return Ok(None);
-        };
-        let mut done = None;
-        for entry in history.iter().rev() {
-            if entry.is_null() {
-                return Ok(None);
-            }
-            if entry["stage"] == "done" {
-                done = Some(entry);
-                break;
-            }
-        }
-        let Some(done) = done else {
+        let Some(done) = done_entry(card.get("stageHistory"))? else {
             continue;
         };
         // `Date.parse(doneAt)` (routes/work-item-activity.js:19-20): null and booleans give NaN, so the
@@ -131,6 +135,7 @@ mod tests {
             "stageHistory": history,
         });
         body([&card], 0, true).ok().flatten()
+    }
 
     #[test]
     fn accepts_last_completion_and_does_not_read_earlier_entries() {
