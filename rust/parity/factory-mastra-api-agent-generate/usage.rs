@@ -1,0 +1,83 @@
+//! Provider token usage, summed and serialized with JavaScript number semantics.
+use serde_json::{Value, json};
+
+pub(super) fn anthropic_usage(response: &Value) -> Value {
+    let raw = &response["usage"];
+    if raw.is_null() {
+        return json!({});
+    }
+    let no_cache = js_count(&raw["input_tokens"]);
+    let output = js_count(&raw["output_tokens"]);
+    let cache_read = js_count(&raw["cache_read_input_tokens"]);
+    let cache_write = js_count(&raw["cache_creation_input_tokens"]);
+    let total_input = (no_cache + cache_write) + cache_read;
+    json!({
+        "cacheCreationInputTokens":js_number(cache_write),
+        "cachedInputTokens":js_number(cache_read),
+        "inputTokens":js_number(total_input),
+        "outputTokens":js_number(output),
+        "raw":{
+            "inputTokens":{"cacheRead":js_number(cache_read),"cacheWrite":js_number(cache_write),"noCache":js_number(no_cache),"total":js_number(total_input)},
+            "outputTokens":{"total":js_number(output)},
+            "raw":raw
+        },
+        "totalTokens":js_number(total_input + output)
+    })
+}
+
+pub(super) fn usage(response: &Value) -> Value {
+    let input = js_count(&response["usage"]["input_tokens"]);
+    let output = js_count(&response["usage"]["output_tokens"]);
+    let total = response["usage"]["total_tokens"]
+        .as_f64()
+        .unwrap_or(input + output);
+    json!({
+        "inputTokens":js_number(input),
+        "outputTokens":js_number(output),
+        "totalTokens":js_number(total),
+        "reasoningTokens":0,
+        "cachedInputTokens":0,
+        "raw":{
+            "inputTokens":{"total":js_number(input),"noCache":js_number(input),"cacheRead":0},
+            "outputTokens":{"total":js_number(output),"text":js_number(output),"reasoning":0},
+            "raw":{"input_tokens":js_number(input),"output_tokens":js_number(output),"total_tokens":js_number(total)}
+        }
+    })
+}
+
+pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+/// JS `Number(value ?? 0)` for a provider token count; non-numbers count as 0.
+pub(super) fn js_count(value: &Value) -> f64 {
+    value.as_f64().unwrap_or(0.0)
+}
+
+/// Serializes an f64 the way JavaScript prints a Number: integral values print as integers.
+pub(super) fn js_number(value: f64) -> Value {
+    if value.fract() == 0.0
+        && value.abs() < 1e21
+        && let Ok(integer) = serde_json::from_str::<Value>(&format!("{value:.0}"))
+    {
+        return integer;
+    }
+    json!(value)
+}
+
+/// Replaces provider integers beyond 2^53 with the doubles JavaScript's JSON.parse yields.
+pub(super) fn js_numbers(value: &mut Value) {
+    match value {
+        Value::Number(number) => {
+            let big = number.as_u64().is_some_and(|n| n > MAX_SAFE_INTEGER)
+                || number
+                    .as_i64()
+                    .is_some_and(|n| n.unsigned_abs() > MAX_SAFE_INTEGER);
+            if big {
+                let float = number.as_f64().unwrap_or(0.0);
+                *value = js_number(float);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(js_numbers),
+        Value::Object(map) => map.values_mut().for_each(js_numbers),
+        _ => {}
+    }
+}

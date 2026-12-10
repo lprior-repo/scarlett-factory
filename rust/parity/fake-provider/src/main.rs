@@ -282,9 +282,7 @@ fn marked_tool_call(text: &str) -> Option<(&str, &str)> {
     if !text.contains("[tool]") {
         return None;
     }
-    let rest = text
-        .lines()
-        .find_map(|line| line.strip_prefix("FAKE_TOOL_CALL "))?;
+    let rest = text.lines().find_map(|line| line.strip_prefix("FAKE_TOOL_CALL "))?;
     rest.split_once(' ')
 }
 

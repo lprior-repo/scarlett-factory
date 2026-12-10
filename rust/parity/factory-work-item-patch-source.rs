@@ -15,6 +15,25 @@ struct SourcePatch {
     author: Option<Option<String>>,
     // An object adds or replaces provider keys on the raw row; null clears it.
     metadata: Option<Value>,
+    identity: Option<Identity>,
+}
+
+pub(super) struct Identity {
+    pub(super) provider: &'static str,
+    pub(super) integration_id: &'static str,
+    pub(super) source_type: &'static str,
+    pub(super) external_id: String,
+}
+
+impl Identity {
+    // The request's identity replaces the matched origin row's identity columns (cards.js updateAtomic).
+    pub(super) fn apply(&self, source: &mut Value) {
+        source["provider"] = self.provider.into();
+        source["integration_id"] = self.integration_id.into();
+        source["source_type"] = self.source_type.into();
+        source["external_id"] = self.external_id.as_str().into();
+        source["workspace_id"] = Value::Null;
+    }
 }
 
 pub(super) struct MetadataPatch {
@@ -23,6 +42,11 @@ pub(super) struct MetadataPatch {
 }
 
 impl MetadataPatch {
+    pub(super) fn with_identity(mut self, identity: Option<Identity>) -> Self {
+        self.source.identity = identity;
+        self
+    }
+
     pub(super) async fn update_source(
         self,
         conn: &mut PgConnection,
@@ -35,6 +59,7 @@ impl MetadataPatch {
             && patch.labels.is_none()
             && patch.author.is_none()
             && patch.metadata.is_none()
+            && patch.identity.is_none()
         {
             return Ok(false);
         }
@@ -48,6 +73,11 @@ impl MetadataPatch {
              metadata = CASE WHEN NOT $9 THEN metadata WHEN $10::jsonb IS NULL THEN NULL \
                  ELSE COALESCE(metadata, '{}'::jsonb) || $10::jsonb END, \
              revision = revision + 1, \
+             provider = CASE WHEN $13 THEN $14 ELSE provider END, \
+             integration_id = CASE WHEN $13 THEN $15 ELSE integration_id END, \
+             source_type = CASE WHEN $13 THEN $16 ELSE source_type END, \
+             external_id = CASE WHEN $13 THEN $17 ELSE external_id END, \
+             workspace_id = CASE WHEN $13 THEN NULL ELSE workspace_id END, \
              updated_at = date_trunc('milliseconds', statement_timestamp()), \
              synced_at = date_trunc('milliseconds', statement_timestamp()) \
              WHERE s.id = $1::uuid RETURNING to_jsonb(s)",
@@ -64,6 +94,11 @@ impl MetadataPatch {
         .bind(patch.metadata.filter(|value| !value.is_null()))
         .bind(patch.url.is_some())
         .bind(patch.url.flatten())
+        .bind(patch.identity.is_some())
+        .bind(patch.identity.as_ref().map(|id| id.provider))
+        .bind(patch.identity.as_ref().map(|id| id.integration_id))
+        .bind(patch.identity.as_ref().map(|id| id.source_type))
+        .bind(patch.identity.as_ref().map(|id| id.external_id.as_str()))
         .fetch_one(conn)
         .await?;
         Ok(true)

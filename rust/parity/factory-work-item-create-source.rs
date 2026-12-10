@@ -6,7 +6,7 @@ use sqlx::{PgConnection, types::Json};
 
 use super::factory_work_item_create_store::{Error, Filing, Placement};
 use super::factory_work_item_parent::{self, Relation};
-use super::factory_work_item_patch_source::{IssueProvider, json_changed, plan_reuse};
+use super::factory_work_item_patch_source::{Identity, IssueProvider, json_changed, plan_reuse};
 use super::factory_work_item_wire::{CardWireError, card_wire, owns_provider_key};
 
 pub(super) const IDENTITY_CONSTRAINT: &str =
@@ -112,15 +112,20 @@ impl<'a> Issue<'a> {
         else {
             return Ok(Some(Placement::OutsideContract));
         };
-        if source["integration_id"] != integration
+        let external = format!("issue:{}", self.external_id);
+        let identity = (source["provider"] != integration
+            || source["integration_id"] != integration
             || source["source_type"] != "issue"
             || !source["workspace_id"].is_null()
-            || source["external_id"]
-                .as_str()
-                .and_then(|value| value.strip_prefix("issue:"))
-                != Some(self.external_id)
-        {
-            return Ok(Some(Placement::OutsideContract));
+            || source["external_id"] != external.as_str())
+        .then_some(Identity {
+            provider: integration,
+            integration_id: integration,
+            source_type: "issue",
+            external_id: external,
+        });
+        if let Some(identity) = &identity {
+            identity.apply(source);
         }
         let parent = input.get("parentWorkItemId").and_then(Value::as_str);
         if let Some(parent) = parent {
@@ -156,7 +161,9 @@ impl<'a> Issue<'a> {
         let parent_changed =
             parent.is_some_and(|value| board["parent_board_item_id"].as_str() != Some(value));
         let board_changed = description_changed || parent_changed || metadata_changed;
-        plan.update_source(tx, source).await?;
+        plan.with_identity(identity)
+            .update_source(tx, source)
+            .await?;
         let board: Value = sqlx::query_scalar(
             "UPDATE factory_board_items b SET
                  parent_board_item_id=CASE WHEN $2 THEN $3 ELSE parent_board_item_id END,

@@ -53,6 +53,8 @@ rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
 host_tmp="$HOME/.cache/tmp"
 mkdir -p -- "$host_tmp"
 export TMPDIR="$host_tmp"
+PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+export PGPORT=$PG_PORT
 replay_only=${SCARLETT_REPLAY_ONLY:-}
 # Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
 run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
@@ -113,8 +115,8 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
-  --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
-  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+  --setenv PGHOST 127.0.0.1 --setenv PGPORT $PG_PORT --setenv PGUSER factory --setenv PGPASSWORD factory \
+  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
   --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   --setenv FACTORY_STATE_SECRET scarlett-isolated-replay \
@@ -125,7 +127,7 @@ set -uo pipefail
 
 pgdata="$RUN_ROOT/pgdata"
 template_db=scarlett_rust_parity_template
-template_url="postgres://factory:factory@127.0.0.1:54339/$template_db"
+template_url="postgres://factory:factory@127.0.0.1:$PGPORT/$template_db"
 server_pid=
 passed=0
 failed=0
@@ -168,14 +170,14 @@ start_server() {
 }
 
 start_template_server() {
-  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p $PGPORT -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
   pg_ctl -D "$pgdata" status >/dev/null || return
 }
 
 prepare_template() {
   initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null || return
   start_template_server || return
-  createdb -h 127.0.0.1 -p 54339 -U factory "$template_db" || return
+  createdb -h 127.0.0.1 -p $PGPORT -U factory "$template_db" || return
   # Let the shipped Node app create the exact schema expected by its replay scripts.
   start_server 4111 "$RUN_ROOT/schema-warmup.log" env -u SCARLETT_PARITY_NATIVE_ONLY -u SCARLETT_PARITY_DISPOSABLE_DB \
     DATABASE_URL="$template_url" MASTRA_OFFLINE=true MASTRA_AUTO_REFRESH_PROVIDERS=false \
@@ -185,8 +187,8 @@ prepare_template() {
 }
 
 reset_database() {
-  dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null || return
-  createdb -h 127.0.0.1 -p 54339 -U factory -T "$template_db" scarlett_rust_parity
+  dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null || return
+  createdb -h 127.0.0.1 -p $PGPORT -U factory -T "$template_db" scarlett_rust_parity
 }
 
 
@@ -227,18 +229,18 @@ run_case() {
     replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
       # Legacy (dry-run) mode refuses a database that already holds split cards, so this replay
       # builds its own schema in an empty database instead of using the split-mode template.
-      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
-        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+      dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p $PGPORT -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-factory-work-item-starters-legacy.sh)
-      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
-        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+      dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p $PGPORT -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
     replay-board-phases-legacy.sh)
-      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
-        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+      dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p $PGPORT -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
     replay-custom-provider-mutations.sh)

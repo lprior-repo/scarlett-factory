@@ -10,7 +10,7 @@ if (($# != 3)); then
     printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The working pull request replay requires the disposable parity database.\n' >&2
     exit 2
@@ -69,6 +69,12 @@ INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id
  ('73000000-0000-4000-8000-000000000204','local','a1000000-0000-4000-8000-000000000001','71000000-0000-4000-8000-000000000202','github','github','pull-request','pull-request:19','synthetic#19','https://github.com/parity-fixture/repository/pull/19','open','[]','{"githubPullRequestNumber":19,"state":"open"}','origin',1,'2026-03-01','2026-03-01','2026-03-01');
 COMMIT;
 SQL
+    if [[ -n ${RETIRED_STAGE:-} ]]; then
+        sql <<RETIRED
+UPDATE factory_board_items SET board = 'review', stages = '["$RETIRED_STAGE"]', stage_history = '[{"stage":"$RETIRED_STAGE"}]'
+ WHERE id = '$card';
+RETIRED
+    fi
 }
 dump_state() {
     sql <<SQL
@@ -171,6 +177,12 @@ check_success_and_race() {
 }
 check_success_and_race original env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 check_success_and_race native "$wrapper"
-diff -u "$root/original.response" "$root/native.response"
-diff -u "$root/original.effect" "$root/native.effect"
-printf 'PASS: exact working PR refusals without fallback; success, no-op and concurrent revisions matched the original in PostgreSQL.\n'
+RETIRED_STAGE=review check_success_and_race retired-open-original env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
+RETIRED_STAGE=review check_success_and_race retired-open-native "$wrapper"
+RETIRED_STAGE=done check_success_and_race retired-done-original env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
+RETIRED_STAGE=done check_success_and_race retired-done-native "$wrapper"
+for scenario in '' retired-open- retired-done-; do
+    diff -u "$root/${scenario}original.response" "$root/${scenario}native.response"
+    diff -u "$root/${scenario}original.effect" "$root/${scenario}native.effect"
+done
+printf 'PASS: exact working PR refusals without fallback; success, no-op, concurrent revisions and retired Review cards matched the original in PostgreSQL.\n'

@@ -431,6 +431,53 @@ pub(super) fn json_string_literal(units: &[u16]) -> String {
     out
 }
 
+/// `JSON.stringify(value, null, 2)`: the same escapes and key order as [`json_stringify`], laid
+/// out with two-space indentation.
+pub(super) fn json_stringify_indented(value: &JsValue) -> String {
+    let mut out = String::new();
+    write_js_json_indented(value, 0, &mut out);
+    out
+}
+
+fn write_js_json_indented(value: &JsValue, depth: usize, out: &mut String) {
+    match value {
+        JsValue::Array(items) if !items.is_empty() => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                newline_indent(out, depth + 1);
+                write_js_json_indented(item, depth + 1, out);
+            }
+            newline_indent(out, depth);
+            out.push(']');
+        }
+        JsValue::Object(fields) if !fields.is_empty() => {
+            out.push('{');
+            for (index, (key, field)) in ordered_fields(fields).enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                newline_indent(out, depth + 1);
+                write_js_string(key, out);
+                out.push_str(": ");
+                write_js_json_indented(field, depth + 1, out);
+            }
+            newline_indent(out, depth);
+            out.push('}');
+        }
+        other => write_js_json(other, out),
+    }
+}
+
+fn newline_indent(out: &mut String, depth: usize) {
+    out.push('\n');
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+}
+
 fn write_js_json(value: &JsValue, out: &mut String) {
     match value {
         JsValue::Null => out.push_str("null"),
@@ -515,6 +562,39 @@ fn write_js_string(units: &[u16], out: &mut String) {
     out.push('"');
 }
 
+/// ECMA-262 `Number::toString` takes the even candidate when two shortest digit strings are equally
+/// close to the value. Rust's shortest search does not, so an exact tie is resolved here. `None`
+/// when the shortest digits are not tied.
+fn ties_to_even(abs: f64, shortest: &str, exponent: i64) -> Option<(String, i64)> {
+    let k = shortest.len();
+    // Every finite f64 has an exact decimal expansion of at most 767 significant digits.
+    let exact = format!("{abs:.1100e}");
+    let (mantissa, exact_exponent) = exact.split_once('e')?;
+    if exact_exponent.parse::<i64>().ok()? != exponent {
+        return None;
+    }
+    let exact_digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let (lower, rest) = exact_digits.split_at(k);
+    let tied = rest
+        .strip_prefix('5')
+        .is_some_and(|zeros| zeros.bytes().all(|b| b == b'0'));
+    if !tied {
+        return None;
+    }
+    let scale = exponent - k as i64 + 1;
+    let lower: u64 = lower.parse().ok()?;
+    let chosen = [lower, lower + 1]
+        .into_iter()
+        .filter(|candidate| format!("{candidate}e{scale}").parse::<f64>() == Ok(abs))
+        .min_by_key(|candidate| candidate % 2)?;
+    let digits = chosen.to_string();
+    if digits.len() > k {
+        Some(("1".to_owned(), exponent + 1))
+    } else {
+        Some((digits.trim_end_matches('0').to_owned(), exponent))
+    }
+}
+
 /// JavaScript's `String(number)`: the shortest round-trip digits, laid out as `Number::toString` does.
 pub(super) fn js_number_string(value: f64) -> String {
     if value.is_nan() {
@@ -532,12 +612,14 @@ pub(super) fn js_number_string(value: f64) -> String {
     let (mantissa, exponent) = scientific
         .split_once('e')
         .expect("`{:e}` always prints an exponent");
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let k = digits.len() as i64;
-    let n = exponent
+    let shortest: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let exponent = exponent
         .parse::<i64>()
-        .expect("`{:e}` exponent is an integer")
-        + 1;
+        .expect("`{:e}` exponent is an integer");
+    let (digits, exponent) =
+        ties_to_even(value.abs(), &shortest, exponent).unwrap_or((shortest, exponent));
+    let k = digits.len() as i64;
+    let n = exponent + 1;
     let body = if (k..=21).contains(&n) {
         format!("{digits}{}", "0".repeat((n - k) as usize))
     } else if (1..=21).contains(&n) {
@@ -1067,6 +1149,11 @@ mod tests {
         assert_eq!(js_number_string(0.000001), "0.000001");
         assert_eq!(js_number_string(123.456), "123.456");
         assert_eq!(js_number_string(f64::NEG_INFINITY), "-Infinity");
+        // Exact halfway case: 258526298039682 + 0.125 is exact in f64, and ECMA-262 rounds the tie to the even digit `.12`.
+        assert_eq!(
+            js_number_string(-(258_526_298_039_682_f64 + 0.125)),
+            "-258526298039682.12"
+        );
     }
 
     /// `JSON.stringify` writes a lone surrogate as a lowercase `\uXXXX` escape and a non-finite
