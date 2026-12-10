@@ -231,6 +231,8 @@ mod factory_model_credential_reads;
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
 mod factory_model_preferences;
+#[path = "factory-web-provider-key.rs"]
+mod factory_web_provider_key;
 #[path = "factory-model-projection.rs"]
 mod factory_model_projection;
 #[path = "factory-model-reasoning.rs"]
