@@ -92,6 +92,35 @@ async fn assert_thread_settings(pool: &PgPool) -> Result<(), Box<dyn std::error:
     .await?;
     assert_eq!(actual, rows["calls"][0]["result"]);
     assert!(records.next().is_none());
+
+    sqlx::query(
+        r#"INSERT INTO public.mastra_threads
+           (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+           VALUES ('setting-object', 'r1', 'object', $1, '2024-01-01', '2024-01-01'),
+                  ('setting-array', 'r1', 'array', $2, '2024-01-01', '2024-01-01'),
+                  ('setting-scalar', 'r1', 'scalar', $3, '2024-01-01', '2024-01-01'),
+                  ('setting-json-null', 'r1', 'null', $4, '2024-01-01', '2024-01-01')"#,
+    )
+    .bind(json!({"": false, "0": "zero", "nested.key": [42]}))
+    .bind(json!(["zero"]))
+    .bind(json!("zero"))
+    .bind(Value::Null)
+    .execute(pool)
+    .await?;
+    for (id, key, expected) in [
+        ("setting-object", "", Some(json!(false))),
+        ("setting-object", "0", Some(json!("zero"))),
+        ("setting-object", "nested.key", Some(json!([42]))),
+        ("setting-array", "0", None),
+        ("setting-scalar", "0", None),
+        ("setting-json-null", "0", None),
+    ] {
+        assert_eq!(
+            get_thread_setting(pool, id, key).await?,
+            expected,
+            "{id}/{key}"
+        );
+    }
     Ok(())
 }
 

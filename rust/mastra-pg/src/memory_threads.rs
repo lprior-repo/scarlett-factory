@@ -118,13 +118,16 @@ pub async fn get_thread_setting(
     thread_id: &str,
     key: &str,
 ) -> Result<Option<Value>, MemoryThreadError> {
-    let Some(Value::Object(mut metadata)) = get_thread_by_id(pool, thread_id, None)
+    let sql = format!(
+        "SELECT CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata -> $2::text END \
+         FROM {THREADS} WHERE id = $1"
+    );
+    Ok(sqlx::query_scalar::<_, Option<Value>>(&sql)
+        .bind(thread_id)
+        .bind(key)
+        .fetch_optional(pool)
         .await?
-        .and_then(|thread| thread.metadata)
-    else {
-        return Ok(None);
-    };
-    Ok(metadata.remove(key))
+        .flatten())
 }
 
 /// Updates title and/or shallow-merges metadata into the stored object.
