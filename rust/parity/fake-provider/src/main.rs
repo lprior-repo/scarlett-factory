@@ -19,6 +19,7 @@ use axum::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use std::borrow::Cow;
 use std::env;
 use std::net::SocketAddr;
 
@@ -141,15 +142,15 @@ fn find_raw_output(text: &str) -> Option<&'static str> {
 }
 
 // Mastra's DeepSeek model sends `json_object` and injects the schema into a leading system message.
-fn request_schema(request: &Value) -> Option<Value> {
+fn request_schema<'a>(request: &'a Value) -> Option<Cow<'a, Value>> {
     if request["generationConfig"]["responseSchema"].is_object() {
-        return Some(request["generationConfig"]["responseSchema"].clone());
+        return Some(Cow::Borrowed(&request["generationConfig"]["responseSchema"]));
     }
     if request["text"]["format"]["type"] == "json_schema" {
-        return Some(request["text"]["format"]["schema"].clone());
+        return Some(Cow::Borrowed(&request["text"]["format"]["schema"]));
     }
     if request["output_config"]["format"]["type"] == "json_schema" {
-        return Some(request["output_config"]["format"]["schema"].clone());
+        return Some(Cow::Borrowed(&request["output_config"]["format"]["schema"]));
     }
     // Check tools for json tool
     if let Some(tools) = request["tools"].as_array() {
@@ -158,12 +159,12 @@ fn request_schema(request: &Value) -> Option<Value> {
                 && tool["input_schema"].is_object()
                 && request["tool_choice"]["name"] == "json"
             {
-                return Some(tool["input_schema"].clone());
+                return Some(Cow::Borrowed(&tool["input_schema"]));
             }
         }
     }
     if request["response_format"]["type"] == "json_schema" {
-        return Some(request["response_format"]["json_schema"]["schema"].clone());
+        return Some(Cow::Borrowed(&request["response_format"]["json_schema"]["schema"]));
     }
     if request["response_format"]["type"] != "json_object" {
         return None;
@@ -175,7 +176,7 @@ fn request_schema(request: &Value) -> Option<Value> {
                 && content.starts_with(SCHEMA_PROMPT)
                 && let Ok(schema) = serde_json::from_str(&content[SCHEMA_PROMPT.len()..])
             {
-                return Some(schema);
+                return Some(Cow::Owned(schema));
             }
         }
     }
@@ -562,10 +563,11 @@ fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Valu
 }
 
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
-    let method = request.method().clone();
-    let path = request.uri().path().to_string();
+    let (parts, request_body) = request.into_parts();
+    let method = parts.method;
+    let path = parts.uri.path().to_string();
 
-    let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
+    let body_bytes = match axum::body::to_bytes(request_body, MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return json_response(
