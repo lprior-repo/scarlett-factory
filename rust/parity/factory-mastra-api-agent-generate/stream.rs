@@ -1,16 +1,16 @@
 //! Drive Rig's incremental SSE framer and provider decoders at the HTTP edge.
 //! Only the projection from provider events to the Mastra public stream lives here.
 
-use std::{
-    fmt::{Display, Write},
-    ops::ControlFlow,
-    sync::LazyLock,
-};
+use std::{fmt::Write, ops::ControlFlow, sync::LazyLock};
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
-use futures_util::{Stream, StreamExt, future, stream};
+use factory_turn::{
+    provider::WireRequest,
+    rig_http::{BodyStream, RigHttp},
+};
+use futures_util::{StreamExt, future, stream};
 use rig_core::http_client::framing::SseFramer;
 use rig_core::providers::anthropic::{streaming::MessagesDecoder, wire::Quirks};
 use rig_core::providers::openai::responses_api::streaming::{
@@ -21,16 +21,13 @@ use serde_json::{Value, json};
 
 use super::anthropic::{anthropic_stream_payload, anthropic_text};
 use super::completion::provider_headers;
-use super::openai::{output_text, stream_payload};
+use super::openai::{FailedEvent, failed_stream_payload, output_text, stream_payload};
 use super::provider::Provider;
 use super::request::{Turn, turn_messages};
 use super::usage::js_numbers;
 use super::{STABLE_UUID, native_json, native_raw_json};
 
 const DONE: &str = "data: [DONE]\n\n";
-// The terminal Mastra payload includes the full assistant text. Bound the collected
-// Anthropic text separately from Rig's bound on any individual provider event.
-const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) struct StreamContext {
     pub(super) model_id: String,
@@ -61,22 +58,26 @@ struct Projection {
     provider: Provider,
     started: bool,
     text_id: Option<String>,
+    step_started: bool,
 }
 
 impl Projection {
     fn start(&mut self, out: &mut String) {
-        if self.started {
+        if !self.started {
+            self.started = true;
+            event(
+                out,
+                json!({"type":"start","runId":STABLE_UUID,"from":"AGENT","payload":{"id":self.agent_id,"messageId":STABLE_UUID}}),
+            );
+        }
+        if self.step_started {
             return;
         }
-        self.started = true;
+        self.step_started = true;
         let provider = match self.provider {
             Provider::OpenAi => "openai",
             Provider::Anthropic => "anthropic",
         };
-        event(
-            out,
-            json!({"type":"start","runId":STABLE_UUID,"from":"AGENT","payload":{"id":self.agent_id,"messageId":STABLE_UUID}}),
-        );
         event(
             out,
             json!({"runId":STABLE_UUID,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":STABLE_UUID,"startedAt":self.ctx.timestamp,"modelId":self.ctx.model_id,"provider":provider,"request":{}}}),
@@ -120,7 +121,12 @@ impl Projection {
                 anthropic_stream_payload(&self.ctx, &response, anthropic_text)
             }
         };
-        if let Some(id) = self.text_id.as_deref() {
+        self.end_text(out);
+        Self::finish_step(out, step);
+    }
+
+    fn end_text(&mut self, out: &mut String) {
+        if let Some(id) = self.text_id.take().as_deref() {
             with_item(
                 out,
                 self.provider,
@@ -129,6 +135,9 @@ impl Projection {
                 id,
             );
         }
+    }
+
+    fn finish_step(out: &mut String, step: Value) {
         event(
             out,
             json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":step}),
@@ -171,13 +180,19 @@ fn with_item(out: &mut String, provider: Provider, kind: &str, mut payload: Valu
 }
 
 #[derive(Default)]
+struct ResponsesState {
+    response_id: String,
+    text: String,
+}
+
+#[derive(Default)]
 struct AnthropicState {
     message: Value,
     text: String,
 }
 
 enum ProviderDecoder {
-    Responses,
+    Responses(ResponsesState),
     Messages(AnthropicState),
 }
 
@@ -187,6 +202,7 @@ static ANTHROPIC_CLASSIFIER: LazyLock<MessagesDecoder> =
 
 enum End {
     Complete,
+    OpenAiFailed(Option<FailedEvent>),
     Failure(StreamFailure),
 }
 
@@ -195,7 +211,9 @@ type Progress = ControlFlow<End>;
 impl ProviderDecoder {
     fn frame(&mut self, data: String, projection: &mut Projection, out: &mut String) -> Progress {
         match self {
-            Self::Responses => responses_event(classify_responses_payload(&data), projection, out),
+            Self::Responses(state) => {
+                state.event(classify_responses_payload(&data), projection, out)
+            }
             Self::Messages(state) => match ANTHROPIC_CLASSIFIER.classify(WireFrame::Text(data)) {
                 WireEvent::Known(event) => state.event(event.fields, projection, out),
                 _ => ControlFlow::Continue(()),
@@ -204,36 +222,56 @@ impl ProviderDecoder {
     }
 }
 
-fn responses_event(
-    event: WireEvent<ResponsesEvent>,
-    projection: &mut Projection,
-    out: &mut String,
-) -> Progress {
-    match event {
-        WireEvent::Known(ResponsesEvent::Frame {
-            kind, mut frame, ..
-        }) => match kind.as_str() {
-            "response.output_text.delta" => {
-                if let Some((id, text)) = frame["item_id"].as_str().zip(frame["delta"].as_str()) {
-                    projection.text(out, id, text);
+impl ResponsesState {
+    fn event(
+        &mut self,
+        event: WireEvent<ResponsesEvent>,
+        projection: &mut Projection,
+        out: &mut String,
+    ) -> Progress {
+        match event {
+            WireEvent::Known(ResponsesEvent::Frame {
+                kind, mut frame, ..
+            }) => match kind.as_str() {
+                "response.created" => {
+                    if let Some(Value::String(id)) =
+                        frame.pointer_mut("/response/id").map(Value::take)
+                    {
+                        self.response_id = id;
+                    }
                 }
-            }
-            "response.completed" => {
-                if !frame["response"].is_object() {
+                "response.output_text.delta" => {
+                    if let Some((id, text)) = frame["item_id"].as_str().zip(frame["delta"].as_str())
+                        && projection
+                            .text_id
+                            .as_deref()
+                            .is_none_or(|current| current == id)
+                    {
+                        self.text.push_str(text);
+                        projection.text(out, id, text);
+                    }
+                }
+                "response.completed" | "response.incomplete" if frame["response"].is_object() => {
+                    projection.finish(out, frame["response"].take(), "");
+                    return ControlFlow::Break(End::Complete);
+                }
+                "response.failed" if frame["response"].is_object() => {
+                    projection.start(out);
+                    projection.end_text(out);
+                    return ControlFlow::Break(End::OpenAiFailed(FailedEvent::from_frame(&frame)));
+                }
+                "response.completed" | "response.incomplete" | "response.failed" => {
                     return invalid();
                 }
-                projection.finish(out, frame["response"].take(), "");
-                return ControlFlow::Break(End::Complete);
+                _ => {}
+            },
+            WireEvent::Known(ResponsesEvent::Failure(_) | ResponsesEvent::Sentinel) => {
+                return invalid();
             }
-            "response.failed" | "response.incomplete" => return invalid(),
             _ => {}
-        },
-        WireEvent::Known(ResponsesEvent::Failure(_) | ResponsesEvent::Sentinel) => {
-            return invalid();
         }
-        _ => {}
+        ControlFlow::Continue(())
     }
-    ControlFlow::Continue(())
 }
 
 impl AnthropicState {
@@ -253,9 +291,6 @@ impl AnthropicState {
                     .and_then(Value::as_str)
                     .filter(|text| !text.is_empty())
                 {
-                    if self.text.len().saturating_add(text.len()) > MAX_TEXT_BYTES {
-                        return invalid();
-                    }
                     self.text.push_str(text);
                     projection.text(out, "0", text);
                 }
@@ -308,23 +343,44 @@ fn invalid() -> Progress {
     ControlFlow::Break(End::Failure(StreamFailure::Invalid))
 }
 
-struct Relay<S> {
-    upstream: S,
+struct Retry {
+    http: RigHttp,
+    wire: WireRequest,
+    remaining: u8,
+    pending: bool,
+}
+
+struct Relay {
+    upstream: BodyStream,
     decoder: ProviderDecoder,
     framer: SseFramer,
     projection: Projection,
     // The original Anthropic SDK yields an empty SSE result for an HTTP 200 JSON
     // body on a stream request; a truncated genuine SSE response is not success.
     legacy_anthropic_json: bool,
+    retry: Option<Retry>,
 }
 
-impl<S, E> Relay<S>
-where
-    S: Stream<Item = Result<Bytes, E>> + Unpin,
-    E: Display,
-{
+impl Relay {
     async fn next(mut self) -> (Result<String, StreamFailure>, Option<Self>) {
         let mut out = String::new();
+        if let Some(retry) = self.retry.as_mut().filter(|retry| retry.pending) {
+            // Dropping the response body also cancels the previous attempt.
+            self.upstream = Box::pin(stream::empty());
+            retry.pending = false;
+            match retry.http.send_stream(&retry.wire).await {
+                Ok(reply) if (200..300).contains(&reply.status) => {
+                    self.upstream = reply.body;
+                    self.projection.ctx.provider_headers = provider_headers(&reply.headers);
+                    self.framer = SseFramer::new();
+                    self.decoder = ProviderDecoder::Responses(ResponsesState::default());
+                    self.projection.step_started = false;
+                }
+                Ok(_) | Err(_) => {
+                    return (self.projection.failure(out, StreamFailure::Transport), None);
+                }
+            }
+        }
         let progress = match self.upstream.next().await {
             Some(Ok(bytes)) => self.feed(&bytes, &mut out),
             None if self.legacy_anthropic_json => {
@@ -340,6 +396,33 @@ where
         match progress {
             ControlFlow::Continue(()) => (Ok(out), Some(self)),
             ControlFlow::Break(End::Complete) => (Ok(out), None),
+            ControlFlow::Break(End::OpenAiFailed(failure)) => {
+                if let (Some(failure), Some(retry)) = (&failure, &mut self.retry)
+                    && failure.retryable
+                    && retry.remaining > 0
+                {
+                    retry.remaining -= 1;
+                    retry.pending = true;
+                    return (Ok(out), Some(self));
+                }
+                if let Some(failure) = failure {
+                    event(
+                        &mut out,
+                        json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":failure.payload}),
+                    );
+                }
+                if let ProviderDecoder::Responses(state) = self.decoder {
+                    Projection::finish_step(
+                        &mut out,
+                        failed_stream_payload(
+                            &self.projection.ctx,
+                            &state.response_id,
+                            &state.text,
+                        ),
+                    );
+                }
+                (Ok(out), None)
+            }
             ControlFlow::Break(End::Failure(error)) => (self.projection.failure(out, error), None),
         }
     }
@@ -356,18 +439,15 @@ where
     }
 }
 
-pub(super) async fn relay<S, E>(
+pub(super) async fn relay(
     provider: Provider,
-    (headers_upstream, upstream): (HeaderMap, S),
+    (headers_upstream, upstream): (HeaderMap, BodyStream),
     agent_id: &str,
     model_id: &str,
     turns: &[Turn<'_>],
     headers: &HeaderMap,
-) -> Response
-where
-    S: Stream<Item = Result<Bytes, E>> + Unpin + Send + 'static,
-    E: Display + Send + 'static,
-{
+    retry: Option<(RigHttp, WireRequest)>,
+) -> Response {
     let now = chrono::Utc::now();
     let provider_headers = provider_headers(&headers_upstream);
     let legacy_anthropic_json = matches!(provider, Provider::Anthropic)
@@ -381,7 +461,7 @@ where
                     .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
             });
     let decoder = match provider {
-        Provider::OpenAi => ProviderDecoder::Responses,
+        Provider::OpenAi => ProviderDecoder::Responses(ResponsesState::default()),
         Provider::Anthropic => ProviderDecoder::Messages(AnthropicState::default()),
     };
     let relay = Relay {
@@ -400,8 +480,15 @@ where
             provider,
             started: false,
             text_id: None,
+            step_started: false,
         },
         legacy_anthropic_json,
+        retry: retry.map(|(http, wire)| Retry {
+            http,
+            wire,
+            remaining: 2,
+            pending: false,
+        }),
     };
     let chunks = stream::unfold(
         Some(relay),

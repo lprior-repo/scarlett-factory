@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::time::Duration;
 
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::RigHttp;
@@ -10,6 +11,8 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+use tokio::time::timeout;
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 
@@ -32,18 +35,23 @@ async fn async_transport_constructs_and_drops_inside_runtime() -> TestResult {
 
 #[tokio::test]
 async fn stream_yields_first_chunk_before_server_finishes() -> TestResult {
+    timeout(Duration::from_secs(5), check_incremental_transport()).await?
+}
+
+async fn check_incremental_transport() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}", listener.local_addr()?);
     let (release_tx, release_rx) = oneshot::channel::<()>();
 
-    let server = tokio::spawn(async move {
+    let mut tasks = JoinSet::<TestResult>::new();
+    tasks.spawn(async move {
         let (mut socket, _) = listener.accept().await?;
         let mut buf = vec![0u8; 8192];
         let mut seen = Vec::new();
         while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
             let n = socket.read(&mut buf).await?;
             if n == 0 {
-                break;
+                return Err("client closed before sending headers".into());
             }
             seen.extend_from_slice(&buf[..n]);
         }
@@ -57,26 +65,26 @@ async fn stream_yields_first_chunk_before_server_finishes() -> TestResult {
         socket.flush().await?;
         release_rx.await?;
         socket.write_all(b"5\r\nworld\r\n0\r\n\r\n").await?;
-        Ok::<(), Box<dyn Error + Send + Sync>>(())
+        Ok(())
     });
 
     let http = RigHttp::new(base)?;
     let reply = http.send_stream(&request()).await?;
     assert_eq!(reply.status, 200);
     let mut body = reply.body;
-    let first = body.next().await.ok_or("no first chunk")??;
+    let first = body.next().await.ok_or("missing first chunk")??;
     assert_eq!(
         &first[..],
         b"hello",
         "first chunk arrives before the server finishes"
     );
 
-    release_tx.send(()).map_err(|()| "server is gone")?;
+    release_tx.send(()).map_err(|()| "server stopped waiting")?;
     let mut rest = Vec::new();
     while let Some(chunk) = body.next().await {
         rest.extend_from_slice(&chunk?);
     }
     assert_eq!(rest, b"world");
-    server.await??;
+    tasks.join_next().await.ok_or("missing server task")???;
     Ok(())
 }

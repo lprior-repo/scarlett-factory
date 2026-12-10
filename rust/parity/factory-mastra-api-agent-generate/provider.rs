@@ -6,6 +6,9 @@ use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::{RawReply, RigHttp};
 use serde_json::Value;
 
+const OPENAI_USER_AGENT: &str =
+    "mastra/1.87.0-alpha.12 ai-sdk-openai/4.0.106 ai-sdk-provider-utils/5.0.81 node.js/24";
+
 #[derive(Clone, Copy)]
 pub(super) enum Provider {
     OpenAi,
@@ -26,6 +29,14 @@ impl Provider {
             Self::Anthropic => "ANTHROPIC_API_KEY",
         };
         std::env::var(key_var).unwrap_or_default()
+    }
+
+    fn configured_base(self) -> Option<String> {
+        provider_base(&std::env::var(self.base_var()).unwrap_or_default())
+    }
+
+    pub(super) fn reachable(self) -> bool {
+        self.configured_base().is_some()
     }
 }
 
@@ -61,7 +72,11 @@ pub(super) fn provider_http(
     provider: Provider,
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {
-    let base = provider_base(&std::env::var(provider.base_var()).unwrap_or_default())?;
+    let base = provider.configured_base()?;
+    if matches!(provider, Provider::OpenAi) {
+        wire.headers
+            .insert("user-agent".to_owned(), OPENAI_USER_AGENT.to_owned());
+    }
     // The configured base already names the API version root (`.../v1`); Rig's wire paths
     // carry that `/v1` themselves, so the root-relative path drops it.
     if let Some(rest) = wire.path.strip_prefix("/v1").map(str::to_owned) {

@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
-use mastra_pg::mastra_memory::{self, NewMessage, NewThread, Order};
+use mastra_pg::mastra_memory::{self, MemoryError, NewMessage, NewThread, Order};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -336,7 +336,7 @@ async fn read_messages(
     if field != "createdAt" {
         return invalid_order_by(headers, "field");
     }
-    let order = match value(query, "orderBy[direction]").map_or("ASC", |direction| direction) {
+    let order = match value(query, "orderBy[direction]").unwrap_or("ASC") {
         "ASC" => Order::Asc,
         "DESC" => Order::Desc,
         _ => return invalid_order_by(headers, "direction"),
@@ -721,18 +721,28 @@ async fn clone_thread(
     }
 }
 
-/// A message validated for [`save_messages`]; borrows thread and resource ids from the request body.
 struct PreparedMessage<'a> {
     id: String,
     thread_id: &'a str,
     resource_id: &'a str,
     role: &'a str,
-    content: String,
+    content: Cow<'a, str>,
     created_at: Option<&'a str>,
 }
 
-fn message_id() -> String {
-    uuid::Uuid::new_v4().to_string()
+fn prepare_message(message: &Value) -> Option<PreparedMessage<'_>> {
+    let content = message.get("content")?;
+    Some(PreparedMessage {
+        id: json_string(message, "id")
+            .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned),
+        thread_id: json_string(message, "threadId")?,
+        resource_id: json_string(message, "resourceId")?,
+        role: json_string(message, "role")?,
+        content: content
+            .as_str()
+            .map_or_else(|| Cow::Owned(content.to_string()), Cow::Borrowed),
+        created_at: json_string(message, "createdAt"),
+    })
 }
 
 async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::HeaderMap) -> Response {
@@ -743,36 +753,18 @@ async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::Header
             headers,
         );
     };
-    let rejected = || {
-        native_json(
+    let Some(prepared) = messages
+        .iter()
+        .map(prepare_message)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"All messages must have threadId and resourceId fields."}),
             headers,
-        )
+        );
     };
-    let mut prepared = Vec::with_capacity(messages.len());
-    for message in messages {
-        let id = json_string(message, "id").map_or_else(message_id, str::to_owned);
-        let (Some(thread_id), Some(resource_id), Some(role), Some(content)) = (
-            json_string(message, "threadId"),
-            json_string(message, "resourceId"),
-            json_string(message, "role"),
-            message.get("content"),
-        ) else {
-            return rejected();
-        };
-        prepared.push(PreparedMessage {
-            id,
-            thread_id,
-            resource_id,
-            role,
-            content: content
-                .as_str()
-                .map_or_else(|| content.to_string(), str::to_owned),
-            created_at: message.get("createdAt").and_then(Value::as_str),
-        });
-    }
-    let new_messages: Vec<NewMessage<'_>> = prepared
+    let rows: Vec<_> = prepared
         .iter()
         .map(|message| NewMessage {
             id: &message.id,
@@ -783,27 +775,26 @@ async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::Header
             created_at: message.created_at,
         })
         .collect();
-    match mastra_memory::save_messages(pool, &new_messages).await {
+    match mastra_memory::save_messages(pool, &rows).await {
         Ok(()) => {
-            let saved: Vec<Value> = messages
+            let saved: Vec<_> = messages
                 .iter()
-                .zip(&prepared)
+                .zip(prepared)
                 .map(|(message, prepared)| {
                     let mut saved = message.clone();
-                    if let Some(object) = saved.as_object_mut() {
-                        object.insert("id".to_owned(), Value::String(prepared.id.clone()));
-                    }
+                    saved["id"] = json!(prepared.id);
                     saved
                 })
                 .collect();
             native_json(StatusCode::OK, json!({"messages":saved}), headers)
         }
-        Err(mastra_memory::MemoryError::ThreadNotFound(thread_id)) => native_json(
+        Err(MemoryError::ThreadNotFound(thread_id)) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":format!("Thread {thread_id} not found")}),
             headers,
         ),
-        Err(mastra_memory::MemoryError::Database(_)) => storage_failure(headers),
+        Err(MemoryError::MessageScope) => session_not_found(headers),
+        Err(MemoryError::Database(_)) => storage_failure(headers),
     }
 }
 

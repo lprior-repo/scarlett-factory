@@ -112,61 +112,179 @@ pub(super) fn stream_payload(ctx: &StreamContext, provider_response: &Value) -> 
     let item_id = provider_response["output"][0]["id"]
         .as_str()
         .unwrap_or_default();
-    let usage = usage(provider_response);
-    let provider_metadata = json!({"openai":{"responseId":response_id}});
+    let raw_reason = provider_response
+        .pointer("/incomplete_details/reason")
+        .and_then(Value::as_str);
+    let reason = match raw_reason {
+        Some("max_output_tokens") => "length",
+        Some("content_filter") => "content-filter",
+        Some(_) => "other",
+        None => "stop",
+    };
+    stream_step(
+        ctx,
+        response_id,
+        text,
+        Some((item_id, usage(provider_response))),
+        reason,
+        raw_reason,
+    )
+}
+
+pub(super) fn failed_stream_payload(ctx: &StreamContext, response_id: &str, text: &str) -> Value {
+    stream_step(ctx, response_id, text, None, "error", None)
+}
+
+fn stream_step(
+    ctx: &StreamContext,
+    response_id: &str,
+    text: &str,
+    success: Option<(&str, Value)>,
+    reason: &str,
+    raw_reason: Option<&str>,
+) -> Value {
+    let mut step_result = json!({"reason":reason,"isContinued":false});
+    if let Some(raw_reason) = raw_reason {
+        step_result["rawReason"] = json!(raw_reason);
+    }
+    let mut provider_metadata = None;
+    let mut usage = json!({});
     let model_metadata =
         json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":"openai"});
-    let content = json!({
+    let mut content = json!({
         "type":"text",
         "text":text,
-        "providerOptions":{"openai":{"itemId":item_id},"mastra":{"createdAt":ctx.timestamp}}
+        "providerOptions":{"mastra":{"createdAt":ctx.timestamp}}
     });
-    let response_message = json!({"role":"assistant","content":[content.clone()]});
+    if let Some((item_id, provider_usage)) = success {
+        usage = provider_usage;
+        content["providerOptions"]["openai"] = json!({"itemId":item_id});
+        provider_metadata = Some(json!({"openai":{"responseId":response_id}}));
+    }
+    let content = if text.is_empty() && provider_metadata.is_none() {
+        Vec::new()
+    } else {
+        vec![content]
+    };
+    let response_message = json!({"role":"assistant","content":content});
     let response_data = json!({
         "id":response_id,
         "timestamp":ctx.timestamp_string,
         "modelId":ctx.model_id,
         "headers":ctx.provider_headers,
-        "messages":[response_message]
+        "messages":if content.is_empty() { vec![] } else { vec![response_message.clone()] }
     });
-    let output_step = json!({
-        "content":[content.clone()],
+    let mut output_step = json!({
+        "content":content,
         "usage":usage,
         "warnings":[],
-        "response":response_data,
-        "providerMetadata":provider_metadata
+        "response":response_data
     });
+    if let Some(metadata) = &provider_metadata {
+        output_step["providerMetadata"] = metadata.clone();
+    } else {
+        output_step["finishReason"] = json!("error");
+    }
     let output = json!({
         "text":text,
         "toolCalls":[],
         "usage":usage,
         "steps":[output_step]
     });
-    let assistant_message = json!({
-        "role":"assistant",
-        "content":[content.clone()]
-    });
+    let non_user: Vec<_> = (!content.is_empty())
+        .then_some(response_message)
+        .into_iter()
+        .collect();
     let mut all_messages = ctx.input_messages.clone();
-    all_messages.push(assistant_message.clone());
+    all_messages.extend_from_slice(&non_user);
     let messages = json!({
         "all":all_messages,
         "user":ctx.input_messages,
-        "nonUser":[assistant_message]
+        "nonUser":non_user
     });
-    let metadata = json!({
-        "providerMetadata":provider_metadata,
+    let mut metadata = json!({
         "id":response_id,
         "timestamp":ctx.timestamp_string,
         "modelId":ctx.model_id,
         "headers":ctx.provider_headers,
         "modelMetadata":model_metadata
     });
+    if let Some(provider_metadata) = provider_metadata {
+        metadata["providerMetadata"] = provider_metadata;
+    }
     json!({
         "messageId":STABLE_UUID,
-        "stepResult":{"reason":"stop","isContinued":false},
+        "stepResult":step_result,
         "metadata":metadata,
         "output":output,
         "messages":messages,
         "processorRetryCount":0
     })
+}
+
+pub(super) struct FailedEvent {
+    pub(super) payload: Value,
+    pub(super) retryable: bool,
+}
+
+impl FailedEvent {
+    pub(super) fn from_frame(frame: &Value) -> Option<Self> {
+        let response = &frame["response"];
+        let error = &response["error"];
+        let message = error["message"].as_str()?;
+        let code = error["code"].as_str();
+        let status = failure_status(code.unwrap_or_default());
+        let retryable = code != Some("insufficient_quota")
+            && (matches!(status, 408 | 409 | 429) || status >= 500);
+        let mut data = json!({"type":"response.failed","response":{"error":error}});
+        if let Some(sequence) = frame.get("sequence_number") {
+            data["sequence_number"] = sequence.clone();
+        }
+        for key in ["incomplete_details", "service_tier"] {
+            if let Some(value) = response.get(key) {
+                data["response"][key] = value.clone();
+            }
+        }
+        let mut payload = json!({
+            "type":"error",
+            "error":{
+                "message":message,
+                "name":"Error",
+                "type":"response.failed",
+                "statusCode":status,
+                "isRetryable":retryable,
+                "data":data
+            }
+        });
+        if let Some(code) = code {
+            payload["error"]["code"] = json!(code);
+        }
+        Some(Self { payload, retryable })
+    }
+}
+
+fn failure_status(code: &str) -> u16 {
+    if let Some(status) = code
+        .parse::<u16>()
+        .ok()
+        .filter(|status| code.len() == 3 && (400..600).contains(status))
+    {
+        return status;
+    }
+    let code = code.to_ascii_lowercase();
+    [
+        ("insufficient_quota", 429),
+        ("rate_limit", 429),
+        ("authentication", 401),
+        ("permission", 403),
+        ("not_found", 404),
+        ("invalid", 400),
+        ("bad_request", 400),
+        ("context_length", 400),
+        ("overload", 503),
+        ("timeout", 504),
+    ]
+    .into_iter()
+    .find_map(|(keyword, status)| code.contains(keyword).then_some(status))
+    .unwrap_or(500)
 }

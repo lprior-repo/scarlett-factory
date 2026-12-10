@@ -117,6 +117,7 @@ async fn check_stream(
             "model",
             &[],
             &HeaderMap::new(),
+            None,
         ),
     )
     .await?;
@@ -179,6 +180,7 @@ async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
             "model",
             &[],
             &HeaderMap::new(),
+            None,
         ),
     )
     .await?;
@@ -208,6 +210,7 @@ async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
             "model",
             &[],
             &HeaderMap::new(),
+            None,
         ),
     )
     .await?;
