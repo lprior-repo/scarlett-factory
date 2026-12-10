@@ -175,6 +175,19 @@ impl Registry {
         Ok(Some(Arc::clone(&session.hub)))
     }
 
+
+    pub(in crate::units) async fn parked_hub(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+    ) -> Result<Option<Arc<ApprovalHub>>, sqlx::Error> {
+        match self.session_hub(storage, session_id).await {
+            Ok(hub) => Ok(hub),
+            Err(CreateError::Database(error)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+
     pub(super) async fn select_model(
         &self,
         storage: &ProjectReads,
