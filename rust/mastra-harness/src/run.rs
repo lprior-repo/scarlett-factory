@@ -159,6 +159,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     return Ok(ProviderReply {
                         status: 200,
                         body: completed,
+                        raw: body,
                     });
                 }
                 ProviderResponse::Http {
@@ -174,6 +175,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                         attempt += 1;
                         continue;
                     }
+                    let raw = body.clone();
                     let parsed = match serde_json::from_str(&body) {
                         Ok(value) => value,
                         Err(_) => Value::String(body.clone()),
@@ -188,6 +190,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     return Ok(ProviderReply {
                         status,
                         body: parsed,
+                        raw,
                     });
                 }
             }

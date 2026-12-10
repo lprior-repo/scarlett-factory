@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Stable task IDs for `task_write`: `@mastra/core/dist/state-processor-B9kxpM53.js:146`
 //! (`taskIdSchema`), `:176-235` (`slugifyTaskContent`, `createDeterministicTaskId`,
 //! `makeUniqueTaskId`, `assignTaskIds`). Ported as a pure function over the stored list.

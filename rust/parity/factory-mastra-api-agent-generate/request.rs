@@ -90,7 +90,6 @@ pub(super) enum Turns<'a> {
     Invalid,
     Failed(String),
     EmptyMessages,
-    Proxy,
     Unsupported,
 }
 
@@ -153,16 +152,16 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
             },
             Some("image") => match part["image"].as_str() {
                 Some(image) => native.push(Part::Image(image)),
-                None => return Err(Turns::Proxy),
+                None => return Err(Turns::Unsupported),
             },
-            _ => return Err(Turns::Proxy),
+            _ => return Err(Turns::Unsupported),
         }
     }
     if role == "user" {
         return Ok(native);
     }
     if native.iter().any(|part| matches!(part, Part::Image(_))) {
-        return Err(Turns::Proxy);
+        return Err(Turns::Unsupported);
     }
     if native.is_empty() {
         return Ok(native);

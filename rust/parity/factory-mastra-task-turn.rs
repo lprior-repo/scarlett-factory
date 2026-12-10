@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! The task tools inside a model turn: the provider definitions and the answer to each call. The
 //! answer runs the original's input validation and, for a memory-backed thread, the durable store,
 //! awaited in the turn's own future.
@@ -10,7 +11,6 @@ use factory_turn::turn_task_tools::{TaskListHandle, TaskToolDefinition, TaskTool
 use factory_turn::turn_tools::ToolFuture;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::sync::Arc;
 
 /// The task list of one memory-backed thread.
 pub(super) struct ThreadTaskList {

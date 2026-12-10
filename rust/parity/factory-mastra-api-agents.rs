@@ -163,7 +163,7 @@ fn not_found(message: String, request: &Request) -> Response {
         request.headers(),
     )
 }
-fn route_gate_failure(request: &Request) -> Option<Response> {
+pub(super) fn route_gate_failure(request: &Request) -> Option<Response> {
     if !factory_request_gate::local_request(request) {
         return Some(native_json(
             StatusCode::UNAUTHORIZED,
@@ -177,7 +177,7 @@ fn route_gate_failure(request: &Request) -> Option<Response> {
     None
 }
 
-fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+pub(super) fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     let received = match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -193,11 +193,11 @@ fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     }))
 }
 
-fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+pub(super) fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     value.and_then(|_| string_schema_issue(field, value))
 }
 
-fn json_type_name(value: Option<&Value>) -> &'static str {
+pub(super) fn json_type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -901,7 +901,7 @@ fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
 
 /// Original `c.req.json()` failure: the V8 SyntaxError text for the body, as the stored
 /// routes report it.
-fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
+pub(super) fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
     let text = String::from_utf8_lossy(bytes);
     let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
     native_json(
@@ -1281,6 +1281,7 @@ pub(super) async fn get_agent_plan(
     original::proxy(State(original), request).await
 }
 
+#[allow(dead_code)]
 pub(super) async fn get_agent_speakers(
     State(original): State<Original>,
     Path(agent_id): Path<String>,
@@ -1313,6 +1314,7 @@ pub(super) async fn get_agent_speakers(
     )
 }
 
+#[allow(dead_code)]
 pub(super) async fn get_agent_listener(
     State(original): State<Original>,
     Path(agent_id): Path<String>,

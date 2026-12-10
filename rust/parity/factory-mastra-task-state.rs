@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Task-list state signal: the system notice and the snapshot/delta signal the
 //! original publishes each input turn. `@mastra/core/dist/state-processor-B9kxpM53.js`:
 //! notice `:713`, renderers `:608-688`, `computeStateSignal` `:730-765`.

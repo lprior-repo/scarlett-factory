@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Contract sources: `@mastra/core/dist/state-processor-B9kxpM53.js:145` (message),
 //! `:150-185` (zod input schemas), `:335-351` (no-memory results), `:410-590` (tool bodies).
 //! Over HTTP, `tools-B7fo5-OU.js:183-227` resolves the tool through the code agent's tool list and

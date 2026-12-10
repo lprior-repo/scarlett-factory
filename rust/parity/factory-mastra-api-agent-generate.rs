@@ -478,11 +478,12 @@ async fn tool_run_result(
     let now = chrono::Utc::now();
     let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let response_headers = completion::provider_headers(response_headers);
-    let user_text = turns
+    let user_turn_text = turns
         .iter()
         .rev()
         .find(|turn| turn.role == "user")
-        .map_or("", |turn| turn.text);
+        .map(|turn| turn.text());
+    let user_text = user_turn_text.as_deref().unwrap_or("");
     let ctx = Context {
         model_id,
         user_text,
