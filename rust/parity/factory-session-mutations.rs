@@ -1,11 +1,15 @@
 //! Database-only preflight and mutations for user-session lifecycle routes.
 
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use factory_live_sessions::live_runs::LiveSessionController;
+use mastra_pg::thread_transfer::{ThreadTransferError, update_thread_resource_id};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -13,7 +17,7 @@ use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
-const SESSION: &str = "SELECT s.id::text AS id, s.org_id, s.user_id, s.factory_project_id, s.branch, \
+const SESSION: &str = "SELECT s.org_id, s.user_id, s.factory_project_id, s.branch, \
     s.origin_session_id, CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END AS visibility, \
     json_build_object( \
       'id', s.id, 'sessionId', s.session_id, 'projectRepositoryId', s.project_repository_id, \
@@ -36,7 +40,6 @@ const SESSION: &str = "SELECT s.id::text AS id, s.org_id, s.user_id, s.factory_p
 
 #[derive(sqlx::FromRow)]
 struct Session {
-    id: String,
     org_id: String,
     user_id: String,
     factory_project_id: Option<String>,
@@ -173,14 +176,12 @@ async fn record_owner_transfer_audit(
 
 #[derive(Clone, Copy)]
 enum LiveDependencyBlocker {
-    ThreadMovement,
     OwnerSignal,
 }
 
 impl LiveDependencyBlocker {
     const fn as_str(self) -> &'static str {
         match self {
-            Self::ThreadMovement => "thread_movement",
             Self::OwnerSignal => "owner_change_signal",
         }
     }
@@ -273,7 +274,11 @@ fn owner_session_response(headers: &axum::http::HeaderMap, value: &Value) -> Res
     super::native_raw_json(StatusCode::OK, body, headers)
 }
 
-fn internal_error(headers: &axum::http::HeaderMap, context: &str, error: &sqlx::Error) -> Response {
+fn internal_error(
+    headers: &axum::http::HeaderMap,
+    context: &str,
+    error: &impl std::fmt::Display,
+) -> Response {
     eprintln!("{context}: {error}");
     error_response(
         headers,
@@ -333,8 +338,35 @@ pub(super) async fn retire_session(
     transaction.commit().await
 }
 
+async fn retire_local_session(
+    pool: &PgPool,
+    session_id: &str,
+    session: &Session,
+) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query(
+        "UPDATE factory_board_items SET \
+         sessions = (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
+         FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' <> $2), \
+         revision = revision + 1, updated_at = now() \
+         WHERE org_id = $1 AND EXISTS \
+         (SELECT 1 FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' = $2)",
+    )
+    .bind(&session.org_id)
+    .bind(session_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query("DELETE FROM source_control_sessions WHERE session_id = $1 AND org_id = $2")
+        .bind(session_id)
+        .bind(&session.org_id)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await
+}
+
 async fn delete_preflight(
     storage: ProjectReads,
+    live: &dyn LiveSessionController,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -343,7 +375,10 @@ async fn delete_preflight(
     };
     match find_session(&storage.pool, storage.integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
-            match retire_session(&storage.pool, &session.org_id, &session.id, &session_id).await {
+            if let Err(error) = live.delete_session(&session_id).await {
+                tracing::warn!(session_id = %session_id, error = %error, "live session deletion failed");
+            }
+            match retire_local_session(&storage.pool, &session_id, &session).await {
                 Ok(()) => native_json(StatusCode::OK, json!({"removed": true}), request.headers()),
                 Err(error) => {
                     internal_error(request.headers(), "Native session deletion failed", &error)
@@ -361,10 +396,11 @@ async fn delete_preflight(
 
 pub(super) async fn delete(
     Extension(storage): Extension<ProjectReads>,
+    Extension(live): Extension<Arc<dyn LiveSessionController>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    delete_preflight(storage, path, request).await
+    delete_preflight(storage, live.as_ref(), path, request).await
 }
 
 pub(super) async fn owner(
@@ -609,12 +645,12 @@ async fn has_session_threads(
     .await
 }
 
-async fn has_movable_threads(
+async fn movable_thread_ids(
     pool: &PgPool,
     session: &Session,
     session_id: &str,
     target: &str,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Vec<String>, sqlx::Error> {
     let resource_id = match (target, session.factory_project_id.as_deref()) {
         ("org", Some(project_id)) => project_id,
         _ => LOCAL,
@@ -623,15 +659,15 @@ async fn has_movable_threads(
         .factory_project_id
         .as_deref()
         .map_or_else(|| vec![LOCAL], |project_id| vec![LOCAL, project_id]);
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM mastra_threads t \
+    sqlx::query_scalar::<_, String>(
+        "SELECT t.id FROM mastra_threads t \
          WHERE (t.id = $1 OR t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1)) \
-           AND t.\"resourceId\" = ANY($2) AND t.\"resourceId\" <> $3)",
+           AND t.\"resourceId\" = ANY($2) AND t.\"resourceId\" <> $3 ORDER BY t.id",
     )
     .bind(session_id)
     .bind(&movable_resources)
     .bind(resource_id)
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await
 }
 
@@ -673,30 +709,97 @@ async fn update_visibility(
 }
 
 enum VisibilityMutation {
-    NeedsController,
+    ActiveRun,
     Missing,
     Updated(Value),
 }
 
+enum VisibilityError {
+    Storage(sqlx::Error),
+    Transfer(ThreadTransferError),
+    Live(String),
+}
+
+impl std::fmt::Display for VisibilityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Storage(error) => write!(f, "{error}"),
+            Self::Transfer(error) => write!(f, "{error}"),
+            Self::Live(error) => f.write_str(error),
+        }
+    }
+}
+
+/// `moveThread` for each thread: the original `updateThreadResourceId` memory call.
+async fn move_threads(
+    pool: &PgPool,
+    thread_ids: &[String],
+    resource_id: &str,
+) -> Result<(), VisibilityError> {
+    for thread_id in thread_ids {
+        update_thread_resource_id(pool, thread_id, resource_id)
+            .await
+            .map_err(VisibilityError::Transfer)?;
+    }
+    Ok(())
+}
+
+/// Mirrors the original visibility route: private sessions move their threads before the update
+/// and move them back to the org resource when the update finds no row; org sessions move after
+/// it. A live session with threads is deleted, otherwise re-keyed to the target resource.
 async fn mutate_visibility(
     pool: &PgPool,
     integrations: &[&str],
+    live: &dyn LiveSessionController,
     session: &Session,
     session_id: &str,
     target: &str,
-) -> Result<VisibilityMutation, sqlx::Error> {
-    if has_movable_threads(pool, session, session_id, target).await? {
-        return Ok(VisibilityMutation::NeedsController);
-    }
-    update_visibility(pool, integrations, session, session_id, target)
+) -> Result<VisibilityMutation, VisibilityError> {
+    let thread_ids = movable_thread_ids(pool, session, session_id, target)
         .await
-        .map_or_else(Err, |value| {
-            Ok(value.map_or(VisibilityMutation::Missing, VisibilityMutation::Updated))
-        })
+        .map_err(VisibilityError::Storage)?;
+    if live
+        .active_thread_ids()
+        .iter()
+        .any(|id| thread_ids.contains(id))
+    {
+        return Ok(VisibilityMutation::ActiveRun);
+    }
+    let org = target == "org";
+    let org_resource = session.factory_project_id.as_deref().unwrap_or(LOCAL);
+    let resource_id = if org { org_resource } else { LOCAL };
+    if !org {
+        move_threads(pool, &thread_ids, resource_id).await?;
+    }
+    let Some(value) = update_visibility(pool, integrations, session, session_id, target)
+        .await
+        .map_err(VisibilityError::Storage)?
+    else {
+        if !org {
+            move_threads(pool, &thread_ids, org_resource).await?;
+        }
+        return Ok(VisibilityMutation::Missing);
+    };
+    if org {
+        move_threads(pool, &thread_ids, resource_id).await?;
+    }
+    if live.live_session_exists(session_id) {
+        if thread_ids.is_empty() {
+            live.set_resource_id(session_id, resource_id)
+                .await
+                .map_err(VisibilityError::Live)?;
+        } else {
+            live.delete_session(session_id)
+                .await
+                .map_err(VisibilityError::Live)?;
+        }
+    }
+    Ok(VisibilityMutation::Updated(value))
 }
 
 pub(super) async fn visibility(
     Extension(storage): Extension<ProjectReads>,
+    Extension(live): Extension<Arc<dyn LiveSessionController>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -743,17 +846,18 @@ pub(super) async fn visibility(
     match mutate_visibility(
         &storage.pool,
         integrations,
+        live.as_ref(),
         &session,
         &session_id,
         visibility,
     )
     .await
     {
-        Ok(VisibilityMutation::NeedsController) => {
-            // The original moveThread integration migrates controller-managed memory state;
-            // rewriting only the thread resourceId in SQL would not preserve that behavior.
-            unavailable(&parts.headers, LiveDependencyBlocker::ThreadMovement)
-        }
+        Ok(VisibilityMutation::ActiveRun) => error_response(
+            &parts.headers,
+            "Wait for the session to finish its run before changing visibility",
+            StatusCode::CONFLICT,
+        ),
         Ok(VisibilityMutation::Missing) => not_found(&parts.headers),
         Ok(VisibilityMutation::Updated(value)) => {
             native_json(StatusCode::OK, json!({"session": value}), &parts.headers)

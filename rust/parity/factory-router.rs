@@ -13,6 +13,7 @@ use axum::{
     Router,
     routing::{any, get, post},
 };
+use factory_live_sessions::live_runs::LiveSessionController;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -136,6 +137,7 @@ async fn health_or_original(State(original): State<Original>, request: Request) 
 async fn user_session_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(live): Extension<Arc<dyn LiveSessionController>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -150,7 +152,8 @@ async fn user_session_or_original(
             .await
         }
         Method::DELETE => {
-            factory_session_mutations::delete(Extension(storage), path, request).await
+            factory_session_mutations::delete(Extension(storage), Extension(live), path, request)
+                .await
         }
         _ => original::proxy(State(original), request).await,
     }

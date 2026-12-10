@@ -757,6 +757,7 @@ dependencies = [
  "mastra-sessions",
  "mastra-workspace",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
