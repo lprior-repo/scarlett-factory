@@ -6,7 +6,49 @@ Measured the isolated clone at `4adc15bb859ad2803bf58b496133c106e39710c3` (Rust 
 
 **Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched.**
 
-**Native app replay: FAIL, 21/128 cases passed; 107/128 failed.** Native-only mode deliberately disables the Node comparison fallback, so unmatched requests reach the native 501 fallback. This app replay result is distinct from the passing per-unit Rust Anything gate.
+**Native app replay: FAIL, 21/128 cases passed; 107/128 failed.** Native-only mode deliberately disables the Node comparison fallback, so unmatched requests reach the native 501 fallback. This app replay result is distinct from the passing per-unit Rust Anything gate. Superseded for HTTP replay by the `gap/projects` slice measurement below.
+
+## Factory projects slice (gap/projects, 2026-12-10)
+
+Measured on the `gap/projects` worktree: `origin/main` `a42778ba` plus one lab commit that repoints the recorded `db_reset` effect at the slice's disposable PostgreSQL port (54347 → 55451). Rust Anything 5.2.0, PostgreSQL 18. The native app creates the pinned 90-table schema on first boot, so the replay runs against the recorded empty-database state. The cluster was initialized with `initdb -U factory --auth-local=trust --auth-host=scram-sha-256` and started on `127.0.0.1:55451` with a private socket directory.
+
+```sh
+export CARGO_HOME=/cache/cargo-shared
+export CARGO_TARGET_DIR=/home/lewis/src/scarlett-port-lab/gap-projects-target
+export PGHOST=127.0.0.1 PGPORT=55451 PGUSER=factory PGPASSWORD=factory
+export DATABASE_URL=postgres://factory:factory@127.0.0.1:55451/scarlett_rust_parity
+export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+export FACTORY_STATE_SECRET=scarlett-isolated-recording
+export SCARLETT_PARITY_DISPOSABLE_DB=yes
+export SCARLETT_PARITY_NATIVE_ONLY=yes
+export MASTRA_TELEMETRY_DISABLED=1
+
+cargo build --offline --locked --manifest-path rust/app/Cargo.toml
+mise exec node@20.20.2 -- rust-anything app replay . --build "$CARGO_TARGET_DIR/debug/dev" --port 4541 --json
+```
+
+**Full replay: 129/134 cases passed; 0 cases answered by the original (fallback rate 0.0%).**
+
+### Slice cases: before and after
+
+| Case | Request | Recorded contract | At `4adc15bb` | At `a42778ba` + slice lab commit |
+|---|---|---|---|---|
+| `factory-projects` | `GET /web/factory/projects` | 200 `{"projects":[]}` | 501 `native_route_unavailable` | 200 native |
+| `missing-factory-project` | `GET /web/factory/projects/00000000-0000-4000-8000-000000000001` | 404 `{"error":"Project not found"}` | 501 | 404 native |
+| `missing-factory-board` | `GET /web/factory/projects/00000000-0000-4000-8000-000000000001/boards/work` | 404 `{"error":"Project not found"}` | 501 | 404 native |
+| 60 generated traps over project and board subpaths (`trap-005`, `009`, `012`, `013`, `017`, `021`, `024`, `025`, `029`, `033`, `036`, `037`, `041`, `045`, `048`, `049`, `053`, `057`, `060`, `061`, `065`, `069`, `072`, `073`, `077`, `081`–`083`, `085`, `087`–`089`, `091`, `093`–`095`, `097`, `099`, `100`–`121`) | `GET` | 404: JSON `{"error":"Project not found"}` for decoded project/board segments, plain `404 Not Found` for empty segments and misplaced slugs | 501 | 404 native |
+
+All 63 project and board cases match their recorded statuses and bodies with no Node fallback. Serving paths: `projects_or_original` and `project_or_original` in `rust/parity/factory-router.rs` (loopback and Origin gate, `factory_projects::list`/`get` storage reads); `boards_or_original` in `rust/parity/factory-board-routes.rs` (`factory_board_reads::get`; `read_board` refuses invalid and missing project identifiers before any Work-seeding delegation); and `rust/parity/factory-route-registry.rs` (plain `404 Not Found` for unregistered paths).
+
+### Remaining replay failures (outside this slice)
+
+| Case | Expected | Got | Cause and owner |
+|---|---|---|---|
+| `factory-ui` | 200 Mastra Studio bytes, `cache-control: no-cache`, `text/html; charset=utf-8` | native welcome HTML (`Mastra Server`), no `cache-control` | Studio SPA slice: the original Studio distribution is not wired into the native server |
+| `luna-mcp-public-url` | 200 discovery JSON | 404 | Luna slice: replay needs the recording lab's `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` and public URL settings |
+| `luna-gitlab-access-token-base-url-token-type` | 200 JSON status | HTML fallback | Luna slice: recording used the loopback GitLab fixture on `127.0.0.1:43933` |
+| `luna-gitlab-webhook-secret-rejects-invalid-token` | 401 `{"error":"unauthorized","message":"Invalid GitLab webhook token"}` | 404 plain | Luna slice: webhook secret not configured in the replay environment |
+| `luna-github-webhook-secret-rejects-invalid-signature` | 401 `{"error":"unauthorized","message":"Invalid GitHub webhook signature"}` | 401 `{"error":"unauthorized","message":"GitHub webhook secret is not configured"}` | Luna slice: webhook secret not configured in the replay environment |
 
 ## Exact commands
 

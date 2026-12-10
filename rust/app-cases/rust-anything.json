@@ -12,7 +12,7 @@
     "ready_secs": 30
   },
   "effects": {
-    "db_reset": "test \"$SCARLETT_PARITY_DISPOSABLE_DB\" = yes && test \"$DATABASE_URL\" = postgres://factory:factory@127.0.0.1:54347/scarlett_rust_parity && dropdb --if-exists -h 127.0.0.1 -p 54347 -U factory scarlett_rust_parity && createdb -h 127.0.0.1 -p 54347 -U factory scarlett_rust_parity"
+    "db_reset": "test \"$SCARLETT_PARITY_DISPOSABLE_DB\" = yes && test \"$DATABASE_URL\" = postgres://factory:factory@127.0.0.1:55451/scarlett_rust_parity && dropdb --if-exists -h 127.0.0.1 -p 55451 -U factory scarlett_rust_parity && createdb -h 127.0.0.1 -p 55451 -U factory scarlett_rust_parity"
   },
   "recorded": [
     "factory-health",
