@@ -77,7 +77,7 @@ pub fn work_item_branch_source(external_source: Option<&Value>) -> String {
 }
 
 /// The last twelve alphanumerics of a work item id.
-fn item_suffix(id: &str) -> String {
+pub fn item_suffix(id: &str) -> String {
     let normalized = id
         .to_lowercase()
         .chars()

@@ -1,0 +1,1946 @@
+{
+ "source": "@mastra/factory/dist/tools/sessions-state-processor.js",
+ "cases": [
+  {
+   "name": "no-controller",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": null,
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ],
+   "signals": [
+    null
+   ]
+  },
+  {
+   "name": "unknown-session",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "ghost",
+    "resourceId": "alice",
+    "threadId": "t-ghost"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ],
+   "signals": [
+    null
+   ]
+  },
+  {
+   "name": "project-missing",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     }
+    ],
+    "projects": []
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ],
+   "signals": [
+    null
+   ]
+  },
+  {
+   "name": "user-empty-silent-then-clear",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "u1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "main",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": "Main",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T11:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ]
+     },
+     "previous": null
+    }
+   ],
+   "signals": [
+    null,
+    null
+   ]
+  },
+  {
+   "name": "user-sides-and-follows",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "s1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Fix login",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     },
+     {
+      "sessionId": "s2",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Docs <draft> & more",
+      "originMutedAt": "2026-12-08T09:00:00.000Z",
+      "updatedAt": "2026-12-08T09:30:00.000Z"
+     },
+     {
+      "sessionId": "s3",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Stale",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-05T00:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "runBindings": [
+     {
+      "workItemId": "w12",
+      "sessionId": "s1",
+      "threadId": "t-s1",
+      "role": "coder",
+      "status": "active"
+     },
+     {
+      "workItemId": "w12",
+      "sessionId": "s2",
+      "threadId": "t-s2",
+      "role": "reviewer",
+      "status": "revoked"
+     }
+    ],
+    "subscribers": {
+     "w12": [
+      "u1",
+      "s1"
+     ]
+    },
+    "sessionSubscriptions": {
+     "u1": [
+      "w12",
+      "w7",
+      "w5",
+      "w6",
+      "w8"
+     ]
+    },
+    "workItems": [
+     {
+      "id": "w12",
+      "title": "Login bug",
+      "board": null,
+      "stages": [
+       "doing"
+      ],
+      "updatedAt": "2026-12-08T11:00:00.000Z",
+      "workItem": {
+       "metadata": {
+        "number": 12
+       }
+      },
+      "metadata": {}
+     },
+     {
+      "id": "w7",
+      "title": "Old spec",
+      "board": "work",
+      "stages": [
+       "done"
+      ],
+      "updatedAt": "2026-12-08T11:00:00.000Z",
+      "metadata": {
+       "cardNumber": 7
+      }
+     },
+     {
+      "id": "w5",
+      "title": "Reviewed",
+      "board": "review",
+      "stages": [
+       "merged"
+      ],
+      "updatedAt": "2026-12-08T11:30:00.000Z",
+      "metadata": {}
+     },
+     {
+      "id": "w6",
+      "title": "Triage",
+      "board": "triage",
+      "stages": [
+       "done"
+      ],
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "metadata": {}
+     },
+     {
+      "id": "w8",
+      "title": "Ancient",
+      "board": "work",
+      "stages": [
+       "done"
+      ],
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "metadata": {}
+     }
+    ],
+    "running": [
+     "s1"
+    ],
+    "parked": [],
+    "lastActivity": {
+     "t-s1": "2026-12-08T11:40:00.000Z"
+    },
+    "notifications": {
+     "t-u1": [
+      {
+       "kind": "progress",
+       "createdAt": "2026-12-08T11:45:00.000Z",
+       "sourceId": null,
+       "attributes": {
+        "from-session": "s1"
+       }
+      },
+      {
+       "kind": "blocked",
+       "createdAt": "2026-12-08T10:30:00.000Z",
+       "sourceId": null,
+       "attributes": {
+        "from-session": "s2"
+       }
+      },
+      {
+       "kind": "stage",
+       "createdAt": "2026-12-08T11:20:00.000Z",
+       "sourceId": "w12",
+       "attributes": {}
+      }
+     ]
+    }
+   },
+   "calls": [
+    {
+     "hasBase": false
+    },
+    {
+     "hasBase": true,
+     "previous": "sessions:e0d6e3ac13d782c0"
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "u1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "main",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": "Main",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T11:00:00.000Z"
+       },
+       {
+        "sessionId": "s1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "b",
+        "originSessionId": "u1",
+        "originThreadId": "t-u1",
+        "visibility": "org",
+        "title": "Fix login",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T10:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ],
+      "sessionSubscriptions": {},
+      "running": []
+     },
+     "previous": "sessions:e0d6e3ac13d782c0"
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "u1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "main",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": "Main",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T11:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ]
+     },
+     "previous": "sessions:923387a15b205cd8"
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "u1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "main",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": "Main",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T11:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ]
+     },
+     "previous": "empty"
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-sessions",
+     "cacheKey": "sessions:e0d6e3ac13d782c0",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "Side sessions you started:\n- \"Fix login\" (session s1): running; last report progress at 2026-12-08T11:45:00.000Z\n- \"Docs &lt;draft&gt; &amp; more\" (session s2): parked (muted); last report blocked at 2026-12-08T10:30:00.000Z\nWork items you follow:\n- #12 \"Login bug\": doing; coder session s1 running but quiet since 2026-12-08T11:40:00.000Z; last report stage at 2026-12-08T11:20:00.000Z\n- #7 \"Old spec\": done\n- w5 \"Reviewed\": merged\n- w6 \"Triage\": done\nA side session's report is its own account and can be wrong. Before you repeat a specific claim from it (files or tests changed, pushes, CI, review findings) or act on it (approve, request changes, merge), check that claim against the pull request or branch yourself. If you pass a report on before checking it, say that you have not checked it.\nMessage any of these sessions with factory_signal_session; read full reports with notification_inbox; list side sessions with factory_list_side_sessions; on a turn a person started, mute one with factory_unsubscribe_session.",
+     "value": {
+      "sessions": {
+       "sideSessions": [
+        {
+         "sessionId": "s1",
+         "title": "Fix login",
+         "state": "running",
+         "lastReport": {
+          "kind": "progress",
+          "at": "2026-12-08T11:45:00.000Z"
+         },
+         "muted": false
+        },
+        {
+         "sessionId": "s2",
+         "title": "Docs <draft> & more",
+         "state": "parked",
+         "lastReport": {
+          "kind": "blocked",
+          "at": "2026-12-08T10:30:00.000Z"
+         },
+         "muted": true
+        }
+       ],
+       "following": [
+        {
+         "workItemId": "w12",
+         "label": "#12",
+         "title": "Login bug",
+         "stage": "doing",
+         "worker": {
+          "role": "coder",
+          "sessionId": "s1",
+          "state": "running",
+          "quietSince": "2026-12-08T11:40:00.000Z"
+         },
+         "lastReport": {
+          "kind": "stage",
+          "at": "2026-12-08T11:20:00.000Z"
+         }
+        },
+        {
+         "workItemId": "w7",
+         "label": "#7",
+         "title": "Old spec",
+         "stage": "done",
+         "worker": null,
+         "lastReport": null
+        },
+        {
+         "workItemId": "w5",
+         "label": "w5",
+         "title": "Reviewed",
+         "stage": "merged",
+         "worker": null,
+         "lastReport": null
+        },
+        {
+         "workItemId": "w6",
+         "label": "w6",
+         "title": "Triage",
+         "stage": "done",
+         "worker": null,
+         "lastReport": null
+        }
+       ],
+       "more": 0,
+       "startedSideSessions": true
+      }
+     },
+     "attributes": {
+      "sideSessions": 2,
+      "following": 4
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "sideSessions": [
+         {
+          "sessionId": "s1",
+          "title": "Fix login",
+          "state": "running",
+          "lastReport": {
+           "kind": "progress",
+           "at": "2026-12-08T11:45:00.000Z"
+          },
+          "muted": false
+         },
+         {
+          "sessionId": "s2",
+          "title": "Docs <draft> & more",
+          "state": "parked",
+          "lastReport": {
+           "kind": "blocked",
+           "at": "2026-12-08T10:30:00.000Z"
+          },
+          "muted": true
+         }
+        ],
+        "following": [
+         {
+          "workItemId": "w12",
+          "label": "#12",
+          "title": "Login bug",
+          "stage": "doing",
+          "worker": {
+           "role": "coder",
+           "sessionId": "s1",
+           "state": "running",
+           "quietSince": "2026-12-08T11:40:00.000Z"
+          },
+          "lastReport": {
+           "kind": "stage",
+           "at": "2026-12-08T11:20:00.000Z"
+          }
+         },
+         {
+          "workItemId": "w7",
+          "label": "#7",
+          "title": "Old spec",
+          "stage": "done",
+          "worker": null,
+          "lastReport": null
+         },
+         {
+          "workItemId": "w5",
+          "label": "w5",
+          "title": "Reviewed",
+          "stage": "merged",
+          "worker": null,
+          "lastReport": null
+         },
+         {
+          "workItemId": "w6",
+          "label": "w6",
+          "title": "Triage",
+          "stage": "done",
+          "worker": null,
+          "lastReport": null
+         }
+        ],
+        "more": 0,
+        "startedSideSessions": true
+       }
+      }
+     }
+    },
+    null,
+    {
+     "id": "factory-sessions",
+     "cacheKey": "sessions:923387a15b205cd8",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "Side sessions you started:\n- \"Fix login\" (session s1): idle\nA side session's report is its own account and can be wrong. Before you repeat a specific claim from it (files or tests changed, pushes, CI, review findings) or act on it (approve, request changes, merge), check that claim against the pull request or branch yourself. If you pass a report on before checking it, say that you have not checked it.\nMessage any of these sessions with factory_signal_session; read full reports with notification_inbox; list side sessions with factory_list_side_sessions; on a turn a person started, mute one with factory_unsubscribe_session.",
+     "value": {
+      "sessions": {
+       "sideSessions": [
+        {
+         "sessionId": "s1",
+         "title": "Fix login",
+         "state": "idle",
+         "lastReport": null,
+         "muted": false
+        }
+       ],
+       "following": [],
+       "more": 0,
+       "startedSideSessions": true
+      }
+     },
+     "attributes": {
+      "sideSessions": 1,
+      "following": 0
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "sideSessions": [
+         {
+          "sessionId": "s1",
+          "title": "Fix login",
+          "state": "idle",
+          "lastReport": null,
+          "muted": false
+         }
+        ],
+        "following": [],
+        "more": 0,
+        "startedSideSessions": true
+       }
+      }
+     }
+    },
+    {
+     "id": "factory-sessions",
+     "cacheKey": "empty",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "No sub-sessions or followed work items.",
+     "value": {
+      "sessions": {
+       "sideSessions": [],
+       "following": [],
+       "more": 0,
+       "startedSideSessions": false
+      }
+     },
+     "attributes": {
+      "entries": 0
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "sideSessions": [],
+        "following": [],
+        "more": 0,
+        "startedSideSessions": false
+       }
+      }
+     }
+    },
+    null
+   ]
+  },
+  {
+   "name": "parked-blocked-side-and-null-notifications",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "s1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Refactor",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     },
+     {
+      "sessionId": "s2",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Other",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "notifications": null,
+    "running": [],
+    "parked": [
+     "s1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-sessions",
+     "cacheKey": "sessions:e00d906ae9d6dac0",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "Side sessions you started:\n- \"Refactor\" (session s1): parked\n- \"Other\" (session s2): idle\nA side session's report is its own account and can be wrong. Before you repeat a specific claim from it (files or tests changed, pushes, CI, review findings) or act on it (approve, request changes, merge), check that claim against the pull request or branch yourself. If you pass a report on before checking it, say that you have not checked it.\nMessage any of these sessions with factory_signal_session; read full reports with notification_inbox; list side sessions with factory_list_side_sessions; on a turn a person started, mute one with factory_unsubscribe_session.",
+     "value": {
+      "sessions": {
+       "sideSessions": [
+        {
+         "sessionId": "s1",
+         "title": "Refactor",
+         "state": "parked",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "s2",
+         "title": "Other",
+         "state": "idle",
+         "lastReport": null,
+         "muted": false
+        }
+       ],
+       "following": [],
+       "more": 0,
+       "startedSideSessions": true
+      }
+     },
+     "attributes": {
+      "sideSessions": 2,
+      "following": 0
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "sideSessions": [
+         {
+          "sessionId": "s1",
+          "title": "Refactor",
+          "state": "parked",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "s2",
+          "title": "Other",
+          "state": "idle",
+          "lastReport": null,
+          "muted": false
+         }
+        ],
+        "following": [],
+        "more": 0,
+        "startedSideSessions": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "many-side-sessions-collapse",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "m01",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 01",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "m02",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 02",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:01:00.000Z"
+     },
+     {
+      "sessionId": "m03",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 03",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:02:00.000Z"
+     },
+     {
+      "sessionId": "m04",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 04",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:03:00.000Z"
+     },
+     {
+      "sessionId": "m05",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 05",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:04:00.000Z"
+     },
+     {
+      "sessionId": "m06",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 06",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:05:00.000Z"
+     },
+     {
+      "sessionId": "m07",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 07",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:06:00.000Z"
+     },
+     {
+      "sessionId": "m08",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 08",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:07:00.000Z"
+     },
+     {
+      "sessionId": "m09",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 09",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:08:00.000Z"
+     },
+     {
+      "sessionId": "m10",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 10",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:09:00.000Z"
+     },
+     {
+      "sessionId": "m11",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 11",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:10:00.000Z"
+     },
+     {
+      "sessionId": "m12",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 12",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:11:00.000Z"
+     },
+     {
+      "sessionId": "m13",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 13",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:12:00.000Z"
+     },
+     {
+      "sessionId": "m14",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 14",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:13:00.000Z"
+     },
+     {
+      "sessionId": "m15",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 15",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:14:00.000Z"
+     },
+     {
+      "sessionId": "m16",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 16",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:15:00.000Z"
+     },
+     {
+      "sessionId": "m17",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 17",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:16:00.000Z"
+     },
+     {
+      "sessionId": "m18",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 18",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:17:00.000Z"
+     },
+     {
+      "sessionId": "m19",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 19",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:18:00.000Z"
+     },
+     {
+      "sessionId": "m20",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 20",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:19:00.000Z"
+     },
+     {
+      "sessionId": "m21",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 21",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:20:00.000Z"
+     },
+     {
+      "sessionId": "m22",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 22",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:21:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "running": [
+     "m01",
+     "m02",
+     "m03",
+     "m04",
+     "m05",
+     "m06",
+     "m07",
+     "m08",
+     "m09",
+     "m10",
+     "m11",
+     "m12",
+     "m13",
+     "m14",
+     "m15",
+     "m16",
+     "m17",
+     "m18",
+     "m19",
+     "m20",
+     "m21",
+     "m22"
+    ],
+    "notifications": {
+     "t-u1": []
+    }
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-sessions",
+     "cacheKey": "sessions:5beef1504f23f8df",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "Side sessions you started:\n- \"Task 22\" (session m22): running\n- \"Task 21\" (session m21): running\n- \"Task 20\" (session m20): running\n- \"Task 19\" (session m19): running\n- \"Task 18\" (session m18): running\n- \"Task 17\" (session m17): running\n- \"Task 16\" (session m16): running\n- \"Task 15\" (session m15): running\n- \"Task 14\" (session m14): running\n- \"Task 13\" (session m13): running\n- \"Task 12\" (session m12): running\n- \"Task 11\" (session m11): running\n- \"Task 10\" (session m10): running\n- \"Task 09\" (session m09): running\n- \"Task 08\" (session m08): running\n- \"Task 07\" (session m07): running\n- \"Task 06\" (session m06): running\n- \"Task 05\" (session m05): running\n- \"Task 04\" (session m04): running\n- \"Task 03\" (session m03): running\n+2 more\nA side session's report is its own account and can be wrong. Before you repeat a specific claim from it (files or tests changed, pushes, CI, review findings) or act on it (approve, request changes, merge), check that claim against the pull request or branch yourself. If you pass a report on before checking it, say that you have not checked it.\nMessage any of these sessions with factory_signal_session; read full reports with notification_inbox; list side sessions with factory_list_side_sessions; on a turn a person started, mute one with factory_unsubscribe_session.",
+     "value": {
+      "sessions": {
+       "sideSessions": [
+        {
+         "sessionId": "m22",
+         "title": "Task 22",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m21",
+         "title": "Task 21",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m20",
+         "title": "Task 20",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m19",
+         "title": "Task 19",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m18",
+         "title": "Task 18",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m17",
+         "title": "Task 17",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m16",
+         "title": "Task 16",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m15",
+         "title": "Task 15",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m14",
+         "title": "Task 14",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m13",
+         "title": "Task 13",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m12",
+         "title": "Task 12",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m11",
+         "title": "Task 11",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m10",
+         "title": "Task 10",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m09",
+         "title": "Task 09",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m08",
+         "title": "Task 08",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m07",
+         "title": "Task 07",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m06",
+         "title": "Task 06",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m05",
+         "title": "Task 05",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m04",
+         "title": "Task 04",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        },
+        {
+         "sessionId": "m03",
+         "title": "Task 03",
+         "state": "running",
+         "lastReport": null,
+         "muted": false
+        }
+       ],
+       "following": [],
+       "more": 2,
+       "startedSideSessions": true
+      }
+     },
+     "attributes": {
+      "sideSessions": 20,
+      "following": 0
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "sideSessions": [
+         {
+          "sessionId": "m22",
+          "title": "Task 22",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m21",
+          "title": "Task 21",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m20",
+          "title": "Task 20",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m19",
+          "title": "Task 19",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m18",
+          "title": "Task 18",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m17",
+          "title": "Task 17",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m16",
+          "title": "Task 16",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m15",
+          "title": "Task 15",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m14",
+          "title": "Task 14",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m13",
+          "title": "Task 13",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m12",
+          "title": "Task 12",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m11",
+          "title": "Task 11",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m10",
+          "title": "Task 10",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m09",
+          "title": "Task 09",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m08",
+          "title": "Task 08",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m07",
+          "title": "Task 07",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m06",
+          "title": "Task 06",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m05",
+          "title": "Task 05",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m04",
+          "title": "Task 04",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         },
+         {
+          "sessionId": "m03",
+          "title": "Task 03",
+          "state": "running",
+          "lastReport": null,
+          "muted": false
+         }
+        ],
+        "following": [],
+        "more": 2,
+        "startedSideSessions": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "worker-origin",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "s1",
+    "resourceId": "alice",
+    "threadId": "t-s1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "s1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Fix login",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    },
+    {
+     "hasBase": true,
+     "previous": "sessions:ebaab7da2d17c713"
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-sessions",
+     "cacheKey": "sessions:ebaab7da2d17c713",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "Started by session u1 (thread t-u1). Report back with factory_message_origin. On long work, send a progress report after each plan step.",
+     "value": {
+      "sessions": {
+       "worker": "Started by session u1 (thread t-u1). Report back with factory_message_origin. On long work, send a progress report after each plan step."
+      }
+     },
+     "attributes": {
+      "entries": 1
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "worker": "Started by session u1 (thread t-u1). Report back with factory_message_origin. On long work, send a progress report after each plan step."
+       }
+      }
+     }
+    },
+    null
+   ]
+  },
+  {
+   "name": "worker-bound-follow-count",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "sw",
+    "resourceId": "alice",
+    "threadId": "t-sw"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "sw",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": null,
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "runBindings": [
+     {
+      "workItemId": "w12",
+      "sessionId": "sw",
+      "threadId": "t-sw",
+      "role": "coder",
+      "status": "active"
+     }
+    ],
+    "subscribers": {
+     "w12": [
+      "u1",
+      "sw",
+      "u2"
+     ]
+    },
+    "workItems": [
+     {
+      "id": "w12",
+      "title": "Item w12",
+      "board": null,
+      "stages": [
+       "doing"
+      ],
+      "updatedAt": "2026-12-08T11:00:00.000Z",
+      "workItem": {
+       "metadata": {
+        "number": 12
+       }
+      },
+      "metadata": {}
+     }
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "sw",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "b",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": null,
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T10:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ],
+      "runBindings": [
+       {
+        "workItemId": "w12",
+        "sessionId": "sw",
+        "threadId": "t-sw",
+        "role": "coder",
+        "status": "active"
+       }
+      ],
+      "subscribers": {
+       "w12": [
+        "u1",
+        "sw"
+       ]
+      },
+      "workItems": [
+       {
+        "id": "w12",
+        "title": "Item w12",
+        "board": null,
+        "stages": [
+         "doing"
+        ],
+        "updatedAt": "2026-12-08T11:00:00.000Z",
+        "workItem": {
+         "metadata": {
+          "number": 12
+         }
+        },
+        "metadata": {}
+       }
+      ]
+     },
+     "previous": "sessions:893d0c74e10c4bd2"
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "sw",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "b",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": null,
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T10:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ],
+      "runBindings": [
+       {
+        "workItemId": "w12",
+        "sessionId": "sw",
+        "threadId": "t-sw",
+        "role": "coder",
+        "status": "active"
+       }
+      ],
+      "subscribers": {
+       "w12": [
+        "sw"
+       ]
+      },
+      "workItems": [
+       {
+        "id": "w12",
+        "title": "Item w12",
+        "board": null,
+        "stages": [
+         "doing"
+        ],
+        "updatedAt": "2026-12-08T11:00:00.000Z",
+        "workItem": {
+         "metadata": {
+          "number": 12
+         }
+        },
+        "metadata": {}
+       }
+      ]
+     },
+     "previous": "sessions:54fca4b674983d92"
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "sw",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "b",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": null,
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T10:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ],
+      "runBindings": [
+       {
+        "workItemId": "w12",
+        "sessionId": "sw",
+        "threadId": "t-sw",
+        "role": "coder",
+        "status": "active"
+       }
+      ],
+      "subscribers": {
+       "w12": [
+        "sw"
+       ]
+      },
+      "workItems": [
+       {
+        "id": "w12",
+        "title": "Item w12",
+        "board": null,
+        "stages": [
+         "doing"
+        ],
+        "updatedAt": "2026-12-08T11:00:00.000Z",
+        "workItem": {
+         "metadata": {
+          "number": 12
+         }
+        },
+        "metadata": {}
+       }
+      ]
+     },
+     "previous": "empty"
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-sessions",
+     "cacheKey": "sessions:893d0c74e10c4bd2",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "Working on #12 as coder. Reports go to 2 following sessions. On long work, send a progress report after each plan step.",
+     "value": {
+      "sessions": {
+       "worker": "Working on #12 as coder. Reports go to 2 following sessions. On long work, send a progress report after each plan step."
+      }
+     },
+     "attributes": {
+      "entries": 1
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "worker": "Working on #12 as coder. Reports go to 2 following sessions. On long work, send a progress report after each plan step."
+       }
+      }
+     }
+    },
+    {
+     "id": "factory-sessions",
+     "cacheKey": "sessions:54fca4b674983d92",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "Working on #12 as coder. Reports go to 1 following session. On long work, send a progress report after each plan step.",
+     "value": {
+      "sessions": {
+       "worker": "Working on #12 as coder. Reports go to 1 following session. On long work, send a progress report after each plan step."
+      }
+     },
+     "attributes": {
+      "entries": 1
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "worker": "Working on #12 as coder. Reports go to 1 following session. On long work, send a progress report after each plan step."
+       }
+      }
+     }
+    },
+    {
+     "id": "factory-sessions",
+     "cacheKey": "empty",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "This session is not reporting on any work now.",
+     "value": {
+      "sessions": {}
+     },
+     "attributes": {
+      "entries": 0
+     },
+     "metadata": {
+      "value": {
+       "sessions": {}
+      }
+     }
+    },
+    null
+   ]
+  },
+  {
+   "name": "worker-item-missing-and-revoked",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "sw",
+    "resourceId": "alice",
+    "threadId": "t-sw"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "sw",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": null,
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "runBindings": [
+     {
+      "workItemId": "w99",
+      "sessionId": "sw",
+      "threadId": "t-sw",
+      "role": "reviewer",
+      "status": "active"
+     }
+    ],
+    "subscribers": {
+     "w99": [
+      "u1",
+      "sw"
+     ]
+    },
+    "workItems": []
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ],
+   "signals": [
+    {
+     "id": "factory-sessions",
+     "cacheKey": "sessions:46203c3077d784c8",
+     "mode": "snapshot",
+     "tagName": "factory-sessions",
+     "contents": "Working on w99 as reviewer. Reports go to 1 following session. On long work, send a progress report after each plan step.",
+     "value": {
+      "sessions": {
+       "worker": "Working on w99 as reviewer. Reports go to 1 following session. On long work, send a progress report after each plan step."
+      }
+     },
+     "attributes": {
+      "entries": 1
+     },
+     "metadata": {
+      "value": {
+       "sessions": {
+        "worker": "Working on w99 as reviewer. Reports go to 1 following session. On long work, send a progress report after each plan step."
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "worker-revoked-only-is-still-worker-silent",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "sr",
+    "resourceId": "alice",
+    "threadId": "t-sr"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "sr",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": null,
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "runBindings": [
+     {
+      "workItemId": "w12",
+      "sessionId": "sr",
+      "threadId": "t-sr",
+      "role": "coder",
+      "status": "revoked"
+     }
+    ],
+    "subscribers": {
+     "w12": [
+      "u1",
+      "sr"
+     ]
+    },
+    "workItems": [
+     {
+      "id": "w12",
+      "title": "Item w12",
+      "board": null,
+      "stages": [
+       "doing"
+      ],
+      "updatedAt": "2026-12-08T11:00:00.000Z",
+      "workItem": {
+       "metadata": {
+        "number": 12
+       }
+      },
+      "metadata": {}
+     }
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": true,
+     "previous": null
+    }
+   ],
+   "signals": [
+    null
+   ]
+  }
+ ]
+}
