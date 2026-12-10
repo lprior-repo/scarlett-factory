@@ -2,11 +2,11 @@
 
 ## Scope and result
 
-Measured the isolated worktree at `a42778ba` plus slice commit `ff067386` (Rust Anything 5.2.0). The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). No gate configuration was changed and the shipped app was not modified; `ff067386` only teaches the replay runner the `SCARLETT_REPLAY_PG_PORT` override. `cargo clippy --offline --locked --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings` is clean and `cargo test` for the same manifest reports 317 passed, 0 failed, 19 ignored.
+Measured on merged `main`: `a42778ba` plus the merged `gap/projects`, `gap/ui-routes`, `gap/web-paths`, and `gap/config-providers` slices (Rust Anything 5.2.0, toolchain 1.97.1). The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). No gate configuration was changed and the shipped app was not modified; `ff067386` teaches the replay runner the `SCARLETT_REPLAY_PG_PORT` override and `1f1902f3` resolves the recorder's Node outside the replay namespace. `cargo clippy --offline --locked --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings` is clean and `cargo test` for the same manifest reports 317 passed, 0 failed, 19 ignored.
 
 **Native app replay: PASS, 134/134 cases, fallback rate 0.0.** The factory UI shell, welcome page, native 404s, preflight, health/models/projects, missing-resource JSON, and all four Luna cases match their recorded TOMLs.
 
-**Unit gate: 16/17 checks pass.** `behavior` (and `rust-anything report`) resolve the unit's `index.cjs` JS bridge, which `049d691d` deleted together with the TypeScript original `scripts/review-approval/` when the Velvet workers cut over to Rust; the stale-recording check also skips without the original. The full unit gate — 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out inputs — was last measured at `4adc15b` while the original was present.
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched.** The wire shim `index.cjs` and original `eligibility.ts`, removed by `049d691d` when the Velvet workers cut over to Rust, were restored by the config-providers slice (`202f05b0`), so `behavior` and `rust-anything report` resolve the unit's JS bridge and the original-vs-port comparison runs again.
 
 ## Dynamic web paths slice (gap/web-paths, 2026-12-10)
 
@@ -143,9 +143,49 @@ SCARLETT_REPLAY_PG_PORT=55453 bash rust/parity/run-rust-anything-app-replay.sh \
 
 `rust/parity/run-rust-anything-app-replay.sh` resolves the recorder (`rust-anything`) through `mise exec node@20.20.2`. The recorder's `#!/usr/bin/env node` shebang then resolves `node` inside `bwrap --clearenv` to the mise node shim, whose `mise` rejects the untrusted global config and kills the replay before the first case. The fix resolves the real Node directory outside the namespace (`mise exec node@20.20.2 -- which node`, or the ambient `node` when `RUST_ANYTHING_BIN` is set), validates it, and prepends it to the namespace `PATH`. Commit `1f1902f3`.
 
+## Config providers slice (gap/config-providers, 2026-12-10)
+
+Measured on the worktree `gap/config-providers` (base `a42778ba`) with Rust Anything 5.1.1. The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). This slice ports the web config-provider catalog and Mastra Gateway routes natively; no gate configuration was changed.
+
+**Native app replay: PASS, 134/134 cases passed; 0 failed; 0 fallback.** Native-only mode disables the Node comparison fallback, so unmatched requests reach the native 501 fallback; none do. This app replay result is distinct from the passing per-unit Rust Anything gate.
+
+### Slice routes
+
+This slice ports the web config-provider catalog and Mastra Gateway routes from `node_modules/@mastra/factory/dist/routes/config.js` (810-1160) and `provider-credentials.js`:
+
+- `GET /web/config/providers` — provider inventory that lists the mastra gateway credential and includes `orgKeyAdmin` only on a local request.
+- `GET|PUT|DELETE /web/config/providers/{provider}/key` — credential key endpoints.
+- `/web/config/custom-providers` and `/web/config/custom-providers/{id}` — custom provider family.
+- `POST /web/config/providers/mastra/connect` and `GET /web/config/providers/mastra/credits` — Mastra Gateway connect and credits.
+
+Before this slice these routes were 501 gaps (`rust/parity/ui-native-only-gaps.md`, `rust/parity/web-route-native-gaps.md`). A fresh original-vs-native capture of 53 requests (`rust/parity/capture-web-config-providers.sh`, pin `rust/parity/web-config-providers-original.json`) reports `Matched 53`: every native response matches the recorded TypeScript original on status, headers, and body. The full app replay stays at 134/134.
+
+The UI native-only smoke (`rust/parity/run-ui-native-only-smoke.sh`) drives the built scarlett-web UI in headless Chromium against the native binary inside `bwrap --unshare-net` with a disposable PostgreSQL cluster: the factory onboarding renders, the driver records 65 requests with 0 failures, the Rust Anything fallback log stays empty, and the reporter emits `All routes succeeded`.
+
+### Slice measurements
+
+The native app replay runs inside `bwrap --unshare-net` with a fresh disposable PostgreSQL cluster; `rust/parity/run-rust-anything-app-replay.sh` provisions it at `SCARLETT_REPLAY_PG_PORT` and resets only the synthetic `scarlett_rust_parity` database. Replay environment: `SCARLETT_REPLAY_PORT=4544`, `SCARLETT_REPLAY_PG_PORT=55454`, `SCARLETT_NATIVE_BINARY="$CARGO_TARGET_DIR/debug/dev"`, `CARGO_TARGET_DIR`. The runner invokes:
+
+```sh
+SCARLETT_REPLAY_PORT=4544 SCARLETT_REPLAY_PG_PORT=55454 SCARLETT_NATIVE_BINARY="$CARGO_TARGET_DIR/debug/dev" \
+  rust/parity/run-rust-anything-app-replay.sh --ui-dist "$UI_DIST" --timeout 120
+```
+
+The runner initializes the cluster with `initdb -D "$case_dir/pgdata" --auth=trust --username=factory`, starts `pg_ctl` with `-o "-h 127.0.0.1 -p $SCARLETT_REPLAY_PG_PORT -c unix_socket_directories=''"` (port `55454` for this slice), then stops it after replay. An initial replay attempt without the required disposable-DB opt-in was refused by the recorded `db_reset` guard and is not counted as a replay result.
+
+Run from the worktree root (`/home/lewis/src/isoloated/gap-config-providers`):
+
+```sh
+export CARGO_HOME=/cache/cargo-shared
+export CARGO_TARGET_DIR=/home/lewis/src/scarlett-port-lab/gap-config-providers-target
+export TMPDIR=/home/lewis/src/scarlett-port-lab/gap-config-providers-tmp
+export RUSTC_WRAPPER=
+cd /home/lewis/src/isoloated/gap-config-providers
+```
+
 ## Unit gate checks
 
-16/17 checks pass on `ff067386` (Rust Anything 5.2.0). The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
+20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
 
 | Check | `4adc15b` (5.1.1) | `ff067386` (5.2.0) | Evidence |
 |---|---|---|---|
@@ -167,10 +207,10 @@ SCARLETT_REPLAY_PG_PORT=55453 bash rust/parity/run-rust-anything-app-replay.sh \
 | recording | PASS (289/289) | PASS | 289 recorded, unchanged; 289 generated, 0 dropped |
 | coverage | PASS | PASS | every export has a recorded case |
 | api | PASS (`approvesCurrentHead`) | not a 5.2.0 check | — |
-| behavior | PASS (289/289) | NOT RUNNABLE | needs `index.cjs`, deleted with the TS original at `049d691d` |
-| held-out | PASS (50 fresh + 50 perturbed, seed `20261205`) | NOT RUNNABLE | evaluated through `behavior` |
+| behavior | PASS (289/289) | PASS (289/289) | `index.cjs` wire shim restored at `202f05b0`; 289/289 cases match |
+| held-out | PASS (50 fresh + 50 perturbed, seed `20261205`) | PASS (50 fresh + 50 perturbed, seed `20261205`) | evaluated through `behavior` |
 
-Gate JSON: `port=4207c54c0184a376`, `passed=false`, `failed=["behavior"]`, 16/17 checks. The audit log records Rust Anything 5.2.0 at source commit `ff067386b896650b2eac4022b4caad2ef24edc25`.
+Gate JSON: `port=4207c54c0184a376`, `passed=true`, `failed=[]`, 20/20 checks. The port source is unchanged since `4adc15bb`; the wire shim `index.cjs` and original `eligibility.ts` (both removed by `049d691d`) were restored by the config-providers slice (`202f05b0`) so the original-vs-port comparison runs. The audit log records Rust Anything 5.2.0 at source commit `ff067386b896650b2eac4022b4caad2ef24edc25`.
 
 ## Native app replay results
 
@@ -196,4 +236,4 @@ None at 134/134. History: the `4adc15bb` gate recorded 21/128 with 107 `501 nati
 
 ## Report subcommand
 
-At `4adc15b`, `rust-anything report rust/review-approval-rs --json --out <dir>` reported 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, and a measured benchmark speedup of `0.01346x`. On current main it resolves the unit's `index.cjs`, deleted at `049d691d`, and fails with `not_found`. `rust-anything log . --json` currently shows 1 entry (the local audit log was reset since `4adc15b`; it carries one gate entry per run).
+At `4adc15b`, `rust-anything report rust/review-approval-rs --json --out <dir>` reported 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, and a measured benchmark speedup of `0.01346x`. On the config-providers slice's measurement the report again resolves the unit's `index.cjs` (restored at `202f05b0`): 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, with a measured benchmark 17x slower (geometric mean; Rust ~412 ns vs original ~25 ns per call) — a performance result that does not change the passing behavior gate. `rust-anything log . --json` carries one gate entry per run.
