@@ -9,8 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Row, postgres::PgRow};
 
 /// An active or revoked run binding row, with timestamps as epoch milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -379,9 +378,25 @@ pub enum RunBindingError {
     UnexpectedDecisionStatus(String),
 }
 
-const BINDING_COLUMNS: &str = "id::text AS id, org_id, factory_project_id, work_item_id, role, \
+pub(crate) const BINDING_COLUMNS: &str = "id::text AS id, org_id, factory_project_id, work_item_id, role, \
     thread_id, resource_id, session_id, branch, \
     FLOOR(EXTRACT(EPOCH FROM created_at) * 1000)::bigint AS created_at_ms";
+
+/// Decodes one row selected with [`BINDING_COLUMNS`].
+pub(crate) fn binding_from_row(row: &PgRow) -> Result<RunBinding, sqlx::Error> {
+    Ok(RunBinding {
+        id: row.try_get("id")?,
+        org_id: row.try_get("org_id")?,
+        factory_project_id: row.try_get("factory_project_id")?,
+        work_item_id: row.try_get("work_item_id")?,
+        role: row.try_get("role")?,
+        thread_id: row.try_get("thread_id")?,
+        resource_id: row.try_get("resource_id")?,
+        session_id: row.try_get("session_id")?,
+        branch: row.try_get("branch")?,
+        created_at_ms: row.try_get("created_at_ms")?,
+    })
+}
 
 /// `listActiveRunBindings`: every row with `status = 'active'`, in storage order.
 pub async fn list_active_run_bindings(pool: &PgPool) -> Result<Vec<RunBinding>, RunBindingError> {
@@ -391,20 +406,7 @@ pub async fn list_active_run_bindings(pool: &PgPool) -> Result<Vec<RunBinding>, 
     .fetch_all(pool)
     .await?;
     rows.iter()
-        .map(|row| {
-            Ok(RunBinding {
-                id: row.try_get("id")?,
-                org_id: row.try_get("org_id")?,
-                factory_project_id: row.try_get("factory_project_id")?,
-                work_item_id: row.try_get("work_item_id")?,
-                role: row.try_get("role")?,
-                thread_id: row.try_get("thread_id")?,
-                resource_id: row.try_get("resource_id")?,
-                session_id: row.try_get("session_id")?,
-                branch: row.try_get("branch")?,
-                created_at_ms: row.try_get("created_at_ms")?,
-            })
-        })
+        .map(|row| binding_from_row(row).map_err(RunBindingError::from))
         .collect()
 }
 

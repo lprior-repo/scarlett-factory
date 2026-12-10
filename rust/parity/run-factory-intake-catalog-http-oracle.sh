@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
+PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
 set -euo pipefail
 
 run_inner() {
-  local database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local database_url=postgres://factory@127.0.0.1:$PG_PORT/scarlett_rust_parity
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   local server=''
   local inputs="$LAB/intake-inputs.jsonl"
   local baseline="$LAB/intake-baseline.dump"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $PGSOCK" -l "$LAB/pg.log" start >/dev/null
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
   start_original() {
     local log="$LAB/$1.log" deadline=$((SECONDS + 60))
-    env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+    env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$PG_PORT PGUSER=factory \
       GITHUB_ACCESS_TOKEN=offline-oracle-token DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
       PORT=4129 HOST=127.0.0.1 setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
@@ -33,7 +34,7 @@ run_inner() {
   start_native() {
     local log="$LAB/$1.log" deadline=$((SECONDS + 30))
     setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
       SCARLETT_PARITY_SOURCE_CONTROL=github SCARLETT_PARITY_INTAKE_FAKE_PROVIDER=yes \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4129 \
@@ -79,12 +80,12 @@ run_inner() {
     done <"$source_file"
   }
   restore_snapshot() {
-    dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-    pg_restore -h 127.0.0.1 -p 54339 -U factory --no-owner --no-privileges -d scarlett_rust_parity "$1"
+    dropdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
+    createdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
+    pg_restore -h 127.0.0.1 -p $PG_PORT -U factory --no-owner --no-privileges -d scarlett_rust_parity "$1"
   }
   sql() {
-    psql -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity -X -q -At -F $'\t' -v ON_ERROR_STOP=1 "$@"
+    psql -h 127.0.0.1 -p $PG_PORT -U factory -d scarlett_rust_parity -X -q -At -F $'\t' -v ON_ERROR_STOP=1 "$@"
   }
   # Legacy shapes Node's init folds (`intake_settings`) and copies (`intake_source_bindings`).
   seed_legacy() {
@@ -164,7 +165,7 @@ SQL
       sql -c 'DROP TABLE IF EXISTS intake_org_settings, intake_source_subscriptions, intake_data_migrations, intake_settings, intake_source_bindings'
       if [[ $mode == legacy ]]; then seed_legacy; fi
     fi
-    pg_dump -h 127.0.0.1 -p 54339 -U factory -Fc -f "$snapshot" scarlett_rust_parity
+    pg_dump -h 127.0.0.1 -p $PG_PORT -U factory -Fc -f "$snapshot" scarlett_rust_parity
     restore_snapshot "$snapshot"
     start_original "$name-original"
     replay "$name-original" "$cold_inputs" >"$LAB/$name-original.jsonl"
@@ -208,7 +209,7 @@ SQL
 
   start_original original
   curl -fsS --max-time 10 http://127.0.0.1:4129/web/intake/config >/dev/null
-  pg_dump -h 127.0.0.1 -p 54339 -U factory -Fc -f "$baseline" scarlett_rust_parity
+  pg_dump -h 127.0.0.1 -p $PG_PORT -U factory -Fc -f "$baseline" scarlett_rust_parity
   replay original >"$LAB/original.jsonl"
   stop_app
   restore_snapshot "$baseline"
@@ -244,13 +245,15 @@ else
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
       run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
   fi
+  # Postgres rejects Unix socket paths over 107 bytes; the lab path under the replay HOME is too long.
+  PGSOCK=$(mktemp -d /tmp/pgs.XXXXXX); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
   printf 'Oracle scratch: %s\n' "$LAB" >&2
   chmod 700 "$LAB"
-  mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/home/gh"
+  mkdir -p "$LAB/home" "$LAB/mastra" "$LAB/home/gh"
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
-    --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
-    --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
+    --ro-bind / / --bind "$LAB" "$LAB" --bind "$PGSOCK" "$PGSOCK" --bind "$LAB/mastra" "$APP/.mastra" \
+    --proc /proc --dev /dev --setenv PATH "$PATH" --setenv PG_PORT "$PG_PORT" --setenv PGSOCK "$PGSOCK" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv PROBE "$PROBE" --setenv LAB "$LAB" \
     --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-intake-catalog-http-oracle.sh" --inner
 fi

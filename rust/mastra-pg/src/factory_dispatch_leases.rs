@@ -129,7 +129,7 @@ const DECISION_COLUMNS: &str = "id::text AS id, org_id, factory_project_id, eval
     (extract(epoch from created_at) * 1000)::float8 AS created_at_ms, \
     (extract(epoch from updated_at) * 1000)::float8 AS updated_at_ms";
 
-const PENDING_START_COLUMNS: &str = "id::text AS id, org_id, factory_project_id, binding_id, \
+pub(crate) const PENDING_START_COLUMNS: &str = "id::text AS id, org_id, factory_project_id, binding_id, \
     kickoff_key, message, status, attempts, \
     (extract(epoch from available_at) * 1000)::float8 AS available_at_ms, lease_owner, \
     (extract(epoch from lease_expires_at) * 1000)::float8 AS lease_expires_at_ms, \
@@ -534,7 +534,7 @@ fn decision_from_row(row: &PgRow) -> Result<DeferredDecisionRow, sqlx::Error> {
     })
 }
 
-fn pending_start_from_row(row: &PgRow) -> Result<PendingStartRow, sqlx::Error> {
+pub(crate) fn pending_start_from_row(row: &PgRow) -> Result<PendingStartRow, sqlx::Error> {
     Ok(PendingStartRow {
         id: row.try_get("id")?,
         org_id: row.try_get("org_id")?,

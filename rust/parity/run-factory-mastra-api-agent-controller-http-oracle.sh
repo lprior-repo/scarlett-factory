@@ -68,7 +68,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
         fi
         status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
         jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" \
-          "{name:\$name,status:\$status,body:(if \$body == \"\" then null else (\$body|fromjson) end),headers:(\$headers|split(\"\\n\")|map(sub(\"\\r$\";\"\")|capture(\"^(?<key>[^:]+): *(?<value>.*)$\")|.key|=ascii_downcase|select(.key == \"content-type\" or .key == \"vary\" or (.key|startswith(\"access-control-\"))))|from_entries)}"
+          "{name:\$name,status:\$status,body:(if \$body == \"\" then null else (\$body|try fromjson catch \$body) end),headers:(\$headers|split(\"\\n\")|map(sub(\"\\r$\";\"\")|capture(\"^(?<key>[^:]+): *(?<value>.*)$\")|.key|=ascii_downcase|select(.key == \"content-type\" or .key == \"vary\" or (.key|startswith(\"access-control-\"))))|from_entries)}"
       done < "$ROOT/factory-mastra-api-agent-controller-inputs.jsonl"
     }
     for kind in original native; do

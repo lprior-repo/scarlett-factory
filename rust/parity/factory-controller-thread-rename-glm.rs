@@ -238,6 +238,7 @@ mod tests {
             "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity".to_owned()
         });
         ProjectReads {
+            sessions: std::sync::Arc::new(dev::session_runtime::SessionRegistry::new()),
             pool: sqlx::PgPool::connect_lazy(&database_url).expect("lazy pool"),
             split_window: crate::units::SplitWindow::default(),
             integrations: &[],
