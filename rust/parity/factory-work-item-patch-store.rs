@@ -9,6 +9,7 @@ use thiserror::Error;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::{RegistryError, registry};
 use super::factory_metrics_storage::SplitWindow;
+use super::factory_work_item_card_update as card_update;
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_source::{self, json_changed};
 use super::factory_work_item_split_migration::{copy_legacy_card, copy_legacy_card_on};
@@ -244,7 +245,7 @@ pub(super) async fn patch(
     let title_changed = supplied_title.is_some_and(|value| work["title"].as_str() != Some(value));
     let description_changed =
         supplied_description.is_some_and(|value| value.as_str() != work["description"].as_str());
-    let sessions = next_sessions(&board, patch.get("sessions"), user);
+    let sessions = next_sessions(&board, patch.get("sessions"), user)?;
     let metadata = match source_patch.as_mut() {
         Some((_, plan)) => Some(plan.board.take()),
         None => next_metadata(&board, incoming_metadata),
@@ -458,7 +459,7 @@ async fn patch_legacy(
     let title_changed = supplied_title.is_some_and(|title| row["title"].as_str() != Some(title));
     let description_changed =
         supplied_description.is_some_and(|value| value.as_str() != row["description"].as_str());
-    let sessions = next_sessions(&row, patch.get("sessions"), user);
+    let sessions = next_sessions(&row, patch.get("sessions"), user)?;
     let metadata = next_metadata(&row, patch.get("metadata"));
     if patch.contains_key("sessions") && sessions.is_none() {
         return Ok(Some(Outcome::InvalidPatch));
@@ -575,7 +576,7 @@ async fn validate_project_relation(
     Ok(None)
 }
 
-async fn legacy_review_in_use(
+pub(super) async fn legacy_review_in_use(
     conn: &mut PgConnection,
     org: &str,
     project: &str,
@@ -583,7 +584,7 @@ async fn legacy_review_in_use(
     // The retired board remains active only while an open Review placement exists (legacy-review.js:21-53).
     let split_active: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM factory_board_items b \
-         CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(b.stages, '[]'::jsonb)) AS stage(value) \
+         CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(b.stages::jsonb, '[]'::jsonb)) AS stage(value) \
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = 'review' \
            AND stage.value NOT IN ('done','canceled'))",
     )
@@ -682,7 +683,7 @@ fn legacy_split_wire(
     Ok(wire)
 }
 
-fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value, CardWireError> {
+pub(super) fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value, CardWireError> {
     let show_review = review_in_use && row["board"].as_str() == Some("review");
     let boardless_pull_request =
         row["board"].is_null() && row["external_source"]["type"] == "pull-request";
@@ -767,24 +768,9 @@ fn legacy_source_row(row: &Value) -> Option<Value> {
 }
 
 fn advance_history(board: &mut Value, next: &Value, user: &str, now: &str) -> Option<Value> {
-    let mut history = board.get_mut("stage_history")?.take();
-    let entries = history.as_array_mut()?;
+    let history = board.get_mut("stage_history")?.take();
     let stages = board["stages"].as_array()?;
-    for old in stages.iter().filter(|old| *old != next) {
-        if let Some(entry) = entries
-            .iter_mut()
-            .rev()
-            .find(|entry| entry["stage"] == *old && entry.get("exitedAt").is_none())
-        {
-            let open = entry.as_object_mut()?;
-            open.insert("exitedAt".into(), Value::String(now.to_owned()));
-            open.insert("exitedBy".into(), Value::String(user.to_owned()));
-        }
-    }
-    if !stages.contains(next) {
-        entries.push(serde_json::json!({"stage":next,"enteredAt":now,"by":user}));
-    }
-    Some(history)
+    card_update::apply_stage_transition(history, stages, std::slice::from_ref(next), user, now)
 }
 
 async fn relation_scope(pool: &PgPool, org: &str, id: &str) -> Result<Option<String>, sqlx::Error> {
@@ -797,20 +783,21 @@ async fn relation_scope(pool: &PgPool, org: &str, id: &str) -> Result<Option<Str
     .await
 }
 
-fn next_sessions(board: &Value, supplied: Option<&Value>, user: &str) -> Option<Value> {
-    let Value::Object(incoming) = supplied? else {
-        return None;
+fn next_sessions(
+    board: &Value,
+    supplied: Option<&Value>,
+    user: &str,
+) -> Result<Option<Value>, Error> {
+    let Some(incoming) = supplied.filter(|value| value.is_object()) else {
+        return Ok(None);
     };
-    let mut sessions = board.get("sessions")?.as_object()?.clone();
-    for (role, session) in incoming {
-        let Value::Object(session) = session else {
-            return None;
-        };
-        let mut stamped = session.clone();
-        stamped.insert("startedBy".into(), Value::String(user.to_owned()));
-        sessions.insert(role.clone(), Value::Object(stamped));
-    }
-    Some(Value::Object(sessions))
+    card_update::merge_sessions(
+        board.get("sessions").unwrap_or(&Value::Null),
+        incoming,
+        user,
+    )
+    .map(Some)
+    .map_err(|_| Error::InvalidState("board sessions cannot be merged"))
 }
 
 fn next_metadata(board: &Value, supplied: Option<&Value>) -> Option<Value> {
@@ -829,5 +816,192 @@ fn next_metadata(board: &Value, supplied: Option<&Value>) -> Option<Value> {
             Some(Value::Object(metadata))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+    use crate::fresh_schema::ensure_public_schema;
+    use crate::fresh_schema::tests::scratch_database;
+    use serde_json::json;
+    use sqlx::{Connection, PgConnection};
+
+    const PROJECT: &str = "73000000-0000-4000-8000-0000000000a0";
+    const BOARD: &str = "73000000-0000-4000-8000-000000000001";
+    const WORK: &str = "73000000-0000-4000-8000-000000000002";
+    const CARD: &str = "73000000-0000-4000-8000-000000000003";
+
+    /// A fresh disposable database; `None` when the opt-in environment is absent.
+    async fn open(tag: &str) -> Result<Option<(PgPool, PgConnection, String)>, Box<dyn Error>> {
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            eprintln!(
+                "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
+            );
+            return Ok(None);
+        };
+        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+            eprintln!(
+                "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
+            );
+            return Ok(None);
+        }
+        let (admin, options, name) = scratch_database(&database_url, tag).await?;
+        let mut connection = PgConnection::connect_with(&options).await?;
+        ensure_public_schema(&mut connection).await?;
+        connection.close().await?;
+        let pool = PgPool::connect_with(options).await?;
+        Ok(Some((pool, admin, name)))
+    }
+
+    async fn finish(
+        pool: PgPool,
+        mut admin: PgConnection,
+        name: String,
+    ) -> Result<(), Box<dyn Error>> {
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {name}"))
+            .execute(&mut admin)
+            .await?;
+        Ok(())
+    }
+
+    /// Seeds one card on the `work` board whose stored `sessions` is the given JSON text.
+    async fn seed(pool: &PgPool, sessions: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+             VALUES ($1::uuid, 'local', 'local', 'Fixture', now(), now())",
+        )
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position,
+                 revision, created_by, created_at, updated_by, updated_at)
+             VALUES ($1::uuid, 'local', $2, 'work', 'Work', 0, 1, 'local', now(), 'local', now())",
+        )
+        .bind(BOARD)
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at)
+             VALUES ($1::uuid, 'local', $2, 'Fixture', 3, '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')",
+        )
+        .bind(WORK)
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+                 stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at,
+                 updated_at, changed_at)
+             VALUES ($1::uuid, 'local', $2, $3, 'work', '[]'::jsonb, '[]'::jsonb, $4::jsonb,
+                 NULL, 3, NULL, 'local', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')",
+        )
+        .bind(CARD)
+        .bind(PROJECT)
+        .bind(WORK)
+        .bind(sessions)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn stored_sessions(pool: &PgPool) -> Result<Value, Box<dyn Error>> {
+        let sessions: Json<Value> =
+            sqlx::query_scalar("SELECT sessions FROM factory_board_items WHERE id = $1::uuid")
+                .bind(CARD)
+                .fetch_one(pool)
+                .await?;
+        Ok(sessions.0)
+    }
+
+    async fn patch_sessions(pool: &PgPool, sessions: Value) -> Result<Outcome, Box<dyn Error>> {
+        let Value::Object(map) = json!({"sessions": sessions}) else {
+            return Err("patch must be a JSON object".into());
+        };
+        Ok(patch(pool, &SplitWindow::default(), "local", "lewis", CARD, &map).await?)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn sessions_patch_stamps_supplied_roles_and_keeps_others() -> Result<(), Box<dyn Error>> {
+        // base.js:324-328 `{...current, ...stamped}`: the supplied role replaces, untouched roles stay.
+        let Some((pool, admin, name)) = open("patch_sessions_merge").await? else {
+            return Ok(());
+        };
+        seed(&pool, r#"{"dev":{"status":"old"},"qa":{"n":1}}"#).await?;
+        let outcome = patch_sessions(&pool, json!({"dev": {"status": "new"}})).await?;
+        assert!(matches!(outcome, Outcome::Updated { changed: true, .. }));
+        assert_eq!(
+            stored_sessions(&pool).await?,
+            json!({"dev": {"status": "new", "startedBy": "lewis"}, "qa": {"n": 1}})
+        );
+        finish(pool, admin, name).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn sessions_patch_merges_into_null_stored_sessions() -> Result<(), Box<dyn Error>> {
+        // `{...null, ...stamped}` is just the stamped entries.
+        let Some((pool, admin, name)) = open("patch_sessions_null").await? else {
+            return Ok(());
+        };
+        seed(&pool, "null").await?;
+        let outcome = patch_sessions(&pool, json!({"dev": {"status": "new"}})).await?;
+        assert!(matches!(outcome, Outcome::Updated { changed: true, .. }));
+        assert_eq!(
+            stored_sessions(&pool).await?,
+            json!({"dev": {"status": "new", "startedBy": "lewis"}})
+        );
+        finish(pool, admin, name).await
+    }
+
+    /// The card, its work item, its board and the board version, as stored.
+    async fn durable_state(pool: &PgPool) -> Result<Value, Box<dyn Error>> {
+        let card: Json<Value> =
+            sqlx::query_scalar("SELECT to_jsonb(b) FROM factory_board_items b WHERE id = $1::uuid")
+                .bind(CARD)
+                .fetch_one(pool)
+                .await?;
+        let work: Json<Value> =
+            sqlx::query_scalar("SELECT to_jsonb(w) FROM factory_work_items w WHERE id = $1::uuid")
+                .bind(WORK)
+                .fetch_one(pool)
+                .await?;
+        let board: Json<Value> =
+            sqlx::query_scalar("SELECT to_jsonb(d) FROM factory_boards d WHERE id = $1::uuid")
+                .bind(BOARD)
+                .fetch_one(pool)
+                .await?;
+        let versions: Json<Value> = sqlx::query_scalar(
+            "SELECT coalesce(jsonb_agg(to_jsonb(v)), '[]') FROM factory_board_versions v",
+        )
+        .fetch_one(pool)
+        .await?;
+        Ok(json!({"card": card.0, "work": work.0, "board": board.0, "versions": versions.0}))
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn sessions_patch_with_non_object_is_invalid_and_writes_nothing()
+    -> Result<(), Box<dyn Error>> {
+        // next_sessions yields None for a non-object, and a present `sessions` key then rejects the patch.
+        let Some((pool, admin, name)) = open("patch_sessions_invalid").await? else {
+            return Ok(());
+        };
+        seed(&pool, r#"{"dev":{"status":"old"}}"#).await?;
+        let before = durable_state(&pool).await?;
+        let outcome = patch_sessions(&pool, json!("x")).await?;
+        assert!(matches!(outcome, Outcome::InvalidPatch));
+        assert_eq!(durable_state(&pool).await?, before);
+        assert_eq!(
+            stored_sessions(&pool).await?,
+            json!({"dev": {"status": "old"}})
+        );
+        finish(pool, admin, name).await
     }
 }

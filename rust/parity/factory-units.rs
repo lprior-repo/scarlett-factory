@@ -359,6 +359,8 @@ mod factory_tenant_model_fallback;
 mod factory_web_not_found;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
+#[path = "factory-work-item-card-update.rs"]
+mod factory_work_item_card_update;
 #[path = "factory-work-item-create-route.rs"]
 mod factory_work_item_create_route;
 #[path = "factory-work-item-create-source.rs"]

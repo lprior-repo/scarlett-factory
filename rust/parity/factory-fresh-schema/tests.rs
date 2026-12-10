@@ -11,7 +11,7 @@ use crate::units::factory_pg_collection::{
 
 /// Creates an empty throwaway database for one test so opted-in DB tests never share state
 /// or depend on execution order. Returns the admin connection and the scratch options.
-async fn scratch_database(
+pub(crate) async fn scratch_database(
     database_url: &str,
     tag: &str,
 ) -> Result<(PgConnection, PgConnectOptions, String), Box<dyn Error>> {
