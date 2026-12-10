@@ -223,6 +223,10 @@ mod factory_mastra_api_stored_extra;
 mod factory_mastra_api_stored_resources;
 #[path = "factory-mastra-api-vector.rs"]
 mod factory_mastra_api_vector;
+#[path = "factory-mastra-api-workflow-resume.rs"]
+mod factory_mastra_api_workflow_resume;
+#[path = "factory-mastra-api-workflow-stream.rs"]
+mod factory_mastra_api_workflow_stream;
 #[path = "factory-mastra-api-workflows.rs"]
 mod factory_mastra_api_workflows;
 #[path = "factory-mastra-api-workspaces.rs"]
