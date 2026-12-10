@@ -320,6 +320,8 @@ mod factory_session_reads_project;
 mod factory_session_repository;
 #[path = "factory-session-rows.rs"]
 mod factory_session_rows;
+#[path = "factory-session-thread-move.rs"]
+mod factory_session_thread_move;
 #[path = "factory-session-title.rs"]
 mod factory_session_title;
 #[path = "factory-session-title-generate.rs"]
