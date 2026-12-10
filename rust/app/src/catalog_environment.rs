@@ -50,6 +50,12 @@ pub(crate) fn catalog_state() -> CatalogState {
     }
 }
 
+pub(crate) fn server_gateway_key() -> bool {
+    launch_environment::var("MASTRA_GATEWAY_API_KEY")
+        .is_some_and(|key| !key.is_empty())
+        || app_data_dir().is_some_and(|dir| auth_file_holds_gateway_key(&dir.join("auth.json")))
+}
+
 /// The original's `getAppDataDir()`: `MASTRA_APP_DATA_DIR`, else `XDG_DATA_HOME/mastracode`, else
 /// `$HOME/.local/share/mastracode`. A missing file, an empty JSON object, or only empty stored API
 /// keys holds no credentials, so the state stays native. Any other content may serve credentials, so
@@ -72,6 +78,17 @@ fn nonempty_launch_path(name: &str) -> Option<PathBuf> {
 
 fn stored_api_keys_only() -> bool {
     app_data_dir().is_some_and(|dir| auth_file_holds_only_stored_api_keys(&dir.join("auth.json")))
+}
+
+fn auth_file_holds_gateway_key(path: &Path) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| auth_entries(&bytes))
+        .is_some_and(|entries| {
+            entries
+                .get("apikey:mastra-gateway")
+                .is_some_and(|value| is_stored_api_key_entry("apikey:mastra-gateway", value))
+        })
 }
 
 fn auth_file_holds_no_credentials(path: &Path) -> bool {

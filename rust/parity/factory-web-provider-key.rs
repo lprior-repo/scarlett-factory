@@ -73,7 +73,7 @@ pub(super) async fn handle(
     }
 }
 
-fn unauthorized(headers: &HeaderMap) -> Response {
+pub(super) fn unauthorized(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::UNAUTHORIZED,
         json!({"error": "unauthorized"}),
@@ -81,7 +81,7 @@ fn unauthorized(headers: &HeaderMap) -> Response {
     )
 }
 
-fn unavailable(headers: &HeaderMap) -> Response {
+pub(super) fn unavailable(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::SERVICE_UNAVAILABLE,
         json!({
@@ -92,7 +92,7 @@ fn unavailable(headers: &HeaderMap) -> Response {
     )
 }
 
-fn failed(headers: &HeaderMap, message: &str) -> Response {
+pub(super) fn failed(headers: &HeaderMap, message: &str) -> Response {
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error": "internal_error", "message": message}),
@@ -257,6 +257,7 @@ async fn remove(pool: &PgPool, provider: &str, scope: CredentialScope) -> Result
 }
 
 async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &HeaderMap) -> Response {
+    let server_gateway_key = crate::catalog_environment::server_gateway_key();
     let catalog = match list_initialized_credentials(pool, LOCAL, LOCAL, key).await {
         Ok(catalog) => catalog,
         Err(_) => return failed(headers, "credential storage read failed"),
@@ -265,7 +266,7 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
         Ok(custom) => custom,
         Err(_) => return failed(headers, "custom provider storage read failed"),
     };
-    let Some(info) = provider_info(&catalog, provider, &custom) else {
+    let Some(info) = provider_info(&catalog, provider, &custom, server_gateway_key) else {
         return native_json(StatusCode::OK, json!({"ok": true}), headers);
     };
     let info = match info {
@@ -279,10 +280,34 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
     )
 }
 
+pub(super) async fn listed_mastra(pool: &PgPool, key: &SecretKey, headers: &HeaderMap) -> Response {
+    let server_gateway_key = crate::catalog_environment::server_gateway_key();
+    match mastra_gateway_entry(pool, key, server_gateway_key).await {
+        Ok(info) => native_json(StatusCode::OK, json!({"ok": true, "provider": info}), headers),
+        Err(message) => failed(headers, message),
+    }
+}
+
+pub(super) async fn mastra_gateway_entry(
+    pool: &PgPool,
+    key: &SecretKey,
+    server_gateway_key: bool,
+) -> Result<Value, &'static str> {
+    let catalog = list_initialized_credentials(pool, LOCAL, LOCAL, key)
+        .await
+        .map_err(|_| "credential storage read failed")?;
+    match provider_info(&catalog, "mastra", &[], server_gateway_key) {
+        None => Ok(json!({"provider": "mastra", "source": "none", "orgKey": false})),
+        Some(Ok(info)) => Ok(info),
+        Some(Err(message)) => Err(message),
+    }
+}
+
 fn provider_info(
     catalog: &CredentialCatalog,
     provider: &str,
     custom_ids: &[String],
+    server_gateway_key: bool,
 ) -> Option<Result<Value, &'static str>> {
     let gateway_models = build_projection_input(
         CatalogProfile::TenantFallbackV1,
@@ -325,6 +350,7 @@ fn provider_info(
         None => match credential_type(org) {
             Some("oauth") => "oauth-org",
             Some(_) => "stored-org",
+            None if server_gateway_key && provider == "mastra" => "deployment",
             None => "none",
         },
     };
@@ -351,6 +377,7 @@ fn provider_info(
             modes: vec![mode.to_owned()],
         }),
         custom: custom_ids.iter().any(|id| id == provider).then_some(true),
+        server_key: (server_gateway_key && provider == "mastra").then_some(true),
     };
     Some(serde_json::to_value(listed).map_err(|_| "provider listing could not be serialized"))
 }
@@ -376,6 +403,8 @@ struct ListedProvider {
     oauth: Option<ListedOAuth>,
     #[serde(skip_serializing_if = "Option::is_none")]
     custom: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server_key: Option<bool>,
 }
 
 #[derive(serde::Serialize)]
