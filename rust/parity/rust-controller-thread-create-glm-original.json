@@ -1,7 +1,7 @@
 {
   "window": {
-    "before": "2026-12-10T18:11:45Z",
-    "after": "2026-12-10T18:11:45Z"
+    "before": "2026-12-10T19:05:11Z",
+    "after": "2026-12-10T19:05:11Z"
   },
   "requests": [
     {
@@ -35,7 +35,7 @@
             "tags": {
               "team": "synthetic"
             },
-            "updatedAt": "2026-12-10T18:11:45.215Z",
+            "updatedAt": "2026-12-10T19:05:11.239Z",
             "state": "idle"
           }
         ]
@@ -48,8 +48,8 @@
         "id": "<uuid>",
         "title": "",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.243Z",
-        "updatedAt": "2026-12-10T18:11:45.243Z"
+        "createdAt": "2026-12-10T19:05:11.267Z",
+        "updatedAt": "2026-12-10T19:05:11.267Z"
       }
     },
     {
@@ -59,8 +59,8 @@
         "id": "<uuid>",
         "title": "",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.249Z",
-        "updatedAt": "2026-12-10T18:11:45.249Z"
+        "createdAt": "2026-12-10T19:05:11.278Z",
+        "updatedAt": "2026-12-10T19:05:11.278Z"
       }
     },
     {
@@ -70,8 +70,8 @@
         "id": "<uuid>",
         "title": "Synthetic created",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.254Z",
-        "updatedAt": "2026-12-10T18:11:45.254Z"
+        "createdAt": "2026-12-10T19:05:11.284Z",
+        "updatedAt": "2026-12-10T19:05:11.284Z"
       }
     },
     {
@@ -81,7 +81,7 @@
         "controllerId": "code",
         "sessionId": "thread-create-glm-host",
         "resourceId": "local",
-        "threadId": "e1e95453-c88b-4553-ac94-ec3c66dee0c5"
+        "threadId": "e068247d-6041-4d7d-aca3-3a306474fe3e"
       }
     },
     {
@@ -90,33 +90,33 @@
       "body": {
         "threads": [
           {
-            "id": "e1e95453-c88b-4553-ac94-ec3c66dee0c5",
+            "id": "e068247d-6041-4d7d-aca3-3a306474fe3e",
             "title": "Synthetic created",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.255Z",
+            "updatedAt": "2026-12-10T19:05:11.287Z",
             "state": "idle"
           },
           {
-            "id": "b34dda85-ee55-4ae7-8c9a-348b30385f1a",
+            "id": "b5ce0bab-4e55-4398-ba7f-a2b0fb5fa4db",
             "title": "",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.251Z",
+            "updatedAt": "2026-12-10T19:05:11.281Z",
             "state": "idle"
           },
           {
-            "id": "49864ef6-eb85-4299-a250-fa9d2ac50c5a",
+            "id": "9b90f9fb-9c97-4293-b936-8fb3d6750532",
             "title": "",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.245Z",
+            "updatedAt": "2026-12-10T19:05:11.273Z",
             "state": "idle"
           },
           {
@@ -125,7 +125,7 @@
             "tags": {
               "team": "synthetic"
             },
-            "updatedAt": "2026-12-10T18:11:45.215Z",
+            "updatedAt": "2026-12-10T19:05:11.239Z",
             "state": "idle"
           }
         ]
@@ -138,8 +138,8 @@
         "id": "<uuid>",
         "title": "Keep unknown",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.261Z",
-        "updatedAt": "2026-12-10T18:11:45.261Z"
+        "createdAt": "2026-12-10T19:05:11.293Z",
+        "updatedAt": "2026-12-10T19:05:11.293Z"
       }
     },
     {
@@ -314,8 +314,8 @@
         "id": "<uuid>",
         "title": "Encoded",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.315Z",
-        "updatedAt": "2026-12-10T18:11:45.315Z"
+        "createdAt": "2026-12-10T19:05:11.329Z",
+        "updatedAt": "2026-12-10T19:05:11.329Z"
       }
     },
     {
@@ -325,8 +325,8 @@
         "id": "<uuid>",
         "title": "Encoded session",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.321Z",
-        "updatedAt": "2026-12-10T18:11:45.321Z"
+        "createdAt": "2026-12-10T19:05:11.335Z",
+        "updatedAt": "2026-12-10T19:05:11.335Z"
       }
     },
     {
@@ -493,8 +493,8 @@
         "id": "<uuid>",
         "title": "Alias",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.363Z",
-        "updatedAt": "2026-12-10T18:11:45.363Z"
+        "createdAt": "2026-12-10T19:05:11.365Z",
+        "updatedAt": "2026-12-10T19:05:11.365Z"
       }
     },
     {
@@ -523,8 +523,8 @@
         "id": "<uuid>",
         "title": "After model",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.379Z",
-        "updatedAt": "2026-12-10T18:11:45.379Z"
+        "createdAt": "2026-12-10T19:05:11.380Z",
+        "updatedAt": "2026-12-10T19:05:11.380Z"
       }
     },
     {
@@ -534,8 +534,8 @@
         "id": "<uuid>",
         "title": "Final",
         "resourceId": "local",
-        "createdAt": "2026-12-10T18:11:45.383Z",
-        "updatedAt": "2026-12-10T18:11:45.383Z"
+        "createdAt": "2026-12-10T19:05:11.387Z",
+        "updatedAt": "2026-12-10T19:05:11.387Z"
       }
     },
     {
@@ -545,7 +545,7 @@
         "controllerId": "code",
         "sessionId": "thread-create-glm-host",
         "resourceId": "local",
-        "threadId": "bf1f8684-5eb8-4595-976e-e613c0a1e3a8"
+        "threadId": "ebfe0f79-6239-44f0-97d7-e70160d4361a"
       }
     },
     {
@@ -555,7 +555,7 @@
         "controllerId": "code",
         "sessionId": "local",
         "resourceId": "local",
-        "threadId": "01062d62-093c-48a5-9d29-fdaa5c46d5e3"
+        "threadId": "ef14c423-529a-495f-a47f-6957ca047afa"
       }
     },
     {
@@ -571,92 +571,92 @@
       "body": {
         "threads": [
           {
-            "id": "bf1f8684-5eb8-4595-976e-e613c0a1e3a8",
+            "id": "ebfe0f79-6239-44f0-97d7-e70160d4361a",
             "title": "Final",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.384Z",
+            "updatedAt": "2026-12-10T19:05:11.392Z",
             "state": "idle"
           },
           {
-            "id": "d3b3aa2e-f0a2-491e-a802-f3950edd8309",
+            "id": "0f6f7bd3-5f60-456d-94ed-2739aa2e2049",
             "title": "After model",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.381Z",
+            "updatedAt": "2026-12-10T19:05:11.385Z",
             "state": "idle"
           },
           {
-            "id": "5017c523-e6b0-4e08-8bbe-ab9f9995b85c",
+            "id": "f09852cf-3e1c-44af-9efe-17a2e466f4f1",
             "title": "Encoded session",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.377Z",
+            "updatedAt": "2026-12-10T19:05:11.375Z",
             "state": "idle"
           },
           {
-            "id": "01062d62-093c-48a5-9d29-fdaa5c46d5e3",
+            "id": "ef14c423-529a-495f-a47f-6957ca047afa",
             "title": "Alias",
             "tags": {
               "factorySessionId": "local"
             },
-            "updatedAt": "2026-12-10T18:11:45.365Z",
+            "updatedAt": "2026-12-10T19:05:11.369Z",
             "state": "idle"
           },
           {
-            "id": "b3af00e2-ae7a-4e2f-9427-dc77fadd9913",
+            "id": "e259264f-efee-41d5-9c75-dcf4dc59a05e",
             "title": "Encoded",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.318Z",
+            "updatedAt": "2026-12-10T19:05:11.332Z",
             "state": "idle"
           },
           {
-            "id": "66689c69-6d72-489d-aaba-84e7d4f1673e",
+            "id": "c3b29864-e8a0-4c2c-b807-c7834e11ce00",
             "title": "Keep unknown",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.263Z",
+            "updatedAt": "2026-12-10T19:05:11.297Z",
             "state": "idle"
           },
           {
-            "id": "e1e95453-c88b-4553-ac94-ec3c66dee0c5",
+            "id": "e068247d-6041-4d7d-aca3-3a306474fe3e",
             "title": "Synthetic created",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.255Z",
+            "updatedAt": "2026-12-10T19:05:11.287Z",
             "state": "idle"
           },
           {
-            "id": "b34dda85-ee55-4ae7-8c9a-348b30385f1a",
+            "id": "b5ce0bab-4e55-4398-ba7f-a2b0fb5fa4db",
             "title": "",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.251Z",
+            "updatedAt": "2026-12-10T19:05:11.281Z",
             "state": "idle"
           },
           {
-            "id": "49864ef6-eb85-4299-a250-fa9d2ac50c5a",
+            "id": "9b90f9fb-9c97-4293-b936-8fb3d6750532",
             "title": "",
             "tags": {
               "team": "synthetic",
               "factorySessionId": "thread-create-glm-host"
             },
-            "updatedAt": "2026-12-10T18:11:45.245Z",
+            "updatedAt": "2026-12-10T19:05:11.273Z",
             "state": "idle"
           },
           {
@@ -665,7 +665,7 @@
             "tags": {
               "team": "synthetic"
             },
-            "updatedAt": "2026-12-10T18:11:45.215Z",
+            "updatedAt": "2026-12-10T19:05:11.239Z",
             "state": "idle"
           }
         ]
@@ -678,8 +678,8 @@
       "resourceId": "foreign-synthetic",
       "title": "Foreign synthetic",
       "metadata": {},
-      "createdAtZ": "2026-12-10T18:11:28.442Z",
-      "updatedAtZ": "2026-12-10T18:11:28.442Z",
+      "createdAtZ": "2026-12-10T19:04:46.225Z",
+      "updatedAtZ": "2026-12-10T19:04:46.225Z",
       "createdAtIsZ": false,
       "updatedAtIsZ": false
     },
@@ -688,8 +688,8 @@
       "resourceId": "peer-user",
       "title": "Peer private synthetic",
       "metadata": {},
-      "createdAtZ": "2026-12-10T18:11:28.442Z",
-      "updatedAtZ": "2026-12-10T18:11:28.442Z",
+      "createdAtZ": "2026-12-10T19:04:46.225Z",
+      "updatedAtZ": "2026-12-10T19:04:46.225Z",
       "createdAtIsZ": false,
       "updatedAtIsZ": false
     },
@@ -698,8 +698,8 @@
       "resourceId": "thread-create-glm-self",
       "title": "Self resource synthetic",
       "metadata": {},
-      "createdAtZ": "2026-12-10T18:11:28.442Z",
-      "updatedAtZ": "2026-12-10T18:11:28.442Z",
+      "createdAtZ": "2026-12-10T19:04:46.225Z",
+      "updatedAtZ": "2026-12-10T19:04:46.225Z",
       "createdAtIsZ": false,
       "updatedAtIsZ": false
     },
@@ -715,8 +715,8 @@
         "currentModelId": "openai/gpt-5.6-sol",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.215Z",
-      "updatedAtZ": "2026-12-10T18:11:45.215Z",
+      "createdAtZ": "2026-12-10T19:05:11.239Z",
+      "updatedAtZ": "2026-12-10T19:05:11.239Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -733,8 +733,8 @@
         "factorySessionId": "thread-create-glm-host",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.243Z",
-      "updatedAtZ": "2026-12-10T18:11:45.245Z",
+      "createdAtZ": "2026-12-10T19:05:11.267Z",
+      "updatedAtZ": "2026-12-10T19:05:11.273Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -751,8 +751,8 @@
         "factorySessionId": "thread-create-glm-host",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.249Z",
-      "updatedAtZ": "2026-12-10T18:11:45.251Z",
+      "createdAtZ": "2026-12-10T19:05:11.278Z",
+      "updatedAtZ": "2026-12-10T19:05:11.281Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -769,8 +769,8 @@
         "factorySessionId": "thread-create-glm-host",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.254Z",
-      "updatedAtZ": "2026-12-10T18:11:45.255Z",
+      "createdAtZ": "2026-12-10T19:05:11.284Z",
+      "updatedAtZ": "2026-12-10T19:05:11.287Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -787,8 +787,8 @@
         "factorySessionId": "thread-create-glm-host",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.261Z",
-      "updatedAtZ": "2026-12-10T18:11:45.263Z",
+      "createdAtZ": "2026-12-10T19:05:11.293Z",
+      "updatedAtZ": "2026-12-10T19:05:11.297Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -805,8 +805,8 @@
         "factorySessionId": "thread-create-glm-host",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.315Z",
-      "updatedAtZ": "2026-12-10T18:11:45.318Z",
+      "createdAtZ": "2026-12-10T19:05:11.329Z",
+      "updatedAtZ": "2026-12-10T19:05:11.332Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -823,8 +823,8 @@
         "factorySessionId": "thread-create-glm-host",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.321Z",
-      "updatedAtZ": "2026-12-10T18:11:45.377Z",
+      "createdAtZ": "2026-12-10T19:05:11.335Z",
+      "updatedAtZ": "2026-12-10T19:05:11.375Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -840,8 +840,8 @@
         "factorySessionId": "local",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.363Z",
-      "updatedAtZ": "2026-12-10T18:11:45.365Z",
+      "createdAtZ": "2026-12-10T19:05:11.365Z",
+      "updatedAtZ": "2026-12-10T19:05:11.369Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -858,8 +858,8 @@
         "factorySessionId": "thread-create-glm-host",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.379Z",
-      "updatedAtZ": "2026-12-10T18:11:45.381Z",
+      "createdAtZ": "2026-12-10T19:05:11.380Z",
+      "updatedAtZ": "2026-12-10T19:05:11.385Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -876,8 +876,8 @@
         "factorySessionId": "thread-create-glm-host",
         "modelPersistenceVersion": 2
       },
-      "createdAtZ": "2026-12-10T18:11:45.383Z",
-      "updatedAtZ": "2026-12-10T18:11:45.384Z",
+      "createdAtZ": "2026-12-10T19:05:11.387Z",
+      "updatedAtZ": "2026-12-10T19:05:11.392Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     }
