@@ -1,4 +1,3 @@
-//! One outbound request per check, with redirect refusal and bounded bodies.
 
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -209,7 +208,6 @@ impl<'a> Check<'a> {
     }
 
     fn http(&self, status: StatusCode, body: &str, content_type: Option<&str>) -> Failure {
-        // Node's reason phrases sometimes differ from the IANA canonical phrase.
         let suffix = match status.as_u16() {
             413 => "Payload Too Large",
             414 => "URI Too Long",
