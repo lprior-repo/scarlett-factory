@@ -70,14 +70,20 @@ pub struct IntegrationReadiness {
 }
 
 impl IntegrationReadiness {
-    /// Runs the boot-time decrypt-all once; a failure is logged and retried by each guarded request.
-    pub async fn start(pool: PgPool, key: SandboxEnvKey) -> Arc<Self> {
-        let domain = Arc::new(Self {
+    /// Constructs the readiness domain without running the boot-time init; the first guarded
+    /// request initializes it, and a failure is logged and retried by each guarded request.
+    pub fn new(pool: PgPool, key: SandboxEnvKey) -> Arc<Self> {
+        Arc::new(Self {
             pool,
             key,
             ready: AtomicBool::new(false),
             init_lock: Mutex::new(()),
-        });
+        })
+    }
+
+    /// Runs the boot-time decrypt-all once; a failure is logged and retried by each guarded request.
+    pub async fn start(pool: PgPool, key: SandboxEnvKey) -> Arc<Self> {
+        let domain = Self::new(pool, key);
         domain.ensure().await.ok();
         domain
     }

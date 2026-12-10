@@ -259,6 +259,13 @@ mod tests {
             github_app: None,
             gitlab_webhook_secret: String::new(),
             local_factory_settings: false,
+            integrations_readiness: crate::units::IntegrationReadiness::new(
+                sqlx::PgPool::connect_lazy(&database_url).expect("lazy pool"),
+                crate::units::SandboxEnvKey::from_config(
+                    "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+                )
+                .expect("synthetic key"),
+            ),
         }
     }
 

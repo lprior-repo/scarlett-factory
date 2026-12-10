@@ -260,7 +260,7 @@ pub(super) async fn platform_get(
     Fetched::Failed(http_error(
         status.as_u16(),
         &body,
-        &context,
+        context,
         &config.access_token,
     ))
 }
