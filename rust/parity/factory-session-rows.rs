@@ -277,8 +277,7 @@ pub(super) async fn get(
         return Ok(Read::Delegate);
     };
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
-    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported())
-    {
+    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported()) {
         return Ok(Read::Delegate);
     }
     let Some(entries) = session_entries(&sessions, &cards, &awaiting) else {
@@ -774,9 +773,9 @@ fn session_entries<'a>(
         .iter()
         .map(|card| Some((card.get("id")?.as_str()?, card)))
         .collect::<Option<_>>()?;
-    let lanes: HashMap<&str, Lane<'a>> = cards
+    let lanes: HashMap<&str, Option<Lane<'a>>> = cards
         .iter()
-        .map(|card| Some((card.get("id")?.as_str()?, card_lane(card)?)))
+        .map(|card| Some((card.get("id")?.as_str()?, card_lane(card))))
         .collect::<Option<_>>()?;
     let mut entries = Vec::with_capacity(sessions.len());
     for session in sessions {
@@ -792,7 +791,7 @@ fn session_entries<'a>(
             continue;
         };
         let value = *by_id.get(id)?;
-        let lane = lanes.get(id)?;
+        let lane = lanes.get(id)?.as_ref()?;
         let lead = session.session_id.as_str() == lane.lead;
         let (rank, phase_label) = match lane.contexts.get(session.session_id.as_str()) {
             Some((pos, label)) if !lead => (*pos as i64, Some(label.clone())),
@@ -1289,5 +1288,15 @@ mod card_session_tests {
             json!({"id": "c2", "sessions": {"work": {"sessionId": "s", "threadId": "t"}}}),
         ];
         assert!(card_session_index(&cards).is_none());
+    }
+
+    #[test]
+    fn sessionless_cards_do_not_delegate() {
+        let cards = [
+            json!({"id": "c1", "stages": ["intake"], "sessions": {}}),
+            json!({"id": "c2", "stages": ["canceled"], "sessions": {}}),
+        ];
+        let entries = session_entries(&[], &cards, &HashSet::new()).expect("entries");
+        assert!(entries.is_empty());
     }
 }
