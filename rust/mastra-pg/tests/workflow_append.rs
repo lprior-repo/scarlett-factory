@@ -4,6 +4,7 @@ use mastra_pg::{
     workflow_append::{
         AppendHeader, WorkflowAppendError, WorkflowAppendRequest, append_workflow_run_entries,
     },
+    workflow_delete::delete_workflow_run_by_id,
     workflow_full_run::{SuccessfulSteps, load_workflow_run},
     workflow_header_status::load_workflow_run_header,
     workflow_step_reads::load_workflow_run_steps,
@@ -43,6 +44,7 @@ fn map(value: Value) -> Result<Map<String, Value>, io::Error> {
 async fn ordered_appends_keep_the_first_step_slot_and_apply_guards() -> Result<(), Box<dyn Error>> {
     let pool = support::pool().await?;
     let run_id = "append-order";
+    let _ = delete_workflow_run_by_id(&pool, WORKFLOW, run_id, None, None).await;
     let header = map(json!({"status":"running","requestContext":{"keep":true,"overwrite":"old"}}))?;
     let steps =
         map(json!({"alpha":{"status":"success","output":"old"},"beta":{"status":"failed"}}))?;
@@ -189,6 +191,7 @@ async fn headerless_compaction_keeps_the_append_sequence_in_the_return_value()
 -> Result<(), Box<dyn Error>> {
     let pool = support::pool().await?;
     let run_id = "append-compaction";
+    let _ = delete_workflow_run_by_id(&pool, WORKFLOW, run_id, None, None).await;
     let header = map(json!({"status":"running"}))?;
     let first = append_workflow_run_entries(
         &pool,
