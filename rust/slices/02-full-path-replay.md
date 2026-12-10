@@ -1,6 +1,8 @@
 # Slice 02: full path replay
 
-- Source SHA: `7c431e8b` (slice 01 tip; stacked branch, not `origin/main`)
+- Implementation commit: `1b26daea`
+- Parent and stack base: `7c431e8b` (slice 01 tip)
+- Fetched `origin/main`: `a42778ba` (2026-12-10); it is an ancestor of this branch, so no rebase is required.
 - Worktree: `/home/lewis/src/isoloated/slice-02-full-path-replay`, branch `slice/02-full-path-replay`
 - Owner: 5090 author pool
 - Gap: `POST /api/agent-controller/code/sessions/:session/messages` and `POST .../tool-approval` only proxied to Node. No native turn ran Rig, parked an approval, or wrote the durable transcript that survives a restart.
@@ -25,14 +27,14 @@
   - `rust/loopback-model-rs`: 12 pass.
   - `rust/factory-rig`: 2 pass, 1 ignored live smoke.
 - Clippy `--all-targets -- -D warnings` passes for `rust/app`, `rust/factory-rig`, `rust/loopback-model-rs`, and `rust/replay-runner-rs`.
-- `KEEP=1 MASTRACODE_UI_DIST=<dx build output> bash rust/parity/run-slice-02-replay.sh` with the native-only front door: the 15-step report passes, including `read_sse_until_approval`, `post_approval` (refused), `read_sse_to_end`, tool start/decision assertions, durable rows across a real process restart, and an identical transcript API payload after restart. Database result for thread `slice02`: user message, assistant tool part `output-denied`, final assistant text `Loopback replay stream.` The first lab run exposed a real race (`agent_end` before the final row commit); `row_wait_ms` polling fixed it and a unit test fails without it.
+- `KEEP=1 MASTRACODE_UI_DIST=<dx build output> bash rust/parity/run-slice-02-replay.sh` with the native-only front door: the 15-step report at `/home/lewis/.cache/tmp/slice-02.lT4fZl/report.json` passes, including `read_sse_until_approval`, `post_approval` (refused), `read_sse_to_end`, tool start/decision assertions, durable rows across a real process restart, and an identical transcript API payload after restart. Database result for thread `slice02`: user message, assistant tool part `output-denied`, final assistant text `Loopback replay stream.` The first lab run exposed a real race (`agent_end` before the final row commit); `row_wait_ms` polling fixed it and a unit test fails without it.
 - Browser: after the restart, the fresh Dioxus build served by the native app renders `/factories/<project>/workspaces/slice02/threads/slice02` with `signal / Run the locked test.`, `Assistant / Tool run_cargo_test · output-denied`, and `Assistant / Loopback replay stream.` Screenshot captured; no client 404s.
 - Configured Rig endpoint smoke: native app on a second port with `SCARLETT_TURN_PROVIDER_URL=http://127.0.0.1:11001/v1`, model `qwen4-35b-a3b`; one real streamed turn ended with `agent_end` and persisted assistant text `rig-ok`. No third-party effects.
 - Adversarial break: a temp worktree copy of this diff replaced the turn body with an immediate error. The same lab failed its decisive step (`read_sse_until_approval`), and every dependent step failed; the worktree and target were removed.
 
 ## Review
 
-- Exact diff, source SHA `7c431e8b`, original receipt, replay report, and commands sent to the 3090 reviewer for an independent rerun.
+- Exact diff `git diff 7c431e8b..1b26daea`, source SHA `1b26daea`, original receipt `rust/parity/factory-controller-approval-original.json`, replay report `/home/lewis/.cache/tmp/slice-02.lT4fZl/report.json`, and commands sent to the 3090 reviewer for an independent rerun.
 - Verdict: pending at the time of writing; merge waits on it and authorization.
 
 ## Known boundaries
