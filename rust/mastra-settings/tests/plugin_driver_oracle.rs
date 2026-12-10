@@ -85,8 +85,10 @@ const UNREF_CHILD_ENV: &str = "MASTRA_PLUGIN_DRIVER_UNREF_CHILD";
 #[test]
 fn unref_interval_does_not_keep_loop_alive_matches_node_24_14() {
     if std::env::var_os(UNREF_CHILD_ENV).is_some() {
-        let dir =
-            std::env::temp_dir().join(format!("mastra-settings-driver-unref-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "mastra-settings-driver-unref-{}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).expect("temp dir");
         let entry = dir.join("entry.mjs");
         fs::write(
@@ -137,14 +139,21 @@ fn unref_interval_does_not_keep_loop_alive_matches_node_24_14() {
         .collect();
     // Node 24.14.0 exits once the main module finishes, since the unref'd interval does not hold the loop
     // open, so its 10 ms tick never runs.
-    assert_eq!(got, ["loaded"], "stderr differs from Node 24.14.0: {stderr}");
+    assert_eq!(
+        got,
+        ["loaded"],
+        "stderr differs from Node 24.14.0: {stderr}"
+    );
 }
 
 const TIMER_FAILURE_ENV: &str = "MASTRA_PLUGIN_DRIVER_TIMER_FAILURE";
 
 /// Loads a plugin whose timer runs `source`, which fails, inside the child process.
 fn run_timer_failure(name: &str, source: &str) {
-    let dir = std::env::temp_dir().join(format!("mastra-settings-driver-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "mastra-settings-driver-{name}-{}",
+        std::process::id()
+    ));
     fs::create_dir_all(&dir).expect("temp dir");
     let entry = dir.join("entry.mjs");
     fs::write(
@@ -165,7 +174,10 @@ fn run_timer_failure(name: &str, source: &str) {
         "commandPaths": [],
     });
     let outcome = load_plugin(&input.to_string()).expect("load");
-    assert!(outcome.contains("\"active\""), "load did not activate: {outcome}");
+    assert!(
+        outcome.contains("\"active\""),
+        "load did not activate: {outcome}"
+    );
     std::thread::sleep(Duration::from_millis(200));
     shutdown();
     let _ = fs::remove_dir_all(&dir);
@@ -178,7 +190,11 @@ fn spawn_timer_failure_child(case: &str) -> String {
         .env(TIMER_FAILURE_ENV, case)
         .output()
         .expect("spawn child");
-    assert!(output.status.success(), "child failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 

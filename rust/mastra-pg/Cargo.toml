@@ -11,7 +11,6 @@ log = "0.4"
 factory-board-workflow = { path = "../factory-board-workflow" }
 mastra-memory = { path = "../mastra-memory" }
 mastra-contracts = { path = "../mastra-contracts" }
-mastra-memory = { path = "../mastra-memory" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }

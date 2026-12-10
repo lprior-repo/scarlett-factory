@@ -44,7 +44,11 @@ fn global_descriptors_match_node_24_14() {
     let outcome = load_plugin(&input.to_string()).expect("load");
     let _ = fs::remove_dir_all(&dir);
     let outcome: Value = serde_json::from_str(&outcome).expect("outcome JSON");
-    assert_eq!(outcome["status"].as_str(), Some("active"), "load did not activate: {outcome}");
+    assert_eq!(
+        outcome["status"].as_str(),
+        Some("active"),
+        "load did not activate: {outcome}"
+    );
     let got = outcome["instructions"].as_str().expect("instructions");
     let expected: Value = serde_json::from_str(NODE_24_14_OUTPUT).expect("expected JSON");
     let got: Value = serde_json::from_str(got).expect("probe JSON");

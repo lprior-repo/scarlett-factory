@@ -638,9 +638,15 @@ pub(crate) fn describe_stack(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
         return describe_thrown(thrown);
     };
     // QuickJS's `stack` lists only frames; V8 leads with `name: message`, which Node prints.
-    let name = object.get::<_, String>("name").unwrap_or_else(|_| "Error".to_owned());
+    let name = object
+        .get::<_, String>("name")
+        .unwrap_or_else(|_| "Error".to_owned());
     let message = object.get::<_, String>("message").unwrap_or_default();
-    let header = if message.is_empty() { name } else { format!("{name}: {message}") };
+    let header = if message.is_empty() {
+        name
+    } else {
+        format!("{name}: {message}")
+    };
     if stack.starts_with(&header) {
         stack
     } else {

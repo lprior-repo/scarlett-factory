@@ -208,7 +208,9 @@ fn run_close(
         .clone()
         .restore(ctx)
         .map_err(|err| describe(ctx, err))?;
-    close.call::<_, ()>(()).map_err(|err| describe_stack(ctx, err))
+    close
+        .call::<_, ()>(())
+        .map_err(|err| describe_stack(ctx, err))
 }
 
 /// Drops every plugin: pending loads are cancelled, and each runtime's queued jobs run before its
