@@ -13,7 +13,6 @@ use sqlx::PgConnection;
 use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
-use super::factory_work_item_split_migration::copy_legacy_card_owned;
 use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
