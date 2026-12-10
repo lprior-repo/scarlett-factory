@@ -60,6 +60,7 @@ pub mod pg_observability;
 pub mod provider_capability;
 pub mod provider_error;
 pub mod provider_model_id;
+pub mod provider_registry;
 pub mod rag_prompt_format;
 pub mod reasoning_identity;
 pub mod sandbox_value_limits;

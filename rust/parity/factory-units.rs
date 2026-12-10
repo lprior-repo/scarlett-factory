@@ -61,6 +61,7 @@ mod factory_catalog_custom_reads;
 mod factory_catalog_routes;
 #[path = "factory-controller-catalog-runtime.rs"]
 mod factory_controller_catalog_runtime;
+pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -249,6 +250,8 @@ mod factory_model_catalog;
 mod factory_model_credential_readiness;
 #[path = "factory-model-credential-reads.rs"]
 mod factory_model_credential_reads;
+#[path = "factory-model-credential-write.rs"]
+mod factory_model_credential_write;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
@@ -266,6 +269,26 @@ mod factory_model_reasoning;
 mod factory_model_selection;
 #[path = "factory-models-route.rs"]
 mod factory_models_route;
+#[path = "factory-oauth-complete.rs"]
+mod factory_oauth_complete;
+#[path = "factory-oauth-credential.rs"]
+mod factory_oauth_credential;
+#[path = "factory-oauth-device.rs"]
+mod factory_oauth_device;
+#[path = "factory-oauth-device-copilot.rs"]
+mod factory_oauth_device_copilot;
+#[path = "factory-oauth-device-openai.rs"]
+mod factory_oauth_device_openai;
+#[path = "factory-oauth-device-xai.rs"]
+mod factory_oauth_device_xai;
+#[path = "factory-oauth-random.rs"]
+mod factory_oauth_random;
+#[path = "factory-oauth-refresh.rs"]
+mod factory_oauth_refresh;
+#[path = "factory-oauth-routes.rs"]
+mod factory_oauth_routes;
+#[path = "factory-oauth-sessions.rs"]
+mod factory_oauth_sessions;
 #[path = "factory-parked-approval.rs"]
 mod factory_parked_approval;
 #[path = "factory-personal-models.rs"]
