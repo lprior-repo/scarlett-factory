@@ -154,10 +154,11 @@ fn request_schema(request: &Value) -> Option<Value> {
     // Check tools for json tool
     if let Some(tools) = request["tools"].as_array() {
         for tool in tools {
-            if tool["name"] == "json" && tool["input_schema"].is_object() {
-                if request["tool_choice"]["name"] == "json" {
-                    return Some(tool["input_schema"].clone());
-                }
+            if tool["name"] == "json"
+                && tool["input_schema"].is_object()
+                && request["tool_choice"]["name"] == "json"
+            {
+                return Some(tool["input_schema"].clone());
             }
         }
     }
@@ -170,12 +171,11 @@ fn request_schema(request: &Value) -> Option<Value> {
     // Look for schema in messages
     if let Some(messages) = request["messages"].as_array() {
         for msg in messages {
-            if let Some(content) = msg["content"].as_str() {
-                if content.starts_with(SCHEMA_PROMPT) {
-                    if let Ok(schema) = serde_json::from_str(&content[SCHEMA_PROMPT.len()..]) {
-                        return Some(schema);
-                    }
-                }
+            if let Some(content) = msg["content"].as_str()
+                && content.starts_with(SCHEMA_PROMPT)
+                && let Ok(schema) = serde_json::from_str(&content[SCHEMA_PROMPT.len()..])
+            {
+                return Some(schema);
             }
         }
     }
@@ -190,7 +190,7 @@ fn structured_text(request: &Value, text: &str) -> Option<String> {
         if text.contains("[schema-invalid]") {
             return None;
         }
-        return Some(serde_json::to_string(&schema_value(&schema, "")).ok()?);
+        return serde_json::to_string(&schema_value(&schema, "")).ok();
     }
     None
 }
@@ -198,14 +198,14 @@ fn structured_text(request: &Value, text: &str) -> Option<String> {
 fn gemini_prompt_text(request: &Value) -> String {
     if let Some(contents) = request["contents"].as_array() {
         let last_user = contents.iter().rev().find(|c| c["role"] == "user");
-        if let Some(user) = last_user {
-            if let Some(parts) = user["parts"].as_array() {
-                return parts
-                    .iter()
-                    .filter_map(|p| p["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("");
-            }
+        if let Some(user) = last_user
+            && let Some(parts) = user["parts"].as_array()
+        {
+            return parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("");
         }
     }
     String::new()
@@ -294,10 +294,22 @@ fn function_name(tool: &Value) -> Option<&str> {
 }
 
 fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
+    if let Some(start) = text.find("[tool:") {
+        let rest = &text[start + "[tool:".len()..];
+        let (name, after) = rest.split_once(']').unwrap_or((rest, ""));
+        let arguments =
+            serde_json::from_str::<Value>(after.trim()).unwrap_or_else(|_| json!({"input": text}));
+        return Some(json!({
+            "id": format!("call_{request_id}"),
+            "name": name,
+            "arguments": arguments.to_string(),
+        }));
+    }
     if !text.contains("[tool]") {
         return None;
     }
     let tools = request["tools"].as_array()?;
+    let marked = marked_tool_call(text);
     let forced = env::var("FAKE_PROVIDER_TOOL").ok();
     let tool = match marked {
         Some((name, _)) => tools.iter().find(|t| function_name(t) == Some(name))?,
