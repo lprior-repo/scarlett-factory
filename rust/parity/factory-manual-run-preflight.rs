@@ -16,13 +16,15 @@ use super::factory_feed_events::Feed;
 use super::factory_intake_registry::RegistryError;
 use super::factory_js_text::is_whitespace;
 use super::factory_manual_run_start::{
-    self, Accepted, JournalController, SourceSession, StartRequest, Started,
+    self, Accepted, LiveController, SourceSession, StartRequest, Started,
 };
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
 use super::factory_run_review_scope::is_pull_request_review;
 use super::factory_session_repository::{RunRejection, RunTarget, run_target};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
+use super::factory_work_item_split_migration::copy_legacy_card_on;
 use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -164,7 +166,15 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    let verdict = match check_run(&storage.pool, &project, &start, storage.integrations).await {
+    let verdict = match check_run(
+        &storage.pool,
+        &storage.split_window,
+        &project,
+        &start,
+        storage.integrations,
+    )
+    .await
+    {
         Ok(verdict) => verdict,
         // Never proceed to the shipped run-start action after a failed native
         // preflight lookup; its route starts only after accepting the request
@@ -200,17 +210,23 @@ pub(super) async fn handle(
         }
     };
     // The shipped start seeds the Work board on its first board load (project-boards.js
-    // #seed); until a Work definition is stored the shipped route must perform that write.
+    // #seed). The native start performs that same load, then continues the start.
     match super::factory_intake_registry::work_definition_ready(&storage.pool, LOCAL, &project)
         .await
     {
         Ok(true) => {}
         Ok(false) => {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
+            if let Err(failure) =
+                super::factory_intake_registry::registry_snapshot(&storage.pool, LOCAL, &project)
+                    .await
+            {
+                eprintln!("Native run start board seed failed: {failure}");
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal server error",
+                    &parts.headers,
+                );
+            }
         }
         Err(failure) => {
             eprintln!("Native run start board lookup failed: {failure}");
@@ -221,26 +237,19 @@ pub(super) async fn handle(
             );
         }
     }
-    // The live controller journal is the coordinator's boundary; without it the shipped
-    // route still owns the start (work-items.js:332-355).
-    let Some(controller) = JournalController::from_env(&storage.pool) else {
-        return original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-        .await;
-    };
+    let controller = LiveController::new(&storage.pool, Arc::clone(&storage.sessions));
     let request = StartRequest {
         project: &project,
         session: start.session,
         thread_title: start.thread_title,
         kickoff_key: start.kickoff_key,
-        card: start.card,
+        card: Some(start.card),
+        expected_binding: None,
         role: start.role,
         input: &start.input,
     };
     match factory_manual_run_start::start(
-        &storage.pool,
+        &storage,
         &storage.split_window,
         &feed,
         &controller,
@@ -256,6 +265,11 @@ pub(super) async fn handle(
             json!({"error":"internal_error","message":message}),
             &parts.headers,
         ),
+        Ok(Started::Superseded) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"internal_error","message":factory_manual_run_start::SUPERSEDED_MESSAGE}),
+            &parts.headers,
+        ),
         Err(failure) => {
             eprintln!("Native run start failed: {failure}");
             error(
@@ -268,7 +282,8 @@ pub(super) async fn handle(
 }
 
 async fn check_run(
-    storage: &ProjectReads,
+    pool: &PgPool,
+    window: &SplitWindow,
     project: &str,
     start: &Start<'_>,
     integrations: &[&str],
@@ -278,7 +293,7 @@ async fn check_run(
         .bind(LOCAL)
         .bind(project)
         .bind(start.session)
-        .bind(storage.integrations)
+        .bind(integrations)
         .fetch_one(&mut *conn)
         .await?;
     if let Some(message) = source.refusal {
@@ -291,7 +306,7 @@ async fn check_run(
     let external_source = start.input.get("externalSource");
     let metadata = start.input.get("metadata");
     let draft_is_external = externally_authored(external_source, metadata);
-    let card = match run_target(
+    let mut target = run_target(
         &mut conn,
         project,
         &provider,
@@ -300,8 +315,22 @@ async fn check_run(
         metadata.cloned(),
         false,
     )
-    .await?
-    {
+    .await?;
+    // cards.js:143-164: a legacy card is copied, then read again; a declined copy stays absent.
+    if matches!(target, RunTarget::Legacy) {
+        copy_legacy_card_on(&mut conn, window, LOCAL, start.card).await?;
+        target = run_target(
+            &mut conn,
+            project,
+            &provider,
+            &link,
+            start.card,
+            metadata.cloned(),
+            true,
+        )
+        .await?;
+    }
+    let card = match target {
         RunTarget::Ready(card) => card,
         RunTarget::Conflict(error) => {
             return Ok(Verdict::Refused(Box::new((StatusCode::CONFLICT, error))));
@@ -311,7 +340,20 @@ async fn check_run(
                 "Factory session repository not found".to_owned(),
             ))));
         }
-        RunTarget::Legacy | RunTarget::Orphan => return Ok(Verdict::Proxy),
+        RunTarget::MissingWorkItem {
+            board_id,
+            work_item_id,
+        } => {
+            return Ok(Verdict::Refused(Box::new(internal_refusal(format!(
+                "Board item {board_id} has no work item {work_item_id}."
+            )))));
+        }
+        RunTarget::Legacy => {
+            return Err(sqlx::Error::Protocol(
+                "legacy card is still unresolved after the copy".into(),
+            )
+            .into());
+        }
     };
 
     let mut untrusted_checkout =

@@ -157,8 +157,9 @@ INSERT INTO work_items (
    NULL, 1, 'local', '2026-01-16T00:00:00Z', '2026-01-16T00:00:00Z');
 COMMIT;
 SQL
+# Accepted replays re-touch the kickoff's pending start and the thread at wall-clock time; mask only those stamps.
 snapshot() {
-    sql <<'SQL'
+    sql <<'SQL' | jq -cS '(if .threads then .threads |= map(del(.updatedAt,.updatedAtZ)) else . end) | (if .pending then .pending |= map(del(.updated_at)) else . end)'
 SELECT jsonb_build_object(
     'threads', (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM mastra_threads t),
     'sourceSessions', (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM source_control_sessions s),

@@ -155,7 +155,7 @@ start_server() {
   stop_server
   setsid env PORT="$port" "$@" >"$log" 2>&1 &
   server_pid=$!
-  for ((attempt=0; attempt<150; attempt++)); do
+  for ((attempt=0; attempt<600; attempt++)); do
     if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
       return 0
     fi
@@ -170,7 +170,7 @@ start_server() {
 }
 
 start_template_server() {
-  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p $PGPORT -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  pg_ctl -D "$pgdata" -w -t 120 -o "-h 127.0.0.1 -p $PGPORT -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
   pg_ctl -D "$pgdata" status >/dev/null || return
 }
 

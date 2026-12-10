@@ -1,0 +1,7 @@
+{
+  "throws": true,
+  "files": {
+    "settings.json": null,
+    "auth.json": "null"
+  }
+}
