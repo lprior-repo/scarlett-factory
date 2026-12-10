@@ -31,6 +31,7 @@ struct Setup {
     read_path: Option<String>,
     stream_end_type: Option<String>,
     approval_request_type: Option<String>,
+    row_contains: Vec<String>,
 }
 
 fn setup() -> Result<Setup, String> {
@@ -58,6 +59,7 @@ fn setup() -> Result<Setup, String> {
         read_path: None,
         stream_end_type: None,
         approval_request_type: None,
+        row_contains: Vec::new(),
     };
     let mut index = 0;
     while index < args.len() {
@@ -93,6 +95,7 @@ fn setup() -> Result<Setup, String> {
             "--read-path" => setup.read_path = Some(value.clone()),
             "--stream-end-type" => setup.stream_end_type = Some(value.clone()),
             "--approval-request-type" => setup.approval_request_type = Some(value.clone()),
+            "--row-contains" => setup.row_contains.push(value.clone()),
             other => return Err(format!("unknown flag: {other}")),
         }
         index += 2;
@@ -165,6 +168,9 @@ fn apply_overrides(plan: &mut ReplayPlan, setup: &Setup) {
     }
     if let Some(value) = &setup.approval_request_type {
         plan.approval_request_type = value.clone();
+    }
+    if !setup.row_contains.is_empty() {
+        plan.row_contains = setup.row_contains.clone();
     }
 }
 

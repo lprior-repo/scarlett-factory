@@ -399,6 +399,14 @@ async fn assert_durable_row(
     }
     rows.iter()
         .try_for_each(|row| (context.hooks.assert_row)(row))?;
+    for text in &context.plan.row_contains {
+        if !rows.iter().any(|row| row.to_string().contains(text)) {
+            return Err(ReplayError::RowContainsMissing {
+                text: text.clone(),
+                rows: rows.len(),
+            });
+        }
+    }
     Ok(())
 }
 
@@ -855,6 +863,67 @@ mod tests {
         let text = serde_json::to_string(&report)?;
         assert!(text.contains("\"start_server\""));
         assert!(text.contains("\"passed\""));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn row_contains_accepts_a_row_that_holds_the_text() -> TestResult {
+        let mut stub = StubServer::start(stub_events())?;
+        let mut plan = fast_plan(stub.base_url())?;
+        plan.row_contains = vec![String::from("test result: ok")];
+        let holding = || {
+            vec![json!({
+                "id": 1,
+                "content": {
+                    "parts": [{
+                        "state": "result",
+                        "toolInvocation": {
+                            "result": {"stdout": "test result: ok. 1 passed"}
+                        }
+                    }]
+                }
+            })]
+        };
+        let mut hooks = hooks_for(
+            &stub,
+            StubRowStore::new(holding(), holding()),
+            permissive_assertion(),
+        );
+        let report = run_with(&plan, &mut hooks).await;
+        assert!(report.passed, "report: {}", serde_json::to_string(&report)?);
+        stub.shutdown();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn row_contains_fails_when_no_row_holds_the_text() -> TestResult {
+        let mut stub = StubServer::start(stub_events())?;
+        let mut plan = fast_plan(stub.base_url())?;
+        plan.row_contains = vec![String::from("test result: ok")];
+        let denied = || {
+            vec![json!({
+                "id": 1,
+                "content": {"parts": [{"state": "output-denied"}]}
+            })]
+        };
+        let mut hooks = hooks_for(
+            &stub,
+            StubRowStore::new(denied(), denied()),
+            permissive_assertion(),
+        );
+        let report = run_with(&plan, &mut hooks).await;
+        assert!(!report.passed);
+        for kind in [StepKind::AssertDurableRow, StepKind::AssertRowAfterRestart] {
+            let record = report.step(kind).ok_or("row record")?;
+            assert_eq!(record.outcome, StepOutcome::Failed, "{kind}");
+            let error = record.error.as_ref().ok_or("row error")?;
+            assert!(
+                error.to_string().contains("test result: ok"),
+                "{error:?}"
+            );
+            assert!(matches!(error, ReplayError::RowContainsMissing { .. }), "{error:?}");
+        }
+        stub.shutdown();
         Ok(())
     }
 }

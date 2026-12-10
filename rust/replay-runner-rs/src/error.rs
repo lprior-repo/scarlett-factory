@@ -29,6 +29,8 @@ pub enum ReplayError {
     RowMissing { sql: String },
     #[error("durable row diverged: {message}")]
     RowDiverged { message: String },
+    #[error("no durable row contains {text:?} ({rows} rows checked)")]
+    RowContainsMissing { text: String, rows: usize },
     #[error("server stop failed: {message}")]
     Stop { message: String },
     #[error("http client build failed: {message}")]

@@ -32,6 +32,8 @@ pub struct ReplayPlan {
     pub intake_body: Value,
     pub tool_call_event: String,
     pub approval_event: String,
+    #[serde(default)]
+    pub row_contains: Vec<String>,
     pub ready_timeout_ms: u64,
     pub ready_poll_ms: u64,
     pub stream_timeout_ms: u64,
@@ -81,6 +83,7 @@ impl ReplayPlan {
             intake_body: default_intake_body(),
             tool_call_event: String::from(DEFAULT_TOOL_CALL_EVENT),
             approval_event: String::from(DEFAULT_APPROVAL_EVENT),
+            row_contains: Vec::new(),
             ready_timeout_ms: DEFAULT_READY_TIMEOUT_MS,
             ready_poll_ms: DEFAULT_READY_POLL_MS,
             stream_timeout_ms: DEFAULT_STREAM_TIMEOUT_MS,
@@ -121,6 +124,27 @@ impl ReplayPlan {
                 message: String::from("result_sql is empty"),
             });
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReplayPlan;
+
+    const LEGACY_PLAN: &str = r#"{"base_url":"http://127.0.0.1:1","db_url":"postgres://x","server_command":["true"],"workdir":"/tmp","result_sql":"SELECT 1","readiness_path":"/health","intake_path":"/web/intake","intake_body":{},"tool_call_event":"tool_call","approval_event":"approval_decision","ready_timeout_ms":30000,"ready_poll_ms":250,"stream_timeout_ms":60000,"row_wait_ms":10000}"#;
+    const ROW_CONTAINS_PLAN: &str = r#"{"base_url":"http://127.0.0.1:1","db_url":"postgres://x","server_command":["true"],"workdir":"/tmp","result_sql":"SELECT 1","readiness_path":"/health","intake_path":"/web/intake","intake_body":{},"tool_call_event":"tool_call","approval_event":"approval_decision","ready_timeout_ms":30000,"ready_poll_ms":250,"stream_timeout_ms":60000,"row_wait_ms":10000,"row_contains":["test result: ok"]}"#;
+
+    #[test]
+    fn row_contains_defaults_to_empty_and_parses_when_present() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let legacy: ReplayPlan = serde_json::from_str(LEGACY_PLAN)?;
+        assert!(legacy.row_contains.is_empty());
+        let with_rows: ReplayPlan = serde_json::from_str(ROW_CONTAINS_PLAN)?;
+        assert_eq!(
+            with_rows.row_contains,
+            vec![String::from("test result: ok")]
+        );
         Ok(())
     }
 }
