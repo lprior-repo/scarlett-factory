@@ -27,6 +27,7 @@ use super::factory_intake_order_store::{
 use super::factory_intake_registry::{RegisteredBoard, registry, registry_snapshot};
 use super::factory_intake_reroute_store::{self, PlannedMove};
 use super::factory_intake_sample::{SampleError, sample, untouched_cards};
+use super::factory_legacy_reroute_store;
 use super::factory_sandbox_env_read::project_exists;
 use super::{Original, ProjectReads, native_json, original};
 
@@ -128,9 +129,6 @@ async fn reroute_inner(
     if !project_exists(pool, LOCAL, project).await? {
         return Ok(Some((StatusCode::NOT_FOUND, not_found())));
     }
-    if split_pending(pool, LOCAL, project).await? {
-        return Ok(None);
-    }
     let plan = plan_reroute(pool, LOCAL, project, operation).await?;
     let body = match operation {
         Reroute::Preview => json!({"total":plan.total,"moves":plan.groups}),
@@ -151,10 +149,17 @@ async fn apply_reroute(
     let boards = snapshot.compile();
     let mut moved = 0;
     let mut route_ids = IndexSet::new();
+    // Dry-run keeps the legacy `work_items` table as the card store (relocate.js moveCardToBoard).
+    let dry_run = split_pending(pool, LOCAL, project).await?;
     for item in &plan.moves {
         route_ids.insert(item.route.as_str());
-        if item.can_move(&boards)
-            && factory_intake_reroute_store::move_card(
+        if !item.can_move(&boards) {
+            continue;
+        }
+        let did_move = if dry_run {
+            factory_legacy_reroute_store::move_card(pool, LOCAL, LOCAL, item, feed).await?
+        } else {
+            factory_intake_reroute_store::move_card(
                 pool,
                 LOCAL,
                 project,
@@ -164,7 +169,8 @@ async fn apply_reroute(
                 feed,
             )
             .await?
-        {
+        };
+        if did_move {
             moved += 1;
         }
     }

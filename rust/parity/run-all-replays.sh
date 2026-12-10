@@ -312,6 +312,10 @@ run_case() {
       SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab \
         bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
+    replay-factory-legacy-reroute.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key"
+      ;;
     *)
       bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
