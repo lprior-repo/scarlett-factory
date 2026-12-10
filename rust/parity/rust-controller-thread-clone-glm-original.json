@@ -1,7 +1,7 @@
 {
   "window": {
-    "before": "2026-12-09T16:48:08Z",
-    "after": "2026-12-09T16:48:09Z"
+    "before": "2026-12-10T18:11:03Z",
+    "after": "2026-12-10T18:11:03Z"
   },
   "requests": [
     {
@@ -31,8 +31,8 @@
         "id": "<uuid>",
         "title": "Clone of Clone source",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.047Z",
-        "updatedAt": "2026-12-09T16:48:09.047Z"
+        "createdAt": "2026-12-10T18:11:03.582Z",
+        "updatedAt": "2026-12-10T18:11:03.582Z"
       }
     },
     {
@@ -42,8 +42,8 @@
         "id": "<uuid>",
         "title": "Clone of Clone source",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.066Z",
-        "updatedAt": "2026-12-09T16:48:09.066Z"
+        "createdAt": "2026-12-10T18:11:03.597Z",
+        "updatedAt": "2026-12-10T18:11:03.597Z"
       }
     },
     {
@@ -53,8 +53,8 @@
         "id": "<uuid>",
         "title": "Cloned title",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.079Z",
-        "updatedAt": "2026-12-09T16:48:09.079Z"
+        "createdAt": "2026-12-10T18:11:03.613Z",
+        "updatedAt": "2026-12-10T18:11:03.613Z"
       }
     },
     {
@@ -64,8 +64,8 @@
         "id": "<uuid>",
         "title": "Clone of Cloned title",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.091Z",
-        "updatedAt": "2026-12-09T16:48:09.091Z"
+        "createdAt": "2026-12-10T18:11:03.629Z",
+        "updatedAt": "2026-12-10T18:11:03.629Z"
       }
     },
     {
@@ -75,8 +75,8 @@
         "id": "<uuid>",
         "title": "Combined title",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.103Z",
-        "updatedAt": "2026-12-09T16:48:09.103Z"
+        "createdAt": "2026-12-10T18:11:03.644Z",
+        "updatedAt": "2026-12-10T18:11:03.644Z"
       }
     },
     {
@@ -86,8 +86,8 @@
         "id": "<uuid>",
         "title": "Clone of Combined title",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.115Z",
-        "updatedAt": "2026-12-09T16:48:09.115Z"
+        "createdAt": "2026-12-10T18:11:03.659Z",
+        "updatedAt": "2026-12-10T18:11:03.659Z"
       }
     },
     {
@@ -97,8 +97,8 @@
         "id": "<uuid>",
         "title": "Clone of Empty clone source",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.128Z",
-        "updatedAt": "2026-12-09T16:48:09.128Z"
+        "createdAt": "2026-12-10T18:11:03.673Z",
+        "updatedAt": "2026-12-10T18:11:03.673Z"
       }
     },
     {
@@ -108,8 +108,8 @@
         "id": "<uuid>",
         "title": "",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.138Z",
-        "updatedAt": "2026-12-09T16:48:09.138Z"
+        "createdAt": "2026-12-10T18:11:03.689Z",
+        "updatedAt": "2026-12-10T18:11:03.689Z"
       }
     },
     {
@@ -147,8 +147,8 @@
         "id": "<uuid>",
         "title": "",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.158Z",
-        "updatedAt": "2026-12-09T16:48:09.158Z"
+        "createdAt": "2026-12-10T18:11:03.710Z",
+        "updatedAt": "2026-12-10T18:11:03.710Z"
       }
     },
     {
@@ -158,8 +158,8 @@
         "id": "<uuid>",
         "title": "",
         "resourceId": "local",
-        "createdAt": "2026-12-09T16:48:09.169Z",
-        "updatedAt": "2026-12-09T16:48:09.169Z"
+        "createdAt": "2026-12-10T18:11:03.721Z",
+        "updatedAt": "2026-12-10T18:11:03.721Z"
       }
     },
     {
@@ -371,8 +371,8 @@
       "resourceId": "local",
       "title": "Empty clone source",
       "metadata": {},
-      "createdAtZ": "2026-12-09T16:47:56.167Z",
-      "updatedAtZ": "2026-12-09T16:47:56.167Z",
+      "createdAtZ": "2026-12-10T18:10:48.627Z",
+      "updatedAtZ": "2026-12-10T18:10:48.627Z",
       "createdAtIsZ": false,
       "updatedAtIsZ": false
     },
@@ -381,8 +381,8 @@
       "resourceId": "foreign-synthetic",
       "title": "Foreign clone source",
       "metadata": {},
-      "createdAtZ": "2026-12-09T16:47:56.167Z",
-      "updatedAtZ": "2026-12-09T16:47:56.167Z",
+      "createdAtZ": "2026-12-10T18:10:48.627Z",
+      "updatedAtZ": "2026-12-10T18:10:48.627Z",
       "createdAtIsZ": false,
       "updatedAtIsZ": false
     },
@@ -391,8 +391,8 @@
       "resourceId": "local",
       "title": "",
       "metadata": {},
-      "createdAtZ": "2026-12-09T16:47:56.167Z",
-      "updatedAtZ": "2026-12-09T16:47:56.167Z",
+      "createdAtZ": "2026-12-10T18:10:48.627Z",
+      "updatedAtZ": "2026-12-10T18:10:48.627Z",
       "createdAtIsZ": false,
       "updatedAtIsZ": false
     },
@@ -401,8 +401,8 @@
       "resourceId": "local",
       "title": "Clone source",
       "metadata": {},
-      "createdAtZ": "2026-12-09T16:47:56.167Z",
-      "updatedAtZ": "2026-12-09T16:47:56.167Z",
+      "createdAtZ": "2026-12-10T18:10:48.627Z",
+      "updatedAtZ": "2026-12-10T18:10:48.627Z",
       "createdAtIsZ": false,
       "updatedAtIsZ": false
     },
@@ -412,7 +412,7 @@
       "title": "Clone of Clone source",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.047Z",
+          "clonedAt": "2026-12-10T18:11:03.582Z",
           "lastMessageId": "thread-clone-glm-src-m2",
           "sourceThreadId": "thread-clone-glm-src"
         },
@@ -420,8 +420,8 @@
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.047Z",
-      "updatedAtZ": "2026-12-09T16:48:09.060Z",
+      "createdAtZ": "2026-12-10T18:11:03.582Z",
+      "updatedAtZ": "2026-12-10T18:11:03.592Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -431,7 +431,7 @@
       "title": "Clone of Clone source",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.066Z",
+          "clonedAt": "2026-12-10T18:11:03.597Z",
           "lastMessageId": "thread-clone-glm-src-m2",
           "sourceThreadId": "thread-clone-glm-src"
         },
@@ -439,8 +439,8 @@
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.066Z",
-      "updatedAtZ": "2026-12-09T16:48:09.074Z",
+      "createdAtZ": "2026-12-10T18:11:03.597Z",
+      "updatedAtZ": "2026-12-10T18:11:03.608Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -450,16 +450,16 @@
       "title": "Cloned title",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.079Z",
-          "lastMessageId": "729299bd-7e3a-46a1-b933-07b57b14c45b",
-          "sourceThreadId": "5fe89db3-3c64-4b6f-964b-5d4644d2edf9"
+          "clonedAt": "2026-12-10T18:11:03.613Z",
+          "lastMessageId": "e47a6da8-7e91-4184-ad6e-98934ac36ab5",
+          "sourceThreadId": "508ec3a7-bd55-45e6-bd73-382a1f9db17d"
         },
         "ownerId": "mastra-code",
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.079Z",
-      "updatedAtZ": "2026-12-09T16:48:09.087Z",
+      "createdAtZ": "2026-12-10T18:11:03.613Z",
+      "updatedAtZ": "2026-12-10T18:11:03.624Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -469,16 +469,16 @@
       "title": "Clone of Cloned title",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.091Z",
-          "lastMessageId": "586a668a-eadb-480c-92f6-0eb83eecfabc",
-          "sourceThreadId": "46d508a6-8e5a-4f93-a7f5-03b15d43109a"
+          "clonedAt": "2026-12-10T18:11:03.629Z",
+          "lastMessageId": "00640670-7162-4ed5-9451-9080e2744df5",
+          "sourceThreadId": "8b6d7853-9b26-4617-b0a7-0f6d45e60adc"
         },
         "ownerId": "mastra-code",
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.091Z",
-      "updatedAtZ": "2026-12-09T16:48:09.099Z",
+      "createdAtZ": "2026-12-10T18:11:03.629Z",
+      "updatedAtZ": "2026-12-10T18:11:03.639Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -488,7 +488,7 @@
       "title": "Combined title",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.103Z",
+          "clonedAt": "2026-12-10T18:11:03.644Z",
           "lastMessageId": "thread-clone-glm-src-m2",
           "sourceThreadId": "thread-clone-glm-src"
         },
@@ -496,8 +496,8 @@
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.103Z",
-      "updatedAtZ": "2026-12-09T16:48:09.111Z",
+      "createdAtZ": "2026-12-10T18:11:03.644Z",
+      "updatedAtZ": "2026-12-10T18:11:03.654Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -507,16 +507,16 @@
       "title": "Clone of Combined title",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.115Z",
-          "lastMessageId": "624511bb-f2f3-480f-a23a-708440394441",
-          "sourceThreadId": "9cf0fa58-2ca5-4aee-933f-c890d45b2b8b"
+          "clonedAt": "2026-12-10T18:11:03.659Z",
+          "lastMessageId": "57e12e5d-5f68-4158-b902-2dda061cab6d",
+          "sourceThreadId": "fdc731cb-d189-4230-819b-5002bf6f1acb"
         },
         "ownerId": "mastra-code",
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.115Z",
-      "updatedAtZ": "2026-12-09T16:48:09.123Z",
+      "createdAtZ": "2026-12-10T18:11:03.659Z",
+      "updatedAtZ": "2026-12-10T18:11:03.669Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -526,15 +526,15 @@
       "title": "Clone of Empty clone source",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.128Z",
+          "clonedAt": "2026-12-10T18:11:03.673Z",
           "sourceThreadId": "thread-clone-glm-empty"
         },
         "ownerId": "mastra-code",
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-empty-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.128Z",
-      "updatedAtZ": "2026-12-09T16:48:09.134Z",
+      "createdAtZ": "2026-12-10T18:11:03.673Z",
+      "updatedAtZ": "2026-12-10T18:11:03.684Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -544,15 +544,15 @@
       "title": "",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.138Z",
+          "clonedAt": "2026-12-10T18:11:03.689Z",
           "sourceThreadId": "thread-clone-glm-notitle"
         },
         "ownerId": "mastra-code",
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.138Z",
-      "updatedAtZ": "2026-12-09T16:48:09.144Z",
+      "createdAtZ": "2026-12-10T18:11:03.689Z",
+      "updatedAtZ": "2026-12-10T18:11:03.696Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -562,15 +562,15 @@
       "title": "",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.158Z",
-          "sourceThreadId": "7f12f262-0fd9-43a3-9801-065b111a7b4d"
+          "clonedAt": "2026-12-10T18:11:03.710Z",
+          "sourceThreadId": "62bfe67a-5edc-4e52-a188-74239bc9ec10"
         },
         "ownerId": "mastra-code",
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.158Z",
-      "updatedAtZ": "2026-12-09T16:48:09.166Z",
+      "createdAtZ": "2026-12-10T18:11:03.710Z",
+      "updatedAtZ": "2026-12-10T18:11:03.717Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     },
@@ -580,15 +580,15 @@
       "title": "",
       "metadata": {
         "clone": {
-          "clonedAt": "2026-12-09T16:48:09.169Z",
-          "sourceThreadId": "c04a6425-e593-4d37-9b1b-4d99919b203e"
+          "clonedAt": "2026-12-10T18:11:03.721Z",
+          "sourceThreadId": "f57006ad-c120-466c-bc1f-baf25f708e1a"
         },
         "ownerId": "mastra-code",
         "createdBy": "mastra-code",
         "factorySessionId": "thread-clone-glm-host"
       },
-      "createdAtZ": "2026-12-09T16:48:09.169Z",
-      "updatedAtZ": "2026-12-09T16:48:09.177Z",
+      "createdAtZ": "2026-12-10T18:11:03.721Z",
+      "updatedAtZ": "2026-12-10T18:11:03.733Z",
       "createdAtIsZ": true,
       "updatedAtIsZ": true
     }

@@ -923,7 +923,7 @@ fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.
 pub(super) async fn enhance_instructions(
     State(original): State<Original>,
-    Path(_agent_id): Path<String>,
+    Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
     if !factory_request_gate::local_request(&request) {
@@ -948,13 +948,16 @@ pub(super) async fn enhance_instructions(
         }
     };
     let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
-    let payload = if bytes.is_empty() {
-        json!({})
-    } else {
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(payload) => payload,
-            Err(error) => return malformed_json(&bytes, &error, request.headers()),
-        }
+    if bytes.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "root", "message": "Invalid input: expected object, received undefined"}]}),
+            request.headers(),
+        );
+    }
+    let payload = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(payload) => payload,
+        Err(error) => return malformed_json(&bytes, &error, request.headers()),
     };
     let Some(object) = payload.as_object() else {
         return root_not_object(&payload, request.headers());
@@ -969,6 +972,13 @@ pub(super) async fn enhance_instructions(
             json!({"error": "Invalid request body", "issues": issues}),
             request.headers(),
         );
+    }
+    if registry()
+        .get("agents")
+        .and_then(|agents| agents.get(agent_id.as_str()))
+        .is_none()
+    {
+        return not_found(format!("Agent with id {agent_id} not found"), &request);
     }
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -992,9 +1002,6 @@ pub(super) async fn execute_tool(
     if request.method() != Method::POST {
         return original::proxy(State(original), request).await;
     }
-    if tool_id != "list-available-agents" {
-        return original::proxy(State(original), request).await;
-    }
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
@@ -1007,13 +1014,16 @@ pub(super) async fn execute_tool(
         }
     };
     let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
-    let payload = if bytes.is_empty() {
-        json!({})
-    } else {
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(payload) => payload,
-            Err(error) => return malformed_json(&bytes, &error, request.headers()),
-        }
+    if bytes.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "root", "message": "Invalid input: expected object, received undefined"}]}),
+            request.headers(),
+        );
+    }
+    let payload = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(payload) => payload,
+        Err(error) => return malformed_json(&bytes, &error, request.headers()),
     };
     let Some(object) = payload.as_object() else {
         return root_not_object(&payload, request.headers());
@@ -1025,6 +1035,13 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     };
+    let tool_registered = registry()
+        .get("toolDetails")
+        .and_then(Value::as_object)
+        .is_some_and(|tools| tools.contains_key(tool_id.as_str()));
+    if !tool_registered {
+        return not_found("Tool not found".to_owned(), &request);
+    }
     if data.is_null()
         || data.as_bool() == Some(false)
         || data.as_str() == Some("")
@@ -1036,22 +1053,25 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
-    let agents = registry()
-        .get("agents")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let agents = agents
-        .iter()
-        .filter(|(id, _)| id.as_str() != "workflow-builder")
-        .map(|(id, _)| {
-            json!({
-                "id": id,
-                "outputShape": "Default: { text: string }. An entry-level outputSchema produces that schema instead."
+    if tool_id == "list-available-agents" {
+        let agents = registry()
+            .get("agents")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let agents = agents
+            .iter()
+            .filter(|(id, _)| id.as_str() != "workflow-builder")
+            .map(|(id, _)| {
+                json!({
+                    "id": id,
+                    "outputShape": "Default: { text: string }. An entry-level outputSchema produces that schema instead."
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    native_json(StatusCode::OK, json!({"agents": agents}), request.headers())
+            .collect::<Vec<_>>();
+        return native_json(StatusCode::OK, json!({"agents": agents}), request.headers());
+    }
+    original::proxy(State(original), request).await
 }
 
 pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) -> Response {
@@ -1179,6 +1199,15 @@ pub(super) async fn get_agent_plan(
     request: Request,
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {
+        return response;
+    }
+    let query = normalized_query(&request);
+    let issues = optional_execution_enum_issue("status", query.get("status"), &["draft", "published"])
+        .into_iter()
+        .chain(optional_string_schema_issue("versionId", query.get("versionId")))
+        .chain(string_schema_issue("path", query.get("path")))
+        .collect::<Vec<_>>();
+    if let Some(response) = invalid_query(issues, &request) {
         return response;
     }
     let registry = registry();
