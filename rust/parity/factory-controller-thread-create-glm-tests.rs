@@ -210,6 +210,13 @@ fn storage() -> ProjectReads {
         github_app: None,
         gitlab_webhook_secret: String::new(),
         local_factory_settings: false,
+        integrations_readiness: crate::units::IntegrationReadiness::new(
+            sqlx::PgPool::connect_lazy(DB_URL).expect("lazy pool"),
+            crate::units::SandboxEnvKey::from_config(
+                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            )
+            .expect("synthetic key"),
+        ),
     }
 }
 

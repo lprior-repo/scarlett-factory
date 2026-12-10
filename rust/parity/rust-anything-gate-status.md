@@ -2,11 +2,15 @@
 
 ## Scope and result
 
-Measured on merged `main`: `a42778ba` plus the merged `gap/projects`, `gap/ui-routes`, `gap/web-paths`, and `gap/config-providers` slices (Rust Anything 5.2.0, toolchain 1.97.1). The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). No gate configuration was changed and the shipped app was not modified; `ff067386` teaches the replay runner the `SCARLETT_REPLAY_PG_PORT` override and `1f1902f3` resolves the recorder's Node outside the replay namespace. `cargo clippy --offline --locked --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings` is clean and `cargo test` for the same manifest reports 317 passed, 0 failed, 19 ignored.
+Measured on local `main` `a4083ef8` — `463a87fb` (the locked-build-sandbox stack merge, the slice/02 full-path replay controller turn `aa925295`, and the slice/03 approved-tool fixture matching) plus the `gap/integrations` merge landing 37 commits of native integration routes: Jira platform status and direct routes, Platform connect-tools listings and setup responses, integration readiness with boot decrypt-all and a fail-closed 503 guard, GitHub PAT status/clear with `LocalFactoryAuth` request auth, the Slack inbound webhook, and incident.io/Vanta/audit-portal replay. Rust Anything 5.2.0, toolchain 1.97.1. The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). No gate configuration was changed and the shipped app was not modified beyond the merged integration routes. Two environment facts govern the gate: (1) the `held-out` check loads the original `eligibility.ts` through Node's ESM loader, and Node 20.20.2 (the mise-provided `rust-anything` runtime) has no type-stripping, so it fails with `ERR_UNKNOWN_FILE_EXTENSION` — the 20/20 result requires Node 26 on `PATH` for the gate's children, invoked through the bundled native binary (see Exact commands); (2) the app replay must point `--ui-dist` at `node_modules/mastra/dist/factory` (the 6853-byte Studio `index.html`), because the 525-byte `scarlett-port-lab/web-public` stub fails the `factory-ui` case. `cargo clippy --offline --locked --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings` is clean and `cargo test` for the same manifest reports 324 passed, 0 failed, 19 ignored, plus 9 passed in the second test binary, with 0 warnings.
 
 **Native app replay: PASS, 134/134 cases, fallback rate 0.0.** The factory UI shell, welcome page, native 404s, preflight, health/models/projects, missing-resource JSON, and all four Luna cases match their recorded TOMLs.
 
 **Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched.** The wire shim `index.cjs` and original `eligibility.ts`, removed by `049d691d` when the Velvet workers cut over to Rust, were restored by the config-providers slice (`202f05b0`), so `behavior` and `rust-anything report` resolve the unit's JS bridge and the original-vs-port comparison runs again.
+
+## Integration slices merge (gap/integrations, 2026-12-10)
+
+Merged `gap/integrations` (tip `548b761a`, merge-base `5b69bd52`, 37 commits) into local `main` at `a4083ef8`. The branch ports the integration surface natively — Jira platform status and direct routes, Platform connect-tools listings and setup responses, integration readiness with boot decrypt-all and a fail-closed 503 guard, GitHub PAT status/clear routes with `LocalFactoryAuth` request auth, the Slack inbound webhook, and incident.io/Vanta/audit-portal route replay — each with an origin-recorded replay (`rust/parity/record-*.sh`, `replay-*.sh`) wired into `run-all-replays.sh`. The merge was clean: `factory-router.rs` auto-merged with both sides' route registrations preserved. The merged tree re-verified at `a4083ef8` — `cargo check --workspace` clean, `cargo test` 324 passed / 0 failed / 19 ignored (main binary, +7 from the integrations) plus 9 in the second binary, `cargo clippy --all-targets -D warnings` clean, app replay 134/134 with 0.0 fallback rate, and the `review-approval-rs` unit gate 289/289 behavior cases plus 50 fresh and 50 perturbed held-out inputs (seed `20261205`).
 
 ## Dynamic web paths slice (gap/web-paths, 2026-12-10)
 
@@ -125,6 +129,14 @@ env -i \
   SCARLETT_REPLAY_PORT=4542 \
   rust/parity/run-rust-anything-app-replay.sh \
     --ui-dist "$PWD/node_modules/mastra/dist/factory" --port 4542
+```
+
+The `held-out` check loads the original `eligibility.ts` through Node's ESM loader. Node 20.20.2 — the runtime the mise shim gives `rust-anything` — has no type-stripping and fails it with `ERR_UNKNOWN_FILE_EXTENSION`, so the recorded 20/20 result requires Node 26 on `PATH` for the gate's child processes. Invoke the bundled native binary directly: the outer runtime stays the Node 20 shim while the held-out children resolve Node 26.
+
+```sh
+PATH="$HOME/.local/share/mise/installs/node/26.15.0/bin:$PATH" \
+  "$HOME/.local/share/mise/installs/node/20.20.2/lib/node_modules/rust-anything/node_modules/rust-anything-linux-x64/rust-anything" \
+  gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205
 ```
 
 The app replay runs inside `bwrap --unshare-net` with a fresh disposable PostgreSQL cluster; `SCARLETT_REPLAY_PG_PORT` selects its port (default `54347`) and the runner rewrites the recorded `db_reset` guard port to match. Replay environment: `SCARLETT_PARITY_DISPOSABLE_DB=yes`, `DATABASE_URL=postgres://factory:factory@127.0.0.1:<port>/scarlett_rust_parity`, `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`, `FACTORY_CREDENTIAL_ENCRYPTION_KEY`, `FACTORY_STATE_SECRET`, `SCARLETT_PARITY_NATIVE_ONLY=yes`, `MASTRA_TELEMETRY_DISABLED=1`, plus the Luna cases' `GITHUB_APP_*`, `GITLAB_*`, `SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes`, `MASTRACODE_PUBLIC_URL=https://factory.example.test/base`, `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=https://auth.example.test`, a synthetic GitHub App key, and a parity-lab GitLab status fixture on `127.0.0.1:43933`. The replay command:
