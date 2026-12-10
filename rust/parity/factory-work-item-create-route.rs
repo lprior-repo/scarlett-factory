@@ -352,7 +352,7 @@ fn create_facts(input: &Map<String, Value>) -> Result<Map<String, Value>, String
             input.get(field).cloned().unwrap_or(Value::Null),
         );
     }
-    card_rule_facts(&Value::Object(card)).map_err(|error| error.to_string())
+    Ok(card_rule_facts(&card))
 }
 
 async fn stamp_intake_route(
