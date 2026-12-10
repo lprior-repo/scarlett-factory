@@ -6,26 +6,17 @@
 //! Actor ids use JavaScript's default UTF-16 code-unit ordering. People retain the first spelling
 //! for each lowercased provider-scoped id, even if a later card uses different casing.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
 use indexmap::{IndexMap, IndexSet};
 use mastra_contracts::js_json::write_js_object;
 use serde_json::{Map, Value};
-use thiserror::Error;
 
 use super::factory_http_snapshot::{self, Snapshot};
+use super::factory_js_fault::{JsFault, field, iterate, values_of};
 use super::factory_js_text::is_whitespace;
-
-/// Why the filter options cannot be served natively. Every variant delegates to the Node route.
-#[derive(Debug, Error, PartialEq, Eq)]
-pub(super) enum FilterOptionsError {
-    #[error("`{0}` has a shape the native filter options do not model")]
-    Shape(&'static str),
-    #[error("the filter collation data could not be loaded")]
-    Collation,
-}
 
 /// The actors `isHumanActorId` excludes outright; prefixed actors are excluded in `human_actor`.
 const AUTOMATION_ACTORS: [&str; 5] = [
@@ -40,8 +31,8 @@ type People<'a> = IndexMap<String, (&'a str, &'static str)>;
 
 pub(super) fn snapshot<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
-) -> Result<Arc<Snapshot>, FilterOptionsError> {
-    let collation = collation()?;
+) -> Result<Arc<Snapshot>, JsFault> {
+    let collation = collation();
     let mut labels = IndexSet::new();
     let mut people = People::new();
     let mut actors = Vec::new();
@@ -93,12 +84,13 @@ pub(super) fn snapshot<'a>(
     Ok(Arc::new(factory_http_snapshot::hashed_snapshot(out)))
 }
 
-fn collation() -> Result<&'static CollatorBorrowed<'static>, FilterOptionsError> {
-    static COLLATOR: OnceLock<Option<CollatorBorrowed<'static>>> = OnceLock::new();
-    COLLATOR
-        .get_or_init(|| Collator::try_new(locale!("en-US").into(), Default::default()).ok())
-        .as_ref()
-        .ok_or(FilterOptionsError::Collation)
+/// The en-US collator. Its data is compiled into `icu_collator`, so construction cannot fail.
+fn collation() -> &'static CollatorBorrowed<'static> {
+    static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
+        Collator::try_new(locale!("en-US").into(), Default::default())
+            .expect("en-US collation data is compiled into icu_collator")
+    });
+    &COLLATOR
 }
 
 /// One card's labels, people and human actors, plus every read the vendor's `cardFacts` makes that
@@ -108,21 +100,23 @@ fn card_options<'a>(
     labels: &mut IndexSet<&'a str>,
     people: &mut People<'a>,
     actors: &mut Vec<&'a str>,
-) -> Result<(), FilterOptionsError> {
-    let card = object(Some(card), "card")?;
-    let work_item = object(card.get("workItem"), "workItem")?;
-    for source in array(work_item.get("sources"), "workItem.sources")? {
-        object(Some(source), "workItem.sources entry")?;
-    }
-    let meta = if work_item.get("provider").and_then(Value::as_str) == Some("factory") {
+) -> Result<(), JsFault> {
+    let work_item = card.get("workItem").and_then(Value::as_object);
+    let factory = work_item
+        .and_then(|item| item.get("provider"))
+        .and_then(Value::as_str)
+        == Some("factory");
+    let meta = if factory {
         Meta {
             base: card.get("metadata").and_then(Value::as_object),
             work_item: None,
         }
     } else {
         Meta {
-            base: work_item.get("metadata").and_then(Value::as_object),
-            work_item: Some(work_item),
+            base: work_item
+                .and_then(|item| item.get("metadata"))
+                .and_then(Value::as_object),
+            work_item,
         }
     };
     let board = board_source(card.get("externalSource"));
@@ -145,27 +139,6 @@ impl<'a> Meta<'a> {
             _ => self.base?.get(key),
         }
     }
-}
-
-/// `object` with the vendor's read: the value must be a JSON object, or the card read throws.
-fn object<'a>(
-    value: Option<&'a Value>,
-    what: &'static str,
-) -> Result<&'a Map<String, Value>, FilterOptionsError> {
-    value
-        .and_then(Value::as_object)
-        .ok_or(FilterOptionsError::Shape(what))
-}
-
-/// `array` with the vendor's read: the value must be a JSON array, or iterating it throws.
-fn array<'a>(
-    value: Option<&'a Value>,
-    what: &'static str,
-) -> Result<&'a [Value], FilterOptionsError> {
-    value
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .ok_or(FilterOptionsError::Shape(what))
 }
 
 /// `workItemBoardSource`: the source a card shows under, from its external source. A non-object
@@ -268,34 +241,27 @@ fn people_of<'a>(board: &'static str, meta: &Meta<'a>, people: &mut People<'a>) 
 }
 
 /// `humanActorIds` for one card, plus the session reads `cardSearch` makes on the same card.
-fn actors_of<'a>(
-    card: &'a Map<String, Value>,
-    actors: &mut Vec<&'a str>,
-) -> Result<(), FilterOptionsError> {
+fn actors_of<'a>(card: &'a Value, actors: &mut Vec<&'a str>) -> Result<(), JsFault> {
     if let Some(actor) = human_actor(card.get("createdBy"))? {
         actors.push(actor);
     }
-    for entry in array(card.get("stageHistory"), "stageHistory")? {
-        let entry = object(Some(entry), "stageHistory entry")?;
-        for field in ["by", "exitedBy"] {
-            if let Some(actor) = human_actor(entry.get(field))? {
+    for entry in iterate(card.get("stageHistory"), "card.stageHistory")? {
+        for name in ["by", "exitedBy"] {
+            if let Some(actor) = human_actor(field(Some(entry), name)?)? {
                 actors.push(actor);
             }
         }
     }
-    for session in object(card.get("sessions"), "sessions")?.values() {
-        if session.is_null() {
-            return Err(FilterOptionsError::Shape("session"));
-        }
-        if let Some(actor) = human_actor(session.get("startedBy"))? {
+    for session in values_of(card.get("sessions"))? {
+        if let Some(actor) = human_actor(field(Some(session), "startedBy")?)? {
             actors.push(actor);
         }
     }
     Ok(())
 }
 
-/// `isHumanActorId`. Falsy values are skipped; a truthy non-string throws in the vendor, so it refuses.
-fn human_actor(value: Option<&Value>) -> Result<Option<&str>, FilterOptionsError> {
+/// `isHumanActorId`. Falsy values are skipped; a truthy non-string fails `actorId.startsWith` in the vendor, a 500.
+fn human_actor(value: Option<&Value>) -> Result<Option<&str>, JsFault> {
     match value {
         None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(None),
         Some(Value::Number(number)) if number.as_f64() == Some(0.0) => Ok(None),
@@ -307,7 +273,7 @@ fn human_actor(value: Option<&Value>) -> Result<Option<&str>, FilterOptionsError
                 .any(|prefix| actor.starts_with(*prefix));
             Ok((!automation && !prefixed).then_some(actor.as_str()))
         }
-        Some(_) => Err(FilterOptionsError::Shape("actor")),
+        Some(_) => Err(JsFault::NotAFunction("actorId.startsWith")),
     }
 }
 

@@ -81,3 +81,5 @@
 {"name":"people-worked-automation-actor-excluded","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/people-oracle/phases?worked=factory%3Aautomation"}
 {"name":"people-worked-factory-rule-dispatcher-excluded","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/people-oracle/phases?worked=factory%3Afactory-rule-dispatcher"}
 {"name":"people-worked-factory-tool-result-rule-excluded","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/people-oracle/phases?worked=factory%3Afactory-tool-result-rule"}
+{"name":"phase-uppercase-project-id-stored-board-empty-cards","method":"GET","path":"/web/factory/projects/E3300000-0000-4000-8000-000000000001/boards/oracle/phases?cards=true"}
+{"name":"phase-uppercase-project-id-unknown-board","method":"GET","path":"/web/factory/projects/E3300000-0000-4000-8000-000000000001/boards/missing/phases"}

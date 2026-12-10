@@ -4,3 +4,4 @@
 {"name":"starters-missing-project","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000099/work-items/starters"}
 {"name":"starters-invalid-project","method":"GET","path":"/web/factory/projects/not-a-uuid/work-items/starters"}
 {"name":"starters-foreign-project","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000007/work-items/starters"}
+{"name":"starters-uppercase-project","method":"GET","path":"/web/factory/projects/D5000000-0000-4000-8000-000000000001/work-items/starters"}
