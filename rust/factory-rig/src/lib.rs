@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::panic))]
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -6,7 +8,6 @@ use rig_core::completion::message::ToolChoice;
 use rig_core::prelude::{Message, ProviderError, Tool};
 use rig_core::providers::openai::OpenAIConfig;
 use rig_core::tool::{ToolContext, decode_args, tool_definition};
-use rig_core::wasm_compat::WasmCompatSend;
 use serde_json::{Value, json};
 
 use factory_sandbox::AllowedRoots;
@@ -63,12 +64,12 @@ impl Tool for RunCargoTestTool {
         })
     }
 
-    fn call(
+    async fn call(
         &self,
         _context: &mut ToolContext,
         args: Self::Args,
-    ) -> impl Future<Output = Result<Self::Output, Self::Error>> + WasmCompatSend {
-        async move {
+    ) -> Result<Self::Output, Self::Error> {
+        {
             let encoded = serde_json::to_value(&args)
                 .map_err(|error| FactoryError::new(error.to_string()))?;
             let runner = Arc::clone(&self.runner);
@@ -166,6 +167,301 @@ pub async fn smoke(
     })
 }
 
+use std::collections::HashMap;
+use std::collections::VecDeque;
+
+use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
+use rig_core::completion::ToolDefinition;
+use rig_core::completion::message::{
+    AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName,
+};
+use rig_core::streaming::{Item, PartKind, StreamEvent};
+
+/// A `factory_turn::controller_chat::ChatProvider` over rig-core's OpenAI
+/// chat wire: rig builds the request from the engine's messages and tool
+/// schemas, streams it, and the turn loop receives synthesized
+/// chat-completion chunks.
+pub struct RigChatProvider {
+    base_url: String,
+    api_key: String,
+}
+
+impl RigChatProvider {
+    pub fn new(base_url: &str, api_key: &str) -> Result<Self, FactoryError> {
+        if base_url.trim().is_empty() {
+            return Err(FactoryError::new(
+                "rig chat provider has no base URL".to_owned(),
+            ));
+        }
+        Ok(Self {
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            api_key: api_key.to_owned(),
+        })
+    }
+}
+
+impl ChatProvider for RigChatProvider {
+    fn stream(
+        &self,
+        body: &serde_json::Value,
+        _cancel: &CancelFlag,
+    ) -> Result<ChatReply, FactoryError> {
+        let request = rig_request(body)?;
+        let client = OpenAIConfig::new(self.api_key.clone())
+            .with_base_url(self.base_url.clone())
+            .client();
+        let model_name = body
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| FactoryError::new("chat request has no model".to_owned()))?;
+        let model = client.chat(model_name);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| FactoryError::new(format!("rig runtime failed: {error}")))?;
+        let streamed = model
+            .stream(request)
+            .map_err(|error| FactoryError::new(error.to_string()))?;
+        Ok(ChatReply::Stream(Box::new(RigChatStream {
+            runtime,
+            streamed,
+            pending: VecDeque::new(),
+            parts: HashMap::new(),
+        })))
+    }
+}
+
+struct RigChatStream {
+    runtime: tokio::runtime::Runtime,
+    streamed: rig_core::streaming::CompletionStream,
+    pending: VecDeque<serde_json::Value>,
+    parts: HashMap<usize, (Option<String>, String)>,
+}
+
+impl Iterator for RigChatStream {
+    type Item = Result<serde_json::Value, FactoryError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(chunk) = self.pending.pop_front() {
+                return Some(Ok(chunk));
+            }
+            let next = self
+                .runtime
+                .block_on(futures::StreamExt::next(&mut self.streamed));
+            match next {
+                None => return None,
+                Some(Err(error)) => {
+                    return Some(Err(FactoryError::new(error.to_string())));
+                }
+                Some(Ok(Item::Event(event))) => absorb(&mut self.parts, &mut self.pending, event),
+                Some(Ok(Item::Unknown(_))) => {}
+            }
+        }
+    }
+}
+
+fn absorb(
+    parts: &mut HashMap<usize, (Option<String>, String)>,
+    pending: &mut VecDeque<serde_json::Value>,
+    event: StreamEvent,
+) {
+    match event {
+        StreamEvent::Start {
+            part,
+            kind: PartKind::ToolCall,
+            name,
+            ..
+        } => {
+            parts.insert(
+                part.index(),
+                (name.map(|name| name.as_str().to_owned()), String::new()),
+            );
+        }
+        StreamEvent::Arguments { part, json } => {
+            if let Some((_, arguments)) = parts.get_mut(&part.index()) {
+                arguments.push_str(&json);
+            }
+        }
+        StreamEvent::End {
+            part,
+            content: AssistantContent::ToolCall(call),
+        } => {
+            let (name, arguments) = parts.remove(&part.index()).unwrap_or((None, String::new()));
+            let name = name.unwrap_or_else(|| call.function.name.as_str().to_owned());
+            let arguments = if arguments.is_empty() {
+                call.function.raw_arguments()
+            } else {
+                arguments
+            };
+            pending.push_back(chunk(json!({
+                "tool_calls": [{
+                    "index": part.index(),
+                    "id": call.id.wire(),
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments}
+                }]
+            })));
+        }
+        StreamEvent::Text { text, .. } => {
+            pending.push_back(chunk(json!({"content": text})));
+        }
+        _ => {}
+    }
+}
+
+fn chunk(delta: serde_json::Value) -> serde_json::Value {
+    json!({
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": null}]
+    })
+}
+
+fn rig_request(body: &serde_json::Value) -> Result<CompletionRequest, FactoryError> {
+    let model = body
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| FactoryError::new("chat request has no model".to_owned()))?;
+    let messages = body
+        .get("messages")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| FactoryError::new("chat request has no messages".to_owned()))?;
+    let tools = body.get("tools").and_then(serde_json::Value::as_array);
+    let mut request = CompletionRequest::new(Message::user(""));
+    request.model = Some(model.to_owned());
+    request.chat_history = rig_messages(messages)?;
+    request.tools = rig_tools(tools)?;
+    request.tool_choice = Some(ToolChoice::Auto);
+    Ok(request)
+}
+
+fn rig_messages(
+    messages: &[serde_json::Value],
+) -> Result<Vec<std::sync::Arc<Message>>, FactoryError> {
+    let mut history = Vec::with_capacity(messages.len());
+    let mut call_names: HashMap<String, ToolName> = HashMap::new();
+    for message in messages {
+        let role = message
+            .get("role")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| FactoryError::new("chat message has no role".to_owned()))?;
+        let converted = match role {
+            "system" => Message::system(content_text(message)?),
+            "user" => Message::user(content_text(message)?),
+            "assistant" => {
+                let mut parts = Vec::new();
+                if let Some(text) = message.get("content").and_then(serde_json::Value::as_str)
+                    && !text.is_empty()
+                {
+                    parts.push(AssistantContent::text(text));
+                }
+                if let Some(calls) = message
+                    .get("tool_calls")
+                    .and_then(serde_json::Value::as_array)
+                {
+                    for call in calls {
+                        let id = call
+                            .get("id")
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or_else(|| FactoryError::new("tool call has no id".to_owned()))?;
+                        let function = call.get("function").ok_or_else(|| {
+                            FactoryError::new("tool call has no function".to_owned())
+                        })?;
+                        let name = function
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or_else(|| FactoryError::new("tool call has no name".to_owned()))?;
+                        let name = ToolName::new(name).map_err(|_| {
+                            FactoryError::new("tool call has an empty name".to_owned())
+                        })?;
+                        let arguments = function
+                            .get("arguments")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("{}");
+                        let arguments = serde_json::from_str(arguments)
+                            .unwrap_or_else(|_| serde_json::Value::String(arguments.to_owned()));
+                        parts.push(AssistantContent::ToolCall(ToolCall {
+                            id: CallId::from_wire(id),
+                            function: ToolFunction::new(name.clone(), arguments),
+                            native: None,
+                        }));
+                        call_names.insert(id.to_owned(), name);
+                    }
+                }
+                Message::Assistant(AssistantMessage::new(parts))
+            }
+            "tool" => {
+                let id = message
+                    .get("tool_call_id")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        FactoryError::new("tool message has no tool_call_id".to_owned())
+                    })?;
+                let name = call_names.get(id).cloned().ok_or_else(|| {
+                    FactoryError::new(format!("tool message names unknown call {id}"))
+                })?;
+                let content = message
+                    .get("content")
+                    .map(content_value)
+                    .unwrap_or_default();
+                Message::tool_result(CallId::from_wire(id), name, content)
+            }
+            other => {
+                return Err(FactoryError::new(format!("unsupported chat role: {other}")));
+            }
+        };
+        history.push(std::sync::Arc::new(converted));
+    }
+    Ok(history)
+}
+
+fn content_text(message: &serde_json::Value) -> Result<String, FactoryError> {
+    message
+        .get("content")
+        .map(content_value)
+        .ok_or_else(|| FactoryError::new("chat message has no content".to_owned()))
+}
+
+fn content_value(content: &serde_json::Value) -> String {
+    content
+        .as_str()
+        .map_or_else(|| content.to_string(), str::to_owned)
+}
+
+fn rig_tools(
+    tools: Option<&Vec<serde_json::Value>>,
+) -> Result<Vec<std::sync::Arc<ToolDefinition>>, FactoryError> {
+    let Some(tools) = tools else {
+        return Ok(Vec::new());
+    };
+    let mut definitions = Vec::with_capacity(tools.len());
+    for tool in tools {
+        let function = tool
+            .get("function")
+            .ok_or_else(|| FactoryError::new("tool has no function".to_owned()))?;
+        let name = function
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| FactoryError::new("tool has no name".to_owned()))?;
+        let name = ToolName::new(name)
+            .map_err(|_| FactoryError::new("tool has an empty name".to_owned()))?;
+        let description = function
+            .get("description")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let parameters = function
+            .get("parameters")
+            .cloned()
+            .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+        definitions.push(std::sync::Arc::new(ToolDefinition::new(
+            name,
+            description,
+            parameters,
+        )));
+    }
+    Ok(definitions)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,12 +524,12 @@ mod tests {
             Err(error) => panic!("receipt encoding failed: {error}"),
         };
         println!("{encoded}");
-        if let Ok(path) = std::env::var("SCARLETT_RIG_RECEIPT") {
-            if !path.is_empty() {
-                match std::fs::write(&path, format!("{encoded}\n")) {
-                    Ok(()) => {}
-                    Err(error) => panic!("receipt write failed for {path}: {error}"),
-                }
+        if let Ok(path) = std::env::var("SCARLETT_RIG_RECEIPT")
+            && !path.is_empty()
+        {
+            match std::fs::write(&path, format!("{encoded}\n")) {
+                Ok(()) => {}
+                Err(error) => panic!("receipt write failed for {path}: {error}"),
             }
         }
         assert_eq!(receipt.outcome["status"], json!("succeeded"), "{encoded}");
@@ -242,5 +538,122 @@ mod tests {
         if let Err(error) = std::fs::remove_dir_all(&temp) {
             panic!("temp cleanup failed: {error}");
         }
+    }
+
+    #[test]
+    fn rig_request_maps_engine_messages_and_tools() {
+        let body = json!({
+            "model": "loopback-replay",
+            "messages": [
+                {"role": "system", "content": "You are Scarlett."},
+                {"role": "user", "content": "Run the tool."},
+                {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "call_1", "type": "function",
+                     "function": {"name": "run_cargo_test", "arguments": "{\"package\":\"tiny\"}"}}
+                ]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "{\"status\":\"succeeded\"}"}
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "run_cargo_test",
+                    "description": "run tests",
+                    "parameters": {"type": "object", "properties": {"package": {"type": "string"}}}
+                }
+            }],
+            "tool_choice": "auto",
+            "stream": true
+        });
+        let request = match rig_request(&body) {
+            Ok(request) => request,
+            Err(error) => panic!("request mapping failed: {error}"),
+        };
+        assert_eq!(request.chat_history.len(), 4);
+        assert!(
+            matches!(request.chat_history[0].as_ref(), Message::System { content } if content == "You are Scarlett.")
+        );
+        assert!(matches!(
+            request.chat_history[1].as_ref(),
+            Message::User { .. }
+        ));
+        let Message::Assistant(assistant) = request.chat_history[2].as_ref() else {
+            panic!("assistant message missing");
+        };
+        let calls = assistant.tool_calls().collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name.as_str(), "run_cargo_test");
+        assert_eq!(calls[0].function.raw_arguments(), "{\"package\":\"tiny\"}");
+        let Message::User { content } = request.chat_history[3].as_ref() else {
+            panic!("tool result message missing");
+        };
+        assert!(matches!(
+            content[0],
+            rig_core::completion::message::UserContent::ToolResult(_)
+        ));
+        assert_eq!(request.tools.len(), 1);
+        assert_eq!(request.tools[0].name.as_str(), "run_cargo_test");
+        assert_eq!(request.tools[0].description, "run tests");
+        assert_eq!(request.model.as_deref(), Some("loopback-replay"));
+    }
+
+    #[test]
+    fn rig_stream_events_become_chat_chunks() {
+        let mut parts = HashMap::new();
+        let mut pending = VecDeque::new();
+        let part = rig_core::streaming::Part::new(0);
+        let name = ToolName::new("run_cargo_test").unwrap_or_else(|_| unreachable!());
+        absorb(
+            &mut parts,
+            &mut pending,
+            StreamEvent::Start {
+                part,
+                kind: PartKind::ToolCall,
+                name: Some(name.clone()),
+            },
+        );
+        absorb(
+            &mut parts,
+            &mut pending,
+            StreamEvent::Arguments {
+                part,
+                json: "{\"package\":".to_owned(),
+            },
+        );
+        absorb(
+            &mut parts,
+            &mut pending,
+            StreamEvent::Arguments {
+                part,
+                json: "\"tiny\"}".to_owned(),
+            },
+        );
+        let call = ToolCall {
+            id: CallId::from_wire("call_9"),
+            function: ToolFunction::new(name, json!({"package": "tiny"})),
+            native: None,
+        };
+        absorb(
+            &mut parts,
+            &mut pending,
+            StreamEvent::End {
+                part,
+                content: AssistantContent::ToolCall(call),
+            },
+        );
+        let chunk = pending
+            .pop_front()
+            .unwrap_or_else(|| panic!("no tool chunk"));
+        assert_eq!(
+            chunk["choices"][0]["delta"]["tool_calls"][0]["id"],
+            json!("call_9")
+        );
+        assert_eq!(
+            chunk["choices"][0]["delta"]["tool_calls"][0]["function"]["name"],
+            json!("run_cargo_test")
+        );
+        assert_eq!(
+            chunk["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"],
+            json!("{\"package\":\"tiny\"}")
+        );
     }
 }

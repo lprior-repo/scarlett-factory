@@ -9,6 +9,7 @@ license = "Apache-2.0"
 factory-sandbox = { path = "../factory-sandbox" }
 factory-turn = { path = "../factory-turn" }
 rig-core = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
+futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

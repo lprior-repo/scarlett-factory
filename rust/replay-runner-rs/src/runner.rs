@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use reqwest::{Client, Response};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::effects::{AssertRow, PgRowStore, RowStore, ServerControl, StdServerControl};
 use crate::error::ReplayError;
@@ -46,10 +46,13 @@ pub async fn run_with(plan: &ReplayPlan, hooks: &mut ReplayHooks) -> ReplayRepor
         client,
         events: Vec::new(),
         intake: None,
+        stream: None,
+        read_before: None,
         durable_rows: None,
     };
-    let mut steps: Vec<StepRecord> = Vec::with_capacity(ALL_STEPS.len());
-    for kind in ALL_STEPS {
+    let planned = steps_for(plan);
+    let mut steps: Vec<StepRecord> = Vec::with_capacity(planned.len());
+    for kind in &planned {
         let mut receipts: Vec<Receipt> = Vec::new();
         let dispatched = dispatch(&mut context, *kind, &mut receipts).await;
         let error = dispatched.err();
@@ -82,7 +85,40 @@ struct RunContext<'a> {
     client: Option<Client>,
     events: Vec<SseEvent>,
     intake: Option<Response>,
+    stream: Option<http::SseReader>,
+    read_before: Option<Value>,
     durable_rows: Option<Vec<Value>>,
+}
+
+fn steps_for(plan: &ReplayPlan) -> Vec<StepKind> {
+    if plan.stream_path.is_none() {
+        return ALL_STEPS.to_vec();
+    }
+    let mut steps = vec![StepKind::StartServer, StepKind::WaitReady];
+    if plan.prepare_path.is_some() {
+        steps.push(StepKind::PrepareSession);
+    }
+    steps.extend([
+        StepKind::PostIntake,
+        StepKind::ReadSseUntilApproval,
+        StepKind::PostApproval,
+        StepKind::ReadSseToEnd,
+        StepKind::AssertToolCallEvent,
+        StepKind::AssertApprovalDecisionEvent,
+        StepKind::AssertDurableRow,
+    ]);
+    if plan.read_path.is_some() {
+        steps.push(StepKind::ReadApiBeforeRestart);
+    }
+    steps.extend([
+        StepKind::RestartServer,
+        StepKind::WaitReadyAfterRestart,
+        StepKind::AssertRowAfterRestart,
+    ]);
+    if plan.read_path.is_some() {
+        steps.push(StepKind::AssertReadAfterRestart);
+    }
+    steps
 }
 
 async fn dispatch(
@@ -107,6 +143,141 @@ async fn dispatch(
         StepKind::RestartServer => restart_server(context, receipts).await,
         StepKind::WaitReadyAfterRestart => wait_ready(context, receipts).await,
         StepKind::AssertRowAfterRestart => assert_durable_row(context, receipts, true).await,
+        StepKind::PrepareSession => prepare_session(context, receipts).await,
+        StepKind::ReadSseUntilApproval => read_until_approval(context, receipts).await,
+        StepKind::PostApproval => post_approval(context, receipts).await,
+        StepKind::ReadSseToEnd => read_to_end(context, receipts).await,
+        StepKind::ReadApiBeforeRestart => read_api(context, receipts, false).await,
+        StepKind::AssertReadAfterRestart => read_api(context, receipts, true).await,
+    }
+}
+
+async fn prepare_session(
+    context: &mut RunContext<'_>,
+    receipts: &mut Vec<Receipt>,
+) -> Result<(), ReplayError> {
+    let client = client_ref(&context.client)?;
+    http::post_prepare(client, context.plan, receipts).await
+}
+
+async fn read_until_approval(
+    context: &mut RunContext<'_>,
+    receipts: &mut Vec<Receipt>,
+) -> Result<(), ReplayError> {
+    let client = client_ref(&context.client)?;
+    if context.stream.is_none() {
+        let path = context
+            .plan
+            .stream_path
+            .clone()
+            .ok_or_else(|| ReplayError::InvalidPlan {
+                message: String::from("stream_path is missing"),
+            })?;
+        context.stream = Some(http::open_stream(client, context.plan, &path, receipts).await?);
+    }
+    let reader = context
+        .stream
+        .as_mut()
+        .ok_or_else(|| ReplayError::StreamUnavailable {
+            message: String::from("SSE stream is missing"),
+        })?;
+    let stop = context.plan.approval_request_type.clone();
+    let found =
+        http::read_until(reader, context.plan, &stop, receipts, &mut context.events).await?;
+    if found {
+        Ok(())
+    } else {
+        Err(ReplayError::EventMissing { event: stop })
+    }
+}
+
+async fn post_approval(
+    context: &mut RunContext<'_>,
+    receipts: &mut Vec<Receipt>,
+) -> Result<(), ReplayError> {
+    let client = client_ref(&context.client)?;
+    let body = approval_body(context.plan, &context.events)?;
+    http::post_approval(client, context.plan, &body, receipts).await
+}
+
+fn approval_body(plan: &ReplayPlan, events: &[SseEvent]) -> Result<Value, ReplayError> {
+    let mut body = plan.approval_body.clone().unwrap_or_else(|| json!({}));
+    let call = events.iter().rev().find_map(|event| {
+        let request = http::event_data_type(event)?;
+        if request != plan.approval_request_type {
+            return None;
+        }
+        let data = serde_json::from_str::<Value>(&event.data).ok()?;
+        data.get("toolCallId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    let marked = body
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .is_some_and(|value| value == "$event");
+    if marked || body.get("toolCallId").is_none() {
+        let Some(call) = call else {
+            return Err(ReplayError::EventMissing {
+                event: plan.approval_request_type.clone(),
+            });
+        };
+        body["toolCallId"] = json!(call);
+    }
+    Ok(body)
+}
+
+async fn read_to_end(
+    context: &mut RunContext<'_>,
+    receipts: &mut Vec<Receipt>,
+) -> Result<(), ReplayError> {
+    let reader = context
+        .stream
+        .as_mut()
+        .ok_or_else(|| ReplayError::StreamUnavailable {
+            message: String::from("SSE stream is missing"),
+        })?;
+    let stop = context.plan.stream_end_type.clone();
+    let found =
+        http::read_until(reader, context.plan, &stop, receipts, &mut context.events).await?;
+    if found {
+        Ok(())
+    } else {
+        Err(ReplayError::Stream {
+            message: format!("stream ended before {stop}"),
+        })
+    }
+}
+
+async fn read_api(
+    context: &mut RunContext<'_>,
+    receipts: &mut Vec<Receipt>,
+    after_restart: bool,
+) -> Result<(), ReplayError> {
+    let client = client_ref(&context.client)?;
+    let path = context
+        .plan
+        .read_path
+        .clone()
+        .ok_or_else(|| ReplayError::InvalidPlan {
+            message: String::from("read_path is missing"),
+        })?;
+    let body = http::get_json(client, context.plan, &path, receipts).await?;
+    if after_restart {
+        match context.read_before.as_ref() {
+            Some(before) if before == &body => Ok(()),
+            Some(before) => Err(ReplayError::ReadDiverged {
+                message: format!(
+                    "read payload changed across restart: before={before:?} after={body:?}"
+                ),
+            }),
+            None => Err(ReplayError::ReadDiverged {
+                message: String::from("no read payload was captured before restart"),
+            }),
+        }
+    } else {
+        context.read_before = Some(body);
+        Ok(())
     }
 }
 
@@ -159,12 +330,18 @@ async fn read_sse(
     .await
 }
 
+fn find_event<'a>(events: &'a [SseEvent], name: &str) -> Option<&'a SseEvent> {
+    events
+        .iter()
+        .find(|event| event.name == name || http::event_data_type(event).as_deref() == Some(name))
+}
+
 fn assert_event(
     context: &RunContext<'_>,
     receipts: &mut Vec<Receipt>,
     name: &str,
 ) -> Result<(), ReplayError> {
-    match context.events.iter().find(|event| event.name == name) {
+    match find_event(&context.events, name) {
         Some(event) => {
             receipts.push(Receipt::SseEvent {
                 name: event.name.clone(),
@@ -183,7 +360,15 @@ async fn assert_durable_row(
     receipts: &mut Vec<Receipt>,
     after_restart: bool,
 ) -> Result<(), ReplayError> {
-    let rows = context.hooks.rows.fetch_rows(context.plan).await?;
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(context.plan.row_wait_ms);
+    let rows = loop {
+        let rows = context.hooks.rows.fetch_rows(context.plan).await?;
+        if !rows.is_empty() || std::time::Instant::now() >= deadline {
+            break rows;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
     receipts.push(Receipt::DurableRow {
         sql: context.plan.result_sql.clone(),
         rows: rows.clone(),
@@ -268,6 +453,7 @@ mod tests {
         plan.ready_timeout_ms = 5_000;
         plan.ready_poll_ms = 25;
         plan.stream_timeout_ms = 5_000;
+        plan.row_wait_ms = 0;
         Ok(plan)
     }
 
@@ -458,6 +644,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn durable_rows_are_polled_until_the_write_lands() -> TestResult {
+        let stub = StubServer::start(stub_events())?;
+        let mut plan = fast_plan(stub.base_url())?;
+        plan.row_wait_ms = 1_000;
+        let rows = StubRowStore::new(Vec::new(), vec![json!({"id": 1})]);
+        let calls = rows.call_counter();
+        let mut hooks = hooks_for(&stub, rows, permissive_assertion());
+        let report = run_with(&plan, &mut hooks).await;
+        assert!(report.passed, "report: {}", serde_json::to_string(&report)?);
+        assert!(calls.load(std::sync::atomic::Ordering::SeqCst) >= 3);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn empty_rows_fail_durable_assertions_but_never_skip() -> TestResult {
         let mut stub = StubServer::start(stub_events())?;
         let plan = fast_plan(stub.base_url())?;
@@ -546,6 +746,63 @@ mod tests {
         ));
         stub.shutdown();
         Ok(())
+    }
+
+    #[test]
+    fn live_plan_steps_include_approval_and_read() -> TestResult {
+        let mut plan = plan_for("http://127.0.0.1:9")?;
+        plan.stream_path = Some(String::from("/stream"));
+        plan.read_path = Some(String::from("/threads/t/messages"));
+        assert_eq!(
+            steps_for(&plan),
+            vec![
+                StepKind::StartServer,
+                StepKind::WaitReady,
+                StepKind::PostIntake,
+                StepKind::ReadSseUntilApproval,
+                StepKind::PostApproval,
+                StepKind::ReadSseToEnd,
+                StepKind::AssertToolCallEvent,
+                StepKind::AssertApprovalDecisionEvent,
+                StepKind::AssertDurableRow,
+                StepKind::ReadApiBeforeRestart,
+                StepKind::RestartServer,
+                StepKind::WaitReadyAfterRestart,
+                StepKind::AssertRowAfterRestart,
+                StepKind::AssertReadAfterRestart,
+            ]
+        );
+        plan.read_path = None;
+        assert!(!steps_for(&plan).contains(&StepKind::AssertReadAfterRestart));
+        Ok(())
+    }
+
+    #[test]
+    fn approval_body_takes_the_event_call_id() -> TestResult {
+        let mut plan = plan_for("http://127.0.0.1:9")?;
+        plan.approval_body = Some(json!({"toolCallId": "$event", "approved": true}));
+        let events = vec![SseEvent {
+            name: String::from("message"),
+            data: String::from("{\"type\":\"tool_approval_required\",\"toolCallId\":\"call_7\"}"),
+        }];
+        let body = approval_body(&plan, &events)?;
+        assert_eq!(body["toolCallId"], json!("call_7"));
+        assert_eq!(body["approved"], json!(true));
+        assert!(matches!(
+            approval_body(&plan, &[]),
+            Err(ReplayError::EventMissing { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn events_match_by_data_type() {
+        let events = vec![SseEvent {
+            name: String::from("message"),
+            data: String::from("{\"type\":\"tool_end\"}"),
+        }];
+        assert!(find_event(&events, "tool_end").is_some());
+        assert!(find_event(&events, "tool_call").is_none());
     }
 
     #[test]

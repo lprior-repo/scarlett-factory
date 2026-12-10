@@ -111,6 +111,8 @@ The [session repository replay](parity/README.md#local-session-repository) cover
 
 The [project session activity replay](parity/README.md#project-session-sidebar) compares cards awaiting a person in the quiescent profile, including session visibility, decision precedence, and the cache validator. Live runs and parked sessions remain on the original controller.
 
+The [full path replay](parity/README.md#full-path-turn-replay) runs one native controller turn when `SCARLETT_PARITY_NATIVE_ONLY=yes` and `SCARLETT_TURN_PROVIDER_URL` is set: Rig streams the model, a tool approval parks and is refused, typed rows are written, the process restarts, and both the transcript API and the browser read the same result. Other controller routes still fall back.
+
 The [manual session title replay](parity/README.md#manual-session-titles) covers persisted conversation selection, normalization, ownership, and pinning in the quiescent native-only profile. Model-generated titles and live session behavior are separate.
 
 The [work-item starters replay](parity/README.md#factory-work-item-starters) covers starter counts for migrated Work projects without fallback, including the latest decision page and current-head review verdicts. Work board migrations and nonlocal authorization still require the original.

@@ -12,6 +12,9 @@ pub const DEFAULT_APPROVAL_EVENT: &str = "approval_decision";
 pub const DEFAULT_READY_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_READY_POLL_MS: u64 = 250;
 pub const DEFAULT_STREAM_TIMEOUT_MS: u64 = 60_000;
+pub const DEFAULT_ROW_WAIT_MS: u64 = 10_000;
+pub const DEFAULT_STREAM_END_TYPE: &str = "agent_end";
+pub const DEFAULT_APPROVAL_REQUEST_TYPE: &str = "tool_approval_required";
 
 pub fn default_intake_body() -> Value {
     json!({ "source": "replay-runner" })
@@ -32,6 +35,31 @@ pub struct ReplayPlan {
     pub ready_timeout_ms: u64,
     pub ready_poll_ms: u64,
     pub stream_timeout_ms: u64,
+    pub row_wait_ms: u64,
+    #[serde(default)]
+    pub prepare_path: Option<String>,
+    #[serde(default)]
+    pub prepare_body: Option<Value>,
+    #[serde(default)]
+    pub stream_path: Option<String>,
+    #[serde(default)]
+    pub approval_path: Option<String>,
+    #[serde(default)]
+    pub approval_body: Option<Value>,
+    #[serde(default)]
+    pub read_path: Option<String>,
+    #[serde(default = "default_stream_end_type")]
+    pub stream_end_type: String,
+    #[serde(default = "default_approval_request_type")]
+    pub approval_request_type: String,
+}
+
+fn default_stream_end_type() -> String {
+    String::from(DEFAULT_STREAM_END_TYPE)
+}
+
+fn default_approval_request_type() -> String {
+    String::from(DEFAULT_APPROVAL_REQUEST_TYPE)
 }
 
 impl ReplayPlan {
@@ -56,6 +84,15 @@ impl ReplayPlan {
             ready_timeout_ms: DEFAULT_READY_TIMEOUT_MS,
             ready_poll_ms: DEFAULT_READY_POLL_MS,
             stream_timeout_ms: DEFAULT_STREAM_TIMEOUT_MS,
+            row_wait_ms: DEFAULT_ROW_WAIT_MS,
+            prepare_path: None,
+            prepare_body: None,
+            stream_path: None,
+            approval_path: None,
+            approval_body: None,
+            read_path: None,
+            stream_end_type: String::from(DEFAULT_STREAM_END_TYPE),
+            approval_request_type: String::from(DEFAULT_APPROVAL_REQUEST_TYPE),
         };
         plan.validate()?;
         Ok(plan)

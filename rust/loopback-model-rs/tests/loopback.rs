@@ -398,3 +398,33 @@ async fn unknown_path_returns_openai_not_found() -> TestResult<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn use_limited_fixtures_serve_in_order_then_404() -> TestResult<()> {
+    let fixtures = Fixtures::from_jsonl(concat!(
+        r#"{"match":{"model":"ordered"},"times":1,"response":{"kind":"completion","completion":{"id":"first"}}}"#,
+        "\n",
+        r#"{"match":{"model":"ordered"},"times":1,"response":{"kind":"completion","completion":{"id":"second"}}}"#,
+        "\n",
+    ))?;
+    let (address, _handle) = spawn(fixtures).await?;
+    let request = json!({"model": "ordered", "stream": true}).to_string();
+    let first = reply(address, "POST", "/v1/chat/completions", request.as_bytes()).await?;
+    assert_eq!(first.status, 200);
+    assert_eq!(first.body_text()?, r#"{"id":"first"}"#);
+    let second = reply(address, "POST", "/v1/chat/completions", request.as_bytes()).await?;
+    assert_eq!(second.status, 200);
+    assert_eq!(second.body_text()?, r#"{"id":"second"}"#);
+    let third = reply(address, "POST", "/v1/chat/completions", request.as_bytes()).await?;
+    assert_eq!(third.status, 404);
+    assert!(third.body_text()?.contains("fixture_not_found"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn zero_times_is_rejected_at_load() {
+    let error = Fixtures::from_jsonl(
+        r#"{"match":{"model":"bad"},"times":0,"response":{"kind":"completion","completion":{}}}"#,
+    );
+    assert!(error.is_err());
+}

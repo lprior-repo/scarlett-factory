@@ -22,8 +22,12 @@ chrono-tz = "=0.10.4"
 cron = "=0.15.0"
 factory-github = { path = "../factory-github" }
 factory-live-sessions = { path = "../factory-live-sessions" }
+factory-rig = { path = "../factory-rig" }
+factory-sandbox = { path = "../factory-sandbox" }
 factory-stream = { path = "../factory-stream" }
 factory-turn = { path = "../factory-turn" }
+factory-turn-pg = { path = "../factory-turn-pg" }
+mastra-pg = { path = "../mastra-pg" }
 flate2 = "1"
 form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -48,6 +52,7 @@ tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "
 tokio-util = { version = "0.7", features = ["io"] }
 scarlett-health-rs = { path = "../scarlett-health-rs" }
 tracing = { version = "0.1", features = ["attributes"] }
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
