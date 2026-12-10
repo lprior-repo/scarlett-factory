@@ -1,0 +1,15 @@
+
+## COMPRESSION REQUIRED
+
+Your previous reflection was the same size or larger than the original observations.
+
+Please re-process with slightly more compression:
+- Towards the beginning, condense more observations into higher-level reflections
+- Closer to the end, retain more fine details (recent context matters more)
+- Memory is getting long - use a more condensed style throughout
+- Combine related items more aggressively but do not lose important specific details of names, places, events, and people
+- Combine repeated similar tool calls (e.g. multiple file views, searches, or edits in the same area) into a single summary line describing what was explored/changed and the outcome
+- Preserve ✅ completion markers — they are memory signals that tell the assistant what is already resolved and help prevent repeated work
+- Preserve the concrete resolved outcome captured by ✅ markers so the assistant knows what exactly is done
+
+Aim for a 8/10 detail level.

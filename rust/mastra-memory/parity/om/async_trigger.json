@@ -1,0 +1,145 @@
+[
+ {
+  "name": "below first interval",
+  "input": {
+   "currentTokens": 199,
+   "bufferTokens": 200,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 0,
+   "memBoundaryTokens": 0
+  },
+  "output": false
+ },
+ {
+  "name": "crosses first interval",
+  "input": {
+   "currentTokens": 200,
+   "bufferTokens": 200,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 0,
+   "memBoundaryTokens": 0
+  },
+  "output": true
+ },
+ {
+  "name": "same interval as db boundary",
+  "input": {
+   "currentTokens": 399,
+   "bufferTokens": 200,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 200,
+   "memBoundaryTokens": 0
+  },
+  "output": false
+ },
+ {
+  "name": "next interval past db boundary",
+  "input": {
+   "currentTokens": 400,
+   "bufferTokens": 200,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 200,
+   "memBoundaryTokens": 0
+  },
+  "output": true
+ },
+ {
+  "name": "in-process boundary dominates db",
+  "input": {
+   "currentTokens": 450,
+   "bufferTokens": 200,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 0,
+   "memBoundaryTokens": 400
+  },
+  "output": false
+ },
+ {
+  "name": "in-process boundary crossed",
+  "input": {
+   "currentTokens": 600,
+   "bufferTokens": 200,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 0,
+   "memBoundaryTokens": 400
+  },
+  "output": true
+ },
+ {
+  "name": "ramp not reached keeps full interval",
+  "input": {
+   "currentTokens": 779,
+   "bufferTokens": 200,
+   "messageTokensThreshold": 1000,
+   "dbBoundaryTokens": 700,
+   "memBoundaryTokens": 0
+  },
+  "output": false
+ },
+ {
+  "name": "ramp reached, halved interval, same slot",
+  "input": {
+   "currentTokens": 780,
+   "bufferTokens": 200,
+   "messageTokensThreshold": 1000,
+   "dbBoundaryTokens": 700,
+   "memBoundaryTokens": 0
+  },
+  "output": false
+ },
+ {
+  "name": "ramp halved crosses half interval",
+  "input": {
+   "currentTokens": 800,
+   "bufferTokens": 200,
+   "messageTokensThreshold": 1000,
+   "dbBoundaryTokens": 700,
+   "memBoundaryTokens": 0
+  },
+  "output": true
+ },
+ {
+  "name": "zero threshold disables ramp",
+  "input": {
+   "currentTokens": 200,
+   "bufferTokens": 200,
+   "messageTokensThreshold": 0,
+   "dbBoundaryTokens": 0,
+   "memBoundaryTokens": 0
+  },
+  "output": true
+ },
+ {
+  "name": "buffer disabled with false",
+  "input": {
+   "currentTokens": 10000,
+   "bufferTokens": null,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 0,
+   "memBoundaryTokens": 0
+  },
+  "output": false
+ },
+ {
+  "name": "buffer absent",
+  "input": {
+   "currentTokens": 10000,
+   "bufferTokens": 200,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 0,
+   "memBoundaryTokens": 0
+  },
+  "output": true
+ },
+ {
+  "name": "fractional buffer",
+  "input": {
+   "currentTokens": 100.5,
+   "bufferTokens": 33.5,
+   "messageTokensThreshold": null,
+   "dbBoundaryTokens": 67,
+   "memBoundaryTokens": 0
+  },
+  "output": true
+ }
+]
