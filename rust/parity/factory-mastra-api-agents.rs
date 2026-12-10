@@ -919,6 +919,10 @@ fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response
         Value::Array(_) => "array",
         Value::Object(_) => "object",
     };
+    root_not_expected(received, headers)
+}
+
+fn root_not_expected(received: &str, headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
@@ -1049,12 +1053,11 @@ async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> 
 
 /// The `data` argument of a tool call, with the original's parse and validation errors.
 fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
-    let payload = if bytes.is_empty() {
-        json!({})
-    } else {
-        serde_json::from_slice::<Value>(bytes)
-            .map_err(|error| malformed_json(bytes, &error, headers))?
-    };
+    if bytes.is_empty() {
+        return Err(root_not_expected("undefined", headers));
+    }
+    let payload =
+        serde_json::from_slice::<Value>(bytes).map_err(|error| malformed_json(bytes, &error, headers))?;
     let mut object = match payload {
         Value::Object(object) => object,
         other => return Err(root_not_object(&other, headers)),
