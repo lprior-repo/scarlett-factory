@@ -1,11 +1,16 @@
 //! Request input parsing: turns, activeTools, and provider request bodies.
 use super::STABLE_UUID;
+<<<<<<< HEAD
 use super::provider::WireEndpoint;
+=======
+use super::provider::Provider;
+>>>>>>> origin/port/agent-generate-land2
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_boundary::{
     Exchange, Speaker, Turn as RigTurn, anthropic_body, responses_body,
 };
+<<<<<<< HEAD
 use factory_turn::turn_wire::WireKind;
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
@@ -70,6 +75,23 @@ fn empty_tool_definition(tool: &Value) -> Option<Value> {
         },
         "strict": false,
     }))
+=======
+use rig_core::wire::Mode;
+use serde_json::{Value, json};
+
+/// Mastra filters the agent's tools by `activeTools`; a request with no
+/// overlapping names sends no tools upstream and runs the tool-less path.
+/// An absent list, or a list with a non-string entry, keeps the proxied path.
+pub(super) fn active_tools_are_inert(input: &Value, agent: &Value) -> bool {
+    let Some(active) = input.get("activeTools").and_then(Value::as_array) else {
+        return false;
+    };
+    let agent_tools = agent.get("tools").and_then(Value::as_object);
+    active.iter().all(|name| {
+        name.as_str()
+            .is_some_and(|name| !agent_tools.is_some_and(|tools| tools.contains_key(name)))
+    })
+>>>>>>> origin/port/agent-generate-land2
 }
 
 pub(super) fn integer_content_error(message: &Value) -> Option<String> {
@@ -79,6 +101,7 @@ pub(super) fn integer_content_error(message: &Value) -> Option<String> {
     ))
 }
 
+<<<<<<< HEAD
 /// One content part of a message, in the order the caller sent it.
 #[derive(Clone)]
 pub(super) enum Part<'a> {
@@ -131,20 +154,36 @@ impl<'a> Turn<'a> {
             _ => Cow::Owned(texts.join("\n")),
         }
     }
+=======
+pub(super) struct Turn<'a> {
+    pub(super) role: &'a str,
+    pub(super) text: &'a str,
+>>>>>>> origin/port/agent-generate-land2
 }
 
 pub(super) enum Turns<'a> {
     Native(Vec<Turn<'a>>),
     Invalid,
+<<<<<<< HEAD
     Failed(String),
     EmptyMessages,
     Unsupported,
+=======
+    Required,
+    Failed(String),
+    Proxy,
+>>>>>>> origin/port/agent-generate-land2
 }
 
 pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
     match input.get("messages") {
+<<<<<<< HEAD
         Some(Value::String(text)) if text.is_empty() => Turns::EmptyMessages,
         Some(Value::String(text)) => Turns::Native(vec![Turn::from_text("user", text)]),
+=======
+        Some(Value::String(text)) if text.is_empty() => Turns::Required,
+        Some(Value::String(text)) => Turns::Native(vec![Turn { role: "user", text }]),
+>>>>>>> origin/port/agent-generate-land2
         Some(Value::Array(messages)) => parse_message_array(messages),
         _ => Turns::Invalid,
     }
@@ -168,14 +207,33 @@ pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
             "tool" => "assistant",
             _ => return Turns::Failed(format!("Unsupported role: {raw_role}")),
         };
+<<<<<<< HEAD
         match parse_content(&message["content"], role) {
             Ok(parts) => turns.push(Turn { role, parts }),
             Err(stop) => return stop,
         }
+=======
+        let text = match &message["content"] {
+            Value::String(text) => text.as_str(),
+            Value::Array(_) if raw_role == "tool" => return Turns::Proxy,
+            Value::Array(parts) if role != "system" => match parts.as_slice() {
+                [part] if part["type"] == "text" => match &part["text"] {
+                    Value::String(text) => text.as_str(),
+                    Value::Null => return Turns::Proxy,
+                    _ => return Turns::Failed("p.text?.trim is not a function".to_owned()),
+                },
+                _ => return Turns::Proxy,
+            },
+            Value::Array(_) => return Turns::Proxy,
+            _ => return Turns::Invalid,
+        };
+        turns.push(Turn { role, text });
+>>>>>>> origin/port/agent-generate-land2
     }
     Turns::Native(turns)
 }
 
+<<<<<<< HEAD
 /// A message's content as parts. Non-string, non-array content is invalid input.
 fn parse_content<'a>(content: &'a Value, role: &str) -> Result<Vec<Part<'a>>, Turns<'a>> {
     match content {
@@ -279,6 +337,27 @@ pub(super) fn provider_request(
                 parts: parts.as_slice(),
             }),
     );
+=======
+/// The provider body for one model call. The instructions lead as a system turn, as the original sends them.
+pub(super) fn provider_request(
+    provider: Provider,
+    model_id: &str,
+    instructions: &str,
+    turns: &[Turn<'_>],
+    streaming: bool,
+) -> Result<WireRequest, FactoryError> {
+    let mut rig_turns = Vec::with_capacity(turns.len() + 1);
+    if !instructions.is_empty() {
+        rig_turns.push(RigTurn {
+            speaker: Speaker::System,
+            text: instructions,
+        });
+    }
+    rig_turns.extend(turns.iter().map(|turn| RigTurn {
+        speaker: speaker(turn.role),
+        text: turn.text,
+    }));
+>>>>>>> origin/port/agent-generate-land2
     let mode = if streaming {
         Mode::Streaming
     } else {
@@ -286,6 +365,7 @@ pub(super) fn provider_request(
     };
     let api_key = provider.api_key();
     match provider {
+<<<<<<< HEAD
         WireKind::OpenAi => {
             let mut wire = responses_body(
                 &api_key,
@@ -303,6 +383,18 @@ pub(super) fn provider_request(
             Ok(wire)
         }
         WireKind::Anthropic => {
+=======
+        Provider::OpenAi => responses_body(
+            &api_key,
+            &Exchange {
+                model: model_id,
+                max_tokens: None,
+                turns: &rig_turns,
+            },
+            mode,
+        ),
+        Provider::Anthropic => {
+>>>>>>> origin/port/agent-generate-land2
             let max_tokens =
                 super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
                     .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
@@ -328,6 +420,7 @@ fn speaker(role: &str) -> Speaker {
     }
 }
 
+<<<<<<< HEAD
 /// The stored message. A message with no text part has no `content` string;
 /// images are kept as file parts plus experimental attachments.
 pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
@@ -358,6 +451,14 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
         "role":turn.role,
         "createdAt":created_at,
         "content":content
+=======
+pub(super) fn stored_message(role: &str, text: &str, created_at: i64) -> Value {
+    json!({
+        "id":STABLE_UUID,
+        "role":role,
+        "createdAt":created_at,
+        "content":{"format":2,"parts":[{"type":"text","text":text,"createdAt":created_at}],"content":text}
+>>>>>>> origin/port/agent-generate-land2
     })
 }
 
@@ -366,6 +467,7 @@ pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
         .iter()
         .filter(|turn| turn.role != "system")
         .map(|turn| {
+<<<<<<< HEAD
             let content: Vec<Value> = turn
                 .parts
                 .iter()
@@ -382,6 +484,9 @@ pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
                 })
                 .collect();
             json!({"role":turn.role,"content":content})
+=======
+            json!({"role":turn.role,"content":[{"type":"text","text":turn.text,"providerOptions":{"mastra":{"createdAt":created_at}}}]})
+>>>>>>> origin/port/agent-generate-land2
         })
         .collect()
 }
