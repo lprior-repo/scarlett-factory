@@ -9,6 +9,8 @@ run_inner() {
   SERVER_PID=''
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $PGSOCK" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     if [[ -n $SERVER_PID ]]; then kill -TERM -- -"$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; fi
     dropdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity >/dev/null 2>&1 || true
@@ -183,6 +185,11 @@ else
     --ro-bind / / --bind "$LAB" "$LAB" --bind "$PGSOCK" "$PGSOCK" \
     --proc /proc --dev /dev --setenv PATH "$PATH" --setenv PG_PORT "$PG_PORT" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv PGSOCK "$PGSOCK" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
+  mkdir -p "$LAB/tmp"
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" \
+    --ro-bind / / --bind "$ROOT" "$ROOT" --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
+    --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
+    --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
     --setenv DIOXUS_UI_DIST "$DIOXUS_UI_DIST" \
     /bin/bash "$ROOT/run-factory-unknown-route-http-oracle.sh" --inner
 fi

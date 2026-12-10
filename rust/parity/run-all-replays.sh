@@ -33,7 +33,9 @@ done
 # Native registries are pinned to the locked package; a lab an online original refreshed would diverge.
 bash "$repo/rust/parity/refresh-factory-provider-registries.sh" --check-lab "$lab_source"
 
-node_path=$(realpath -e -- "$(command -v node)")
+# Pinned to an absolute Node 24.14.0 (the version the oauth-start trace ran the app under); a mise shim may resolve
+# differently. SCARLETT_REPLAY_NODE overrides it. The check below still enforces the shipped engines floor.
+node_path=$(realpath -e -- "${SCARLETT_REPLAY_NODE:-$HOME/.local/share/mise/installs/node/24.14.0/bin/node}")
 node_version=$("$node_path" -p 'process.versions.node')
 IFS=. read -r node_major node_minor _ <<<"$node_version"
 if ((node_major < 22 || (node_major == 22 && node_minor < 19))); then
@@ -42,11 +44,30 @@ if ((node_major < 22 || (node_major == 22 && node_minor < 19))); then
 fi
 node_bin=$(dirname -- "$node_path")
 recorder_bin=$(dirname -- "$recorder")
-summary="${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/summary.tsv"
+# Host cargo is a wrapper that calls systemd-run --user, which fails inside --clearenv; use the real 1.97.1 toolchain cargo.
+cargo_bin=$(dirname -- "$(rustup which --toolchain 1.97.1 cargo)")
+cargo_home=${CARGO_HOME:?CARGO_HOME must name the shared cargo cache}
+rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
+host_tmp="$HOME/.cache/tmp"
+mkdir -p -- "$host_tmp"
+export TMPDIR="$host_tmp"
 replay_only=${SCARLETT_REPLAY_ONLY:-}
-run_root=$(mktemp -d "$TMPDIR/scarlett-all-replays.XXXXXX")
+# Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
+run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
+chmod 700 "$run_root"
+# Per-invocation logs outlive the run workspace; the sandbox sees only this directory.
+replay_logs_dir="$host_tmp/replay-logs/${run_root##*/}"
+mkdir -p -- "$replay_logs_dir"
+mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
+summary="${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/summary.tsv"
 : > "$summary"
-mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/logs" "$run_root/output" "$run_root/lab"
+# Cargo runs inside the sandbox (fake-provider build): the shared cargo home is an overlay whose writes land
+# in a discarded tmpfs, so shipped Node code cannot change the host Cargo config or cache; rustup home found
+# without HOME, a sandbox-owned target dir (repo is read-only there), and no rustc-scoped wrapper: the shared
+# cargo config sets it, but it needs systemd-run --user, which the sandbox cannot reach.
+cargo_env=(--overlay-src "$cargo_home" --tmp-overlay "$cargo_home" --setenv CARGO_HOME "$cargo_home" --setenv RUSTUP_HOME "$rustup_home"
+  --setenv CARGO_NET_OFFLINE true --setenv RUSTC_WRAPPER '' --setenv CARGO_TARGET_DIR "$run_root/cargo-target")
+if [[ -n ${RUSTUP_TOOLCHAIN:-} ]]; then cargo_env+=(--setenv RUSTUP_TOOLCHAIN "$RUSTUP_TOOLCHAIN"); fi
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
@@ -66,10 +87,13 @@ lab="$run_root/lab/original"
 mkdir "$lab"
 # A writable directory tree with links to the read-only shipped source files.
 cp -as -- "$lab_source/." "$lab/"
-for scratch in .mastra .cache tmp logs; do
+# The shipped lab may carry a Postgres data directory and log from an earlier run; the copy would
+# otherwise hold symlinks into the original, and oracles' own Postgres writes there.
+for scratch in .mastra .cache tmp logs pgdata pgsock; do
   if [[ -e $lab/$scratch || -L $lab/$scratch ]]; then rm -rf -- "$lab/$scratch"; fi
   mkdir -p -- "$lab/$scratch"
 done
+rm -f -- "$lab/pg.log"
 if [[ -d $lab/node_modules/.cache || -L $lab/node_modules/.cache ]]; then
   rm -rf -- "$lab/node_modules/.cache"
 fi
@@ -81,15 +105,16 @@ if [[ $lab_source == /tmp/* ]]; then
   tmp_mount_args+=(--ro-bind "$lab_source" "$lab_source")
 fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
-  --bind "$run_root" "$run_root" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
+  --bind "$run_root" "$run_root" --bind "$replay_logs_dir" "$replay_logs_dir" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
+  "${cargo_env[@]}" \
   --bind "$summary" "$summary" --setenv REPLAY_SUMMARY "$summary" \
-  --setenv PATH "$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-  --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/home/.cache/tmp" \
+  --setenv PATH "$cargo_bin:$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+  --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/tmp" \
   --setenv TARGET_REAPER_RUN_ROOT "$run_root" \
   --setenv FACTORY_FEED_CHECKS "$feed_checks_bin" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
-  --setenv REPLAY_ONLY "$replay_only" \
+  --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
@@ -146,12 +171,14 @@ start_server() {
   return 1
 }
 
+start_template_server() {
+  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  pg_ctl -D "$pgdata" status >/dev/null || return
+}
+
 prepare_template() {
   initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null || return
-  if ! pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k /tmp" -l "$RUN_ROOT/postgres.log" start >/dev/null; then
-    cat "$RUN_ROOT/postgres.log" >&2
-    return 1
-  fi
+  start_template_server || return
   createdb -h 127.0.0.1 -p 54339 -U factory "$template_db" || return
   # Let the shipped Node app create the exact schema expected by its replay scripts.
   start_server 4111 "$RUN_ROOT/schema-warmup.log" env -u SCARLETT_PARITY_NATIVE_ONLY -u SCARLETT_PARITY_DISPOSABLE_DB \
@@ -372,8 +399,19 @@ run_invocation() {
       psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$PARITY_DIR/project-storage-fixtures.sql" >>"$setup_log" 2>&1 || setup_rc=$?
     fi
   fi
-  run_case "$script" "$label" "$@" >"$run_log" 2>&1 || run_rc=$?
-  stop_server
+  # HTTP oracles start their own Postgres on the shared port, so the template server must not hold it.
+  if [[ ${script##*/} == run-*-http-oracle.sh ]]; then
+    pg_ctl -D "$pgdata" -w stop -m fast >/dev/null 2>&1 || true
+    run_case "$script" "$label" "$@" >"$run_log" 2>&1 || run_rc=$?
+    stop_server
+    start_template_server || { printf 'FATAL: could not restart the template Postgres after %s.\n' "$label" >&2; exit 1; }
+  else
+    run_case "$script" "$label" "$@" >"$run_log" 2>&1 || run_rc=$?
+    stop_server
+  fi
+  # Keep each invocation's full stdout+stderr beyond the run workspace's cleanup.
+  cp -- "$setup_log" "$REPLAY_LOGS/$label.setup.log" 2>/dev/null || true
+  cp -- "$run_log" "$REPLAY_LOGS/$label.run.log" 2>/dev/null || true
   if ((setup_rc == 0 && run_rc == 0)); then
     printf 'PASS %s\n' "$label"
     printf '%s\tPASS\t0\n' "$label" >>"$summary"
@@ -382,7 +420,7 @@ run_invocation() {
     printf 'FAIL %s (setup=%s run=%s)\n' "$label" "$setup_rc" "$run_rc"
     printf '%s\tFAIL\tsetup=%s run=%s\n' "$label" "$setup_rc" "$run_rc" >>"$summary"
     ((setup_rc == 0)) || { printf '%s setup output:\n' "$label"; tail -n 40 "$setup_log"; }
-    ((run_rc == 0)) || { printf '%s replay output:\n' "$label"; tail -n 60 "$run_log"; }
+    ((run_rc == 0)) || { printf '%s replay output:\n' "$label"; tail -n 200 "$run_log"; }
     failed=$((failed + 1))
   fi
 }
