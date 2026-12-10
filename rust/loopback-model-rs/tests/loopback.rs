@@ -422,6 +422,35 @@ async fn use_limited_fixtures_serve_in_order_then_404() -> TestResult<()> {
 }
 
 #[tokio::test]
+async fn match_contains_requires_the_tool_result_in_the_follow_up_request() -> TestResult<()> {
+    let fixtures = Fixtures::from_jsonl(concat!(
+        r#"{"match":{"model":"tool"},"times":1,"response":{"kind":"completion","completion":{"id":"call"}}}"#,
+        "\n",
+        r#"{"match":{"model":"tool"},"matchContains":{"messages":"test result: ok"},"times":1,"response":{"kind":"completion","completion":{"id":"final"}}}"#,
+        "\n",
+    ))?;
+    let (address, _handle) = spawn(fixtures).await?;
+    let first = json!({"model":"tool","messages":[{"role":"user","content":"go"}]}).to_string();
+    let first_reply = reply(address, "POST", "/v1/chat/completions", first.as_bytes()).await?;
+    assert_eq!(first_reply.status, 200);
+    assert_eq!(first_reply.body_text()?, r#"{"id":"call"}"#);
+    let without = json!({"model":"tool","messages":[{"role":"user","content":"go"}]}).to_string();
+    let missing = reply(address, "POST", "/v1/chat/completions", without.as_bytes()).await?;
+    assert_eq!(missing.status, 404);
+    let with_tool = json!({"model":"tool","messages":[{"role":"user","content":"go"},{"role":"tool","content":"test result: ok. 1 passed"}]}).to_string();
+    let final_reply = reply(
+        address,
+        "POST",
+        "/v1/chat/completions",
+        with_tool.as_bytes(),
+    )
+    .await?;
+    assert_eq!(final_reply.status, 200);
+    assert_eq!(final_reply.body_text()?, r#"{"id":"final"}"#);
+    Ok(())
+}
+
+#[tokio::test]
 async fn zero_times_is_rejected_at_load() {
     let error = Fixtures::from_jsonl(
         r#"{"match":{"model":"bad"},"times":0,"response":{"kind":"completion","completion":{}}}"#,

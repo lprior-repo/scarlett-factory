@@ -21,9 +21,25 @@ impl MatchSpec {
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(transparent)]
+pub struct ContainsSpec(std::collections::BTreeMap<String, String>);
+
+impl ContainsSpec {
+    fn matches(&self, request: &Value) -> bool {
+        self.0.iter().all(|(key, needle)| {
+            request.get(key.as_str()).is_some_and(|value| match value {
+                Value::String(text) => text.contains(needle),
+                other => other.to_string().contains(needle),
+            })
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FixtureEntry {
     match_spec: MatchSpec,
+    contains_spec: ContainsSpec,
     response: FixtureResponse,
     times: Option<usize>,
     delay_ms: u64,
@@ -31,7 +47,7 @@ pub struct FixtureEntry {
 
 impl FixtureEntry {
     pub fn matches(&self, request: &Value) -> bool {
-        self.match_spec.matches(request)
+        self.match_spec.matches(request) && self.contains_spec.matches(request)
     }
 
     pub fn response(&self) -> &FixtureResponse {
@@ -74,6 +90,8 @@ pub struct Fixtures {
 struct RawEntry {
     #[serde(rename = "match", default)]
     match_spec: MatchSpec,
+    #[serde(rename = "matchContains", default)]
+    contains_spec: ContainsSpec,
     #[serde(default)]
     times: Option<usize>,
     #[serde(default, rename = "delayMs")]
@@ -234,6 +252,7 @@ fn parse_entry(line: usize, text: &str) -> Result<FixtureEntry, LoopbackError> {
     }
     Ok(FixtureEntry {
         match_spec: raw.match_spec,
+        contains_spec: raw.contains_spec,
         response,
         times: raw.times,
         delay_ms: raw.delay_ms,
