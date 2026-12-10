@@ -11,7 +11,7 @@ use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
 use axum::{
     Router,
-    routing::{any, get, post},
+    routing::{any, post},
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -566,56 +566,6 @@ async fn session_rows_or_original(
         Err(error) => eprintln!("Native session rows fallback: {error}"),
     }
     original::proxy(State(original), request).await
-}
-
-#[derive(serde::Deserialize)]
-struct TranscriptPath {
-    session_id: String,
-    thread_id: String,
-}
-
-async fn transcript_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<TranscriptPath>, PathRejection>,
-    request: Request,
-) -> Response {
-    use factory_session_reads::Read;
-
-    if !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let (Some(integrations), Ok(Path(path)), Some(query)) = (
-        storage.cold_session_integrations,
-        path,
-        query_pairs(&request),
-    ) else {
-        return original::proxy(State(original), request).await;
-    };
-    let pairs = query
-        .iter()
-        .map(|(key, value)| (key.as_ref(), value.as_ref()));
-    match factory_session_reads::get(
-        &storage.pool,
-        &path.session_id,
-        &path.thread_id,
-        pairs,
-        integrations,
-    )
-    .await
-    {
-        Ok(Read::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
-        Ok(Read::Denied) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": "Session not found"}),
-            request.headers(),
-        ),
-        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
-        Err(error) => {
-            eprintln!("Native transcript fallback: {error}");
-            original::proxy(State(original), request).await
-        }
-    }
 }
 
 async fn thresholds_or_original(
@@ -1524,10 +1474,6 @@ pub fn router(
         .route(
             "/api/scores/entity/{entity_type}/{entity_id}",
             any(factory_mastra_api_scores::handle),
-        )
-        .route(
-            "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
-            get(transcript_or_original),
         )
         .route(
             "/api/agent-controller",

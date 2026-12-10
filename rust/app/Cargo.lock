@@ -392,6 +392,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -594,15 +603,21 @@ dependencies = [
  "cron",
  "factory-github",
  "factory-live-sessions",
+ "factory-rig",
+ "factory-sandbox",
+ "factory-stream",
  "factory-turn",
+ "factory-turn-pg",
  "flate2",
  "form_urlencoded",
  "futures-util",
  "icu_collator",
  "icu_locale",
  "indexmap",
+ "mastra-agent",
  "mastra-contracts",
  "mastra-harness",
+ "mastra-pg",
  "reqwest 0.12.28",
  "ring",
  "rustix",
@@ -622,6 +637,7 @@ dependencies = [
  "tower",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -687,6 +703,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -738,14 +766,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-board-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mastra-contracts",
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-board-workflow"
+version = "0.1.0"
+dependencies = [
+ "factory-board-engine",
+ "mastra-contracts",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-decisions"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "mastra-contracts",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-feed"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
+ "factory-decisions",
+ "futures-util",
  "hmac 0.13.0",
+ "icu_collator",
+ "icu_locale",
  "mastra-contracts",
+ "regex",
  "ryu-js",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -760,17 +834,71 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-rig"
+version = "0.1.0"
+dependencies = [
+ "factory-sandbox",
+ "factory-turn",
+ "futures",
+ "rig-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "factory-sandbox"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "factory-stream"
+version = "0.1.0"
+dependencies = [
+ "factory-feed",
+ "mastra-sessions",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "factory-turn"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chrono",
+ "factory-sandbox",
  "futures-executor",
  "futures-util",
  "http",
+ "regex",
+ "reqwest 0.12.28",
  "rig-agent",
  "rig-core",
  "rig-reqwest",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "factory-turn-pg"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "factory-turn",
+ "mastra-pg",
+ "serde_json",
+ "sqlx",
+ "thiserror",
  "tokio",
 ]
 
@@ -1197,7 +1325,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
- "webpki-roots",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -1263,6 +1391,7 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "icu_provider",
+ "serde",
  "smallvec",
  "utf16_iter",
  "utf8_iter",
@@ -1283,6 +1412,7 @@ checksum = "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
 dependencies = [
  "displaydoc",
  "potential_utf",
+ "serde",
  "utf8_iter",
  "yoke",
  "zerofrom",
@@ -1354,6 +1484,7 @@ dependencies = [
  "icu_normalizer_data",
  "icu_properties",
  "icu_provider",
+ "serde",
  "smallvec",
  "utf16_iter",
  "utf8_iter",
@@ -1378,6 +1509,7 @@ dependencies = [
  "icu_locale_core",
  "icu_properties_data",
  "icu_provider",
+ "serde",
  "zerotrie",
  "zerovec",
 ]
@@ -1396,11 +1528,26 @@ checksum = "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
+ "postcard",
  "serde",
  "stable_deref_trait",
  "writeable",
  "yoke",
  "zerofrom",
+ "zerotrie",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_provider_blob"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61ef59e2bab24a70e7b25d8025861b7c3b2de2982a6e6f64c1ca19e44e554889"
+dependencies = [
+ "icu_provider",
+ "postcard",
+ "serde",
+ "writeable",
  "zerotrie",
  "zerovec",
 ]
@@ -1571,6 +1718,9 @@ name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "lock_api"
@@ -1592,6 +1742,19 @@ name = "lru-slab"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
+
+[[package]]
+name = "mastra-agent"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "icu_collator",
+ "icu_locale",
+ "regex",
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "mastra-contracts"
@@ -1616,6 +1779,25 @@ dependencies = [
  "futures-executor",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mastra-pg"
+version = "0.1.0"
+dependencies = [
+ "factory-board-workflow",
+ "icu_collator",
+ "icu_provider",
+ "icu_provider_blob",
+ "indexmap",
+ "log",
+ "mastra-contracts",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1896,6 +2078,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "postcard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2128,6 +2322,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -2147,14 +2342,16 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams 0.4.2",
  "web-sys",
- "webpki-roots",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -2197,7 +2394,7 @@ dependencies = [
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm-streams",
+ "wasm-streams 0.5.0",
  "web-sys",
 ]
 
@@ -2240,6 +2437,7 @@ dependencies = [
  "mime_guess",
  "ordered-float",
  "rig-http",
+ "rig-reqwest",
  "schemars",
  "serde",
  "serde_json",
@@ -2816,6 +3014,7 @@ dependencies = [
  "memchr",
  "once_cell",
  "percent-encoding",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2825,6 +3024,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -3473,6 +3673,19 @@ dependencies = [
 
 [[package]]
 name = "wasm-streams"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "wasm-streams"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d1ec4f6517c9e11ae630e200b2b65d193279042e28edd4a2cda233e46670bbb"
@@ -3511,6 +3724,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "0.26.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "521bc38abb08001b01866da9f51eb7c5d647a19260e00054a8c7fd5f9e57f7a9"
+dependencies = [
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -3857,6 +4079,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f"
 dependencies = [
  "displaydoc",
+ "litemap",
+ "serde_core",
  "yoke",
  "zerofrom",
  "zerovec",

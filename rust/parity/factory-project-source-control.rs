@@ -19,7 +19,7 @@ use super::input::{
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 const CONNECTION_COLUMNS: &str = "c.id::text AS id, c.factory_project_id, c.integration_id, \
-     c.installation_id, c.created_by_user_id, c.created_at";
+     c.installation_id";
 const LINK_COLUMNS: &str = "pr.id::text AS id, pr.connection_id, pr.repository_id, pr.branch, \
      pr.setup_command, pr.teardown_command, pr.position, pr.in_environment, pr.last_build_status, \
      pr.last_build_error, pr.created_at, pr.updated_at";
@@ -32,8 +32,6 @@ struct ConnectionRow {
     factory_project_id: String,
     integration_id: String,
     installation_id: String,
-    created_by_user_id: String,
-    created_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -132,16 +130,6 @@ fn no_content(headers: &HeaderMap) -> Response {
     let mut response = StatusCode::NO_CONTENT.into_response();
     super::super::factory_health::add_cors(headers, response.headers_mut());
     response
-}
-
-async fn project_exists(pool: &PgPool, project_id: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
-    )
-    .bind(LOCAL)
-    .bind(project_id)
-    .fetch_one(pool)
-    .await
 }
 
 async fn get_connection(
@@ -646,7 +634,12 @@ mod tests {
 
     #[test]
     fn link_payload_matches_the_pinned_shape() {
-
+        let connection = ConnectionRow {
+            id: "5c000000-0000-4000-8000-0000000000d1".to_owned(),
+            factory_project_id: "5c000000-0000-4000-8000-0000000000c2".to_owned(),
+            integration_id: "github".to_owned(),
+            installation_id: "5c000000-0000-4000-8000-0000000000a1".to_owned(),
+        };
         let link = LinkRow {
             id: "5c000000-0000-4000-8000-0000000000e1".to_owned(),
             connection_id: connection.id.clone(),

@@ -182,6 +182,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     return Ok(ProviderReply {
                         status: 200,
                         body: completed,
+                        raw: body,
                     });
                 }
                 ProviderResponse::Transport { message } => {
@@ -208,12 +209,13 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                         url,
                         status,
                         headers,
-                        body,
+                        body: body.clone(),
                         request: request.body.clone(),
                     });
                     return Ok(ProviderReply {
                         status,
                         body: parsed,
+                        raw: body,
                     });
                 }
             }
