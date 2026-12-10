@@ -10,9 +10,10 @@
 //! - Numbers must come from a parser with `float_roundtrip`, so the version hash reads numbers the
 //!   way `JSON.parse` does.
 //!
-//! Legacy placements (the retired Review board, or a board-less pull-request card) are refused with
-//! `LegacyReviewPlacement`; they are not re-derived here. Nothing is written and nothing is partial:
-//! any shape this module cannot reproduce returns a typed error.
+//! `card_wire` refuses legacy placements (the retired Review board, or a board-less pull-request
+//! card) with `LegacyReviewPlacement`; `joined_card_wire` first presents them as their project
+//! reads them. Nothing is written and nothing is partial: any shape this module cannot reproduce
+//! returns a typed error.
 
 use chrono::{DateTime, Datelike, NaiveDateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value};
@@ -238,6 +239,97 @@ pub(super) fn card_wire(
     Ok(Value::Object(card))
 }
 
+/// The shape every reader of a wire card relies on, checked once where the card is produced:
+/// `card_wire` always emits these keys, so a failure here is an unreproducible row, not a request
+/// shape the readers should model.
+pub(super) fn checked_card(card: &Value) -> Result<(), CardWireError> {
+    let card = object(card, "card")?;
+    column(card, "id")?
+        .as_str()
+        .ok_or(CardWireError::Shape("id"))?;
+    text_or_null(card, "parentWorkItemId")?;
+    column(card, "sessions")?;
+    match column(card, "externalSource")? {
+        Value::Null | Value::Object(_) => {}
+        _ => return Err(CardWireError::Shape("externalSource")),
+    }
+    let work_item = object(column(card, "workItem")?, "workItem")?;
+    let sources = column(work_item, "sources")?
+        .as_array()
+        .ok_or(CardWireError::Shape("sources"))?;
+    for source in sources {
+        object(source, "sources")?;
+    }
+    Ok(())
+}
+
+/// Whether a stored row sits on the retired Review board: only such rows ask whether the project
+/// still uses it (`#projectsUsingReview`, cards.js:125-141).
+pub(super) fn stored_on_review(board: &Value) -> bool {
+    board.get("board").and_then(Value::as_str) == Some("review")
+}
+
+/// `joinCard` as its project reads it (cards.js:56-89): a retired Review placement reads as Work,
+/// `review` shown as `pr-review`, unless the project keeps Review and the row is stored on it
+/// (`readLegacyReviewRow`, legacy-review.js:102-130).
+pub(super) fn joined_card_wire(
+    board: &Value,
+    work: &Value,
+    sources: &[Value],
+    review_in_use: bool,
+) -> Result<Value, CardWireError> {
+    let row = object(board, "board")?;
+    let kind = text_or_null(row, "board")?;
+    let primary_type = origin_first(sources)?
+        .first()
+        .and_then(|source| source.get("source_type"))
+        .and_then(Value::as_str);
+    if kind != Some("review") && !(kind.is_none() && primary_type == Some("pull-request")) {
+        return card_wire(board, work, sources);
+    }
+    let keep_review = review_in_use && kind == Some("review");
+    let mut projected = row.clone();
+    projected.insert("board".into(), Value::String("work".into()));
+    if !keep_review {
+        let Value::Array(stages) = column(row, "stages")? else {
+            return Err(CardWireError::Shape("stages"));
+        };
+        let stages = stages
+            .iter()
+            .map(|stage| {
+                if stage == "review" {
+                    Value::String("pr-review".into())
+                } else {
+                    stage.clone()
+                }
+            })
+            .collect();
+        // `workStageHistory` reads a missing history as empty (legacy-review.js:111-116).
+        let history = match column(row, "stage_history")? {
+            Value::Null => Vec::new(),
+            Value::Array(entries) => entries
+                .iter()
+                .map(|entry| {
+                    let mut entry = entry.clone();
+                    if let Some(map) = entry.as_object_mut().filter(|map| map["stage"] == "review")
+                    {
+                        map.insert("stage".into(), Value::String("pr-review".into()));
+                    }
+                    entry
+                })
+                .collect(),
+            _ => return Err(CardWireError::Shape("stage_history")),
+        };
+        projected.insert("stages".into(), Value::Array(stages));
+        projected.insert("stage_history".into(), Value::Array(history));
+    }
+    let mut wire = card_wire(&Value::Object(projected), work, sources)?;
+    if keep_review {
+        wire["board"] = Value::String("review".into());
+    }
+    Ok(wire)
+}
+
 fn object<'a>(
     value: &'a Value,
     field: &'static str,
@@ -311,6 +403,38 @@ fn strip_withheld(map: &Map<String, Value>) -> Map<String, Value> {
         .filter(|(key, _)| !WIRE_WITHHELD_KEYS.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()
+}
+
+/// `toWireWorkItem(item)` (routes/card-wire.js:6-18) over an internal card that is already built
+/// as `toWorkItem` emits it: `workItem.metadata` and the card's own metadata (the work item's
+/// metadata merged under it) lose the withheld keys. Key order is the card's own, as the spread keeps it.
+pub(super) fn to_wire_work_item(mut item: Value) -> Value {
+    let Some(card) = item.as_object_mut() else {
+        return item;
+    };
+    let work_metadata = card
+        .get("workItem")
+        .and_then(|work| work.get("metadata"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    if let Some(work) = card.get_mut("workItem").and_then(Value::as_object_mut) {
+        let public = match &work_metadata {
+            Value::Object(map) => Value::Object(strip_withheld(map)),
+            other => other.clone(),
+        };
+        work.insert("metadata".into(), public);
+    }
+    let mut merged = match &work_metadata {
+        Value::Object(map) => map.clone(),
+        _ => Map::new(),
+    };
+    if let Some(Value::Object(own)) = card.get("metadata") {
+        for (key, value) in own {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    card.insert("metadata".into(), Value::Object(strip_withheld(&merged)));
+    item
 }
 
 /// `originFirst`: origin rows (role not `attached`) first, each group in its read order.

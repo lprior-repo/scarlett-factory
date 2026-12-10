@@ -173,8 +173,12 @@ mod factory_intake_test_move;
 mod factory_integration_readiness;
 #[path = "factory-integration-settings-store.rs"]
 mod factory_integration_settings_store;
+#[path = "factory-js-fault.rs"]
+mod factory_js_fault;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
+#[path = "factory-legacy-work-items.rs"]
+mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
 #[path = "factory-mastra-api-agent-controller.rs"]
