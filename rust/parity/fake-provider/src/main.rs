@@ -31,6 +31,8 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 #[derive(Clone)]
 struct ProviderState {
     log_path: Option<String>,
+    /// `FAKE_PROVIDER_SCRIPT`: ordered steps, one consumed per model request.
+    script: Option<std::sync::Arc<std::sync::Mutex<std::vec::IntoIter<Value>>>>,
 }
 
 fn digest(value: &str) -> String {
@@ -152,10 +154,11 @@ fn request_schema(request: &Value) -> Option<Value> {
     // Check tools for json tool
     if let Some(tools) = request["tools"].as_array() {
         for tool in tools {
-            if tool["name"] == "json" && tool["input_schema"].is_object() {
-                if request["tool_choice"]["name"] == "json" {
-                    return Some(tool["input_schema"].clone());
-                }
+            if tool["name"] == "json"
+                && tool["input_schema"].is_object()
+                && request["tool_choice"]["name"] == "json"
+            {
+                return Some(tool["input_schema"].clone());
             }
         }
     }
@@ -168,12 +171,11 @@ fn request_schema(request: &Value) -> Option<Value> {
     // Look for schema in messages
     if let Some(messages) = request["messages"].as_array() {
         for msg in messages {
-            if let Some(content) = msg["content"].as_str() {
-                if content.starts_with(SCHEMA_PROMPT) {
-                    if let Ok(schema) = serde_json::from_str(&content[SCHEMA_PROMPT.len()..]) {
-                        return Some(schema);
-                    }
-                }
+            if let Some(content) = msg["content"].as_str()
+                && content.starts_with(SCHEMA_PROMPT)
+                && let Ok(schema) = serde_json::from_str(&content[SCHEMA_PROMPT.len()..])
+            {
+                return Some(schema);
             }
         }
     }
@@ -188,7 +190,7 @@ fn structured_text(request: &Value, text: &str) -> Option<String> {
         if text.contains("[schema-invalid]") {
             return None;
         }
-        return Some(serde_json::to_string(&schema_value(&schema, "")).ok()?);
+        return serde_json::to_string(&schema_value(&schema, "")).ok();
     }
     None
 }
@@ -196,14 +198,14 @@ fn structured_text(request: &Value, text: &str) -> Option<String> {
 fn gemini_prompt_text(request: &Value) -> String {
     if let Some(contents) = request["contents"].as_array() {
         let last_user = contents.iter().rev().find(|c| c["role"] == "user");
-        if let Some(user) = last_user {
-            if let Some(parts) = user["parts"].as_array() {
-                return parts
-                    .iter()
-                    .filter_map(|p| p["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("");
-            }
+        if let Some(user) = last_user
+            && let Some(parts) = user["parts"].as_array()
+        {
+            return parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("");
         }
     }
     String::new()
@@ -526,6 +528,30 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
     events
 }
 
+// Scripted step -> (assistant text, tool call). Tool steps render on OpenAI shapes only.
+fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Value>), Response> {
+    match step["kind"].as_str() {
+        Some("text") => Ok((step["text"].as_str().unwrap_or_default().to_string(), None)),
+        Some("tool") => Ok((
+            String::new(),
+            Some(json!({
+                "id": format!("call_{request_id}"),
+                "name": step["name"].clone(),
+                "arguments": step["arguments"].to_string(),
+            })),
+        )),
+        Some("error") => {
+            let status = StatusCode::from_u16(step["status"].as_u64().unwrap_or(500) as u16)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            Err(json_response(status, step["body"].clone()))
+        }
+        _ => Err(json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": format!("unknown fake-provider script step: {step}")}),
+        )),
+    }
+}
+
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_string();
@@ -551,27 +577,90 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
     };
 
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
-    if let Some(log_path) = &state.log_path {
-        if let Ok(mut file) = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(log_path)
-            .await
-        {
-            let entry = json!({"method": method.to_string(), "path": path, "body": body});
-            let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
-        }
-    }
+    let response = respond(&state, &method, &path, &body, &request_id).await;
+    log_exchange(&state, &method, &path, &body, response).await
+}
 
-    let prompt = response_text(&body);
-    let text = structured_text(&body, &prompt).unwrap_or(prompt);
+// Logs one exchange as request plus the exact response bytes, so recorders can replay it.
+async fn log_exchange(
+    state: &ProviderState,
+    method: &axum::http::Method,
+    path: &str,
+    body: &Value,
+    response: Response,
+) -> Response {
+    let Some(log_path) = &state.log_path else {
+        return response;
+    };
+    let (parts, response_body) = response.into_parts();
+    let bytes = axum::body::to_bytes(response_body, MAX_BODY)
+        .await
+        .unwrap_or_default();
+    let header = |name: &str| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let entry = json!({
+        "method": method.to_string(),
+        "path": path,
+        "body": body,
+        "response": {
+            "status": parts.status.as_u16(),
+            "headers": {"content-type": header("content-type"), "content-length": header("content-length")},
+            "body": String::from_utf8_lossy(&bytes),
+        },
+    });
+    if let Ok(mut file) = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(log_path)
+        .await
+    {
+        let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
+    }
+    Response::from_parts(parts, bytes.into())
+}
+
+async fn respond(
+    state: &ProviderState,
+    method: &axum::http::Method,
+    path: &str,
+    body: &Value,
+    request_id: &str,
+) -> Response {
+    let scripted = match (&state.script, *method == axum::http::Method::POST) {
+        (Some(script), true) => match script.lock().expect("script lock").next() {
+            Some(step) => Some(step),
+            None => {
+                return json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error": "fake-provider script exhausted"}),
+                );
+            }
+        },
+        _ => None,
+    };
+    let (text, call) = match scripted {
+        Some(step) => match scripted_reply(&step, &request_id) {
+            Ok(reply) => reply,
+            Err(response) => return response,
+        },
+        None => {
+            let prompt = response_text(&body);
+            let text = structured_text(&body, &prompt).unwrap_or(prompt);
+            let call = tool_call(&body, &request_id, &text);
+            (text, call)
+        }
+    };
 
     if path.ends_with(":generateContent") {
         json_response(StatusCode::OK, gemini_object(&text))
     } else if path.ends_with("/messages") {
         json_response(StatusCode::OK, message_object(&body, &request_id, &text))
     } else if path.ends_with("/responses") {
-        let call = tool_call(&body, &request_id, &text);
         if body["stream"] == true {
             sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
         } else {
@@ -581,7 +670,6 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
             )
         }
     } else if path.ends_with("/chat/completions") {
-        let call = tool_call(&body, &request_id, &text);
         if body["stream"] == true {
             sse_response(chat_stream(&body, &request_id, &text, call.as_ref()))
         } else {
@@ -606,7 +694,14 @@ async fn main() {
         .unwrap_or(4131);
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
-    let state = ProviderState { log_path };
+    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().map(|path| {
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read FAKE_PROVIDER_SCRIPT {path}: {error}"));
+        let steps: Vec<Value> = serde_json::from_str(&raw)
+            .unwrap_or_else(|error| panic!("parse FAKE_PROVIDER_SCRIPT {path}: {error}"));
+        std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
+    });
+    let state = ProviderState { log_path, script };
     // Every provider path (`/v1/chat/completions`, `/v1/messages`, `/v1beta/models/<m>:generateContent`,
     // `/v1/responses`, ...) reaches the handler, which dispatches on the path suffix.
     let app = Router::new()

@@ -92,7 +92,8 @@ struct SplitCard {
     created_by: Option<String>,
     created_at: Option<DateTime<Utc>>,
     updated_at: Option<DateTime<Utc>>,
-    hash: String,
+    /// `None` for a card filed now: cards.js:26-36 clears the migration provenance.
+    hash: Option<String>,
     source: Option<SourceRow>,
 }
 
@@ -261,7 +262,7 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
         created_by: optional_text(row, "created_by"),
         created_at: timestamp_field(row, "created_at"),
         updated_at: timestamp_field(row, "updated_at"),
-        hash,
+        hash: Some(hash),
         source: source.map(|mut source| {
             source.metadata = provider_metadata;
             source
@@ -527,6 +528,25 @@ fn string_value(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// cards.js:233-253 files a new card through `splitCardRows` (cards.js:26-36): the same split as
+/// a legacy copy, without migration provenance, in the caller's transaction.
+pub(super) async fn insert_split_card(
+    connection: &mut PgConnection,
+    row: &Value,
+    work_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let Some(mut card) = split_legacy_work_item(row, work_id) else {
+        return Ok(false);
+    };
+    card.hash = None;
+    insert_work_item(connection, &card).await?;
+    if let Some(source) = &card.source {
+        insert_source(connection, &card, source).await?;
+    }
+    insert_board_item(connection, &card).await?;
+    Ok(true)
+}
+
 /// `writeCard(..., false)` uses a lock row and inserts every split row atomically
 /// (split-migration.js:174-193); conflict rows are skipped by copyLegacyRows (263-291).
 async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<bool, sqlx::Error> {
@@ -630,7 +650,7 @@ async fn insert_board_item(
           plans_preapproved_at, revision, created_by, created_at, updated_at, \
           migrated_from_updated_at, migrated_from_hash, changed_at) \
          VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $18, $19, date_trunc('milliseconds', clock_timestamp()))",
+                 $17, $18, $19, $20, date_trunc('milliseconds', clock_timestamp()))",
     )
     .bind(&card.id)
     .bind(&card.org_id)
@@ -650,7 +670,8 @@ async fn insert_board_item(
     .bind(card.created_by.as_deref())
     .bind(card.created_at)
     .bind(card.updated_at)
-    .bind(&card.hash)
+    .bind(card.hash.as_ref().and(card.updated_at))
+    .bind(card.hash.as_deref())
     .execute(&mut *connection)
     .await?;
     Ok(())
@@ -735,7 +756,7 @@ fn timestamp_field(row: &Value, key: &str) -> Option<DateTime<Utc>> {
         .map(|time| time.with_timezone(&Utc).trunc_subsecs(3))
 }
 
-fn unique_violation(error: &sqlx::Error) -> bool {
+pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
         .and_then(|database| database.code())
