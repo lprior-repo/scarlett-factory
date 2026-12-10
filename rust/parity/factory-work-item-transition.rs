@@ -128,7 +128,8 @@ pub(super) async fn handle(
     // The ensuing lookup lazily copies this legacy card (base.js:1005-1017, 1598-1603); dry-run
     // evaluates the legacy row in place instead (factory-work-item-transition-store.rs commit_legacy).
     if !split_requires_original()
-        && let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, &card).await
+        && let Err(failure) =
+            copy_legacy_card(pool, &storage.split_window, LOCAL, Some(&project), &card).await
     {
         return internal(failure, headers);
     }

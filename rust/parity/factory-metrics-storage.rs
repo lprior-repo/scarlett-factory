@@ -354,8 +354,8 @@ const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
           'self-review-switch-v1', 'auto-run-switch-v1', \
           'work-phase-runners-v1', 'work-phase-outcomes-v1' \
       ]) \
-      AND NOT EXISTS (SELECT 1 FROM factory_boards o \
-          WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work') \
+      AND ($4 OR NOT EXISTS (SELECT 1 FROM factory_boards o \
+          WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work')) \
     ORDER BY p.position";
 
 /// The guard of every Work-board read that needs the board migrations applied.
@@ -364,7 +364,7 @@ pub(super) async fn require_seeded_work<'c>(
     org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
-    work_phases_ready(executor, org_id, project_id, true).await
+    work_phases_ready(executor, org_id, project_id, true, false).await
 }
 
 /// The guard of the activity read, which needs only the stored Work board's completed phase.
@@ -377,7 +377,16 @@ pub(super) async fn require_stored_work<'c>(
     org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
-    work_phases_ready(executor, org_id, project_id, false).await
+    work_phases_ready(executor, org_id, project_id, false, false).await
+}
+
+/// Only the Work board's seeding matters; other boards in the project are ignored.
+pub(super) async fn require_seeded_work_board<'c>(
+    executor: impl Executor<'c, Database = Postgres>,
+    org_id: &str,
+    project_id: &str,
+) -> Result<(), MetricsStorageError> {
+    work_phases_ready(executor, org_id, project_id, true, true).await
 }
 
 async fn work_phases_ready<'c>(
@@ -385,11 +394,13 @@ async fn work_phases_ready<'c>(
     org_id: &str,
     project_id: &str,
     migrated: bool,
+    other_boards_allowed: bool,
 ) -> Result<(), MetricsStorageError> {
     let mut phases = sqlx::query_as::<_, (String, String)>(READY_WORK_PHASES_SQL)
         .bind(org_id)
         .bind(project_id)
         .bind(migrated)
+        .bind(other_boards_allowed)
         .fetch_all(executor)
         .await?;
     if phases

@@ -28,6 +28,10 @@ pub(super) enum Read {
     Native(Value),
     ProjectNotFound,
     Delegate,
+    CorruptLinkage {
+        board_id: String,
+        work_item_id: String,
+    },
 }
 
 pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read, ReadError> {
@@ -61,7 +65,14 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
     let cards = if split_dry_run() {
         None
     } else {
-        Some(project_cards(&mut tx, org, project).await?)
+        Some(match project_cards(&mut tx, org, project).await {
+            Ok(cards) => cards,
+            Err(WorkItemReadError::MissingWorkItem {
+                board_id,
+                work_item_id,
+            }) => return Ok(Read::CorruptLinkage { board_id, work_item_id }),
+            Err(error) => return Err(error.into()),
+        })
     };
     let failed = waiting_cards(&mut tx, org, project, CardDecision::Failed).await?;
     tx.commit().await?;

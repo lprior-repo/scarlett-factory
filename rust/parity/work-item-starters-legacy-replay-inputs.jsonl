@@ -1,0 +1,3 @@
+{"name":"starters-legacy-default","method":"GET","path":"/web/factory/projects/d6000000-0000-4000-8000-000000000001/work-items/starters"}
+{"name":"starters-legacy-ignored-query","method":"GET","path":"/web/factory/projects/d6000000-0000-4000-8000-000000000001/work-items/starters?limit=1&cursor=ignored&board=missing"}
+{"name":"starters-legacy-missing-project","method":"GET","path":"/web/factory/projects/d6000000-0000-4000-8000-000000000099/work-items/starters"}
