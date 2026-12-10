@@ -78,6 +78,8 @@ This slice ports the web config-provider catalog and Mastra Gateway routes from 
 
 Before this slice these routes were 501 gaps (`rust/parity/ui-native-only-gaps.md`, `rust/parity/web-route-native-gaps.md`). A fresh original-vs-native capture of 53 requests (`rust/parity/capture-web-config-providers.sh`, pin `rust/parity/web-config-providers-original.json`) reports `Matched 53`: every native response matches the recorded TypeScript original on status, headers, and body. The full app replay stays at 134/134.
 
+The UI native-only smoke (`rust/parity/run-ui-native-only-smoke.sh`) drives the built scarlett-web UI in headless Chromium against the native binary inside `bwrap --unshare-net` with a disposable PostgreSQL cluster: the factory onboarding renders, the driver records 65 requests with 0 failures, the Rust Anything fallback log stays empty, and the reporter emits `All routes succeeded`.
+
 ## Report subcommand
 
 `rust-anything report rust/review-approval-rs --json --out /tmp/scarlett-rust-anything-gate-report` reported 289 cases / 289 matched, exact comparison, 0 fallback cases, and `enabled=false`. Its measured benchmark was 17x slower (geometric mean; Rust ~412 ns vs original ~25 ns per call); this performance result does not change the passing behavior gate.
