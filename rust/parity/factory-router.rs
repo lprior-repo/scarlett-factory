@@ -1028,6 +1028,14 @@ pub fn router(
             integration_readiness.guard("gitlab", any(gitlab::handle_projects)),
         )
         .route(
+            "/web/integrations/platform/connect-tools",
+            any(factory_platform_connect::handle),
+        )
+        .route(
+            "/web/integrations/platform/connect-tools/tools",
+            any(factory_platform_connect::handle),
+        )
+        .route(
             "/web/gitlab/projects/registration",
             integration_readiness.guard("gitlab", any(gitlab::handle_registration)),
         )

@@ -268,6 +268,8 @@ mod factory_project_patch;
 mod factory_project_source_control_routes;
 #[path = "factory-projects.rs"]
 mod factory_projects;
+#[path = "factory-platform-connect.rs"]
+mod factory_platform_connect;
 #[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
