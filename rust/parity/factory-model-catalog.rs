@@ -88,6 +88,9 @@ pub(super) async fn provider_inventory(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    if request.method() == Method::OPTIONS {
+        return super::factory_health::options(request.headers());
+    }
     if request.method() != Method::GET {
         return super::factory_route_registry::not_found(request.headers());
     }
@@ -98,28 +101,38 @@ pub(super) async fn provider_inventory(
         return unavailable(request.headers());
     };
     let key = &storage.sandbox_env_key;
-    match has_visible_credentials(&storage.pool, OWNER).await {
-        Ok(false) => {
-            let providers = inventory(&storage.pool, key, collation).await;
-            native_json(
-                StatusCode::OK,
-                json!({"providers": providers, "orgKeyAdmin": true}),
-                request.headers(),
-            )
-        }
-        Ok(true) => unavailable(request.headers()),
-        Err(error) => {
-            eprintln!("Native provider credential lookup failed: {error}");
-            unavailable(request.headers())
-        }
-    }
+    let server_gateway_key = crate::catalog_environment::server_gateway_key();
+    let mastra_entry =
+        match super::factory_web_provider_key::mastra_gateway_entry(
+            &storage.pool,
+            key,
+            server_gateway_key,
+        )
+        .await
+        {
+            Ok(entry) => entry,
+            Err(message) => {
+                eprintln!("Native Mastra gateway entry failed: {message}");
+                return super::factory_web_provider_key::failed(request.headers(), message);
+            }
+        };
+    let providers = inventory(&storage.pool, key, collation, mastra_entry).await;
+    let local = super::factory_request_gate::local_request(&request);
+    let body = if local {
+        json!({"providers": providers, "orgKeyAdmin": true})
+    } else {
+        json!({"providers": providers})
+    };
+    native_json(StatusCode::OK, body, request.headers())
 }
 
-async fn inventory(pool: &PgPool, key: &SecretKey, collation: &CollatorBorrowed<'_>) -> Vec<Value> {
-    let mut providers = vec![
-        // The shipped v1 gateway advertises the bundled catalog even without a key.
-        json!({"provider": "mastra", "source": "none", "orgKey": false}),
-    ];
+async fn inventory(
+    pool: &PgPool,
+    key: &SecretKey,
+    collation: &CollatorBorrowed<'_>,
+    mastra_entry: Value,
+) -> Vec<Value> {
+    let mut providers = vec![mastra_entry];
     match list_inventory(pool).await {
         Ok(rows) => match custom_inventory(&rows, key) {
             Ok(entries) => providers.extend(entries),
