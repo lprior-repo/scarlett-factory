@@ -1005,6 +1005,14 @@ pub fn router(
             any(factory_model_catalog::provider_inventory),
         )
         .route(
+            "/web/config/providers/mastra/connect",
+            any(factory_web_mastra_gateway::connect),
+        )
+        .route(
+            "/web/config/providers/mastra/credits",
+            any(factory_web_mastra_gateway::credits),
+        )
+        .route(
             "/web/config/providers/{provider}/key",
             any(factory_web_provider_key::handle),
         )
