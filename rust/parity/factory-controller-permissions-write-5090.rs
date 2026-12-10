@@ -535,7 +535,6 @@ mod tests {
             session_repository_registered: false,
             native_features: false,
             mcp_configuration: None,
-            absent_integration_status: false,
             cold_session_integrations: None,
             cold_run_queue: false,
             sandbox_env_key: crate::units::SandboxEnvKey::from_config(
