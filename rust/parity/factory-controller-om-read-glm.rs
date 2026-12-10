@@ -194,7 +194,7 @@ pub(super) async fn handle_overview(
             &headers,
         );
     }
-    let _ = registry.resume(&storage, &session_id).await;
+    let _ = registry.resume(storage, &session_id).await;
 
     let live_resource = registry.resource_for(&session_id).await;
     let integrations = integrations(storage);
