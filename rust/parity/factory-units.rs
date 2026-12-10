@@ -328,6 +328,8 @@ mod factory_stage_message;
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
 mod factory_status_voice;
+#[path = "factory-web-voice.rs"]
+mod factory_web_voice;
 #[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
