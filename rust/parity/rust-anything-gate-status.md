@@ -239,6 +239,47 @@ The intake cursor decode in `factory_intake_reads.rs` reproduces the original `d
 | `luna-gitlab-webhook-secret-rejects-invalid-token` | 401 `{"error":"unauthorized","message":"Invalid GitLab webhook token"}` | 404 plain | Luna slice: webhook secret not configured in the replay environment |
 | `luna-github-webhook-secret-rejects-invalid-signature` | 401 `{"error":"unauthorized","message":"Invalid GitHub webhook signature"}` | 401 `{"error":"unauthorized","message":"GitHub webhook secret is not configured"}` | Luna slice: webhook secret not configured in the replay environment |
 
+## Agent controller slice (gap/agent-controller, 2026-12-10)
+
+Measured on the `gap/agent-controller` worktree (branch `gap/agent-controller`) off local `main` `15cb9a29`. The slice native-ifies the Mastra-API agent-controller family: sessions lifecycle, mode and model-select routes, approval, permissions, goal-view, OM read/resource/overview, thread CRUD/clone/owner/rename/switch, tool-suspension, and agent-generate. Rust Anything 5.2.0, toolchain 1.97.1. Implementation commits `5377e1c5` (native agent-generate routes, refreshed goldens), `674b8dbd` (cold-session resume before the overview resource lookup), `76ae6e93` (thread-rename capture node unpin, om-read borrow repair).
+
+**Native app replay: PASS, 134/134 cases, fallback rate 0.0.** The controller family is not recorded in `rust/app-cases/http/*.toml`; its evidence track is the capture baseline below.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched (seed `20261205`).** `cargo test`: 333 passed, 0 failed. `cargo clippy --all-targets -- -D warnings`: clean.
+
+### Capture baseline: 20 of 20 families MATCH
+
+Each family captures the original server and the native binary over the same request fixtures and diffs internally; the baseline run resolves node through the caller's PATH.
+
+| Family | Cases | Verdict |
+|---|---|---|
+| abort | 13 | MATCH |
+| active-run | 18 | MATCH |
+| approval | 2 | MATCH |
+| goal-view | 9 | MATCH |
+| lifecycle | FLAT | MATCH (golden-vs-native FLAT clean) |
+| mode | 13 | MATCH |
+| model-select | 32 | MATCH |
+| om-overview | 30 | MATCH |
+| om-read | 14 | MATCH |
+| perm-view | FLAT | MATCH (golden-vs-native FLAT clean) |
+| permissions-write | FLAT | MATCH (golden-vs-native FLAT clean) |
+| resource-view | 7 | MATCH |
+| state-write | 17 | MATCH |
+| thread-clone | 32 | MATCH |
+| thread-create | 49 | MATCH |
+| thread-delete | 18 | MATCH |
+| thread-owner | 19 | MATCH |
+| thread-rename | 29 | MATCH |
+| thread-switch | 9 | MATCH |
+| tool-suspension | 34 | MATCH |
+
+### Before/after
+
+The pre-slice matrix was 13 MATCH, 3 DIFF (`om-overview`, `thread-rename`, `tool-suspension`), and 4 FLAT-style OTHER. The three diffs closed: `om-overview`/`om-read` diverged because a cold session's latest thread was not materialized before the overview resource lookup (`674b8dbd` added the resume); `thread-rename` diverged because the capture script pinned `node/20.20.2`, whose V8 11.3 omits `(line N column M)` from JSON parse diagnostics while the native `json_parse_error` and the node 26.15.0 goldens carry them (`76ae6e93` removed the pin); `tool-suspension` diverged on golden port `4137` vs script port `4127` (`5377e1c5` refreshed the goldens). The four FLAT-style families (lifecycle, perm-view, permissions-write, thread-owner) verify golden-vs-native FLAT clean.
+
+Node parity is environment-sensitive: the capture originals resolve node through the caller's PATH, so a rerun with a node-20-prefixed PATH flips the JSON-parse-message families. The `state-write` capture script keeps its `node/20.20.2` pin; it carries no JSON parse case, so the pin is invisible in its output. `capture-controller-steer.sh` is an original-only harness (golden derivation, no internal diff); steer's native parity is pinned by `factory-mastra-api-agent-controller-steer-tests.rs` (V8 wording match, green in the 333-test run).
+
 ## Unit gate checks
 
 20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
