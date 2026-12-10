@@ -23,6 +23,8 @@ original_root=$(realpath -e -- "$1")
 candidate=$(realpath -e -- "$2")
 rust_anything=$(command -v rust-anything) || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
 rust_anything=$(realpath -e -- "$rust_anything")
+# The CLI is a Node script; the clean replay PATH has no node, so the absolute node runs it.
+node_bin=$(realpath -e -- "$(command -v node)") || { printf 'Missing node.\n' >&2; exit 2; }
 for tool in jq realpath ss psql; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
@@ -89,7 +91,7 @@ for variant in healthy mismatch corrupt; do
         PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=integration-readiness-native-replay GITHUB_ACCESS_TOKEN=synthetic-github-token)
-    if ! "${clean[@]}" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
+    if ! "${clean[@]}" "$node_bin" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
         cat "$report" >&2
         exit 1
     fi
