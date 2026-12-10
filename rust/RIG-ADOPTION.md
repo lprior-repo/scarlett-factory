@@ -1,8 +1,8 @@
 # Rig adoption map: provider boundary
 
-Scope: `rust/factory-turn` owns the rig-backed provider boundary. Other crates (embed/memory, voice, tool-registry) are out of scope here and are mapped only for their rig equivalents.
+Scope: `rust/factory-turn` owns the Rig-backed provider boundary used by the native agent endpoint. Other crates (embed/memory, voice, tool-registry) are out of scope here and are mapped only for their Rig equivalents.
 Rig: `rig-core` `=0.47.1`, `default-features = false`.
-Toolchain: build and test with `cargo +1.97.1`. The checkout default (1.97.0 nightly) is too old for rig-core. `--ignore-rust-version` is never used.
+Toolchain: the repository pins Rust 1.97.1.
 Oracle: `tests/fixtures/turn_loop.json` (captured from the original `@mastra/core` Agent). Invariant: the outbound request bytes, including key order, match the fixture.
 Second oracle: `tests/fixtures/anthropic_wire.json` (ai-sdk 4.0.112 layer) for blank user text and root-combinator tool schemas.
 
@@ -21,19 +21,19 @@ Rig source paths below are relative to `rig-core-0.47.1/src/`.
 | Path `/v1/messages` | rig `uri` | Migrated (read from the encoded request). | `turn_wire.rs` |
 | Assistant `tool_use` blocks `{type,id,name,input}` | `AssistantContent::tool_call` | Migrated; byte-identical. | fixtures |
 | Tool-result `content` as a bare string (`value.to_string()` or error text), `is_error: true` on errors | Rig always emits `[{type:text,text}]` and rewrites empty content to `"Tool failed with no output."` | **Deviation, restored after encoding.** `restore_tool_results` rewrites each `tool_result` block's `content` from the history, pairing each id's blocks with its outputs in order (ids can repeat across steps), and sets `is_error`. | `turn_wire.rs` `restore_tool_results` |
-| Blank request text parts | Rig drops `UserContent::Text` whose trimmed text is empty (`completion.rs:406`), in any position | **Deviation, restored after encoding.** `rig_boundary::BlankUsers` sends each blank user turn as a marker-prefixed non-blank text and strips the marker from every string in the body. | `rig_boundary.rs` `BlankUsers`; `replay_rig_boundary` (`blank_prompt_after_history_is_sent_exact`, `blank_user_turn_before_history_is_sent_exact`) |
+| Blank request text parts | Rig drops `UserContent::Text` whose trimmed text is empty (`completion.rs:406`), in any position | **Deviation, restored after encoding.** `rig_boundary::BlankUsers` sends each blank user turn as a marker-prefixed non-blank text and strips the marker from encoded user text only. | `rig_boundary.rs` `BlankUsers`; `replay_rig_boundary` (`blank_prompt_after_history_is_sent_exact`, `blank_user_turn_before_history_is_sent_exact`) |
 | Anthropic system turns (`rig_boundary::anthropic_body`) | Rig keeps a mid-conversation system turn in `messages` for models that take it (`anthropic/wire.rs` `later_system`: `InPlace`), and does not merge adjacent user turns. | **Deviation, owned here.** Every system turn is lifted, in order, into `system` as one text part each; the other turns merge where same-role turns meet (user and assistant) into one message with a part per turn. | `rig_boundary.rs` `anthropic_body`, `merged_messages`; `replay_rig_boundary` (`system_between_users_merges_on_mid_conversation_model`) |
 | Response parsing `content[]`, `stop_reason` | `decode_reply` takes `WireFrame::{Text,Bytes}` and returns rig's `Response` | **Kept hand-rolled.** `parse_step` must validate `stop_reason` (`end_turn`/`tool_use`) and block types (`text`/`tool_use`) first, with oracle-visible error text. Rig's decode would run after those checks and remove no code. | `turn_wire.rs` `parse_step` |
-| HTTP transport and retries | rig `http_client` | Not used. The `Provider` trait stays the seam; rig only builds the body and headers. | `provider.rs` |
+| HTTP transport and retries | Rig `HttpClientExt` and `rig-reqwest` | Migrated for the native agent endpoint. `RigHttp` sends one request with redirects and retries disabled; `Provider` remains the factory-turn seam. | `rig_http.rs`, `replay_rig_http` |
 | Error mapping `{error:{message}}` to `AI_APICallError` | No rig equivalent matches the captured outcome | Keep hand-rolled. | `turn_loop.rs` |
 
 Reachability: `Wire::encode` is public and returns the encoded request. `completion::body()` and `Messages::max_tokens()` are `pub(super)` and are not used.
 
 ## Streaming (SSE)
 
-- Rig: `Framing::Sse.split` (`rig_core::wire`) yields the event data; `MessagesDecoder` (Anthropic) and `ResponsesDecoder` (OpenAI) classify each frame. Wrapped in `rust/factory-turn/src/rig_boundary.rs` as `decode_anthropic_sse` and `decode_responses_sse`. Both take a complete buffered reply (`&[u8]`), not a live stream: they are not incremental, and nothing here proves behavior when a frame is split across network chunks.
-- Oracle: none. `original.provider.jsonl` holds 7 streamed request bodies and no stream replies, so `tests/replay_rig_sse.rs` decodes hand-authored replies in each provider's documented event sequence. Those tests pin rig's classification, not the original's bytes.
-- Status: **Adopted for decode.** The custom-provider stream check stays hand-rolled (see below).
+- Native agent streaming uses Rig's HTTP body stream, `SseFramer`, Responses event classification, and Anthropic message classification. Scarlett only projects those events into Mastra's SSE and terminal payloads.
+- `stream_tests.rs` exercises both providers over real loopback HTTP. It holds the connection open to prove that a delta is delivered before EOF and that a terminal event can end the client response before EOF.
+- The agent-generate HTTP oracle compares normalized SSE against the shipped Mastra endpoint. The custom-provider stream check remains separate (see below).
 
 
 ## Custom provider checks (`rust/parity/factory-custom-provider-check-client.rs`)
@@ -71,13 +71,13 @@ Replay: `tests/replay_rig_boundary.rs` rebuilds all 19 captured requests in `tes
 ## Embeddings
 
 - Rig: `embeddings/` (`embed.rs`, `embedding.rs`, builder) and per-provider `Embeddings` wires (OpenAI, Cohere, Gemini, Ollama, VoyageAI).
-- Scarlett: no production embedder is configured (PgVector only). Nothing in `factory-turn` embeds.
+- Scarlett supplies `PgVector` but no explicit `embedder`; the shipped SDK selects its local fastembed default. Nothing in `factory-turn` embeds.
 - Status: **Not adopted.** No dependency is added without a caller. `embed/memory` is out of scope.
 
 ## Transcription
 
 - Rig: `transcription.rs` (`TranscriptionRequest`, builder) and the OpenAI-shaped `Transcriptions` wire (`providers/openai/wire/modality.rs`), plus Gemini.
-- Coverage: the OpenAI-compatible transcriber covers most of the voice registry. Mistral and Deepgram have no rig transcription wire. These are explicit gaps and must be documented, not hand-rolled.
+- Coverage: use the OpenAI-compatible transcription wire where the provider contract matches. Rig also ships a native Mistral transcription model. Deepgram and Alibaba require distinct provider protocols; do not treat them as OpenAI-compatible.
 - Status: **Not adopted here.** Voice is out of scope for this map.
 
 ## Planned change set
@@ -95,5 +95,6 @@ Replay: `tests/replay_rig_boundary.rs` rebuilds all 19 captured requests in `tes
 - [x] Fixture replay green with the rig-built body. Byte-order check: the replayed request bodies match the captured fixture strings exactly, not only as `Value` equality.
 - [x] Hand-rolled wire builder removed (`to_wire`, `wire_part`, `ToolSet::wire_definitions`).
 - [x] Blank request text part and root-combinator schemas, covered by `replay_anthropic_wire`.
-- [ ] Streaming, embeddings, transcription: see sections above.
+- [x] Native agent streaming uses Rig transport and incremental SSE framing.
+- [ ] Embeddings and transcription: see sections above.
 - [ ] Net line delta measured.

@@ -356,24 +356,6 @@ where
     }
 }
 
-pub(super) fn response_chunks(
-    response: reqwest::Response,
-) -> (
-    HeaderMap,
-    impl Stream<Item = reqwest::Result<Bytes>> + Unpin,
-) {
-    let headers = response.headers().clone();
-    let chunks = stream::unfold(Some(response), |state| async {
-        let mut response = state?;
-        match response.chunk().await {
-            Ok(Some(chunk)) => Some((Ok(chunk), Some(response))),
-            Ok(None) => None,
-            Err(error) => Some((Err(error), None)),
-        }
-    });
-    (headers, Box::pin(chunks))
-}
-
 pub(super) async fn relay<S, E>(
     provider: Provider,
     (headers_upstream, upstream): (HeaderMap, S),

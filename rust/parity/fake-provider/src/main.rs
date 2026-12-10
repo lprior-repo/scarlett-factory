@@ -12,13 +12,14 @@
 
 use axum::{
     extract::{Request, State},
-    http::StatusCode,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::Response,
-    routing::{Router, get},
+    routing::{get, Router},
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use std::collections::BTreeMap;
 use std::env;
 use std::net::SocketAddr;
 
@@ -38,6 +39,53 @@ fn digest(value: &str) -> String {
     hasher.update(value.as_bytes());
     let result = hasher.finalize();
     hex::encode(result).chars().take(20).collect()
+}
+
+const SECRET_HEADERS: &[&str] = &["authorization", "x-api-key", "x-goog-api-key"];
+
+/// Request headers as `name -> value`, repeated names joined with `, `. Secret values are
+/// logged as a digest so the log keeps the scheme and identity without the secret itself.
+fn logged_headers(headers: &HeaderMap) -> Value {
+    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (name, value) in headers {
+        let raw = value.to_str().unwrap_or("<non-utf8>");
+        let logged = if SECRET_HEADERS.contains(&name.as_str()) {
+            match raw.split_once(' ') {
+                Some((scheme, secret)) => format!("{scheme} sha256:{}", digest(secret)),
+                None => format!("sha256:{}", digest(raw)),
+            }
+        } else {
+            raw.to_owned()
+        };
+        grouped.entry(name.as_str().to_owned()).or_default().push(logged);
+    }
+    Value::Object(
+        grouped
+            .into_iter()
+            .map(|(name, values)| (name, Value::String(values.join(", "))))
+            .collect(),
+    )
+}
+
+/// Prompt markers that make the fake answer with a redirect to the same path under `/redirected`.
+fn redirect_status(body: &Value) -> Option<StatusCode> {
+    let text = body.to_string();
+    if text.contains("[redirect-307]") {
+        Some(StatusCode::TEMPORARY_REDIRECT)
+    } else if text.contains("[redirect-302]") {
+        Some(StatusCode::FOUND)
+    } else {
+        None
+    }
+}
+
+fn redirect_response(status: StatusCode, location: &str) -> Response {
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = status;
+    if let Ok(value) = HeaderValue::from_str(location) {
+        response.headers_mut().insert(header::LOCATION, value);
+    }
+    response
 }
 
 fn canonical_json(value: &Value) -> String {
@@ -68,19 +116,6 @@ fn canonical_json(value: &Value) -> String {
 // Deterministic structured output: a json_schema text format yields a JSON value
 // that satisfies the schema (one element per array, strings name their path).
 fn schema_value(schema: &Value, path: &str) -> Value {
-    if let Some(enumerated) = schema["enum"].as_array() {
-        if let Some(first) = enumerated.first() {
-            return first.clone();
-        }
-    }
-    if let Some(variants) = schema["anyOf"]
-        .as_array()
-        .or_else(|| schema["oneOf"].as_array())
-    {
-        if let Some(first) = variants.first() {
-            return schema_value(first, path);
-        }
-    }
     if schema["type"] == "object" {
         let mut value = serde_json::Map::new();
         if let Some(properties) = schema["properties"].as_object() {
@@ -113,8 +148,7 @@ const RAW_TWO_OBJECTS: &str = "{\"items\":[]} then {\"items\":[{\"input\":\"seco
 const RAW_TRUNCATED: &str = "{\"items\":[{\"input\":\"cut off mid";
 const RAW_WRONG_TYPE: &str = "{\"items\":\"not an array\"}";
 const RAW_NESTED: &str = "{\"items\":[{\"input\":5}]}";
-const RAW_EXTRA_KEYS: &str =
-    "{\"items\":[{\"input\":\"extra keys\",\"unexpected\":true}],\"note\":\"ignored\"}";
+const RAW_EXTRA_KEYS: &str = "{\"items\":[{\"input\":\"extra keys\",\"unexpected\":true}],\"note\":\"ignored\"}";
 
 const SCHEMA_PROMPT: &str = "Return JSON that conforms to the following schema: ";
 
@@ -170,7 +204,9 @@ fn request_schema(request: &Value) -> Option<Value> {
         for msg in messages {
             if let Some(content) = msg["content"].as_str() {
                 if content.starts_with(SCHEMA_PROMPT) {
-                    if let Ok(schema) = serde_json::from_str(&content[SCHEMA_PROMPT.len()..]) {
+                    if let Ok(schema) = serde_json::from_str(
+                        &content[SCHEMA_PROMPT.len()..],
+                    ) {
                         return Some(schema);
                     }
                 }
@@ -188,7 +224,9 @@ fn structured_text(request: &Value, text: &str) -> Option<String> {
         if text.contains("[schema-invalid]") {
             return None;
         }
-        return Some(serde_json::to_string(&schema_value(&schema, "")).ok()?);
+        return Some(
+            serde_json::to_string(&schema_value(&schema, "")).ok()?,
+        );
     }
     None
 }
@@ -250,59 +288,22 @@ fn response_text(request: &Value) -> String {
     "oracle:".to_string()
 }
 
-fn schema_arg(schema: &Value) -> Value {
-    schema_value(schema, "")
-}
-
-fn tool_args(schema: &Value) -> Value {
-    let mut value = serde_json::Map::new();
-    let Some(required) = schema["required"].as_array() else {
-        return Value::Object(value);
-    };
-    let Some(properties) = schema["properties"].as_object() else {
-        return Value::Object(value);
-    };
-    for key in required {
-        let Some(key) = key.as_str() else {
-            continue;
-        };
-        if let Some(child) = properties.get(key) {
-            value.insert(key.to_string(), schema_arg(child));
-        }
-    }
-    Value::Object(value)
-}
-
 fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
     if !text.contains("[tool]") {
         return None;
     }
     let tools = request["tools"].as_array()?;
-    let forced = env::var("FAKE_PROVIDER_TOOL").ok();
-    let tool = match forced.as_deref() {
-        Some(name) => tools.iter().find(|candidate| {
-            let candidate_fn = if candidate["function"].is_object() {
-                &candidate["function"]
-            } else {
-                candidate
-            };
-            candidate_fn["name"].as_str() == Some(name)
-        })?,
-        None => tools.iter().find(|candidate| {
-            candidate["type"] == "function" || candidate["function"].is_object()
-        })?,
-    };
+    let tool = tools.iter().find(|t| t["type"] == "function" || t["function"].is_object())?;
     let fn_obj = if tool["function"].is_object() {
         &tool["function"]
     } else {
         tool
     };
     let name = fn_obj["name"].as_str().unwrap_or("oracle_tool");
-    let arguments = tool_args(&fn_obj["parameters"]);
     Some(json!({
         "id": format!("call_{request_id}"),
         "name": name,
-        "arguments": arguments.to_string(),
+        "arguments": json!({"input": text}).to_string(),
     }))
 }
 
@@ -376,17 +377,8 @@ fn message_object(request: &Value, request_id: &str, text: &str) -> Value {
         "content": [{"type": "text", "text": text}],
         "stop_reason": "end_turn",
         "stop_sequence": null,
-        "usage": message_usage(request),
+        "usage": {"input_tokens": 4, "output_tokens": 2},
     })
-}
-
-// `[usage-huge]` prompts get counts past 2^53 so provider number handling is exercised.
-fn message_usage(request: &Value) -> Value {
-    if request.to_string().contains("[usage-huge]") {
-        json!({"input_tokens": 9007199254740993u64, "output_tokens": 3, "cache_read_input_tokens": 1, "cache_creation_input_tokens": 2})
-    } else {
-        json!({"input_tokens": 4, "output_tokens": 2})
-    }
 }
 
 // Gemini generateContent answer: one candidate whose single text part carries the model text.
@@ -429,79 +421,31 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
     let id = full["id"].clone();
     let created = json!({"id": id, "created_at": CREATED_AT, "model": full["model"]});
     let mut events = String::new();
-    sse_event(
-        &mut events,
-        "response.created",
-        &json!({"type": "response.created", "response": created}),
-    );
-    sse_event(
-        &mut events,
-        "response.in_progress",
-        &json!({"type": "response.in_progress", "response": created}),
-    );
+    sse_event(&mut events, "response.created", &json!({"type": "response.created", "response": created}));
+    sse_event(&mut events, "response.in_progress", &json!({"type": "response.in_progress", "response": created}));
     let item = full["output"][0].clone();
     match call {
         Some(call) => {
             let mut in_progress = item.clone();
             in_progress["status"] = json!("in_progress");
-            sse_event(
-                &mut events,
-                "response.output_item.added",
-                &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}),
-            );
-            sse_event(
-                &mut events,
-                "response.function_call_arguments.delta",
-                &json!({"type": "response.function_call_arguments.delta", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "delta": call["arguments"]}),
-            );
-            sse_event(
-                &mut events,
-                "response.function_call_arguments.done",
-                &json!({"type": "response.function_call_arguments.done", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "name": call["name"], "arguments": call["arguments"]}),
-            );
+            sse_event(&mut events, "response.output_item.added", &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}));
+            sse_event(&mut events, "response.function_call_arguments.delta", &json!({"type": "response.function_call_arguments.delta", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "delta": call["arguments"]}));
+            sse_event(&mut events, "response.function_call_arguments.done", &json!({"type": "response.function_call_arguments.done", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "name": call["name"], "arguments": call["arguments"]}));
         }
         None => {
             let part = json!({"type": "output_text", "text": text, "annotations": []});
             let mut in_progress = item.clone();
             in_progress["status"] = json!("in_progress");
             in_progress["content"] = json!([]);
-            sse_event(
-                &mut events,
-                "response.output_item.added",
-                &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}),
-            );
-            sse_event(
-                &mut events,
-                "response.content_part.added",
-                &json!({"type": "response.content_part.added", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}}),
-            );
-            sse_event(
-                &mut events,
-                "response.output_text.delta",
-                &json!({"type": "response.output_text.delta", "item_id": item["id"], "output_index": 0, "delta": text}),
-            );
-            sse_event(
-                &mut events,
-                "response.output_text.done",
-                &json!({"type": "response.output_text.done", "item_id": item["id"], "output_index": 0, "text": text}),
-            );
-            sse_event(
-                &mut events,
-                "response.content_part.done",
-                &json!({"type": "response.content_part.done", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": part}),
-            );
+            sse_event(&mut events, "response.output_item.added", &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}));
+            sse_event(&mut events, "response.content_part.added", &json!({"type": "response.content_part.added", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}}));
+            sse_event(&mut events, "response.output_text.delta", &json!({"type": "response.output_text.delta", "item_id": item["id"], "output_index": 0, "delta": text}));
+            sse_event(&mut events, "response.output_text.done", &json!({"type": "response.output_text.done", "item_id": item["id"], "output_index": 0, "text": text}));
+            sse_event(&mut events, "response.content_part.done", &json!({"type": "response.content_part.done", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": part}));
         }
     }
-    sse_event(
-        &mut events,
-        "response.output_item.done",
-        &json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
-    );
-    sse_event(
-        &mut events,
-        "response.completed",
-        &json!({"type": "response.completed", "response": full}),
-    );
+    sse_event(&mut events, "response.output_item.done", &json!({"type": "response.output_item.done", "output_index": 0, "item": item}));
+    sse_event(&mut events, "response.completed", &json!({"type": "response.completed", "response": full}));
     events.push_str("data: [DONE]\n\n");
     events
 }
@@ -518,10 +462,7 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
         })
     };
     let mut events = String::new();
-    events.push_str(&format!(
-        "data: {}\n\n",
-        chunk(json!({"role": "assistant"}), Value::Null)
-    ));
+    events.push_str(&format!("data: {}\n\n", chunk(json!({"role": "assistant"}), Value::Null)));
     match call {
         Some(call) => events.push_str(&format!(
             "data: {}\n\n",
@@ -537,15 +478,13 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
 
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
     let method = request.method().clone();
+    let headers = logged_headers(request.headers());
     let path = request.uri().path().to_string();
 
     let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
-            return json_response(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "request body exceeds fake provider limit"}),
-            );
+            return json_response(StatusCode::BAD_REQUEST, json!({"error": "request body exceeds fake provider limit"}));
         }
     };
     let body: Value = if body_bytes.is_empty() {
@@ -553,22 +492,20 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
     } else {
         match serde_json::from_slice(&body_bytes) {
             Ok(value) => value,
-            Err(error) => {
-                return json_response(StatusCode::BAD_REQUEST, json!({"error": error.to_string()}));
-            }
+            Err(error) => return json_response(StatusCode::BAD_REQUEST, json!({"error": error.to_string()})),
         }
     };
 
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
     if let Some(log_path) = &state.log_path {
-        if let Ok(mut file) = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(log_path)
-            .await
-        {
-            let entry = json!({"method": method.to_string(), "path": path, "body": body});
+        if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(log_path).await {
+            let entry = json!({"method": method.to_string(), "path": path, "headers": headers, "body": body});
             let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
+        }
+    }
+    if let Some(status) = redirect_status(&body) {
+        if !path.starts_with("/redirected/") {
+            return redirect_response(status, &format!("/redirected{path}"));
         }
     }
 
@@ -584,26 +521,17 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
         if body["stream"] == true {
             sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
         } else {
-            json_response(
-                StatusCode::OK,
-                response_object(&body, &request_id, &text, call.as_ref()),
-            )
+            json_response(StatusCode::OK, response_object(&body, &request_id, &text, call.as_ref()))
         }
     } else if path.ends_with("/chat/completions") {
         let call = tool_call(&body, &request_id, &text);
         if body["stream"] == true {
             sse_response(chat_stream(&body, &request_id, &text, call.as_ref()))
         } else {
-            json_response(
-                StatusCode::OK,
-                chat_completion(&body, &request_id, &text, call.as_ref()),
-            )
+            json_response(StatusCode::OK, chat_completion(&body, &request_id, &text, call.as_ref()))
         }
     } else {
-        json_response(
-            StatusCode::NOT_FOUND,
-            json!({"error": format!("unsupported fake-provider path: {path}")}),
-        )
+        json_response(StatusCode::NOT_FOUND, json!({"error": format!("unsupported fake-provider path: {path}")}))
     }
 }
 

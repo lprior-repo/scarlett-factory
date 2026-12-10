@@ -2,12 +2,12 @@
 //! to a loopback stub, and checks what reached the wire: the path, the body bytes
 //! (the compact encoding of the captured body) and every captured header. Also
 //! checks that a non-success status is returned as the reply, and that a redirect
-//! is not followed.
+//! is followed the way the original's `fetch` follows it.
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 use factory_turn::provider::{Provider, WireRequest};
@@ -24,45 +24,58 @@ struct Received {
     body: Vec<u8>,
 }
 
+/// The stub's thread: it yields what it received.
+type Server = thread::JoinHandle<Result<Received, String>>;
+
+/// Reads one request off `stream`: its head, and the body bytes its `Content-Length` promises.
+fn read_request(stream: TcpStream) -> Result<(Received, TcpStream), String> {
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    let mut content_length = 0usize;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).map_err(|e| e.to_string())?;
+        if line == "\r\n" || line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            content_length = value.trim().parse().map_err(|_| "bad content-length")?;
+        }
+        head.push_str(&line);
+    }
+    let mut body = vec![0u8; content_length];
+    reader.read_exact(&mut body).map_err(|e| e.to_string())?;
+    Ok((Received { head, body }, reader.into_inner()))
+}
+
+/// Writes one reply and closes the connection, so a follow-up request needs a new connection.
+fn write_reply(
+    mut stream: TcpStream,
+    status: &str,
+    extra_headers: &str,
+    body: &str,
+) -> Result<(), String> {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra_headers}\r\n{body}",
+        body.len()
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// Serves one request on loopback with `status` and `body`, returning what it received.
 fn serve_once(
     status: &'static str,
     extra_headers: &'static str,
     body: String,
-) -> Result<(String, thread::JoinHandle<Result<Received, String>>), Box<dyn Error>> {
+) -> Result<(String, Server), Box<dyn Error>> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let base = format!("http://{}", listener.local_addr()?);
     let handle = thread::spawn(move || -> Result<Received, String> {
         let (stream, _) = listener.accept().map_err(|e| e.to_string())?;
-        let mut reader = BufReader::new(stream);
-        let mut head = String::new();
-        let mut content_length = 0usize;
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).map_err(|e| e.to_string())?;
-            if line == "\r\n" || line.is_empty() {
-                break;
-            }
-            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                content_length = value.trim().parse().map_err(|_| "bad content-length")?;
-            }
-            head.push_str(&line);
-        }
-        let mut body_bytes = vec![0u8; content_length];
-        reader
-            .read_exact(&mut body_bytes)
-            .map_err(|e| e.to_string())?;
-        let mut stream = reader.into_inner();
-        write!(
-            stream,
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra_headers}\r\n{body}",
-            body.len()
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(Received {
-            head,
-            body: body_bytes,
-        })
+        let (received, stream) = read_request(stream)?;
+        write_reply(stream, status, extra_headers, &body)?;
+        Ok(received)
     });
     Ok((base, handle))
 }
@@ -72,7 +85,10 @@ fn header_map(headers: &Value) -> Result<BTreeMap<String, String>, Box<dyn Error
     for (name, value) in headers.as_object().ok_or("headers is not an object")? {
         map.insert(
             name.clone(),
-            value.as_str().ok_or("header value is not a string")?.to_owned(),
+            value
+                .as_str()
+                .ok_or("header value is not a string")?
+                .to_owned(),
         );
     }
     Ok(map)
@@ -148,22 +164,37 @@ fn error_status_comes_back_as_the_reply() -> TestResult {
 }
 
 #[test]
-fn redirect_is_returned_not_followed() -> TestResult {
-    // The stub accepts one connection only. Following the redirect would need a
-    // second one, which would fail the send, so a 302 reply proves it was not followed.
-    let (base, server) = serve_once(
-        "302 Found",
-        "Location: http://127.0.0.1:1/elsewhere\r\n",
-        json!({"moved": true}).to_string(),
-    )?;
+fn redirect_is_followed_as_fetch_does() -> TestResult {
+    // The first reply is a 307 to `/moved` on the same stub. A 307 keeps the method and
+    // the body, so the redirected request is a POST carrying the same bytes.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let answer = json!({"moved": true}).to_string();
+    let server = thread::spawn(move || -> Result<(Received, Received), String> {
+        let (first, _) = listener.accept().map_err(|e| e.to_string())?;
+        let (redirected, stream) = read_request(first)?;
+        write_reply(
+            stream,
+            "307 Temporary Redirect",
+            "Location: /moved\r\n",
+            "{}",
+        )?;
+        let (second, _) = listener.accept().map_err(|e| e.to_string())?;
+        let (moved, stream) = read_request(second)?;
+        write_reply(stream, "200 OK", "", &answer)?;
+        Ok((redirected, moved))
+    });
     let provider = RigProvider::new(base)?;
     let reply = provider.send(&WireRequest {
         path: "/v1/messages".to_owned(),
         headers: BTreeMap::new(),
         body: json!({"model": "m"}),
     })?;
-    server.join().map_err(|_| "stub panicked")??;
-    assert_eq!(reply.status, 302);
+    let (redirected, moved) = server.join().map_err(|_| "stub panicked")??;
+    assert!(redirected.head.starts_with("POST /v1/messages "));
+    assert!(moved.head.starts_with("POST /moved "));
+    assert_eq!(moved.body, redirected.body);
+    assert_eq!(reply.status, 200);
     assert_eq!(reply.body, json!({"moved": true}));
     Ok(())
 }

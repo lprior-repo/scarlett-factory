@@ -1,6 +1,10 @@
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
-use axum::{Router, body::to_bytes, routing::get};
+use axum::{Router, body::to_bytes, routing::post};
+use factory_turn::{
+    provider::WireRequest,
+    rig_http::{RigHttp, StreamReply},
+};
 use tokio::{net::TcpListener, sync::Notify, task::JoinSet, time::timeout};
 
 use super::*;
@@ -32,7 +36,7 @@ async fn gated_provider(
     prefix: &'static str,
     suffix: &'static str,
     keep_open: bool,
-) -> Result<(reqwest::Response, Arc<Notify>, JoinSet<()>), Box<dyn std::error::Error>> {
+) -> Result<(StreamReply, Arc<Notify>, JoinSet<()>), Box<dyn std::error::Error>> {
     // The split bisects the UTF-8 encoding of `é`, not a Rust string character.
     let bytes = prefix.as_bytes();
     let split = prefix
@@ -42,8 +46,8 @@ async fn gated_provider(
     let release = Arc::new(Notify::new());
     let gate = Arc::clone(&release);
     let app = Router::new().route(
-        "/",
-        get(move || {
+        "/v1/fixture",
+        post(move || {
             let gate = Arc::clone(&gate);
             async move {
                 let first = stream::iter(
@@ -73,7 +77,14 @@ async fn gated_provider(
     tasks.spawn(async move {
         axum::serve(listener, app).await.expect("local test server");
     });
-    let response = reqwest::get(format!("http://{addr}/")).await?;
+    let http = RigHttp::new(format!("http://{addr}/v1"))?;
+    let wire = WireRequest {
+        path: "/fixture".to_owned(),
+        headers: Default::default(),
+        body: json!({"stream": true}),
+    };
+    let response = timeout(WAIT, http.send_stream(&wire)).await??;
+    assert_eq!(response.status, 200);
     Ok((response, release, tasks))
 }
 
@@ -101,7 +112,7 @@ async fn check_stream(
         WAIT,
         relay(
             provider,
-            response_chunks(upstream),
+            (upstream.headers, upstream.body),
             "agent",
             "model",
             &[],
@@ -163,7 +174,7 @@ async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
         WAIT,
         relay(
             Provider::OpenAi,
-            response_chunks(upstream),
+            (upstream.headers, upstream.body),
             "agent",
             "model",
             &[],
@@ -192,7 +203,7 @@ async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
         WAIT,
         relay(
             Provider::OpenAi,
-            response_chunks(upstream),
+            (upstream.headers, upstream.body),
             "agent",
             "model",
             &[],

@@ -1,6 +1,7 @@
 //! Async Rig transport: lifecycle inside a runtime, and incremental streaming.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::RigHttp;
@@ -9,6 +10,8 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+
+type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 
 fn request() -> WireRequest {
     WireRequest {
@@ -19,25 +22,26 @@ fn request() -> WireRequest {
 }
 
 #[tokio::test]
-async fn async_transport_constructs_and_drops_inside_runtime() {
-    let http = RigHttp::new("http://127.0.0.1:9").expect("client builds");
+async fn async_transport_constructs_and_drops_inside_runtime() -> TestResult {
+    let http = RigHttp::new("http://127.0.0.1:9")?;
     let clone = http.clone();
     drop(http);
     drop(clone);
+    Ok(())
 }
 
 #[tokio::test]
-async fn stream_yields_first_chunk_before_server_finishes() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let base = format!("http://{}", listener.local_addr().expect("addr"));
+async fn stream_yields_first_chunk_before_server_finishes() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
     let (release_tx, release_rx) = oneshot::channel::<()>();
 
     let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
+        let (mut socket, _) = listener.accept().await?;
         let mut buf = vec![0u8; 8192];
         let mut seen = Vec::new();
         while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
-            let n = socket.read(&mut buf).await.expect("read");
+            let n = socket.read(&mut buf).await?;
             if n == 0 {
                 break;
             }
@@ -49,32 +53,30 @@ async fn stream_yields_first_chunk_before_server_finishes() {
                   transfer-encoding: chunked\r\nconnection: close\r\n\r\n\
                   5\r\nhello\r\n",
             )
-            .await
-            .expect("write first chunk");
-        socket.flush().await.expect("flush");
-        release_rx.await.expect("release");
-        socket
-            .write_all(b"5\r\nworld\r\n0\r\n\r\n")
-            .await
-            .expect("write rest");
+            .await?;
+        socket.flush().await?;
+        release_rx.await?;
+        socket.write_all(b"5\r\nworld\r\n0\r\n\r\n").await?;
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
     });
 
-    let http = RigHttp::new(base).expect("client builds");
-    let reply = http.send_stream(&request()).await.expect("stream starts");
+    let http = RigHttp::new(base)?;
+    let reply = http.send_stream(&request()).await?;
     assert_eq!(reply.status, 200);
     let mut body = reply.body;
-    let first = body
-        .next()
-        .await
-        .expect("first chunk present")
-        .expect("first chunk ok");
-    assert_eq!(&first[..], b"hello", "first chunk arrives before the server finishes");
+    let first = body.next().await.ok_or("no first chunk")??;
+    assert_eq!(
+        &first[..],
+        b"hello",
+        "first chunk arrives before the server finishes"
+    );
 
-    release_tx.send(()).expect("server waiting");
+    release_tx.send(()).map_err(|()| "server is gone")?;
     let mut rest = Vec::new();
     while let Some(chunk) = body.next().await {
-        rest.extend_from_slice(&chunk.expect("chunk ok"));
+        rest.extend_from_slice(&chunk?);
     }
     assert_eq!(rest, b"world");
-    server.await.expect("server task");
+    server.await??;
+    Ok(())
 }

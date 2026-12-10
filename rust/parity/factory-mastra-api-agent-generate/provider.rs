@@ -29,8 +29,19 @@ impl Provider {
     }
 }
 
-/// The OpenAI Responses request for `body`, carrying OpenAI's auth headers.
-pub(super) fn openai_responses_wire(body: Value) -> WireRequest {
+/// POSTs a Responses body built by the structured-output path, with OpenAI's auth headers.
+pub(in super::super) async fn post_responses(
+    provider_body: Value,
+) -> Option<Result<RawReply, FactoryError>> {
+    let mut wire = openai_responses_wire(provider_body);
+    Some(match provider_http(Provider::OpenAi, &mut wire)? {
+        Ok(http) => http.send_raw(&wire).await,
+        Err(error) => Err(error),
+    })
+}
+
+/// Wraps a Responses body whose inputs have already been prepared by the caller.
+pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
     WireRequest {
         path: "/v1/responses".to_owned(),
         headers: BTreeMap::from([
@@ -40,35 +51,23 @@ pub(super) fn openai_responses_wire(body: Value) -> WireRequest {
             ),
             ("content-type".to_owned(), "application/json".to_owned()),
         ]),
-        body,
+        body: provider_body,
     }
 }
 
-/// POSTs a Responses body built by the structured-output path, with OpenAI's auth headers.
-pub(in super::super) async fn post_responses(
-    provider_body: Value,
-) -> Option<Result<RawReply, FactoryError>> {
-    let mut wire = openai_responses_wire(provider_body);
-    post_provider(Provider::OpenAi, &mut wire).await
-}
-
-/// Sends `wire` to the provider's configured base URL. `None` when that base is not a loopback
-/// http URL: the request then belongs to the original, which the caller proxies.
-pub(super) async fn post_provider(
+/// Prepares the configured loopback transport and makes the wire path relative to its API root.
+/// `None` means the caller should proxy the request to the original instead.
+pub(super) fn provider_http(
     provider: Provider,
     wire: &mut WireRequest,
-) -> Option<Result<RawReply, FactoryError>> {
+) -> Option<Result<RigHttp, FactoryError>> {
     let base = provider_base(&std::env::var(provider.base_var()).unwrap_or_default())?;
     // The configured base already names the API version root (`.../v1`); Rig's wire paths
     // carry that `/v1` themselves, so the root-relative path drops it.
     if let Some(rest) = wire.path.strip_prefix("/v1").map(str::to_owned) {
         wire.path = rest;
     }
-    let http = match RigHttp::new(base) {
-        Ok(http) => http,
-        Err(error) => return Some(Err(error)),
-    };
-    Some(http.send_raw(wire).await)
+    Some(RigHttp::new(base))
 }
 
 pub(super) fn provider_base(base: &str) -> Option<String> {
