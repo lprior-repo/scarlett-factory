@@ -111,6 +111,8 @@ mod factory_intake_bootstrap;
 mod factory_intake_catalog;
 #[path = "factory-intake-config.rs"]
 mod factory_intake_config;
+#[path = "factory-intake-reads.rs"]
+mod factory_intake_reads;
 #[path = "factory-intake-dry-run.rs"]
 mod factory_intake_dry_run;
 #[path = "factory-intake-dry-sample.rs"]
