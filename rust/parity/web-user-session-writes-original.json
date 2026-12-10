@@ -1,0 +1,364 @@
+{
+  "requests": [
+    {
+      "name": "registerProvider",
+      "method": "POST",
+      "path": "/web/config/custom-providers",
+      "status": 200,
+      "response": {
+        "ok": true,
+        "provider": {
+          "id": "user-session-writes-capture",
+          "name": "User Session Writes Capture",
+          "url": "http://127.0.0.1:4131/v1",
+          "hasApiKey": true,
+          "authScheme": "bearer",
+          "headers": [],
+          "models": [
+            "echo"
+          ],
+          "scope": "user"
+        }
+      }
+    },
+    {
+      "name": "createSession",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "response": {
+        "controllerId": "code",
+        "sessionId": "usw-parked",
+        "resourceId": "local",
+        "threadId": "usw-parked"
+      }
+    },
+    {
+      "name": "selectModel",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions/usw-parked/model",
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "createSession",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "response": {
+        "controllerId": "code",
+        "sessionId": "usw-idle",
+        "resourceId": "local",
+        "threadId": "usw-idle"
+      }
+    },
+    {
+      "name": "selectModel",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions/usw-idle/model",
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "sendMessage",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions/usw-parked/messages",
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "parkedTerminal",
+      "method": "SSE",
+      "path": "/api/agent-controller/code/sessions/usw-parked/stream",
+      "status": 200,
+      "response": {
+        "type": "tool_approval_required",
+        "toolName": "create-workflow"
+      }
+    },
+    {
+      "name": "parkedWrongMethodGet",
+      "method": "GET",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 200,
+      "response": {
+        "raw": "\n<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Mastra Server</title>\n    <style>\n      * { box-sizing: border-box; }\n\n      body {\n        margin: 0;\n        padding: 0;\n        background-color: #0a0a0a;\n        color: #e4e4e7;\n        font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;\n        min-height: 100vh;\n        line-height: 1.6;\n      }\n\n      .page {\n        max-width: 720px;\n        margin: 0 auto;\n        padding: 3rem 1.5rem 4rem;\n      }\n\n      header {\n        margin-bottom: 2.5rem;\n      }\n\n      header h1 {\n        font-size: 1.75rem;\n        font-weight: 600;\n        margin: 0 0 0.25rem;\n        color: #fff;\n      }\n\n      header p {\n        color: #71717a;\n        font-size: 0.9rem;\n        margin: 0;\n      }\n\n      .status-bar {\n        display: flex;\n        align-items: center;\n        gap: 0.5rem;\n        margin-top: 1rem;\n        font-size: 0.8rem;\n        color: #a1a1aa;\n      }\n\n      .status-dot {\n        width: 8px;\n        height: 8px;\n        border-radius: 50%;\n        background: #22c55e;\n        flex-shrink: 0;\n      }\n\n      section {\n        margin-bottom: 2rem;\n      }\n\n      section h2 {\n        font-size: 0.75rem;\n        font-weight: 600;\n        text-transform: uppercase;\n        letter-spacing: 0.05em;\n        color: #71717a;\n        margin: 0 0 0.75rem;\n      }\n\n      .card {\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .card + .card {\n        margin-top: 0.75rem;\n      }\n\n      .card-row {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.75rem 1rem;\n        gap: 0.75rem;\n      }\n\n      .card-row + .card-row {\n        border-top: 1px solid #27272a;\n      }\n\n      .card-row-left {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        min-width: 0;\n      }\n\n      .method {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.7rem;\n        font-weight: 600;\n        padding: 2px 6px;\n        border-radius: 4px;\n        flex-shrink: 0;\n      }\n\n      .method-get { background: #052e16; color: #4ade80; }\n      .method-post { background: #172554; color: #60a5fa; }\n\n      .endpoint-path {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        color: #d4d4d8;\n        white-space: nowrap;\n        overflow: hidden;\n        text-overflow: ellipsis;\n      }\n\n      .endpoint-desc {\n        font-size: 0.75rem;\n        color: #71717a;\n        flex-shrink: 0;\n      }\n\n      .curl-block {\n        position: relative;\n        background: #111113;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .curl-block + .curl-block {\n        margin-top: 0.75rem;\n      }\n\n      .curl-label {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.5rem 1rem;\n        border-bottom: 1px solid #27272a;\n        font-size: 0.75rem;\n        color: #a1a1aa;\n      }\n\n      .copy-btn {\n        background: none;\n        border: 1px solid #3f3f46;\n        border-radius: 4px;\n        color: #a1a1aa;\n        font-size: 0.7rem;\n        padding: 2px 8px;\n        cursor: pointer;\n        font-family: inherit;\n        transition: all 0.15s;\n      }\n\n      .copy-btn:hover {\n        background: #27272a;\n        color: #e4e4e7;\n      }\n\n      .curl-code {\n        padding: 0.75rem 1rem;\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        line-height: 1.5;\n        color: #d4d4d8;\n        overflow-x: auto;\n        white-space: pre;\n        margin: 0;\n      }\n\n      .curl-code .c-cmd { color: #a78bfa; }\n      .curl-code .c-flag { color: #60a5fa; }\n      .curl-code .c-url { color: #fbbf24; }\n      .curl-code .c-str { color: #4ade80; }\n\n      .links-grid {\n        display: grid;\n        grid-template-columns: 1fr 1fr;\n        gap: 0.75rem;\n      }\n\n      .link-card {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        padding: 0.875rem 1rem;\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        color: #d4d4d8;\n        text-decoration: none;\n        font-size: 0.85rem;\n        transition: all 0.15s;\n      }\n\n      .link-card:hover {\n        background: #1f1f23;\n        border-color: #3f3f46;\n        color: #fff;\n      }\n\n      .link-icon {\n        flex-shrink: 0;\n        width: 18px;\n        height: 18px;\n        color: #71717a;\n      }\n\n      .link-card:hover .link-icon { color: #a1a1aa; }\n\n      footer {\n        margin-top: 3rem;\n        padding-top: 1.5rem;\n        border-top: 1px solid #1c1c1f;\n        font-size: 0.75rem;\n        color: #52525b;\n      }\n\n      @media (max-width: 480px) {\n        .page { padding: 2rem 1rem 3rem; }\n        header h1 { font-size: 1.5rem; }\n        .links-grid { grid-template-columns: 1fr; }\n        .endpoint-desc { display: none; }\n      }\n    </style>\n  </head>\n  <body>\n    <div class=\"page\">\n      <header>\n        <h1>Mastra Server</h1>\n        <p>Your server is running. Use the endpoints below to get started.</p>\n        <div class=\"status-bar\">\n          <span class=\"status-dot\"></span>\n          <span id=\"base-url\"></span>\n        </div>\n      </header>\n\n      <section>\n        <h2>Quick Start</h2>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Check server health</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/health\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"health\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>List your agents</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/api/agents\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"api/agents\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Chat with an agent</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -X POST <base>/api/agents/:agent-id/generate -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/generate\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Stream an agent response</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -N -X POST <base>/api/agents/:agent-id/stream -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-N -X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/stream\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n      </section>\n\n      <section>\n        <h2>API Endpoints</h2>\n        <div class=\"card\">\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/agents</span>\n            </div>\n            <span class=\"endpoint-desc\">List all agents</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/generate</span>\n            </div>\n            <span class=\"endpoint-desc\">Generate a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/stream</span>\n            </div>\n            <span class=\"endpoint-desc\">Stream a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/workflows</span>\n            </div>\n            <span class=\"endpoint-desc\">List all workflows</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/workflows/:id/start</span>\n            </div>\n            <span class=\"endpoint-desc\">Run a workflow</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/tools</span>\n            </div>\n            <span class=\"endpoint-desc\">List all tools</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/tools/:id/execute</span>\n            </div>\n            <span class=\"endpoint-desc\">Execute a tool</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/memory/threads</span>\n            </div>\n            <span class=\"endpoint-desc\">List memory threads</span>\n          </div>\n        </div>\n      </section>\n\n      <section>\n        <h2>Resources</h2>\n        <div class=\"links-grid\">\n          <a href=\"https://mastra.ai/docs\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>\n            Documentation\n          </a>\n          <a href=\"https://mastra.ai/docs/server-db/custom-api-routes\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 18l6-6-6-6\"/><path d=\"M8 6l-6 6 6 6\"/></svg>\n            Custom API Routes\n          </a>\n          <a href=\"https://mastra.ai/docs/agents/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 1v4m0 14v4m-7.8-15.4 2.8 2.8m9.6 9.6 2.8 2.8M1 12h4m14 0h4M4.2 19.8l2.8-2.8m9.6-9.6 2.8-2.8\"/></svg>\n            Agents Guide\n          </a>\n          <a href=\"https://mastra.ai/docs/workflows/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 3 21 3 21 8\"/><line x1=\"4\" y1=\"20\" x2=\"21\" y2=\"3\"/><polyline points=\"21 16 21 21 16 21\"/><line x1=\"15\" y1=\"15\" x2=\"21\" y2=\"21\"/><line x1=\"4\" y1=\"4\" x2=\"9\" y2=\"9\"/></svg>\n            Workflows Guide\n          </a>\n        </div>\n      </section>\n\n      <footer>\n        Powered by <a href=\"https://mastra.ai\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#71717a;\">Mastra</a>\n      </footer>\n    </div>\n\n    <script>\n      (function() {\n        var base = location.origin;\n        document.getElementById('base-url').textContent = base;\n\n        var els = document.querySelectorAll('[data-url]');\n        for (var i = 0; i < els.length; i++) {\n          els[i].textContent = base + '/' + els[i].getAttribute('data-url');\n        }\n\n        var tpls = document.querySelectorAll('[data-tpl]');\n        for (var i = 0; i < tpls.length; i++) {\n          tpls[i].setAttribute('data-tpl', tpls[i].getAttribute('data-tpl').replace(/<base>/g, base));\n        }\n      })();\n\n      function copyCode(btn) {\n        var pre = btn.closest('.curl-block').querySelector('.curl-code');\n        var text = pre.getAttribute('data-tpl');\n        if (!navigator.clipboard || !navigator.clipboard.writeText) {\n          btn.textContent = 'Unavailable';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n          return;\n        }\n        navigator.clipboard.writeText(text).then(function() {\n          btn.textContent = 'Copied!';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        }).catch(function() {\n          btn.textContent = 'Failed';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        });\n      }\n    </script>\n  </body>\n</html>\n"
+      }
+    },
+    {
+      "name": "parkedMalformedJson",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedNotJson",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedEmptyObject",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedUnknownDecision",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedUnknownField",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedBlankReason",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedBlankToolCallId",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedNumericDecision",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedNullBody",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedMissingSession",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-missing/parked-approval",
+      "status": 404,
+      "response": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "parkedForeignOrg",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-other-org/parked-approval",
+      "status": 404,
+      "response": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "parkedPrivateForeign",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-private-peer/parked-approval",
+      "status": 404,
+      "response": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "parkedPeerNoBinding",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-peer/parked-approval",
+      "status": 409,
+      "response": {
+        "error": "This session is not waiting on an approval. Open it to see what it needs."
+      }
+    },
+    {
+      "name": "parkedLiveNoWaiting",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-idle/parked-approval",
+      "status": 409,
+      "response": {
+        "error": "This session is not waiting on an approval. Open it to see what it needs."
+      }
+    },
+    {
+      "name": "parkedLiveUnknownToolCall",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 409,
+      "response": {
+        "error": "Nothing is waiting on that tool call any more: the run that asked has ended or it was already answered. Message the session with factory_signal_session if it should try again."
+      }
+    },
+    {
+      "name": "parkedOffsiteOrigin",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-idle/parked-approval",
+      "status": 401,
+      "response": {
+        "error": "unauthorized",
+        "reason": "auth_required"
+      }
+    },
+    {
+      "name": "parkedEmptyBody",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-idle/parked-approval",
+      "status": 400,
+      "response": {
+        "error": "Send a decision of \"approve\" or \"decline\", and optionally a reason and toolCallId."
+      }
+    },
+    {
+      "name": "parkedLiveApprove",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 200,
+      "response": {
+        "answered": "approve",
+        "sessionId": "usw-parked",
+        "toolCallId": "call_d4df6cbf4a8a54b1c490",
+        "toolName": "create-workflow"
+      }
+    },
+    {
+      "name": "parkedLiveApproveAgain",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-parked/parked-approval",
+      "status": 409,
+      "response": {
+        "error": "This session is not waiting on an approval. Open it to see what it needs."
+      }
+    },
+    {
+      "name": "startMissingSession",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-missing/sandbox/start",
+      "status": 404,
+      "response": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "startForeignOrg",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-other-org/sandbox/start",
+      "status": 404,
+      "response": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "startPrivateForeign",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-private-peer/sandbox/start",
+      "status": 404,
+      "response": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "startPeerSession",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-peer/sandbox/start",
+      "status": 409,
+      "response": {
+        "error": "This session has no sandbox to start."
+      }
+    },
+    {
+      "name": "startColdWithProject",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-cold/sandbox/start",
+      "status": 409,
+      "response": {
+        "error": "This session has no sandbox to start."
+      }
+    },
+    {
+      "name": "startColdPrivate",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-cold-private/sandbox/start",
+      "status": 409,
+      "response": {
+        "error": "This session has no sandbox to start."
+      }
+    },
+    {
+      "name": "startColdAgain",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-cold/sandbox/start",
+      "status": 409,
+      "response": {
+        "error": "This session has no sandbox to start."
+      }
+    },
+    {
+      "name": "startLiveSession",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-idle/sandbox/start",
+      "status": 409,
+      "response": {
+        "error": "This session has no sandbox to start."
+      }
+    },
+    {
+      "name": "startOffsiteOrigin",
+      "method": "POST",
+      "path": "/web/user-sessions/usw-cold-private/sandbox/start",
+      "status": 401,
+      "response": {
+        "error": "unauthorized",
+        "reason": "auth_required"
+      }
+    },
+    {
+      "name": "startWrongMethodGet",
+      "method": "GET",
+      "path": "/web/user-sessions/usw-cold/sandbox/start",
+      "status": 200,
+      "response": {
+        "raw": "\n<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Mastra Server</title>\n    <style>\n      * { box-sizing: border-box; }\n\n      body {\n        margin: 0;\n        padding: 0;\n        background-color: #0a0a0a;\n        color: #e4e4e7;\n        font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;\n        min-height: 100vh;\n        line-height: 1.6;\n      }\n\n      .page {\n        max-width: 720px;\n        margin: 0 auto;\n        padding: 3rem 1.5rem 4rem;\n      }\n\n      header {\n        margin-bottom: 2.5rem;\n      }\n\n      header h1 {\n        font-size: 1.75rem;\n        font-weight: 600;\n        margin: 0 0 0.25rem;\n        color: #fff;\n      }\n\n      header p {\n        color: #71717a;\n        font-size: 0.9rem;\n        margin: 0;\n      }\n\n      .status-bar {\n        display: flex;\n        align-items: center;\n        gap: 0.5rem;\n        margin-top: 1rem;\n        font-size: 0.8rem;\n        color: #a1a1aa;\n      }\n\n      .status-dot {\n        width: 8px;\n        height: 8px;\n        border-radius: 50%;\n        background: #22c55e;\n        flex-shrink: 0;\n      }\n\n      section {\n        margin-bottom: 2rem;\n      }\n\n      section h2 {\n        font-size: 0.75rem;\n        font-weight: 600;\n        text-transform: uppercase;\n        letter-spacing: 0.05em;\n        color: #71717a;\n        margin: 0 0 0.75rem;\n      }\n\n      .card {\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .card + .card {\n        margin-top: 0.75rem;\n      }\n\n      .card-row {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.75rem 1rem;\n        gap: 0.75rem;\n      }\n\n      .card-row + .card-row {\n        border-top: 1px solid #27272a;\n      }\n\n      .card-row-left {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        min-width: 0;\n      }\n\n      .method {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.7rem;\n        font-weight: 600;\n        padding: 2px 6px;\n        border-radius: 4px;\n        flex-shrink: 0;\n      }\n\n      .method-get { background: #052e16; color: #4ade80; }\n      .method-post { background: #172554; color: #60a5fa; }\n\n      .endpoint-path {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        color: #d4d4d8;\n        white-space: nowrap;\n        overflow: hidden;\n        text-overflow: ellipsis;\n      }\n\n      .endpoint-desc {\n        font-size: 0.75rem;\n        color: #71717a;\n        flex-shrink: 0;\n      }\n\n      .curl-block {\n        position: relative;\n        background: #111113;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .curl-block + .curl-block {\n        margin-top: 0.75rem;\n      }\n\n      .curl-label {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.5rem 1rem;\n        border-bottom: 1px solid #27272a;\n        font-size: 0.75rem;\n        color: #a1a1aa;\n      }\n\n      .copy-btn {\n        background: none;\n        border: 1px solid #3f3f46;\n        border-radius: 4px;\n        color: #a1a1aa;\n        font-size: 0.7rem;\n        padding: 2px 8px;\n        cursor: pointer;\n        font-family: inherit;\n        transition: all 0.15s;\n      }\n\n      .copy-btn:hover {\n        background: #27272a;\n        color: #e4e4e7;\n      }\n\n      .curl-code {\n        padding: 0.75rem 1rem;\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        line-height: 1.5;\n        color: #d4d4d8;\n        overflow-x: auto;\n        white-space: pre;\n        margin: 0;\n      }\n\n      .curl-code .c-cmd { color: #a78bfa; }\n      .curl-code .c-flag { color: #60a5fa; }\n      .curl-code .c-url { color: #fbbf24; }\n      .curl-code .c-str { color: #4ade80; }\n\n      .links-grid {\n        display: grid;\n        grid-template-columns: 1fr 1fr;\n        gap: 0.75rem;\n      }\n\n      .link-card {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        padding: 0.875rem 1rem;\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        color: #d4d4d8;\n        text-decoration: none;\n        font-size: 0.85rem;\n        transition: all 0.15s;\n      }\n\n      .link-card:hover {\n        background: #1f1f23;\n        border-color: #3f3f46;\n        color: #fff;\n      }\n\n      .link-icon {\n        flex-shrink: 0;\n        width: 18px;\n        height: 18px;\n        color: #71717a;\n      }\n\n      .link-card:hover .link-icon { color: #a1a1aa; }\n\n      footer {\n        margin-top: 3rem;\n        padding-top: 1.5rem;\n        border-top: 1px solid #1c1c1f;\n        font-size: 0.75rem;\n        color: #52525b;\n      }\n\n      @media (max-width: 480px) {\n        .page { padding: 2rem 1rem 3rem; }\n        header h1 { font-size: 1.5rem; }\n        .links-grid { grid-template-columns: 1fr; }\n        .endpoint-desc { display: none; }\n      }\n    </style>\n  </head>\n  <body>\n    <div class=\"page\">\n      <header>\n        <h1>Mastra Server</h1>\n        <p>Your server is running. Use the endpoints below to get started.</p>\n        <div class=\"status-bar\">\n          <span class=\"status-dot\"></span>\n          <span id=\"base-url\"></span>\n        </div>\n      </header>\n\n      <section>\n        <h2>Quick Start</h2>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Check server health</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/health\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"health\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>List your agents</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/api/agents\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"api/agents\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Chat with an agent</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -X POST <base>/api/agents/:agent-id/generate -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/generate\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Stream an agent response</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -N -X POST <base>/api/agents/:agent-id/stream -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-N -X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/stream\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n      </section>\n\n      <section>\n        <h2>API Endpoints</h2>\n        <div class=\"card\">\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/agents</span>\n            </div>\n            <span class=\"endpoint-desc\">List all agents</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/generate</span>\n            </div>\n            <span class=\"endpoint-desc\">Generate a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/stream</span>\n            </div>\n            <span class=\"endpoint-desc\">Stream a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/workflows</span>\n            </div>\n            <span class=\"endpoint-desc\">List all workflows</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/workflows/:id/start</span>\n            </div>\n            <span class=\"endpoint-desc\">Run a workflow</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/tools</span>\n            </div>\n            <span class=\"endpoint-desc\">List all tools</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/tools/:id/execute</span>\n            </div>\n            <span class=\"endpoint-desc\">Execute a tool</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/memory/threads</span>\n            </div>\n            <span class=\"endpoint-desc\">List memory threads</span>\n          </div>\n        </div>\n      </section>\n\n      <section>\n        <h2>Resources</h2>\n        <div class=\"links-grid\">\n          <a href=\"https://mastra.ai/docs\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>\n            Documentation\n          </a>\n          <a href=\"https://mastra.ai/docs/server-db/custom-api-routes\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 18l6-6-6-6\"/><path d=\"M8 6l-6 6 6 6\"/></svg>\n            Custom API Routes\n          </a>\n          <a href=\"https://mastra.ai/docs/agents/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 1v4m0 14v4m-7.8-15.4 2.8 2.8m9.6 9.6 2.8 2.8M1 12h4m14 0h4M4.2 19.8l2.8-2.8m9.6-9.6 2.8-2.8\"/></svg>\n            Agents Guide\n          </a>\n          <a href=\"https://mastra.ai/docs/workflows/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 3 21 3 21 8\"/><line x1=\"4\" y1=\"20\" x2=\"21\" y2=\"3\"/><polyline points=\"21 16 21 21 16 21\"/><line x1=\"15\" y1=\"15\" x2=\"21\" y2=\"21\"/><line x1=\"4\" y1=\"4\" x2=\"9\" y2=\"9\"/></svg>\n            Workflows Guide\n          </a>\n        </div>\n      </section>\n\n      <footer>\n        Powered by <a href=\"https://mastra.ai\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#71717a;\">Mastra</a>\n      </footer>\n    </div>\n\n    <script>\n      (function() {\n        var base = location.origin;\n        document.getElementById('base-url').textContent = base;\n\n        var els = document.querySelectorAll('[data-url]');\n        for (var i = 0; i < els.length; i++) {\n          els[i].textContent = base + '/' + els[i].getAttribute('data-url');\n        }\n\n        var tpls = document.querySelectorAll('[data-tpl]');\n        for (var i = 0; i < tpls.length; i++) {\n          tpls[i].setAttribute('data-tpl', tpls[i].getAttribute('data-tpl').replace(/<base>/g, base));\n        }\n      })();\n\n      function copyCode(btn) {\n        var pre = btn.closest('.curl-block').querySelector('.curl-code');\n        var text = pre.getAttribute('data-tpl');\n        if (!navigator.clipboard || !navigator.clipboard.writeText) {\n          btn.textContent = 'Unavailable';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n          return;\n        }\n        navigator.clipboard.writeText(text).then(function() {\n          btn.textContent = 'Copied!';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        }).catch(function() {\n          btn.textContent = 'Failed';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        });\n      }\n    </script>\n  </body>\n</html>\n"
+      }
+    }
+  ],
+  "before": "source_control_sessions|(<uuid>,usw-cold,e1000000-0000-4000-8000-000000000014,a1000000-0000-4000-8000-000000000012,local,local,fixture/usw-cold,main,Cold,org,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-cold-private,e1000000-0000-4000-8000-000000000014,a1000000-0000-4000-8000-000000000012,local,local,fixture/usw-cold-private,main,\"Cold private\",private,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-other-org,e1000000-0000-4000-8000-000000000012,a1000000-0000-4000-8000-000000000011,other-org,local,fixture/usw-other-org,main,\"Other org\",org,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-peer,e1000000-0000-4000-8000-000000000014,a1000000-0000-4000-8000-000000000012,local,peer-user,fixture/usw-peer,main,Peer,org,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-private-peer,e1000000-0000-4000-8000-000000000014,a1000000-0000-4000-8000-000000000012,local,peer-user,fixture/usw-private-peer,main,\"Private peer\",private,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")",
+  "after": "mastra_threads|(usw-cold,a1000000-0000-4000-8000-000000000012,\"\",\"{\"\"ownerId\"\": \"\"local\"\", \"\"createdBy\"\": \"\"local\"\", \"\"currentModeId\"\": \"\"build\"\", \"\"currentModelId\"\": \"\"openai/gpt-5.6-sol\"\", \"\"permissionRules\"\": {\"\"tools\"\": {\"\"factory_start_session\"\": \"\"allow\"\", \"\"factory_list_attention\"\": \"\"allow\"\", \"\"factory_message_origin\"\": \"\"allow\"\", \"\"factory_retry_decision\"\": \"\"allow\"\", \"\"factory_signal_session\"\": \"\"allow\"\", \"\"factory_answer_approval\"\": \"\"allow\"\", \"\"factory_list_work_items\"\": \"\"allow\"\", \"\"factory_create_work_item\"\": \"\"allow\"\", \"\"factory_dismiss_decision\"\": \"\"allow\"\", \"\"factory_recreate_sandbox\"\": \"\"allow\"\", \"\"factory_resolve_proposal\"\": \"\"allow\"\", \"\"factory_sandbox_port_url\"\": \"\"allow\"\", \"\"factory_update_work_item\"\": \"\"allow\"\", \"\"factory_inspect_work_item\"\": \"\"allow\"\", \"\"factory_list_audit_events\"\": \"\"allow\"\", \"\"factory_subscribe_session\"\": \"\"allow\"\", \"\"factory_list_side_sessions\"\": \"\"allow\"\", \"\"factory_subscribe_work_item\"\": \"\"allow\"\", \"\"factory_unsubscribe_session\"\": \"\"allow\"\", \"\"factory_switch_session_model\"\": \"\"allow\"\", \"\"factory_transition_work_item\"\": \"\"allow\"\", \"\"factory_unsubscribe_work_item\"\": \"\"allow\"\"}, \"\"categories\"\": {}}, \"\"modelPersistenceVersion\"\": 2}\",\"TS\",\"TS\",\"TS-06\",\"TS-06\")\nmastra_threads|(usw-cold-private,local,\"\",\"{\"\"ownerId\"\": \"\"local\"\", \"\"createdBy\"\": \"\"local\"\", \"\"currentModeId\"\": \"\"build\"\", \"\"currentModelId\"\": \"\"openai/gpt-5.6-sol\"\", \"\"permissionRules\"\": {\"\"tools\"\": {\"\"factory_start_session\"\": \"\"allow\"\", \"\"factory_list_attention\"\": \"\"allow\"\", \"\"factory_message_origin\"\": \"\"allow\"\", \"\"factory_retry_decision\"\": \"\"allow\"\", \"\"factory_signal_session\"\": \"\"allow\"\", \"\"factory_answer_approval\"\": \"\"allow\"\", \"\"factory_list_work_items\"\": \"\"allow\"\", \"\"factory_create_work_item\"\": \"\"allow\"\", \"\"factory_dismiss_decision\"\": \"\"allow\"\", \"\"factory_recreate_sandbox\"\": \"\"allow\"\", \"\"factory_resolve_proposal\"\": \"\"allow\"\", \"\"factory_sandbox_port_url\"\": \"\"allow\"\", \"\"factory_update_work_item\"\": \"\"allow\"\", \"\"factory_inspect_work_item\"\": \"\"allow\"\", \"\"factory_list_audit_events\"\": \"\"allow\"\", \"\"factory_subscribe_session\"\": \"\"allow\"\", \"\"factory_list_side_sessions\"\": \"\"allow\"\", \"\"factory_subscribe_work_item\"\": \"\"allow\"\", \"\"factory_unsubscribe_session\"\": \"\"allow\"\", \"\"factory_switch_session_model\"\": \"\"allow\"\", \"\"factory_transition_work_item\"\": \"\"allow\"\", \"\"factory_unsubscribe_work_item\"\": \"\"allow\"\"}, \"\"categories\"\": {}}, \"\"modelPersistenceVersion\"\": 2}\",\"TS\",\"TS\",\"TS-06\",\"TS-06\")\nmastra_threads|(usw-peer,a1000000-0000-4000-8000-000000000012,\"\",\"{\"\"ownerId\"\": \"\"peer-user\"\", \"\"createdBy\"\": \"\"peer-user\"\", \"\"currentModeId\"\": \"\"build\"\", \"\"currentModelId\"\": \"\"openai/gpt-5.6-sol\"\", \"\"permissionRules\"\": {\"\"tools\"\": {\"\"factory_start_session\"\": \"\"allow\"\", \"\"factory_list_attention\"\": \"\"allow\"\", \"\"factory_message_origin\"\": \"\"allow\"\", \"\"factory_retry_decision\"\": \"\"allow\"\", \"\"factory_signal_session\"\": \"\"allow\"\", \"\"factory_answer_approval\"\": \"\"allow\"\", \"\"factory_list_work_items\"\": \"\"allow\"\", \"\"factory_create_work_item\"\": \"\"allow\"\", \"\"factory_dismiss_decision\"\": \"\"allow\"\", \"\"factory_recreate_sandbox\"\": \"\"allow\"\", \"\"factory_resolve_proposal\"\": \"\"allow\"\", \"\"factory_sandbox_port_url\"\": \"\"allow\"\", \"\"factory_update_work_item\"\": \"\"allow\"\", \"\"factory_inspect_work_item\"\": \"\"allow\"\", \"\"factory_list_audit_events\"\": \"\"allow\"\", \"\"factory_subscribe_session\"\": \"\"allow\"\", \"\"factory_list_side_sessions\"\": \"\"allow\"\", \"\"factory_subscribe_work_item\"\": \"\"allow\"\", \"\"factory_unsubscribe_session\"\": \"\"allow\"\", \"\"factory_switch_session_model\"\": \"\"allow\"\", \"\"factory_transition_work_item\"\": \"\"allow\"\", \"\"factory_unsubscribe_work_item\"\": \"\"allow\"\"}, \"\"categories\"\": {}}, \"\"modelPersistenceVersion\"\": 2}\",\"TS\",\"TS\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-cold,e1000000-0000-4000-8000-000000000014,a1000000-0000-4000-8000-000000000012,local,local,fixture/usw-cold,main,Cold,org,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-cold-private,e1000000-0000-4000-8000-000000000014,a1000000-0000-4000-8000-000000000012,local,local,fixture/usw-cold-private,main,\"Cold private\",private,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-other-org,e1000000-0000-4000-8000-000000000012,a1000000-0000-4000-8000-000000000011,other-org,local,fixture/usw-other-org,main,\"Other org\",org,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-peer,e1000000-0000-4000-8000-000000000014,a1000000-0000-4000-8000-000000000012,local,peer-user,fixture/usw-peer,main,Peer,org,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")\nsource_control_sessions|(<uuid>,usw-private-peer,e1000000-0000-4000-8000-000000000014,a1000000-0000-4000-8000-000000000012,local,peer-user,fixture/usw-private-peer,main,\"Private peer\",private,,,,,,,,,\"TS-06\",\"TS-06\",\"TS-06\",\"TS-06\")",
+  "sandboxDirs": []
+}

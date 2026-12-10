@@ -422,6 +422,13 @@ impl ApprovalRegistry {
         let index = self.resolve_suspension(call, run)?;
         Some(self.suspensions[index].tool_name.clone())
     }
+    /// The parked suspensions as (call, tool name), in the order they parked.
+    pub fn pending_suspensions(&self) -> Vec<(String, String)> {
+        self.suspensions
+            .iter()
+            .map(|s| (s.owner.call.clone(), s.tool_name.clone()))
+            .collect()
+    }
 
     pub fn release_suspension_claim(&mut self, call: Option<&str>, run: Option<&str>) {
         if let Some(index) = self.resolve_suspension(call, run) {

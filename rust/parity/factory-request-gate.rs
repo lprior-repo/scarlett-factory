@@ -423,6 +423,8 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         "/web/user-sessions/{session_id}" if matches!(method, "GET" | "HEAD" | "DELETE") => {
             Some(AuthMode::AuthRequired)
         }
+        "/web/user-sessions/{session_id}/parked-approval"
+        | "/web/user-sessions/{session_id}/sandbox/start" => Some(AuthMode::AuthRequired),
         "/web/user-sessions/{session_id}" => None,
         "/health"
         | "/web/config/features"

@@ -1384,6 +1384,10 @@ pub fn router(
             any(factory_parked_approval::handle),
         )
         .route(
+            "/web/user-sessions/{session_id}/sandbox/start",
+            any(factory_user_session_writes::sandbox_start),
+        )
+        .route(
             "/web/user-sessions/{session_id}/owner",
             any(factory_session_mutations::owner),
         )

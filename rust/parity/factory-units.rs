@@ -242,6 +242,8 @@ mod factory_model_selection;
 mod factory_models_route;
 #[path = "factory-parked-approval.rs"]
 mod factory_parked_approval;
+#[path = "factory-user-session-writes.rs"]
+mod factory_user_session_writes;
 #[path = "factory-personal-models.rs"]
 mod factory_personal_models;
 #[path = "factory-pg-collection.rs"]

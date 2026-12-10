@@ -175,6 +175,42 @@ impl Registry {
         Ok(Some(Arc::clone(&session.hub)))
     }
 
+    pub(in crate::units) async fn open_conversation(
+        &self,
+        pool: &PgPool,
+        session_id: &str,
+        resource: &str,
+        metadata: Map<String, Value>,
+    ) -> Result<(), sqlx::Error> {
+        if self.resource_for(session_id).await.is_some() {
+            return Ok(());
+        }
+        let mut connection = pool.acquire().await?;
+        insert_thread(&mut connection, Some(session_id), resource, metadata)
+            .await
+            .map(|_| ())
+            .map_err(|error| match error {
+                CreateError::Database(error) => error,
+                other => sqlx::Error::Protocol(other.to_string()),
+            })
+    }
+
+    pub(in crate::units) fn build_model(&self) -> &str {
+        &self.build_model
+    }
+
+    pub(in crate::units) async fn parked_hub(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+    ) -> Result<Option<Arc<ApprovalHub>>, sqlx::Error> {
+        match self.session_hub(storage, session_id).await {
+            Ok(hub) => Ok(hub),
+            Err(CreateError::Database(error)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+
     pub(super) async fn select_model(
         &self,
         storage: &ProjectReads,
