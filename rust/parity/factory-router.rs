@@ -1195,6 +1195,7 @@ pub fn router(
         .route("/web/github/status", any(factory_status_voice::handle))
         .route("/web/status", any(factory_status_voice::handle))
         .route("/web/voice/settings", any(factory_status_voice::handle))
+        .merge(factory_web_voice::routes())
         .route("/web/jira/status", any(integration_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(factory_intake_catalog::handle))
