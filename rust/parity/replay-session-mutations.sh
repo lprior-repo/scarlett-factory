@@ -128,7 +128,7 @@ normalize_session() { jq -S 'del(.session.updatedAt)'; }
 load_fixtures
 snapshot >"$root/before.tsv"
 PORT=$original_port "$recorder" app record "$root" --name session-mutations --http --no-traps \
-  --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
+  --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 snapshot >"$root/original-after.tsv"
 cmp -- "$root/before.tsv" "$root/original-after.tsv"
