@@ -226,6 +226,28 @@ run_case() {
       replay_gitlab_recording record-gitlab-status.sh "$script" gitlab-status-oracle \
         "$RUN_ROOT/output/gitlab-status-fixture" "$RUN_ROOT/logs/$key.record.log"
       ;;
+    replay-integration-readiness.sh)
+      local recording
+      bash "$PARITY_DIR/record-integration-readiness.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      recording=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      if [[ $recording != "$LAB/integration-readiness-oracle".* || ! -d $recording ]]; then
+        printf 'Could not identify the isolated integration-readiness recording from %s\n' "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      fi
+      bash "$script" "$recording" "$CANDIDATE"
+      ;;
+    replay-github-pat.sh)
+      bash "$PARITY_DIR/record-github-pat.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      local recording
+      recording=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      bash "$script" "$recording" "$CANDIDATE"
+      ;;
     replay-gitlab-issue-read.sh)
       bash "$PARITY_DIR/record-gitlab-issue-read.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
         tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2

@@ -152,10 +152,13 @@ fn javascript_number(text: &str) -> Value {
     } else {
         text.parse::<f64>().ok()
     };
-    number
-        .and_then(serde_json::Number::from_f64)
-        .map(Value::Number)
-        .map_or(Value::Null, std::convert::identity)
+    match number {
+        Some(value) if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 => {
+            Value::from(value as i64)
+        }
+        Some(value) => serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number),
+        None => Value::Null,
+    }
 }
 
 fn internal_error(headers: &axum::http::HeaderMap) -> Response {

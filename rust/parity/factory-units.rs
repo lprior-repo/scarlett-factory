@@ -93,6 +93,8 @@ mod factory_features;
 mod factory_feed_events;
 #[path = "factory-filter-options.rs"]
 mod factory_filter_options;
+#[path = "factory-github-pat.rs"]
+mod factory_github_pat;
 #[path = "factory-gitlab-project-identity-store.rs"]
 mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
@@ -167,6 +169,10 @@ mod factory_intake_test_history;
 mod factory_intake_test_item;
 #[path = "factory-intake-test-move.rs"]
 mod factory_intake_test_move;
+#[path = "factory-integration-readiness.rs"]
+mod factory_integration_readiness;
+#[path = "factory-integration-settings-store.rs"]
+mod factory_integration_settings_store;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
 #[path = "factory-manual-run-preflight.rs"]
@@ -267,6 +273,8 @@ mod factory_projects;
 mod factory_provider_config;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
+#[path = "factory-request-auth.rs"]
+mod factory_request_auth;
 #[path = "factory-request-gate.rs"]
 mod factory_request_gate;
 #[path = "factory-route-dispatch-supervisor.rs"]
@@ -436,6 +444,7 @@ pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
 }
 
 pub(crate) use factory_intake_registry::preload as preload_boards;
+pub(crate) use factory_integration_readiness::IntegrationReadiness;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
 
@@ -463,6 +472,7 @@ pub struct ProjectReads {
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,
+    pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
 }
 
 #[derive(serde::Deserialize)]
