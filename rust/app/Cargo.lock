@@ -508,6 +508,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cron",
+ "factory-boards",
  "factory-github",
  "factory-live-sessions",
  "factory-stream",
@@ -654,6 +655,26 @@ dependencies = [
 name = "factory-feed"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "factory-board-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mastra-contracts",
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-boards"
+version = "0.1.0"
+dependencies = [
+ "factory-board-engine",
+ "serde",
  "serde_json",
 ]
 

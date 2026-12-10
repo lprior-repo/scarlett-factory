@@ -53,7 +53,7 @@ pub struct CodePhase {
     pub next: &'static [&'static str],
 }
 
-const WORK_CODE_PHASES: &[CodePhase] = &[
+pub(super) const WORK_CODE_PHASES: &[CodePhase] = &[
     CodePhase {
         key: "intake",
         kind: "resting",
@@ -87,7 +87,7 @@ const WORK_CODE_PHASES: &[CodePhase] = &[
 ];
 
 /// Work's `sourceClosed`: the phase a completed source moves to, and the one a closed source moves to.
-const WORK_SOURCE_CLOSED: [&str; 2] = ["done", "canceled"];
+pub(super) const WORK_SOURCE_CLOSED: [&str; 2] = ["done", "canceled"];
 
 /// Skills a project created for its own boards, and whether a local `SKILL.md` exists.
 /// The caller supplies both: they come from project storage and the app's filesystem.
