@@ -1,0 +1,1964 @@
+{
+  "requests": [
+    {
+      "name": "fresh_defaults",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "openai/gpt-6-luna",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "set_observer",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-a",
+            "effectiveModelId": "synthetic/observer-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-a",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "after_observer",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-a",
+            "effectiveModelId": "synthetic/observer-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-a",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "set_reflector_trimmed",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-a",
+            "effectiveModelId": "synthetic/observer-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-a",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "after_reflector",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-a",
+            "effectiveModelId": "synthetic/observer-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-a",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "set_thresholds",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-a",
+            "effectiveModelId": "synthetic/observer-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-a",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "after_thresholds",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-a",
+            "effectiveModelId": "synthetic/observer-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-a",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "set_observe_attachments_false",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-a",
+            "effectiveModelId": "synthetic/observer-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-a",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "after_observe_attachments_false",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-a",
+            "effectiveModelId": "synthetic/observer-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-a",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "set_observer_auto",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "openai/gpt-6-luna",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "after_observer_auto",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "openai/gpt-6-luna",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "with_factory_id",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/project-observer",
+            "effectiveModelId": "synthetic/project-observer",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "observerModelId": "synthetic/project-observer",
+          "reflectorModelId": "google/gemini-3.5-flash",
+          "observationThreshold": 7777,
+          "reflectionThreshold": 8888,
+          "observeAttachments": "on"
+        }
+      }
+    },
+    {
+      "name": "factory_id_role_put",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/project-observer-b",
+            "effectiveModelId": "synthetic/project-observer-b",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "observerModelId": "synthetic/project-observer-b",
+          "reflectorModelId": "google/gemini-3.5-flash",
+          "observationThreshold": 7777,
+          "reflectionThreshold": 8888,
+          "observeAttachments": "on"
+        }
+      }
+    },
+    {
+      "name": "with_factory_id_after_put",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/project-observer-b",
+            "effectiveModelId": "synthetic/project-observer-b",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "observerModelId": "synthetic/project-observer-b",
+          "reflectorModelId": "google/gemini-3.5-flash",
+          "observationThreshold": 7777,
+          "reflectionThreshold": 8888,
+          "observeAttachments": "on"
+        }
+      }
+    },
+    {
+      "name": "factory_id_invalid_uuid",
+      "status": 503,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "factory_unavailable"
+      }
+    },
+    {
+      "name": "factory_id_empty",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "openai/gpt-6-luna",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "factory_id_role_put_unknown",
+      "status": 503,
+      "body": {
+        "error": "factory_unavailable"
+      }
+    },
+    {
+      "name": "factory_id_wellformed_missing",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "factory_project_not_found"
+      }
+    },
+    {
+      "name": "factory_id_wellformed_missing_put",
+      "status": 404,
+      "body": {
+        "error": "factory_project_not_found"
+      }
+    },
+    {
+      "name": "factory_id_uppercase",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "observerModelId": "google/gemini-3.5-flash",
+          "reflectorModelId": "google/gemini-3.5-flash",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "factory_id_numeric_body",
+      "status": 503,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "factory_unavailable"
+      }
+    },
+    {
+      "name": "factory_id_array_query",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/project-observer-b",
+            "effectiveModelId": "synthetic/project-observer-b",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "observerModelId": "synthetic/project-observer-b",
+          "reflectorModelId": "google/gemini-3.5-flash",
+          "observationThreshold": 7777,
+          "reflectionThreshold": 8888,
+          "observeAttachments": "on"
+        }
+      }
+    },
+    {
+      "name": "factory_id_empty_string_put",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "factory_id_number_put",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "session_without_thread",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "session_with_thread",
+      "status": 403,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "session_model_policy_unavailable"
+      }
+    },
+    {
+      "name": "session_with_thread_google",
+      "status": 403,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "session_model_policy_unavailable"
+      }
+    },
+    {
+      "name": "session_with_resource",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "session_with_other_thread",
+      "status": 403,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "session_model_policy_unavailable"
+      }
+    },
+    {
+      "name": "session_with_empty_thread",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "invalid_session_context"
+      }
+    },
+    {
+      "name": "thread_without_session",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "invalid_session_context"
+      }
+    },
+    {
+      "name": "session_missing",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "role_put_with_session",
+      "status": 403,
+      "body": {
+        "error": "session_model_policy_unavailable"
+      }
+    },
+    {
+      "name": "role_put_empty_thread",
+      "status": 400,
+      "body": {
+        "error": "invalid_session_context"
+      }
+    },
+    {
+      "name": "thresholds_put_with_session",
+      "status": 403,
+      "body": {
+        "error": "session_model_policy_unavailable"
+      }
+    },
+    {
+      "name": "after_session_thresholds",
+      "status": 403,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "session_model_policy_unavailable"
+      }
+    },
+    {
+      "name": "scoped_session_user_credentials",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "org_session_sees_org_key",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "synthetic/reflector-a",
+            "effectiveModelId": "synthetic/reflector-a",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "synthetic/reflector-a",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "foreign_org_session",
+      "status": 403,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "session_model_policy_unavailable"
+      }
+    },
+    {
+      "name": "org_session_role_put",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "org_session_with_factory_id",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/project-observer-b",
+            "effectiveModelId": "synthetic/project-observer-b",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "synthetic/project-default",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/project-observer-b",
+          "reflectorModelId": "synthetic/project-default",
+          "observationThreshold": 7777,
+          "reflectionThreshold": 8888,
+          "observeAttachments": "on"
+        }
+      }
+    },
+    {
+      "name": "scoped_session_with_factory_id",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/project-observer-b",
+            "effectiveModelId": "synthetic/project-observer-b",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "synthetic/project-default",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/project-observer-b",
+          "reflectorModelId": "synthetic/project-default",
+          "observationThreshold": 7777,
+          "reflectionThreshold": 8888,
+          "observeAttachments": "on"
+        }
+      }
+    },
+    {
+      "name": "org_factory_id_no_session",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "observerModelId": "google/gemini-3.5-flash",
+          "reflectorModelId": "google/gemini-3.5-flash",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "org_factory_id_role_put",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "reflector": {
+            "model": "synthetic/org-reflector",
+            "effectiveModelId": "synthetic/org-reflector",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "google/gemini-3.5-flash",
+          "reflectorModelId": "synthetic/org-reflector",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "org_factory_id_attachments_put",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "auto",
+            "effectiveModelId": "google/gemini-3.5-flash",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "available"
+          },
+          "reflector": {
+            "model": "synthetic/org-reflector",
+            "effectiveModelId": "synthetic/org-reflector",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "google/gemini-3.5-flash",
+          "reflectorModelId": "synthetic/org-reflector",
+          "observationThreshold": 30000,
+          "reflectionThreshold": 40000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "set_reflector_custom_prefix",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "mastracode/custom/model",
+            "effectiveModelId": "mastracode/custom/model",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "mastracode/custom/model",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "after_reflector_custom_prefix",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "mastracode/custom/model",
+            "effectiveModelId": "mastracode/custom/model",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "mastracode/custom/model",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "set_reflector_auto",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "after_reflector_auto",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": false
+        }
+      }
+    },
+    {
+      "name": "set_observe_attachments_true",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": true
+        }
+      }
+    },
+    {
+      "name": "after_observe_attachments_true",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": true
+        }
+      }
+    },
+    {
+      "name": "set_observe_attachments_string",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "after_observe_attachments_string",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 5000,
+          "reflectionThreshold": 25000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "thresholds_rounding",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 50000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "after_rounding",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 50000,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "thresholds_only_reflection",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "after_only_reflection",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "non_loopback_origin_put",
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "after_non_loopback_put",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "non_loopback_origin_unknown_role_put",
+      "status": 400,
+      "body": {
+        "error": "Unknown OM role \"manager\""
+      }
+    },
+    {
+      "name": "non_loopback_origin_invalid_json_put",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "non_loopback_origin_missing_model_put",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: modelId"
+      }
+    },
+    {
+      "name": "non_loopback_origin_bad_attachments_put",
+      "status": 400,
+      "body": {
+        "error": "value must be 'auto', true, or false"
+      }
+    },
+    {
+      "name": "non_loopback_origin_bad_thresholds_put",
+      "status": 400,
+      "body": {
+        "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+      }
+    },
+    {
+      "name": "non_loopback_origin",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "absent_origin",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "encoded_path",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "unknown_query_parameter",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "unknown_role",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "vary": "Origin"
+      },
+      "body": "\n<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Mastra Server</title>\n    <style>\n      * { box-sizing: border-box; }\n\n      body {\n        margin: 0;\n        padding: 0;\n        background-color: #0a0a0a;\n        color: #e4e4e7;\n        font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;\n        min-height: 100vh;\n        line-height: 1.6;\n      }\n\n      .page {\n        max-width: 720px;\n        margin: 0 auto;\n        padding: 3rem 1.5rem 4rem;\n      }\n\n      header {\n        margin-bottom: 2.5rem;\n      }\n\n      header h1 {\n        font-size: 1.75rem;\n        font-weight: 600;\n        margin: 0 0 0.25rem;\n        color: #fff;\n      }\n\n      header p {\n        color: #71717a;\n        font-size: 0.9rem;\n        margin: 0;\n      }\n\n      .status-bar {\n        display: flex;\n        align-items: center;\n        gap: 0.5rem;\n        margin-top: 1rem;\n        font-size: 0.8rem;\n        color: #a1a1aa;\n      }\n\n      .status-dot {\n        width: 8px;\n        height: 8px;\n        border-radius: 50%;\n        background: #22c55e;\n        flex-shrink: 0;\n      }\n\n      section {\n        margin-bottom: 2rem;\n      }\n\n      section h2 {\n        font-size: 0.75rem;\n        font-weight: 600;\n        text-transform: uppercase;\n        letter-spacing: 0.05em;\n        color: #71717a;\n        margin: 0 0 0.75rem;\n      }\n\n      .card {\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .card + .card {\n        margin-top: 0.75rem;\n      }\n\n      .card-row {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.75rem 1rem;\n        gap: 0.75rem;\n      }\n\n      .card-row + .card-row {\n        border-top: 1px solid #27272a;\n      }\n\n      .card-row-left {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        min-width: 0;\n      }\n\n      .method {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.7rem;\n        font-weight: 600;\n        padding: 2px 6px;\n        border-radius: 4px;\n        flex-shrink: 0;\n      }\n\n      .method-get { background: #052e16; color: #4ade80; }\n      .method-post { background: #172554; color: #60a5fa; }\n\n      .endpoint-path {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        color: #d4d4d8;\n        white-space: nowrap;\n        overflow: hidden;\n        text-overflow: ellipsis;\n      }\n\n      .endpoint-desc {\n        font-size: 0.75rem;\n        color: #71717a;\n        flex-shrink: 0;\n      }\n\n      .curl-block {\n        position: relative;\n        background: #111113;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .curl-block + .curl-block {\n        margin-top: 0.75rem;\n      }\n\n      .curl-label {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.5rem 1rem;\n        border-bottom: 1px solid #27272a;\n        font-size: 0.75rem;\n        color: #a1a1aa;\n      }\n\n      .copy-btn {\n        background: none;\n        border: 1px solid #3f3f46;\n        border-radius: 4px;\n        color: #a1a1aa;\n        font-size: 0.7rem;\n        padding: 2px 8px;\n        cursor: pointer;\n        font-family: inherit;\n        transition: all 0.15s;\n      }\n\n      .copy-btn:hover {\n        background: #27272a;\n        color: #e4e4e7;\n      }\n\n      .curl-code {\n        padding: 0.75rem 1rem;\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        line-height: 1.5;\n        color: #d4d4d8;\n        overflow-x: auto;\n        white-space: pre;\n        margin: 0;\n      }\n\n      .curl-code .c-cmd { color: #a78bfa; }\n      .curl-code .c-flag { color: #60a5fa; }\n      .curl-code .c-url { color: #fbbf24; }\n      .curl-code .c-str { color: #4ade80; }\n\n      .links-grid {\n        display: grid;\n        grid-template-columns: 1fr 1fr;\n        gap: 0.75rem;\n      }\n\n      .link-card {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        padding: 0.875rem 1rem;\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        color: #d4d4d8;\n        text-decoration: none;\n        font-size: 0.85rem;\n        transition: all 0.15s;\n      }\n\n      .link-card:hover {\n        background: #1f1f23;\n        border-color: #3f3f46;\n        color: #fff;\n      }\n\n      .link-icon {\n        flex-shrink: 0;\n        width: 18px;\n        height: 18px;\n        color: #71717a;\n      }\n\n      .link-card:hover .link-icon { color: #a1a1aa; }\n\n      footer {\n        margin-top: 3rem;\n        padding-top: 1.5rem;\n        border-top: 1px solid #1c1c1f;\n        font-size: 0.75rem;\n        color: #52525b;\n      }\n\n      @media (max-width: 480px) {\n        .page { padding: 2rem 1rem 3rem; }\n        header h1 { font-size: 1.5rem; }\n        .links-grid { grid-template-columns: 1fr; }\n        .endpoint-desc { display: none; }\n      }\n    </style>\n  </head>\n  <body>\n    <div class=\"page\">\n      <header>\n        <h1>Mastra Server</h1>\n        <p>Your server is running. Use the endpoints below to get started.</p>\n        <div class=\"status-bar\">\n          <span class=\"status-dot\"></span>\n          <span id=\"base-url\"></span>\n        </div>\n      </header>\n\n      <section>\n        <h2>Quick Start</h2>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Check server health</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/health\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"health\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>List your agents</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/api/agents\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"api/agents\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Chat with an agent</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -X POST <base>/api/agents/:agent-id/generate -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/generate\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Stream an agent response</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -N -X POST <base>/api/agents/:agent-id/stream -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-N -X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/stream\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n      </section>\n\n      <section>\n        <h2>API Endpoints</h2>\n        <div class=\"card\">\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/agents</span>\n            </div>\n            <span class=\"endpoint-desc\">List all agents</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/generate</span>\n            </div>\n            <span class=\"endpoint-desc\">Generate a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/stream</span>\n            </div>\n            <span class=\"endpoint-desc\">Stream a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/workflows</span>\n            </div>\n            <span class=\"endpoint-desc\">List all workflows</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/workflows/:id/start</span>\n            </div>\n            <span class=\"endpoint-desc\">Run a workflow</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/tools</span>\n            </div>\n            <span class=\"endpoint-desc\">List all tools</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/tools/:id/execute</span>\n            </div>\n            <span class=\"endpoint-desc\">Execute a tool</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/memory/threads</span>\n            </div>\n            <span class=\"endpoint-desc\">List memory threads</span>\n          </div>\n        </div>\n      </section>\n\n      <section>\n        <h2>Resources</h2>\n        <div class=\"links-grid\">\n          <a href=\"https://mastra.ai/docs\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>\n            Documentation\n          </a>\n          <a href=\"https://mastra.ai/docs/server-db/custom-api-routes\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 18l6-6-6-6\"/><path d=\"M8 6l-6 6 6 6\"/></svg>\n            Custom API Routes\n          </a>\n          <a href=\"https://mastra.ai/docs/agents/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 1v4m0 14v4m-7.8-15.4 2.8 2.8m9.6 9.6 2.8 2.8M1 12h4m14 0h4M4.2 19.8l2.8-2.8m9.6-9.6 2.8-2.8\"/></svg>\n            Agents Guide\n          </a>\n          <a href=\"https://mastra.ai/docs/workflows/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 3 21 3 21 8\"/><line x1=\"4\" y1=\"20\" x2=\"21\" y2=\"3\"/><polyline points=\"21 16 21 21 16 21\"/><line x1=\"15\" y1=\"15\" x2=\"21\" y2=\"21\"/><line x1=\"4\" y1=\"4\" x2=\"9\" y2=\"9\"/></svg>\n            Workflows Guide\n          </a>\n        </div>\n      </section>\n\n      <footer>\n        Powered by <a href=\"https://mastra.ai\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#71717a;\">Mastra</a>\n      </footer>\n    </div>\n\n    <script>\n      (function() {\n        var base = location.origin;\n        document.getElementById('base-url').textContent = base;\n\n        var els = document.querySelectorAll('[data-url]');\n        for (var i = 0; i < els.length; i++) {\n          els[i].textContent = base + '/' + els[i].getAttribute('data-url');\n        }\n\n        var tpls = document.querySelectorAll('[data-tpl]');\n        for (var i = 0; i < tpls.length; i++) {\n          tpls[i].setAttribute('data-tpl', tpls[i].getAttribute('data-tpl').replace(/<base>/g, base));\n        }\n      })();\n\n      function copyCode(btn) {\n        var pre = btn.closest('.curl-block').querySelector('.curl-code');\n        var text = pre.getAttribute('data-tpl');\n        if (!navigator.clipboard || !navigator.clipboard.writeText) {\n          btn.textContent = 'Unavailable';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n          return;\n        }\n        navigator.clipboard.writeText(text).then(function() {\n          btn.textContent = 'Copied!';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        }).catch(function() {\n          btn.textContent = 'Failed';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        });\n      }\n    </script>\n  </body>\n</html>\n"
+    },
+    {
+      "name": "role_as_get",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "vary": "Origin"
+      },
+      "body": "\n<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Mastra Server</title>\n    <style>\n      * { box-sizing: border-box; }\n\n      body {\n        margin: 0;\n        padding: 0;\n        background-color: #0a0a0a;\n        color: #e4e4e7;\n        font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;\n        min-height: 100vh;\n        line-height: 1.6;\n      }\n\n      .page {\n        max-width: 720px;\n        margin: 0 auto;\n        padding: 3rem 1.5rem 4rem;\n      }\n\n      header {\n        margin-bottom: 2.5rem;\n      }\n\n      header h1 {\n        font-size: 1.75rem;\n        font-weight: 600;\n        margin: 0 0 0.25rem;\n        color: #fff;\n      }\n\n      header p {\n        color: #71717a;\n        font-size: 0.9rem;\n        margin: 0;\n      }\n\n      .status-bar {\n        display: flex;\n        align-items: center;\n        gap: 0.5rem;\n        margin-top: 1rem;\n        font-size: 0.8rem;\n        color: #a1a1aa;\n      }\n\n      .status-dot {\n        width: 8px;\n        height: 8px;\n        border-radius: 50%;\n        background: #22c55e;\n        flex-shrink: 0;\n      }\n\n      section {\n        margin-bottom: 2rem;\n      }\n\n      section h2 {\n        font-size: 0.75rem;\n        font-weight: 600;\n        text-transform: uppercase;\n        letter-spacing: 0.05em;\n        color: #71717a;\n        margin: 0 0 0.75rem;\n      }\n\n      .card {\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .card + .card {\n        margin-top: 0.75rem;\n      }\n\n      .card-row {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.75rem 1rem;\n        gap: 0.75rem;\n      }\n\n      .card-row + .card-row {\n        border-top: 1px solid #27272a;\n      }\n\n      .card-row-left {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        min-width: 0;\n      }\n\n      .method {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.7rem;\n        font-weight: 600;\n        padding: 2px 6px;\n        border-radius: 4px;\n        flex-shrink: 0;\n      }\n\n      .method-get { background: #052e16; color: #4ade80; }\n      .method-post { background: #172554; color: #60a5fa; }\n\n      .endpoint-path {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        color: #d4d4d8;\n        white-space: nowrap;\n        overflow: hidden;\n        text-overflow: ellipsis;\n      }\n\n      .endpoint-desc {\n        font-size: 0.75rem;\n        color: #71717a;\n        flex-shrink: 0;\n      }\n\n      .curl-block {\n        position: relative;\n        background: #111113;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .curl-block + .curl-block {\n        margin-top: 0.75rem;\n      }\n\n      .curl-label {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.5rem 1rem;\n        border-bottom: 1px solid #27272a;\n        font-size: 0.75rem;\n        color: #a1a1aa;\n      }\n\n      .copy-btn {\n        background: none;\n        border: 1px solid #3f3f46;\n        border-radius: 4px;\n        color: #a1a1aa;\n        font-size: 0.7rem;\n        padding: 2px 8px;\n        cursor: pointer;\n        font-family: inherit;\n        transition: all 0.15s;\n      }\n\n      .copy-btn:hover {\n        background: #27272a;\n        color: #e4e4e7;\n      }\n\n      .curl-code {\n        padding: 0.75rem 1rem;\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        line-height: 1.5;\n        color: #d4d4d8;\n        overflow-x: auto;\n        white-space: pre;\n        margin: 0;\n      }\n\n      .curl-code .c-cmd { color: #a78bfa; }\n      .curl-code .c-flag { color: #60a5fa; }\n      .curl-code .c-url { color: #fbbf24; }\n      .curl-code .c-str { color: #4ade80; }\n\n      .links-grid {\n        display: grid;\n        grid-template-columns: 1fr 1fr;\n        gap: 0.75rem;\n      }\n\n      .link-card {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        padding: 0.875rem 1rem;\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        color: #d4d4d8;\n        text-decoration: none;\n        font-size: 0.85rem;\n        transition: all 0.15s;\n      }\n\n      .link-card:hover {\n        background: #1f1f23;\n        border-color: #3f3f46;\n        color: #fff;\n      }\n\n      .link-icon {\n        flex-shrink: 0;\n        width: 18px;\n        height: 18px;\n        color: #71717a;\n      }\n\n      .link-card:hover .link-icon { color: #a1a1aa; }\n\n      footer {\n        margin-top: 3rem;\n        padding-top: 1.5rem;\n        border-top: 1px solid #1c1c1f;\n        font-size: 0.75rem;\n        color: #52525b;\n      }\n\n      @media (max-width: 480px) {\n        .page { padding: 2rem 1rem 3rem; }\n        header h1 { font-size: 1.5rem; }\n        .links-grid { grid-template-columns: 1fr; }\n        .endpoint-desc { display: none; }\n      }\n    </style>\n  </head>\n  <body>\n    <div class=\"page\">\n      <header>\n        <h1>Mastra Server</h1>\n        <p>Your server is running. Use the endpoints below to get started.</p>\n        <div class=\"status-bar\">\n          <span class=\"status-dot\"></span>\n          <span id=\"base-url\"></span>\n        </div>\n      </header>\n\n      <section>\n        <h2>Quick Start</h2>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Check server health</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/health\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"health\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>List your agents</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/api/agents\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"api/agents\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Chat with an agent</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -X POST <base>/api/agents/:agent-id/generate -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/generate\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Stream an agent response</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -N -X POST <base>/api/agents/:agent-id/stream -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-N -X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/stream\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n      </section>\n\n      <section>\n        <h2>API Endpoints</h2>\n        <div class=\"card\">\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/agents</span>\n            </div>\n            <span class=\"endpoint-desc\">List all agents</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/generate</span>\n            </div>\n            <span class=\"endpoint-desc\">Generate a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/stream</span>\n            </div>\n            <span class=\"endpoint-desc\">Stream a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/workflows</span>\n            </div>\n            <span class=\"endpoint-desc\">List all workflows</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/workflows/:id/start</span>\n            </div>\n            <span class=\"endpoint-desc\">Run a workflow</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/tools</span>\n            </div>\n            <span class=\"endpoint-desc\">List all tools</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/tools/:id/execute</span>\n            </div>\n            <span class=\"endpoint-desc\">Execute a tool</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/memory/threads</span>\n            </div>\n            <span class=\"endpoint-desc\">List memory threads</span>\n          </div>\n        </div>\n      </section>\n\n      <section>\n        <h2>Resources</h2>\n        <div class=\"links-grid\">\n          <a href=\"https://mastra.ai/docs\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>\n            Documentation\n          </a>\n          <a href=\"https://mastra.ai/docs/server-db/custom-api-routes\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 18l6-6-6-6\"/><path d=\"M8 6l-6 6 6 6\"/></svg>\n            Custom API Routes\n          </a>\n          <a href=\"https://mastra.ai/docs/agents/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 1v4m0 14v4m-7.8-15.4 2.8 2.8m9.6 9.6 2.8 2.8M1 12h4m14 0h4M4.2 19.8l2.8-2.8m9.6-9.6 2.8-2.8\"/></svg>\n            Agents Guide\n          </a>\n          <a href=\"https://mastra.ai/docs/workflows/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 3 21 3 21 8\"/><line x1=\"4\" y1=\"20\" x2=\"21\" y2=\"3\"/><polyline points=\"21 16 21 21 16 21\"/><line x1=\"15\" y1=\"15\" x2=\"21\" y2=\"21\"/><line x1=\"4\" y1=\"4\" x2=\"9\" y2=\"9\"/></svg>\n            Workflows Guide\n          </a>\n        </div>\n      </section>\n\n      <footer>\n        Powered by <a href=\"https://mastra.ai\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#71717a;\">Mastra</a>\n      </footer>\n    </div>\n\n    <script>\n      (function() {\n        var base = location.origin;\n        document.getElementById('base-url').textContent = base;\n\n        var els = document.querySelectorAll('[data-url]');\n        for (var i = 0; i < els.length; i++) {\n          els[i].textContent = base + '/' + els[i].getAttribute('data-url');\n        }\n\n        var tpls = document.querySelectorAll('[data-tpl]');\n        for (var i = 0; i < tpls.length; i++) {\n          tpls[i].setAttribute('data-tpl', tpls[i].getAttribute('data-tpl').replace(/<base>/g, base));\n        }\n      })();\n\n      function copyCode(btn) {\n        var pre = btn.closest('.curl-block').querySelector('.curl-code');\n        var text = pre.getAttribute('data-tpl');\n        if (!navigator.clipboard || !navigator.clipboard.writeText) {\n          btn.textContent = 'Unavailable';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n          return;\n        }\n        navigator.clipboard.writeText(text).then(function() {\n          btn.textContent = 'Copied!';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        }).catch(function() {\n          btn.textContent = 'Failed';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        });\n      }\n    </script>\n  </body>\n</html>\n"
+    },
+    {
+      "name": "thresholds_as_get",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "vary": "Origin"
+      },
+      "body": "\n<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Mastra Server</title>\n    <style>\n      * { box-sizing: border-box; }\n\n      body {\n        margin: 0;\n        padding: 0;\n        background-color: #0a0a0a;\n        color: #e4e4e7;\n        font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;\n        min-height: 100vh;\n        line-height: 1.6;\n      }\n\n      .page {\n        max-width: 720px;\n        margin: 0 auto;\n        padding: 3rem 1.5rem 4rem;\n      }\n\n      header {\n        margin-bottom: 2.5rem;\n      }\n\n      header h1 {\n        font-size: 1.75rem;\n        font-weight: 600;\n        margin: 0 0 0.25rem;\n        color: #fff;\n      }\n\n      header p {\n        color: #71717a;\n        font-size: 0.9rem;\n        margin: 0;\n      }\n\n      .status-bar {\n        display: flex;\n        align-items: center;\n        gap: 0.5rem;\n        margin-top: 1rem;\n        font-size: 0.8rem;\n        color: #a1a1aa;\n      }\n\n      .status-dot {\n        width: 8px;\n        height: 8px;\n        border-radius: 50%;\n        background: #22c55e;\n        flex-shrink: 0;\n      }\n\n      section {\n        margin-bottom: 2rem;\n      }\n\n      section h2 {\n        font-size: 0.75rem;\n        font-weight: 600;\n        text-transform: uppercase;\n        letter-spacing: 0.05em;\n        color: #71717a;\n        margin: 0 0 0.75rem;\n      }\n\n      .card {\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .card + .card {\n        margin-top: 0.75rem;\n      }\n\n      .card-row {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.75rem 1rem;\n        gap: 0.75rem;\n      }\n\n      .card-row + .card-row {\n        border-top: 1px solid #27272a;\n      }\n\n      .card-row-left {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        min-width: 0;\n      }\n\n      .method {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.7rem;\n        font-weight: 600;\n        padding: 2px 6px;\n        border-radius: 4px;\n        flex-shrink: 0;\n      }\n\n      .method-get { background: #052e16; color: #4ade80; }\n      .method-post { background: #172554; color: #60a5fa; }\n\n      .endpoint-path {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        color: #d4d4d8;\n        white-space: nowrap;\n        overflow: hidden;\n        text-overflow: ellipsis;\n      }\n\n      .endpoint-desc {\n        font-size: 0.75rem;\n        color: #71717a;\n        flex-shrink: 0;\n      }\n\n      .curl-block {\n        position: relative;\n        background: #111113;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .curl-block + .curl-block {\n        margin-top: 0.75rem;\n      }\n\n      .curl-label {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.5rem 1rem;\n        border-bottom: 1px solid #27272a;\n        font-size: 0.75rem;\n        color: #a1a1aa;\n      }\n\n      .copy-btn {\n        background: none;\n        border: 1px solid #3f3f46;\n        border-radius: 4px;\n        color: #a1a1aa;\n        font-size: 0.7rem;\n        padding: 2px 8px;\n        cursor: pointer;\n        font-family: inherit;\n        transition: all 0.15s;\n      }\n\n      .copy-btn:hover {\n        background: #27272a;\n        color: #e4e4e7;\n      }\n\n      .curl-code {\n        padding: 0.75rem 1rem;\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        line-height: 1.5;\n        color: #d4d4d8;\n        overflow-x: auto;\n        white-space: pre;\n        margin: 0;\n      }\n\n      .curl-code .c-cmd { color: #a78bfa; }\n      .curl-code .c-flag { color: #60a5fa; }\n      .curl-code .c-url { color: #fbbf24; }\n      .curl-code .c-str { color: #4ade80; }\n\n      .links-grid {\n        display: grid;\n        grid-template-columns: 1fr 1fr;\n        gap: 0.75rem;\n      }\n\n      .link-card {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        padding: 0.875rem 1rem;\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        color: #d4d4d8;\n        text-decoration: none;\n        font-size: 0.85rem;\n        transition: all 0.15s;\n      }\n\n      .link-card:hover {\n        background: #1f1f23;\n        border-color: #3f3f46;\n        color: #fff;\n      }\n\n      .link-icon {\n        flex-shrink: 0;\n        width: 18px;\n        height: 18px;\n        color: #71717a;\n      }\n\n      .link-card:hover .link-icon { color: #a1a1aa; }\n\n      footer {\n        margin-top: 3rem;\n        padding-top: 1.5rem;\n        border-top: 1px solid #1c1c1f;\n        font-size: 0.75rem;\n        color: #52525b;\n      }\n\n      @media (max-width: 480px) {\n        .page { padding: 2rem 1rem 3rem; }\n        header h1 { font-size: 1.5rem; }\n        .links-grid { grid-template-columns: 1fr; }\n        .endpoint-desc { display: none; }\n      }\n    </style>\n  </head>\n  <body>\n    <div class=\"page\">\n      <header>\n        <h1>Mastra Server</h1>\n        <p>Your server is running. Use the endpoints below to get started.</p>\n        <div class=\"status-bar\">\n          <span class=\"status-dot\"></span>\n          <span id=\"base-url\"></span>\n        </div>\n      </header>\n\n      <section>\n        <h2>Quick Start</h2>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Check server health</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/health\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"health\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>List your agents</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/api/agents\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"api/agents\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Chat with an agent</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -X POST <base>/api/agents/:agent-id/generate -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/generate\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Stream an agent response</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -N -X POST <base>/api/agents/:agent-id/stream -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-N -X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/stream\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n      </section>\n\n      <section>\n        <h2>API Endpoints</h2>\n        <div class=\"card\">\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/agents</span>\n            </div>\n            <span class=\"endpoint-desc\">List all agents</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/generate</span>\n            </div>\n            <span class=\"endpoint-desc\">Generate a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/stream</span>\n            </div>\n            <span class=\"endpoint-desc\">Stream a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/workflows</span>\n            </div>\n            <span class=\"endpoint-desc\">List all workflows</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/workflows/:id/start</span>\n            </div>\n            <span class=\"endpoint-desc\">Run a workflow</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/tools</span>\n            </div>\n            <span class=\"endpoint-desc\">List all tools</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/tools/:id/execute</span>\n            </div>\n            <span class=\"endpoint-desc\">Execute a tool</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/memory/threads</span>\n            </div>\n            <span class=\"endpoint-desc\">List memory threads</span>\n          </div>\n        </div>\n      </section>\n\n      <section>\n        <h2>Resources</h2>\n        <div class=\"links-grid\">\n          <a href=\"https://mastra.ai/docs\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>\n            Documentation\n          </a>\n          <a href=\"https://mastra.ai/docs/server-db/custom-api-routes\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 18l6-6-6-6\"/><path d=\"M8 6l-6 6 6 6\"/></svg>\n            Custom API Routes\n          </a>\n          <a href=\"https://mastra.ai/docs/agents/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 1v4m0 14v4m-7.8-15.4 2.8 2.8m9.6 9.6 2.8 2.8M1 12h4m14 0h4M4.2 19.8l2.8-2.8m9.6-9.6 2.8-2.8\"/></svg>\n            Agents Guide\n          </a>\n          <a href=\"https://mastra.ai/docs/workflows/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 3 21 3 21 8\"/><line x1=\"4\" y1=\"20\" x2=\"21\" y2=\"3\"/><polyline points=\"21 16 21 21 16 21\"/><line x1=\"15\" y1=\"15\" x2=\"21\" y2=\"21\"/><line x1=\"4\" y1=\"4\" x2=\"9\" y2=\"9\"/></svg>\n            Workflows Guide\n          </a>\n        </div>\n      </section>\n\n      <footer>\n        Powered by <a href=\"https://mastra.ai\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#71717a;\">Mastra</a>\n      </footer>\n    </div>\n\n    <script>\n      (function() {\n        var base = location.origin;\n        document.getElementById('base-url').textContent = base;\n\n        var els = document.querySelectorAll('[data-url]');\n        for (var i = 0; i < els.length; i++) {\n          els[i].textContent = base + '/' + els[i].getAttribute('data-url');\n        }\n\n        var tpls = document.querySelectorAll('[data-tpl]');\n        for (var i = 0; i < tpls.length; i++) {\n          tpls[i].setAttribute('data-tpl', tpls[i].getAttribute('data-tpl').replace(/<base>/g, base));\n        }\n      })();\n\n      function copyCode(btn) {\n        var pre = btn.closest('.curl-block').querySelector('.curl-code');\n        var text = pre.getAttribute('data-tpl');\n        if (!navigator.clipboard || !navigator.clipboard.writeText) {\n          btn.textContent = 'Unavailable';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n          return;\n        }\n        navigator.clipboard.writeText(text).then(function() {\n          btn.textContent = 'Copied!';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        }).catch(function() {\n          btn.textContent = 'Failed';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        });\n      }\n    </script>\n  </body>\n</html>\n"
+    },
+    {
+      "name": "observe_attachments_as_get",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "vary": "Origin"
+      },
+      "body": "\n<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Mastra Server</title>\n    <style>\n      * { box-sizing: border-box; }\n\n      body {\n        margin: 0;\n        padding: 0;\n        background-color: #0a0a0a;\n        color: #e4e4e7;\n        font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;\n        min-height: 100vh;\n        line-height: 1.6;\n      }\n\n      .page {\n        max-width: 720px;\n        margin: 0 auto;\n        padding: 3rem 1.5rem 4rem;\n      }\n\n      header {\n        margin-bottom: 2.5rem;\n      }\n\n      header h1 {\n        font-size: 1.75rem;\n        font-weight: 600;\n        margin: 0 0 0.25rem;\n        color: #fff;\n      }\n\n      header p {\n        color: #71717a;\n        font-size: 0.9rem;\n        margin: 0;\n      }\n\n      .status-bar {\n        display: flex;\n        align-items: center;\n        gap: 0.5rem;\n        margin-top: 1rem;\n        font-size: 0.8rem;\n        color: #a1a1aa;\n      }\n\n      .status-dot {\n        width: 8px;\n        height: 8px;\n        border-radius: 50%;\n        background: #22c55e;\n        flex-shrink: 0;\n      }\n\n      section {\n        margin-bottom: 2rem;\n      }\n\n      section h2 {\n        font-size: 0.75rem;\n        font-weight: 600;\n        text-transform: uppercase;\n        letter-spacing: 0.05em;\n        color: #71717a;\n        margin: 0 0 0.75rem;\n      }\n\n      .card {\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .card + .card {\n        margin-top: 0.75rem;\n      }\n\n      .card-row {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.75rem 1rem;\n        gap: 0.75rem;\n      }\n\n      .card-row + .card-row {\n        border-top: 1px solid #27272a;\n      }\n\n      .card-row-left {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        min-width: 0;\n      }\n\n      .method {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.7rem;\n        font-weight: 600;\n        padding: 2px 6px;\n        border-radius: 4px;\n        flex-shrink: 0;\n      }\n\n      .method-get { background: #052e16; color: #4ade80; }\n      .method-post { background: #172554; color: #60a5fa; }\n\n      .endpoint-path {\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        color: #d4d4d8;\n        white-space: nowrap;\n        overflow: hidden;\n        text-overflow: ellipsis;\n      }\n\n      .endpoint-desc {\n        font-size: 0.75rem;\n        color: #71717a;\n        flex-shrink: 0;\n      }\n\n      .curl-block {\n        position: relative;\n        background: #111113;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        overflow: hidden;\n      }\n\n      .curl-block + .curl-block {\n        margin-top: 0.75rem;\n      }\n\n      .curl-label {\n        display: flex;\n        align-items: center;\n        justify-content: space-between;\n        padding: 0.5rem 1rem;\n        border-bottom: 1px solid #27272a;\n        font-size: 0.75rem;\n        color: #a1a1aa;\n      }\n\n      .copy-btn {\n        background: none;\n        border: 1px solid #3f3f46;\n        border-radius: 4px;\n        color: #a1a1aa;\n        font-size: 0.7rem;\n        padding: 2px 8px;\n        cursor: pointer;\n        font-family: inherit;\n        transition: all 0.15s;\n      }\n\n      .copy-btn:hover {\n        background: #27272a;\n        color: #e4e4e7;\n      }\n\n      .curl-code {\n        padding: 0.75rem 1rem;\n        font-family: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, monospace;\n        font-size: 0.8rem;\n        line-height: 1.5;\n        color: #d4d4d8;\n        overflow-x: auto;\n        white-space: pre;\n        margin: 0;\n      }\n\n      .curl-code .c-cmd { color: #a78bfa; }\n      .curl-code .c-flag { color: #60a5fa; }\n      .curl-code .c-url { color: #fbbf24; }\n      .curl-code .c-str { color: #4ade80; }\n\n      .links-grid {\n        display: grid;\n        grid-template-columns: 1fr 1fr;\n        gap: 0.75rem;\n      }\n\n      .link-card {\n        display: flex;\n        align-items: center;\n        gap: 0.75rem;\n        padding: 0.875rem 1rem;\n        background: #18181b;\n        border: 1px solid #27272a;\n        border-radius: 8px;\n        color: #d4d4d8;\n        text-decoration: none;\n        font-size: 0.85rem;\n        transition: all 0.15s;\n      }\n\n      .link-card:hover {\n        background: #1f1f23;\n        border-color: #3f3f46;\n        color: #fff;\n      }\n\n      .link-icon {\n        flex-shrink: 0;\n        width: 18px;\n        height: 18px;\n        color: #71717a;\n      }\n\n      .link-card:hover .link-icon { color: #a1a1aa; }\n\n      footer {\n        margin-top: 3rem;\n        padding-top: 1.5rem;\n        border-top: 1px solid #1c1c1f;\n        font-size: 0.75rem;\n        color: #52525b;\n      }\n\n      @media (max-width: 480px) {\n        .page { padding: 2rem 1rem 3rem; }\n        header h1 { font-size: 1.5rem; }\n        .links-grid { grid-template-columns: 1fr; }\n        .endpoint-desc { display: none; }\n      }\n    </style>\n  </head>\n  <body>\n    <div class=\"page\">\n      <header>\n        <h1>Mastra Server</h1>\n        <p>Your server is running. Use the endpoints below to get started.</p>\n        <div class=\"status-bar\">\n          <span class=\"status-dot\"></span>\n          <span id=\"base-url\"></span>\n        </div>\n      </header>\n\n      <section>\n        <h2>Quick Start</h2>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Check server health</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/health\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"health\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>List your agents</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl <base>/api/agents\"><span class=\"c-cmd\">curl</span> <span class=\"c-url\" data-url=\"api/agents\"></span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Chat with an agent</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -X POST <base>/api/agents/:agent-id/generate -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/generate\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n\n        <div class=\"curl-block\">\n          <div class=\"curl-label\">\n            <span>Stream an agent response</span>\n            <button class=\"copy-btn\" onclick=\"copyCode(this)\">Copy</button>\n          </div>\n          <pre class=\"curl-code\" data-tpl=\"curl -N -X POST <base>/api/agents/:agent-id/stream -H 'Content-Type: application/json' -d '{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello&quot;}]}'\"><span class=\"c-cmd\">curl</span> <span class=\"c-flag\">-N -X POST</span> <span class=\"c-url\" data-url=\"api/agents/:agent-id/stream\"></span> \\\n  <span class=\"c-flag\">-H</span> <span class=\"c-str\">'Content-Type: application/json'</span> \\\n  <span class=\"c-flag\">-d</span> <span class=\"c-str\">'{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'</span></pre>\n        </div>\n      </section>\n\n      <section>\n        <h2>API Endpoints</h2>\n        <div class=\"card\">\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/agents</span>\n            </div>\n            <span class=\"endpoint-desc\">List all agents</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/generate</span>\n            </div>\n            <span class=\"endpoint-desc\">Generate a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/agents/:id/stream</span>\n            </div>\n            <span class=\"endpoint-desc\">Stream a response</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/workflows</span>\n            </div>\n            <span class=\"endpoint-desc\">List all workflows</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/workflows/:id/start</span>\n            </div>\n            <span class=\"endpoint-desc\">Run a workflow</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/tools</span>\n            </div>\n            <span class=\"endpoint-desc\">List all tools</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-post\">POST</span>\n              <span class=\"endpoint-path\">/api/tools/:id/execute</span>\n            </div>\n            <span class=\"endpoint-desc\">Execute a tool</span>\n          </div>\n          <div class=\"card-row\">\n            <div class=\"card-row-left\">\n              <span class=\"method method-get\">GET</span>\n              <span class=\"endpoint-path\">/api/memory/threads</span>\n            </div>\n            <span class=\"endpoint-desc\">List memory threads</span>\n          </div>\n        </div>\n      </section>\n\n      <section>\n        <h2>Resources</h2>\n        <div class=\"links-grid\">\n          <a href=\"https://mastra.ai/docs\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>\n            Documentation\n          </a>\n          <a href=\"https://mastra.ai/docs/server-db/custom-api-routes\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 18l6-6-6-6\"/><path d=\"M8 6l-6 6 6 6\"/></svg>\n            Custom API Routes\n          </a>\n          <a href=\"https://mastra.ai/docs/agents/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 1v4m0 14v4m-7.8-15.4 2.8 2.8m9.6 9.6 2.8 2.8M1 12h4m14 0h4M4.2 19.8l2.8-2.8m9.6-9.6 2.8-2.8\"/></svg>\n            Agents Guide\n          </a>\n          <a href=\"https://mastra.ai/docs/workflows/overview\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"link-card\">\n            <svg class=\"link-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 3 21 3 21 8\"/><line x1=\"4\" y1=\"20\" x2=\"21\" y2=\"3\"/><polyline points=\"21 16 21 21 16 21\"/><line x1=\"15\" y1=\"15\" x2=\"21\" y2=\"21\"/><line x1=\"4\" y1=\"4\" x2=\"9\" y2=\"9\"/></svg>\n            Workflows Guide\n          </a>\n        </div>\n      </section>\n\n      <footer>\n        Powered by <a href=\"https://mastra.ai\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#71717a;\">Mastra</a>\n      </footer>\n    </div>\n\n    <script>\n      (function() {\n        var base = location.origin;\n        document.getElementById('base-url').textContent = base;\n\n        var els = document.querySelectorAll('[data-url]');\n        for (var i = 0; i < els.length; i++) {\n          els[i].textContent = base + '/' + els[i].getAttribute('data-url');\n        }\n\n        var tpls = document.querySelectorAll('[data-tpl]');\n        for (var i = 0; i < tpls.length; i++) {\n          tpls[i].setAttribute('data-tpl', tpls[i].getAttribute('data-tpl').replace(/<base>/g, base));\n        }\n      })();\n\n      function copyCode(btn) {\n        var pre = btn.closest('.curl-block').querySelector('.curl-code');\n        var text = pre.getAttribute('data-tpl');\n        if (!navigator.clipboard || !navigator.clipboard.writeText) {\n          btn.textContent = 'Unavailable';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n          return;\n        }\n        navigator.clipboard.writeText(text).then(function() {\n          btn.textContent = 'Copied!';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        }).catch(function() {\n          btn.textContent = 'Failed';\n          setTimeout(function() { btn.textContent = 'Copy'; }, 1500);\n        });\n      }\n    </script>\n  </body>\n</html>\n"
+    },
+    {
+      "name": "unknown_role_put",
+      "status": 400,
+      "body": {
+        "error": "Unknown OM role \"manager\""
+      }
+    },
+    {
+      "name": "unknown_role_empty_put",
+      "status": 404,
+      "body": "404 Not Found"
+    },
+    {
+      "name": "unknown_role_encoded_put",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/x",
+            "effectiveModelId": "synthetic/x",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/x",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "invalid_json_role",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "invalid_json_thresholds",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "invalid_json_attachments",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "empty_body_role",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "empty_body_thresholds",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "empty_body_attachments",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "null_body_role",
+      "status": 500,
+      "body": {
+        "error": "internal_error",
+        "message": "Cannot read properties of null (reading 'sessionId')"
+      }
+    },
+    {
+      "name": "array_body_thresholds",
+      "status": 400,
+      "body": {
+        "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+      }
+    },
+    {
+      "name": "null_body_thresholds",
+      "status": 500,
+      "body": {
+        "error": "internal_error",
+        "message": "Cannot read properties of null (reading 'sessionId')"
+      }
+    },
+    {
+      "name": "null_body_attachments",
+      "status": 500,
+      "body": {
+        "error": "internal_error",
+        "message": "Cannot read properties of null (reading 'sessionId')"
+      }
+    },
+    {
+      "name": "array_body_attachments",
+      "status": 400,
+      "body": {
+        "error": "value must be 'auto', true, or false"
+      }
+    },
+    {
+      "name": "array_body_role",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: modelId"
+      }
+    },
+    {
+      "name": "string_body_role",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: modelId"
+      }
+    },
+    {
+      "name": "string_body_thresholds",
+      "status": 400,
+      "body": {
+        "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+      }
+    },
+    {
+      "name": "string_body_attachments",
+      "status": 400,
+      "body": {
+        "error": "value must be 'auto', true, or false"
+      }
+    },
+    {
+      "name": "number_body_attachments",
+      "status": 400,
+      "body": {
+        "error": "value must be 'auto', true, or false"
+      }
+    },
+    {
+      "name": "bom_body_role",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/bom-model",
+            "effectiveModelId": "synthetic/bom-model",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/bom-model",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "float_below_minimum",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/bom-model",
+            "effectiveModelId": "synthetic/bom-model",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/bom-model",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "huge_threshold",
+      "status": 500,
+      "body": {
+        "error": "value \"2147483648\" is out of range for type integer"
+      }
+    },
+    {
+      "name": "negative_zero",
+      "status": 400,
+      "body": {
+        "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+      }
+    },
+    {
+      "name": "text_content_type_role",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-b",
+            "effectiveModelId": "synthetic/observer-b",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-b",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "after_text_content_type_role",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-b",
+            "effectiveModelId": "synthetic/observer-b",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-b",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    },
+    {
+      "name": "missing_model_id",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: modelId"
+      }
+    },
+    {
+      "name": "blank_model_id",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: modelId"
+      }
+    },
+    {
+      "name": "number_model_id",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: modelId"
+      }
+    },
+    {
+      "name": "negative_thresholds",
+      "status": 400,
+      "body": {
+        "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+      }
+    },
+    {
+      "name": "zero_thresholds",
+      "status": 400,
+      "body": {
+        "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+      }
+    },
+    {
+      "name": "below_minimum_thresholds",
+      "status": 400,
+      "body": {
+        "error": "observationThreshold must be greater than 2000 tokens"
+      }
+    },
+    {
+      "name": "string_thresholds",
+      "status": 400,
+      "body": {
+        "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+      }
+    },
+    {
+      "name": "missing_thresholds",
+      "status": 400,
+      "body": {
+        "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+      }
+    },
+    {
+      "name": "nan_thresholds",
+      "status": 500,
+      "body": {
+        "error": "invalid input syntax for type integer: \"Infinity\""
+      }
+    },
+    {
+      "name": "bad_attachments_value",
+      "status": 400,
+      "body": {
+        "error": "value must be 'auto', true, or false"
+      }
+    },
+    {
+      "name": "missing_attachments_value",
+      "status": 400,
+      "body": {
+        "error": "value must be 'auto', true, or false"
+      }
+    },
+    {
+      "name": "null_attachments_value",
+      "status": 400,
+      "body": {
+        "error": "value must be 'auto', true, or false"
+      }
+    },
+    {
+      "name": "numeric_attachments_value",
+      "status": 400,
+      "body": {
+        "error": "value must be 'auto', true, or false"
+      }
+    },
+    {
+      "name": "post_not_registered",
+      "status": 404,
+      "body": "404 Not Found"
+    },
+    {
+      "name": "final_state",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "config": {
+          "observer": {
+            "model": "synthetic/observer-b",
+            "effectiveModelId": "synthetic/observer-b",
+            "effectiveModelSource": "explicit",
+            "providerStatus": "unavailable"
+          },
+          "reflector": {
+            "model": "auto",
+            "effectiveModelId": "openai/gpt-6-luna",
+            "effectiveModelSource": "configured-default",
+            "providerStatus": "unavailable"
+          },
+          "observerModelId": "synthetic/observer-b",
+          "reflectorModelId": "openai/gpt-6-luna",
+          "observationThreshold": 2001,
+          "reflectionThreshold": 1,
+          "observeAttachments": "auto"
+        }
+      }
+    }
+  ],
+  "before": {
+    "settings": [
+      {
+        "org": "local",
+        "user": "factory-project:7d0f0000-0000-4000-8000-000000000001",
+        "observer": "synthetic/project-observer",
+        "reflector": null,
+        "observation": 7777,
+        "reflection": 8888,
+        "attachments": "on"
+      }
+    ]
+  },
+  "after": {
+    "settings": [
+      {
+        "org": "local",
+        "user": "factory-project:7d0f0000-0000-4000-8000-000000000001",
+        "observer": "synthetic/project-observer-b",
+        "reflector": null,
+        "observation": 7777,
+        "reflection": 8888,
+        "attachments": "on"
+      },
+      {
+        "org": "local",
+        "user": "factory-project:7d0f0000-0000-4000-8000-000000000002",
+        "observer": null,
+        "reflector": "synthetic/org-reflector",
+        "observation": null,
+        "reflection": null,
+        "attachments": false
+      },
+      {
+        "org": "local",
+        "user": "local",
+        "observer": "synthetic/observer-b",
+        "reflector": null,
+        "observation": 2001,
+        "reflection": 1,
+        "attachments": "auto"
+      }
+    ]
+  }
+}
