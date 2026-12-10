@@ -50,6 +50,7 @@ mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/logs" "$run_root
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
+rustc --edition=2024 "$repo/rust/parity/jira-platform-connect-fixture.rs" -o "$run_root/output/jira-platform-connect-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
 feed_checks_bin=
@@ -225,6 +226,44 @@ run_case() {
     replay-gitlab-status.sh)
       replay_gitlab_recording record-gitlab-status.sh "$script" gitlab-status-oracle \
         "$RUN_ROOT/output/gitlab-status-fixture" "$RUN_ROOT/logs/$key.record.log"
+      ;;
+    replay-integration-readiness-origin.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$PARITY_DIR/integration-readiness-origin-recordings.json"
+      ;;
+    replay-integration-readiness.sh)
+      local recording
+      bash "$PARITY_DIR/record-integration-readiness.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      recording=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      if [[ $recording != "$LAB/integration-readiness-oracle".* || ! -d $recording ]]; then
+        printf 'Could not identify the isolated integration-readiness recording from %s\n' "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      fi
+      bash "$script" "$recording" "$CANDIDATE"
+      ;;
+    replay-github-pat.sh)
+      bash "$PARITY_DIR/record-github-pat.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      local recording
+      recording=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      bash "$script" "$recording" "$CANDIDATE"
+      ;;
+    replay-jira-platform-status.sh)
+      bash "$PARITY_DIR/record-jira-platform-status.sh" "$LAB" "$RECORDER" "$RUN_ROOT/output/jira-platform-connect-fixture" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      local recording
+      recording=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      if [[ $recording != "$LAB/jira-platform-status-oracle".* || ! -d $recording ]]; then
+        printf 'Could not identify the isolated Jira platform status recording from %s\n' "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      fi
+      RECORDER="$RECORDER" bash "$script" "$recording" "$RUN_ROOT/output/jira-platform-connect-fixture" "$CANDIDATE"
       ;;
     replay-gitlab-issue-read.sh)
       bash "$PARITY_DIR/record-gitlab-issue-read.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {

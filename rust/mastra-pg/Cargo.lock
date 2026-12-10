@@ -252,6 +252,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-board-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mastra-contracts",
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-board-workflow"
+version = "0.1.0"
+dependencies = [
+ "factory-board-engine",
+ "mastra-contracts",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -694,6 +715,8 @@ dependencies = [
 name = "mastra-pg"
 version = "0.1.0"
 dependencies = [
+ "factory-board-engine",
+ "factory-board-workflow",
  "icu_collator",
  "icu_provider",
  "icu_provider_blob",
