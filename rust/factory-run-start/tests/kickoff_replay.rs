@@ -11,10 +11,10 @@ use std::task::{Context, Poll, Waker};
 use factory_run_start::StartError;
 use factory_run_start::kickoff::{KickoffRecord, run_kickoff};
 use factory_run_start::request_context::{ContextInput, factory_request_context};
-use factory_run_start::run_watch::{RunWatch, WatchConfig};
+use factory_run_start::run_watch::{self, RunWatch, WatchConfig};
 use factory_run_start::session::{
-    AutoApproving, EndReason, KickoffSignal, RunError, RunHost, SendError, SignalAccepted,
-    SignalAction, WatchEvent,
+    AutoApproving, EndReason, KickoffSignal, RunError, RunHost, SendError, SessionContext,
+    SignalAccepted, SignalAction, WatchEvent,
 };
 use mastra_contracts::factory_dispatch_errors::{
     FailureCode, is_terminal_failure, retry_at_ms, sanitize_dispatch_error,
@@ -137,6 +137,10 @@ fn reply(step: &Value) -> Result<Option<SignalAccepted>, SendError> {
 impl RunHost for ReplayHost {
     fn now_ms(&self) -> i64 {
         self.now
+    }
+
+    fn session_context(&self) -> SessionContext {
+        SessionContext::default()
     }
 
     async fn next_event(&mut self, within_ms: u64) -> Option<WatchEvent> {
@@ -267,7 +271,7 @@ fn auto_approved_tool(input: &Value) -> Option<String> {
 
 /// The recording's `outcome` shape, built from the run's result the way `#dispatchPendingStart`
 /// settles it: a stop completes, a failure records its code, sanitized message, and retry delay.
-fn outcome(result: Result<String, StartError>, attempts: i64) -> Result<Value, String> {
+fn outcome(result: Result<(), StartError>, attempts: i64) -> Result<Value, String> {
     let (code, message) = match result {
         Ok(_) | Err(StartError::Stopped) => return Ok(json!({"outcome": "complete"})),
         Err(StartError::Unknown(message)) => (FailureCode::Unknown, message),
@@ -299,12 +303,15 @@ fn replay(case: &Value) -> Result<(), String> {
         kickoff_key: "k1".into(),
         attempts,
     };
-    let result = run(run_kickoff(
+    let settled = run(run_kickoff(
         &mut host,
         &mut watch,
         &record,
         &request_context(&input["context"]),
+        async |_: &mut ReplayHost, _: &RunWatch, _: &str| Ok(()),
     ));
+    run_watch::close(&mut host, &mut watch);
+    let result = settled.and_then(|settled| settled);
     let actual = json!({"trace": host.trace, "outcome": outcome(result, attempts)?});
     let expected = json!({"trace": case["trace"], "outcome": case["outcome"]});
     if actual == expected {
