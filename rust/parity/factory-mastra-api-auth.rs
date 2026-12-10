@@ -243,6 +243,17 @@ pub(super) async fn current_user(request: Request) -> Response {
 /// The deployer-owned root `/auth/me` endpoint exposes Scarlett's local identity, serialized
 /// in the original's key order.
 pub(super) async fn deployer_current_user(request: Request) -> Response {
+    if !super::factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::OK,
+            json!({
+                "authenticated": false,
+                "user": null,
+                "provider": "local"
+            }),
+            request.headers(),
+        );
+    }
     native_json(
         StatusCode::OK,
         json!({
