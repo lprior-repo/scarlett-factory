@@ -12,14 +12,13 @@
 
 use axum::{
     extract::{Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::StatusCode,
     response::Response,
     routing::{get, Router},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use std::collections::BTreeMap;
 use std::env;
 use std::net::SocketAddr;
 
@@ -39,53 +38,6 @@ fn digest(value: &str) -> String {
     hasher.update(value.as_bytes());
     let result = hasher.finalize();
     hex::encode(result).chars().take(20).collect()
-}
-
-const SECRET_HEADERS: &[&str] = &["authorization", "x-api-key", "x-goog-api-key"];
-
-/// Request headers as `name -> value`, repeated names joined with `, `. Secret values are
-/// logged as a digest so the log keeps the scheme and identity without the secret itself.
-fn logged_headers(headers: &HeaderMap) -> Value {
-    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (name, value) in headers {
-        let raw = value.to_str().unwrap_or("<non-utf8>");
-        let logged = if SECRET_HEADERS.contains(&name.as_str()) {
-            match raw.split_once(' ') {
-                Some((scheme, secret)) => format!("{scheme} sha256:{}", digest(secret)),
-                None => format!("sha256:{}", digest(raw)),
-            }
-        } else {
-            raw.to_owned()
-        };
-        grouped.entry(name.as_str().to_owned()).or_default().push(logged);
-    }
-    Value::Object(
-        grouped
-            .into_iter()
-            .map(|(name, values)| (name, Value::String(values.join(", "))))
-            .collect(),
-    )
-}
-
-/// Prompt markers that make the fake answer with a redirect to the same path under `/redirected`.
-fn redirect_status(body: &Value) -> Option<StatusCode> {
-    let text = body.to_string();
-    if text.contains("[redirect-307]") {
-        Some(StatusCode::TEMPORARY_REDIRECT)
-    } else if text.contains("[redirect-302]") {
-        Some(StatusCode::FOUND)
-    } else {
-        None
-    }
-}
-
-fn redirect_response(status: StatusCode, location: &str) -> Response {
-    let mut response = Response::new(axum::body::Body::empty());
-    *response.status_mut() = status;
-    if let Ok(value) = HeaderValue::from_str(location) {
-        response.headers_mut().insert(header::LOCATION, value);
-    }
-    response
 }
 
 fn canonical_json(value: &Value) -> String {
@@ -468,7 +420,35 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
         }
     }
     sse_event(&mut events, "response.output_item.done", &json!({"type": "response.output_item.done", "output_index": 0, "item": item}));
-    sse_event(&mut events, terminal, &json!({"type": terminal, "sequence_number": 9, "response": full}));
+    let frame = match text {
+        "oracle:[stream-failed-type-only]" | "oracle:[stream-error-type-only]" =>
+            Some(json!({"type":"invalid_request_error","message":"Typed provider failure"})),
+        "oracle:[stream-failed-numeric-code]" | "oracle:[stream-error-numeric-code]" =>
+            Some(json!({"type":"invalid_request_error","code":409,"message":"Numeric provider failure"})),
+        "oracle:[stream-failed-code-and-type]" | "oracle:[stream-error-code-and-type]" =>
+            Some(json!({"type":"invalid_request_error","code":"overloaded","message":"Conflicting provider failure","unknown":"must not leak"})),
+        "oracle:[stream-failed-missing-message]" =>
+            Some(json!({"code":"invalid_request_error"})),
+        "oracle:[stream-error-flat-string-code]" =>
+            Some(json!({"code":"409","message":"Conflict","param":null,"unknown":"must not leak"})),
+        _ => None,
+    };
+    let frame = match frame {
+        Some(mut error) if text == "oracle:[stream-error-flat-string-code]" => {
+            error["type"] = json!("error");
+            error["sequence_number"] = json!(9);
+            error
+        }
+        Some(error) if text.starts_with("oracle:[stream-error-") =>
+            json!({"type":"error","sequence_number":9,"error":error}),
+        Some(error) => {
+            full["status"] = json!("failed");
+            full["error"] = error;
+            json!({"type":"response.failed","sequence_number":9,"response":full})
+        }
+        None => json!({"type":terminal,"sequence_number":9,"response":full}),
+    };
+    sse_event(&mut events, frame["type"].as_str().unwrap_or(terminal), &frame);
     events.push_str("data: [DONE]\n\n");
     events
 }
@@ -500,11 +480,9 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
 }
 
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
-    let method = request.method().clone();
-    let headers = logged_headers(request.headers());
-    let path = request.uri().path().to_string();
+    let (head, request_body) = request.into_parts();
 
-    let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
+    let body_bytes = match axum::body::to_bytes(request_body, MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return json_response(StatusCode::BAD_REQUEST, json!({"error": "request body exceeds fake provider limit"}));
@@ -519,16 +497,18 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
         }
     };
 
+    let path = head.uri.path();
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
     if let Some(log_path) = &state.log_path {
         if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(log_path).await {
-            let entry = json!({"method": method.to_string(), "path": path, "headers": headers, "body": body});
+            let user_agent: Vec<_> = head
+                .headers
+                .get_all(axum::http::header::USER_AGENT)
+                .iter()
+                .map(|value| value.as_bytes())
+                .collect();
+            let entry = json!({"method": head.method.as_str(), "path": path, "body": body, "userAgent": user_agent});
             let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
-        }
-    }
-    if let Some(status) = redirect_status(&body) {
-        if !path.starts_with("/redirected/") {
-            return redirect_response(status, &format!("/redirected{path}"));
         }
     }
 

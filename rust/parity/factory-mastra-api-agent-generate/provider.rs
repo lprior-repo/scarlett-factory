@@ -1,13 +1,20 @@
 //! Provider dispatch: loopback-only base URLs and the upstream HTTP call, through Rig's transport.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::{RawReply, RigHttp};
 use serde_json::Value;
 
-const OPENAI_USER_AGENT: &str =
-    "mastra/1.87.0-alpha.12 ai-sdk-openai/4.0.106 ai-sdk-provider-utils/5.0.81 node.js/24";
+const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
+
+// Use the replaced Node runtime's major without requiring Node on the native server.
+static NODE_MAJOR: LazyLock<u16> = LazyLock::new(|| {
+    std::env::var("SCARLETT_MASTRA_NODE_MAJOR")
+        .ok()
+        .and_then(|major| major.parse().ok())
+        .unwrap_or(24)
+});
 
 #[derive(Clone, Copy)]
 pub(super) enum Provider {
@@ -23,20 +30,24 @@ impl Provider {
         }
     }
 
+    fn user_agent(self) -> String {
+        let node = *NODE_MAJOR;
+        match self {
+            Self::OpenAi => format!(
+                "{MASTRA_USER_AGENT} ai-sdk-openai/4.0.106 ai-sdk-provider-utils/5.0.81 node.js/{node}"
+            ),
+            Self::Anthropic => format!(
+                "{MASTRA_USER_AGENT} ai-sdk/anthropic/3.0.137 ai-sdk/provider-utils/4.0.67 runtime/node.js/{node}"
+            ),
+        }
+    }
+
     pub(super) fn api_key(self) -> String {
         let key_var = match self {
             Self::OpenAi => "OPENAI_API_KEY",
             Self::Anthropic => "ANTHROPIC_API_KEY",
         };
         std::env::var(key_var).unwrap_or_default()
-    }
-
-    fn configured_base(self) -> Option<String> {
-        provider_base(&std::env::var(self.base_var()).unwrap_or_default())
-    }
-
-    pub(super) fn reachable(self) -> bool {
-        self.configured_base().is_some()
     }
 }
 
@@ -72,11 +83,9 @@ pub(super) fn provider_http(
     provider: Provider,
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {
-    let base = provider.configured_base()?;
-    if matches!(provider, Provider::OpenAi) {
-        wire.headers
-            .insert("user-agent".to_owned(), OPENAI_USER_AGENT.to_owned());
-    }
+    let base = provider_base(&std::env::var(provider.base_var()).unwrap_or_default())?;
+    wire.headers
+        .insert("user-agent".to_owned(), provider.user_agent());
     // The configured base already names the API version root (`.../v1`); Rig's wire paths
     // carry that `/v1` themselves, so the root-relative path drops it.
     if let Some(rest) = wire.path.strip_prefix("/v1").map(str::to_owned) {

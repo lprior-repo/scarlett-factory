@@ -1,16 +1,17 @@
 //! Drive Rig's incremental SSE framer and provider decoders at the HTTP edge.
 //! Only the projection from provider events to the Mastra public stream lives here.
 
-use std::{fmt::Write, ops::ControlFlow, sync::LazyLock};
+use std::{ops::ControlFlow, sync::LazyLock};
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use factory_turn::{
     provider::WireRequest,
-    rig_http::{BodyStream, RigHttp},
+    rig_http::{BodyStream, RigHttp, StreamReply},
 };
 use futures_util::{StreamExt, future, stream};
+use mastra_contracts::js_json::write_js_value;
 use rig_core::http_client::framing::SseFramer;
 use rig_core::providers::anthropic::{streaming::MessagesDecoder, wire::Quirks};
 use rig_core::providers::openai::responses_api::streaming::{
@@ -165,8 +166,9 @@ impl Projection {
 }
 
 fn event(out: &mut String, data: Value) {
-    // Formatting a serde_json::Value into an in-memory String cannot fail.
-    let _: std::fmt::Result = write!(out, "data: {data}\n\n");
+    out.push_str("data: ");
+    write_js_value(&data, out);
+    out.push_str("\n\n");
 }
 
 fn with_item(out: &mut String, provider: Provider, kind: &str, mut payload: Value, id: &str) {
@@ -255,22 +257,31 @@ impl ResponsesState {
                     projection.finish(out, frame["response"].take(), "");
                     return ControlFlow::Break(End::Complete);
                 }
-                "response.failed" if frame["response"].is_object() => {
-                    projection.start(out);
-                    projection.end_text(out);
-                    return ControlFlow::Break(End::OpenAiFailed(FailedEvent::from_frame(&frame)));
-                }
-                "response.completed" | "response.incomplete" | "response.failed" => {
+                "response.failed" => return Self::terminal(projection, out, frame),
+                "response.completed" | "response.incomplete" => {
                     return invalid();
                 }
                 _ => {}
             },
-            WireEvent::Known(ResponsesEvent::Failure(_) | ResponsesEvent::Sentinel) => {
-                return invalid();
+            WireEvent::Known(ResponsesEvent::Failure(data)) => {
+                let Ok(frame) = serde_json::from_str::<Value>(&data) else {
+                    return invalid();
+                };
+                if frame["type"] != "error" {
+                    return invalid();
+                }
+                return Self::terminal(projection, out, frame);
             }
+            WireEvent::Known(ResponsesEvent::Sentinel) => return invalid(),
             _ => {}
         }
         ControlFlow::Continue(())
+    }
+
+    fn terminal(projection: &mut Projection, out: &mut String, frame: Value) -> Progress {
+        projection.start(out);
+        projection.end_text(out);
+        ControlFlow::Break(End::OpenAiFailed(FailedEvent::from_frame(frame)))
     }
 }
 
@@ -364,22 +375,8 @@ struct Relay {
 impl Relay {
     async fn next(mut self) -> (Result<String, StreamFailure>, Option<Self>) {
         let mut out = String::new();
-        if let Some(retry) = self.retry.as_mut().filter(|retry| retry.pending) {
-            // Dropping the response body also cancels the previous attempt.
-            self.upstream = Box::pin(stream::empty());
-            retry.pending = false;
-            match retry.http.send_stream(&retry.wire).await {
-                Ok(reply) if (200..300).contains(&reply.status) => {
-                    self.upstream = reply.body;
-                    self.projection.ctx.provider_headers = provider_headers(&reply.headers);
-                    self.framer = SseFramer::new();
-                    self.decoder = ProviderDecoder::Responses(ResponsesState::default());
-                    self.projection.step_started = false;
-                }
-                Ok(_) | Err(_) => {
-                    return (self.projection.failure(out, StreamFailure::Transport), None);
-                }
-            }
+        if let Err(error) = self.restart_pending().await {
+            return (self.projection.failure(out, error), None);
         }
         let progress = match self.upstream.next().await {
             Some(Ok(bytes)) => self.feed(&bytes, &mut out),
@@ -397,33 +394,62 @@ impl Relay {
             ControlFlow::Continue(()) => (Ok(out), Some(self)),
             ControlFlow::Break(End::Complete) => (Ok(out), None),
             ControlFlow::Break(End::OpenAiFailed(failure)) => {
-                if let (Some(failure), Some(retry)) = (&failure, &mut self.retry)
-                    && failure.retryable
-                    && retry.remaining > 0
-                {
-                    retry.remaining -= 1;
-                    retry.pending = true;
+                if self.schedule_retry(failure.as_ref()) {
                     return (Ok(out), Some(self));
                 }
-                if let Some(failure) = failure {
-                    event(
-                        &mut out,
-                        json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":failure.payload}),
-                    );
-                }
-                if let ProviderDecoder::Responses(state) = self.decoder {
-                    Projection::finish_step(
-                        &mut out,
-                        failed_stream_payload(
-                            &self.projection.ctx,
-                            &state.response_id,
-                            &state.text,
-                        ),
-                    );
-                }
+                self.finish_openai_failure(&mut out, failure);
                 (Ok(out), None)
             }
             ControlFlow::Break(End::Failure(error)) => (self.projection.failure(out, error), None),
+        }
+    }
+
+    async fn restart_pending(&mut self) -> Result<(), StreamFailure> {
+        let Some(retry) = self.retry.as_mut().filter(|retry| retry.pending) else {
+            return Ok(());
+        };
+        // Dropping the response body also cancels the previous attempt.
+        self.upstream = Box::pin(stream::empty());
+        retry.pending = false;
+        let reply = retry
+            .http
+            .send_stream(&retry.wire)
+            .await
+            .map_err(|_| StreamFailure::Transport)?;
+        if !(200..300).contains(&reply.status) {
+            return Err(StreamFailure::Transport);
+        }
+        self.upstream = reply.body;
+        self.projection.ctx.provider_headers = provider_headers(&reply.headers);
+        self.framer = SseFramer::new();
+        self.decoder = ProviderDecoder::Responses(ResponsesState::default());
+        self.projection.step_started = false;
+        Ok(())
+    }
+
+    fn schedule_retry(&mut self, failure: Option<&FailedEvent>) -> bool {
+        if failure.is_some_and(|failure| failure.retryable)
+            && let Some(retry) = self.retry.as_mut().filter(|retry| retry.remaining > 0)
+        {
+            retry.remaining -= 1;
+            retry.pending = true;
+            return true;
+        }
+        false
+    }
+
+    fn finish_openai_failure(&self, out: &mut String, failure: Option<FailedEvent>) {
+        if let Some(failure) = failure {
+            event(
+                out,
+                json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":failure.payload}),
+            );
+        }
+        if let ProviderDecoder::Responses(state) = &self.decoder {
+            Projection::finish_step(
+                out,
+                failed_stream_payload(&self.projection.ctx, &state.response_id, &state.text),
+            );
         }
     }
 
@@ -439,19 +465,30 @@ impl Relay {
     }
 }
 
-pub(super) async fn relay(
-    provider: Provider,
-    (headers_upstream, upstream): (HeaderMap, BodyStream),
-    agent_id: &str,
-    model_id: &str,
-    turns: &[Turn<'_>],
-    headers: &HeaderMap,
-    retry: Option<(RigHttp, WireRequest)>,
-) -> Response {
+pub(super) struct RelayInput<'a> {
+    pub(super) provider: Provider,
+    pub(super) upstream: StreamReply,
+    pub(super) agent_id: &'a str,
+    pub(super) model_id: &'a str,
+    pub(super) turns: &'a [Turn<'a>],
+    pub(super) headers: &'a HeaderMap,
+    pub(super) retry: Option<(RigHttp, WireRequest)>,
+}
+
+fn start_relay(input: RelayInput<'_>) -> Relay {
+    let RelayInput {
+        provider,
+        upstream: StreamReply { headers, body, .. },
+        agent_id,
+        model_id,
+        turns,
+        retry,
+        ..
+    } = input;
     let now = chrono::Utc::now();
-    let provider_headers = provider_headers(&headers_upstream);
+    let provider_headers = provider_headers(&headers);
     let legacy_anthropic_json = matches!(provider, Provider::Anthropic)
-        && headers_upstream
+        && headers
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| {
@@ -464,8 +501,8 @@ pub(super) async fn relay(
         Provider::OpenAi => ProviderDecoder::Responses(ResponsesState::default()),
         Provider::Anthropic => ProviderDecoder::Messages(AnthropicState::default()),
     };
-    let relay = Relay {
-        upstream,
+    Relay {
+        upstream: body,
         decoder,
         framer: SseFramer::new(),
         projection: Projection {
@@ -489,7 +526,12 @@ pub(super) async fn relay(
             remaining: 2,
             pending: false,
         }),
-    };
+    }
+}
+
+pub(super) async fn relay(input: RelayInput<'_>) -> Response {
+    let headers = input.headers;
+    let relay = start_relay(input);
     let chunks = stream::unfold(
         Some(relay),
         |state| async move { Some(state?.next().await) },
@@ -501,19 +543,12 @@ pub(super) async fn relay(
         })
     });
     let mut chunks = Box::pin(chunks);
-    let first = match chunks.next().await {
-        Some(Ok(chunk)) => chunk,
-        Some(Err(error)) => {
+    let first = match chunks.next().await.unwrap_or(Err(StreamFailure::Invalid)) {
+        Ok(chunk) => chunk,
+        Err(error) => {
             return native_json(
                 StatusCode::BAD_GATEWAY,
                 json!({"error":error.message()}),
-                headers,
-            );
-        }
-        None => {
-            return native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":StreamFailure::Invalid.message()}),
                 headers,
             );
         }

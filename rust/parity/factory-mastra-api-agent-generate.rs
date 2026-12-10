@@ -28,6 +28,8 @@ mod completion;
 mod memory;
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
 mod openai;
+#[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
+mod openai_diagnostic;
 #[path = "factory-mastra-api-agent-generate/provider.rs"]
 mod provider;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
@@ -295,15 +297,15 @@ pub(super) async fn handle(
     if is_stream {
         return match http.send_stream(&wire).await {
             Ok(response) if (200..300).contains(&response.status) => {
-                stream::relay(
+                stream::relay(stream::RelayInput {
                     provider,
-                    (response.headers, response.body),
+                    upstream: response,
                     agent_id,
                     model_id,
-                    &turns,
-                    &headers,
-                    matches!(provider, Provider::OpenAi).then_some((http, wire)),
-                )
+                    turns: &turns,
+                    headers: &headers,
+                    retry: matches!(provider, Provider::OpenAi).then_some((http, wire)),
+                })
                 .await
             }
             Ok(response) => provider_status_error(response.status, &headers),
