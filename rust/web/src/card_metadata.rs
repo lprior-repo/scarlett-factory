@@ -14,6 +14,9 @@
 //! `on_saved` receives the new revision after a successful PATCH so the parent can refresh its
 //! board or activity views.
 
+#[path = "card_metadata_text.rs"]
+mod text;
+
 use dioxus::prelude::*;
 use gloo_net::http::{Request, Response};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -134,12 +137,6 @@ async fn save(
         .map(Saved::Updated)
 }
 
-/// Blank or whitespace-only descriptions normalize to `None`, matching the server.
-fn normalize(description: &str) -> Option<String> {
-    let trimmed = description.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
 fn utf16_len(value: &str) -> usize {
     value.encode_utf16().count()
 }
@@ -165,8 +162,8 @@ impl Draft {
         let Some(base) = base.as_ref() else {
             return false;
         };
-        self.title.read().trim() != base.title
-            || normalize(&self.description.read()) != base.description
+        text::trim(&self.title.read()) != base.title
+            || text::normalize_description(&self.description.read()) != base.description
     }
 
     fn adopt(self, item: Item) {
@@ -256,7 +253,7 @@ pub(super) fn CardMetadataEditor(
         };
         let raw_title = draft.title.peek().clone();
         let raw_description = draft.description.peek().clone();
-        if raw_title.trim().is_empty() {
+        if text::trim(&raw_title).is_empty() {
             notice.set(Some(Notice::Error("Title is required".to_string())));
             return;
         }
@@ -272,8 +269,9 @@ pub(super) fn CardMetadataEditor(
             ))));
             return;
         }
-        let title_patch = Some(raw_title.trim().to_string()).filter(|title| *title != base.title);
-        let new_description = normalize(&raw_description);
+        let title_patch =
+            Some(text::trim(&raw_title).to_string()).filter(|title| *title != base.title);
+        let new_description = text::normalize_description(&raw_description);
         let description_patch =
             (new_description != base.description).then(|| new_description.unwrap_or_default());
         if title_patch.is_none() && description_patch.is_none() {
