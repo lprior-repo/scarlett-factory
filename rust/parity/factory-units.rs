@@ -185,6 +185,8 @@ mod factory_manual_run_preflight;
 mod factory_mastra_api_agent_controller;
 #[path = "factory-mastra-api-agent-generate.rs"]
 mod factory_mastra_api_agent_generate;
+#[path = "factory-mastra-api-agent-subscribe.rs"]
+mod factory_mastra_api_agent_subscribe;
 #[path = "factory-mastra-api-agents.rs"]
 mod factory_mastra_api_agents;
 #[path = "factory-mastra-api-background-tasks.rs"]
