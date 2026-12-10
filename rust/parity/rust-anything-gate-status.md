@@ -227,6 +227,22 @@ The intake cursor decode in `factory_intake_reads.rs` reproduces the original `d
 | `luna-gitlab-webhook-secret-rejects-invalid-token` | 401 `{"error":"unauthorized","message":"Invalid GitLab webhook token"}` | 404 plain | Luna slice: webhook secret not configured in the replay environment |
 | `luna-github-webhook-secret-rejects-invalid-signature` | 401 `{"error":"unauthorized","message":"Invalid GitHub webhook signature"}` | 401 `{"error":"unauthorized","message":"GitHub webhook secret is not configured"}` | Luna slice: webhook secret not configured in the replay environment |
 
+## Dispatcher and intake catalog slice (gap/dispatcher-intake, 2026-12-10)
+
+Measured on the `gap/dispatcher-intake` worktree: local `main` `463a87fb` plus the native dispatcher crate (slice #8, commit `8852404e`). Rust Anything 5.2.0, toolchain 1.97.1. The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). This slice ports the Factory decision dispatcher runtime natively and records the verified native state of the decision lifecycle and intake catalog; no gate configuration was changed.
+
+**Native app replay: PASS, 134/134 cases passed; 0 failed; 0 fallback.**
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (measured at `8852404e`). Node 26.15.0 strips the original `eligibility.ts` natively; a `node@20.20.2` invocation cannot load `.ts` and fails held-out with `ERR_UNKNOWN_FILE_EXTENSION`.
+
+### Slice #8: native dispatcher runtime
+
+`rust/factory-dispatcher` ports `FactoryDecisionDispatcher` from `rules/dispatcher.js`: lease-based claiming (`FOR UPDATE SKIP LOCKED` over `pending`/`retry` due rows or expired `leased` rows), settle fencing on `status='leased' AND lease_owner`, wake coalescing, bounded polling, and expired-lease recovery as a claim predicate rather than a sweeper. Tests (4 pure + 4 PostgreSQL-gated) prove the two-worker race yields exactly one lease, a wake while idle is not lost, kill/restart recovers an expired lease, and full slots block claims until a slot is released.
+
+### Slice #9 + intake catalog: verified native state
+
+The decision routes (approve/dismiss/retry) are native in the base (`rust/parity/factory-router.rs` 1316-1328 → `factory_decision_actions::handle`); `decisions_or_original` and `run_queue_or_original` keep intentional proxy fallbacks (non-GET / non-loopback / NeedsMigration / Err only). `rust/parity/factory-automation-ingress.rs` and `rust/parity/factory-automation-runs.rs` carry no proxy or unimplemented references. The intake catalog's nine proxy references are intentional defensive or fake-provider fallbacks. Decision replays (14 `factory-decisions` tests plus the `mastra-pg` `dispatch_decision_replays_js_capture` SQL-effects replay) match the recorded fixtures.
+
 ## Unit gate checks
 
 20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
