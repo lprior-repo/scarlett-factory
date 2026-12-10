@@ -126,7 +126,7 @@ async fn add_sources_once_in_transaction(
 
 /// Merge `source_ids` into the org's selection for `integration_id`. Sources already selected
 /// while enabled are kept, in order, ahead of the new ones.
-async fn add_sources_in(
+pub(super) async fn add_sources_in(
     conn: &mut PgConnection,
     org_id: &str,
     integration_id: &str,

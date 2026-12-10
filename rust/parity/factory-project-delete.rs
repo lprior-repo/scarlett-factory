@@ -120,7 +120,7 @@ async fn delete_connections(pool: &PgPool, connections: &[String]) -> Result<(),
 // Mirrors SourceControlStorage connections.delete: session links and sessions of
 // the connection's repositories are removed regardless of org, then the
 // repositories and the connection.
-async fn remove_connection(pool: &PgPool, connection: &str) -> Result<(), sqlx::Error> {
+pub(super) async fn remove_connection(pool: &PgPool, connection: &str) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
     sqlx::query(
         "DELETE FROM source_control_session_repositories sr USING source_control_sessions s, factory_project_repositories pr \
