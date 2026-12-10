@@ -64,27 +64,24 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
     }
     original::proxy(State(original), request).await
 }
-fn mcp_path(path: &str) -> bool {
-    path == "/mcp" || path.starts_with("/mcp/")
-}
-pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
-    if matches!(&original, Original::Disabled)
-        && !is_registered(request.method(), request.uri().path())
-    {
-        if request.method() == Method::OPTIONS {
-            return preflight(request.headers());
-        }
-        if should_serve_spa_fallback(request.method(), request.uri().path(), request.headers()) {
-            return welcome_html(request.headers());
-        }
-        // `/mcp` belongs to the original's MCP handler, which the disabled original cannot answer.
-        if !mcp_path(request.uri().path()) {
-            return not_found(request.headers());
-        }
-    }
-    original::proxy(State(original), request).await
-}
 
+fn welcome_html(request_headers: &HeaderMap) -> Response {
+    // Exact deployer welcomeHtml output, with only its default API-prefix interpolations.
+    // Source: node_modules/@mastra/deployer/dist/server/index.js:4453-4868.
+    let html = include_str!("factory-welcome-template.html");
+    let mut response = (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/html")],
+        html,
+    )
+        .into_response();
+    super::factory_health::add_cors(request_headers, response.headers_mut());
+    response
+}
+pub(super) fn should_serve_spa_fallback(
+    method: &Method,
+    path: &str,
+    request_headers: &HeaderMap,
 ) -> bool {
     let web_path = path == "/web" || path.starts_with("/web/");
     let is_api = path == "/api" || path.starts_with("/api/");
@@ -124,6 +121,7 @@ fn vite_html_fallback(
     mcp_routes: bool,
 ) -> bool {
     let is_get_or_head = *method == Method::GET || *method == Method::HEAD;
+    let server_owned = path
         .strip_prefix('/')
         .and_then(|relative| relative.split('/').next())
         .is_some_and(|prefix| {
@@ -136,7 +134,7 @@ fn vite_html_fallback(
         && (path == "/" || explicitly_accepts_html(request_headers))
         && !server_owned
         && !path.starts_with("/swagger-ui")
-        && !mcp_path(path)
+        && !path.starts_with("/openapi.json")
         && !is_registered
 }
 

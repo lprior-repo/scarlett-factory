@@ -359,8 +359,8 @@ const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
     ORDER BY p.position";
 
 pub(super) async fn require_seeded_work<'c>(
-      AND ($3 OR NOT EXISTS (SELECT 1 FROM factory_boards o \
-          WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work')) \
+    executor: impl Executor<'c, Database = Postgres>,
+    org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
     let mut phases = sqlx::query_as::<_, (String, String)>(READY_WORK_PHASES_SQL)

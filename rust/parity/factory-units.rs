@@ -263,8 +263,6 @@ mod factory_projects;
 #[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
-#[path = "factory-provider-registry-resolver.rs"]
-pub mod factory_provider_registry_resolver;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-request-gate.rs"]
