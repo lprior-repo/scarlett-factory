@@ -5,9 +5,9 @@
 //! (boards/semantics.js). The arithmetic lives in `factory_metrics`; the route owns the window
 //! and the HTTP shape.
 //!
-//! The native slice uses previously seeded Factory Work boards whose migrations
-//! have completed. Stored/custom boards and rows requiring legacy migration
-//! or more permissive JavaScript timestamp parsing go through the original.
+//! The native slice reads Factory Work and custom boards through the same registry snapshot as
+//! `boards.load`, so each card is priced by its own board's phase kinds. Rows requiring legacy
+//! migration or more permissive JavaScript timestamp parsing go through the original.
 //!
 //! Fidelity notes:
 //! - Stage history and stages are parsed only for cards with a factory run, as the vendor filters
@@ -23,6 +23,8 @@ use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sqlx::{Executor, PgConnection, PgPool, Postgres, Row};
 
+use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
+use super::factory_intake_registry::{RegistryError, registry_snapshot};
 use super::factory_metrics::{
     CardInput, FactoryMetrics, MetricsError, PhaseOutcome, StageEntry, Window,
     compute_factory_metrics,
@@ -49,6 +51,7 @@ pub(super) enum MetricsStorageError {
     UnparsableTimestamp { id: String, field: &'static str },
     UnsupportedBoard,
     Metrics(MetricsError),
+    Registry(RegistryError),
 }
 
 impl std::fmt::Display for MetricsStorageError {
@@ -63,7 +66,14 @@ impl std::fmt::Display for MetricsStorageError {
             }
             Self::UnsupportedBoard => f.write_str("project needs Factory board loading"),
             Self::Metrics(error) => write!(f, "{error}"),
+            Self::Registry(error) => write!(f, "{error}"),
         }
+    }
+}
+
+impl From<RegistryError> for MetricsStorageError {
+    fn from(error: RegistryError) -> Self {
+        Self::Registry(error)
     }
 }
 
@@ -104,6 +114,7 @@ struct SourceRow {
 #[derive(Debug)]
 struct StoredCard {
     created_at_ms: i64,
+    board: Option<usize>,
     has_factory_run: bool,
     /// `(integration_id, source_type)` of the origin source; `None` renders as "manual".
     source: Option<(String, String)>,
@@ -111,13 +122,24 @@ struct StoredCard {
     stage_history: Vec<HistoryEntry>,
 }
 
-fn work_outcome(stage: &str) -> PhaseOutcome {
-    match stage {
-        "intake" => PhaseOutcome::Queued,
-        "done" => PhaseOutcome::Completed,
-        "canceled" => PhaseOutcome::Canceled,
-        // Includes undeclared phases and legacy Triage.
-        _ => PhaseOutcome::Pipeline,
+/// `boardPhaseOutcomes` (boards/semantics.js): a card on a board that is not installed, at a phase
+/// the board does not declare, or in a working phase is Pipeline; a resting phase is Queued; a
+/// terminal phase is Completed only at the board's completed phase and Canceled otherwise.
+fn board_outcome(board: Option<&ArrivalBoard>, stage: &str) -> PhaseOutcome {
+    let Some(kind) = board.and_then(|board| board.phase_kinds.get(stage)) else {
+        return PhaseOutcome::Pipeline;
+    };
+    match kind {
+        PhaseKind::Working => PhaseOutcome::Pipeline,
+        PhaseKind::Resting => PhaseOutcome::Queued,
+        PhaseKind::Terminal => {
+            let completed = board.and_then(|board| board.completed_phase.as_deref());
+            if completed == Some(stage) {
+                PhaseOutcome::Completed
+            } else {
+                PhaseOutcome::Canceled
+            }
+        }
     }
 }
 
@@ -126,6 +148,7 @@ fn work_outcome(stage: &str) -> PhaseOutcome {
 #[derive(Debug)]
 pub(super) struct OverviewInputs {
     cards: Vec<StoredCard>,
+    boards: Vec<ArrivalBoard>,
 }
 
 /// Reads the project's cards, sources, and boards in the same scope as the vendor's
@@ -136,7 +159,12 @@ pub(super) async fn load_overview_inputs(
     project_id: &str,
 ) -> Result<OverviewInputs, MetricsStorageError> {
     let sources = load_sources(pool, org_id, project_id).await?;
-    require_seeded_work(pool, org_id, project_id).await?;
+    let boards: Vec<ArrivalBoard> = registry_snapshot(pool, org_id, project_id)
+        .await?
+        .compile()
+        .into_iter()
+        .map(|board| board.arrival)
+        .collect();
     let rows = sqlx::query(CARDS_SQL)
         .bind(org_id)
         .bind(project_id)
@@ -162,9 +190,10 @@ pub(super) async fn load_overview_inputs(
         {
             return Err(MetricsStorageError::LegacyReviewPlacement { id });
         }
-        if board.as_deref().is_some_and(|key| key != WORK_BOARD_KEY) {
-            return Err(MetricsStorageError::UnsupportedBoard);
-        }
+        let board_key = board.as_deref().unwrap_or(WORK_BOARD_KEY);
+        let board_index = boards
+            .iter()
+            .position(|candidate| candidate.id == board_key);
 
         let sessions: Value = row.try_get("sessions")?;
         let has_factory_run = has_factory_run(&id, &sessions)?;
@@ -178,13 +207,14 @@ pub(super) async fn load_overview_inputs(
         let created_at: DateTime<Utc> = row.try_get("created_at")?;
         cards.push(StoredCard {
             created_at_ms: created_at.timestamp_millis(),
+            board: board_index,
             has_factory_run,
             source: primary.map(|s| (s.integration_id.clone(), s.source_type.clone())),
             stages,
             stage_history,
         });
     }
-    Ok(OverviewInputs { cards })
+    Ok(OverviewInputs { cards, boards })
 }
 
 impl OverviewInputs {
@@ -210,12 +240,12 @@ impl OverviewInputs {
             stages.extend(card.stages.iter().map(String::as_str));
             spans.push((entry_start..entries.len(), stage_start..stages.len()));
         }
-        let inputs: Vec<CardInput<'_, ()>> = self
+        let inputs: Vec<CardInput<'_, Option<usize>>> = self
             .cards
             .iter()
             .zip(&spans)
             .map(|(card, (history, held))| CardInput {
-                board: (),
+                board: card.board,
                 created_at_ms: card.created_at_ms,
                 has_factory_run: card.has_factory_run,
                 source: card
@@ -226,8 +256,8 @@ impl OverviewInputs {
                 current_stages: &stages[held.clone()],
             })
             .collect();
-        Ok(compute_factory_metrics(&inputs, window, |_, stage| {
-            work_outcome(stage)
+        Ok(compute_factory_metrics(&inputs, window, |board, stage| {
+            board_outcome(board.and_then(|index| self.boards.get(index)), stage)
         })?)
     }
 }

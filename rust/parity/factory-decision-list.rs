@@ -13,12 +13,15 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 
 use super::factory_board_reads::review_board_in_use;
 use super::factory_decision_query::{DecisionQuery, MILLIS_PER_DAY, date_millis, encode_cursor};
-use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
+use super::factory_intake_registry::{RegistryError, ready_registry_snapshot, registry_snapshot};
+use super::factory_metrics_storage::{MetricsStorageError, SplitWindow, require_seeded_work};
 use super::factory_projects::is_uuid;
+use super::factory_work_item_split_migration::copy_legacy_cards_owned;
 
 pub(super) const DECISION_COLUMNS: &str = "id::text, evaluation_id, work_item_id, decision, status, attempts, \
     COALESCE(failure_occurrence, 0) AS failure_occurrence, failure_code, last_error, created_at, updated_at, completed_at";
-const CARDS: &str = "SELECT b.id::text, b.stage_history, w.id IS NOT NULL AS has_work, \
+const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.stage_history, w.id IS NOT NULL AS has_work, \
+    COALESCE(b.board, 'work') AS board, \
     (COALESCE(b.board, 'work') IN ('work', 'review')) AS built_in_work, \
     (b.board = 'review' OR (b.board IS NULL AND source.source_type = 'pull-request')) IS TRUE AS alias_review \
     FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id = b.work_item_id::uuid \
@@ -39,7 +42,10 @@ pub(super) enum Read {
     Found(String),
     ProjectNotFound,
     InvalidCursor,
-    NeedsMigration,
+    CorruptLinkage {
+        board_id: String,
+        work_item_id: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +54,8 @@ pub(super) enum ReadError {
     Storage(#[from] sqlx::Error),
     #[error("board readiness: {0}")]
     Board(MetricsStorageError),
+    #[error("registry: {0}")]
+    Registry(#[from] RegistryError),
     #[error("response: {0}")]
     Wire(#[from] serde_json::Error),
 }
@@ -71,10 +79,21 @@ pub(super) struct Decision {
 #[derive(sqlx::FromRow)]
 struct Card {
     id: String,
+    work_item_id: String,
     stage_history: sqlx::types::Json<Vec<Value>>,
     has_work: bool,
     alias_review: bool,
     built_in_work: bool,
+    board: String,
+}
+
+/// The read's card rows: every board row joined, or the first that still lacks its work row.
+enum CardRows {
+    Found(Vec<Card>, Vec<(String, String)>),
+    MissingWork {
+        board_id: String,
+        work_item_id: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -136,6 +155,7 @@ impl Serialize for WireText<'_> {
 
 pub(super) async fn read(
     pool: &PgPool,
+    window: &SplitWindow,
     org: &str,
     project: &str,
     pairs: &[(Cow<'_, str>, Cow<'_, str>)],
@@ -143,16 +163,12 @@ pub(super) async fn read(
     if !is_uuid(project) {
         return Ok(Read::ProjectNotFound);
     }
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await?;
     if !sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
     )
     .bind(org)
     .bind(project)
-    .fetch_one(&mut *tx)
+    .fetch_one(pool)
     .await?
     {
         return Ok(Read::ProjectNotFound);
@@ -160,9 +176,11 @@ pub(super) async fn read(
     let Some(query) = DecisionQuery::parse(pairs) else {
         return Ok(Read::InvalidCursor);
     };
-    if !stored_projection_ready(&mut tx, org, project).await? {
-        return Ok(Read::NeedsMigration);
-    }
+    let registry = registry_snapshot(pool, org, project).await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
 
     let mut rows = decision_rows(&mut tx, org, project, &query).await?;
     let limit = query.limit as usize;
@@ -174,14 +192,7 @@ pub(super) async fn read(
         .map(|last| encode_cursor(&iso(last.created_at), &last.id))
         .transpose()?;
 
-    let needs_roles = rows
-        .iter()
-        .any(|row| row.skill_card().is_some() || row.transition_to_work().is_some());
-    let roles = if needs_roles {
-        work_roles(&mut tx, org, project).await?
-    } else {
-        HashMap::new()
-    };
+    let roles = registry.phase_roles();
     let mut card_ids = HashSet::new();
     let mut evaluations = HashSet::new();
     for row in &rows {
@@ -190,27 +201,26 @@ pub(super) async fn read(
             evaluations.insert(row.evaluation_id.as_str());
         }
     }
+    tx.commit().await?;
     let (cards, siblings) = if card_ids.is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        let cards = sqlx::query_as::<_, Card>(CARDS)
-            .bind(org)
-            .bind(project)
-            .bind(card_ids.into_iter().collect::<Vec<_>>())
-            .fetch_all(&mut *tx)
-            .await?;
-        if cards.iter().any(|row| !row.has_work) {
-            return Ok(Read::NeedsMigration);
+        let card_ids: Vec<&str> = card_ids.into_iter().collect();
+        copy_legacy_cards_owned(pool, window, org, project, &card_ids).await?;
+        let evaluations: Vec<&str> = evaluations.into_iter().collect();
+        match card_rows(pool, org, project, &card_ids, &evaluations).await? {
+            CardRows::Found(cards, siblings) => (cards, siblings),
+            CardRows::MissingWork {
+                board_id,
+                work_item_id,
+            } => {
+                return Ok(Read::CorruptLinkage {
+                    board_id,
+                    work_item_id,
+                });
+            }
         }
-        let siblings = sqlx::query_as::<_, (String, String)>(TRANSITIONS)
-            .bind(org)
-            .bind(project)
-            .bind(evaluations.into_iter().collect::<Vec<_>>())
-            .fetch_all(&mut *tx)
-            .await?;
-        (cards, siblings)
     };
-    tx.commit().await?;
     let cards: HashMap<_, _> = cards.iter().map(|card| (card.id.as_str(), card)).collect();
     let mut transitions: HashMap<&str, HashSet<&str>> = HashMap::new();
     for (evaluation, stage) in &siblings {
@@ -225,18 +235,57 @@ pub(super) async fn read(
                         row,
                         role,
                         card,
-                        &roles,
+                        roles.get(card.board.as_str()),
                         transitions.get(row.evaluation_id.as_str()),
                     )
                 })
             });
-            row.summary(&roles, overtaken)
+            row.summary(
+                row.transition_target()
+                    .and_then(|(board, _)| roles.get(board)),
+                overtaken,
+            )
         })
         .collect();
     Ok(Read::Found(serde_json::to_string(&Page {
         decisions,
         next_cursor,
     })?))
+}
+
+/// Reads the cards and sibling transitions in a fresh snapshot taken after the legacy copy.
+/// `MissingWork` when a board row still lacks its work row; the original's join rejects that link.
+async fn card_rows(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    card_ids: &[&str],
+    evaluations: &[&str],
+) -> Result<CardRows, ReadError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let cards = sqlx::query_as::<_, Card>(CARDS)
+        .bind(org)
+        .bind(project)
+        .bind(card_ids)
+        .fetch_all(&mut *tx)
+        .await?;
+    if let Some(card) = cards.iter().find(|row| !row.has_work) {
+        return Ok(CardRows::MissingWork {
+            board_id: card.id.clone(),
+            work_item_id: card.work_item_id.clone(),
+        });
+    }
+    let siblings = sqlx::query_as::<_, (String, String)>(TRANSITIONS)
+        .bind(org)
+        .bind(project)
+        .bind(evaluations)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(CardRows::Found(cards, siblings))
 }
 
 pub(super) async fn stored_projection_ready(
@@ -319,6 +368,13 @@ impl Decision {
         self.field("stage")
     }
 
+    fn transition_target(&self) -> Option<(&str, &str)> {
+        if self.field("type") != Some("transition") {
+            return None;
+        }
+        Some((self.field("board")?, self.field("stage")?))
+    }
+
     pub(super) fn needs_work_role(&self) -> bool {
         self.field("role").is_none() && self.transition_to_work().is_some()
     }
@@ -345,18 +401,28 @@ impl Decision {
             decision: Summary<'a>,
         }
         serde_json::to_vec(&Response {
-            decision: self.summary(roles, false),
+            decision: self.summary(
+                self.transition_target()
+                    .filter(|(board, _)| *board == "work")
+                    .map(|_| roles),
+                false,
+            ),
         })
     }
 
-    fn summary<'a>(&'a self, roles: &'a HashMap<String, String>, overtaken: bool) -> Summary<'a> {
+    fn summary<'a>(
+        &'a self,
+        target_roles: Option<&'a HashMap<String, String>>,
+        overtaken: bool,
+    ) -> Summary<'a> {
         let decision_type = self.field("type").unwrap_or("unknown");
         let role = self
             .field("role")
             .map(|role| WireText(role, 32))
             .or_else(|| {
-                self.transition_to_work()
-                    .and_then(|stage| roles.get(stage))
+                let (_, stage) = self.transition_target()?;
+                target_roles?
+                    .get(stage)
                     .map(|role| WireText(role, usize::MAX))
             });
         let source = if decision_type == "upsertLinkedWorkItem" {
@@ -401,13 +467,13 @@ impl Decision {
     }
 }
 
-/// Return `None` when native Work-board data cannot establish applicability.
+/// Return `None` when the registry is not ready or the card has no work item.
 pub(super) async fn retry_phase_overtaken(
     connection: &mut PgConnection,
     org: &str,
     project: &str,
     row: &Decision,
-) -> Result<Option<bool>, sqlx::Error> {
+) -> Result<Option<bool>, ReadError> {
     let Some((work_item_id, role)) = row.skill_card() else {
         return Ok(Some(false));
     };
@@ -420,10 +486,13 @@ pub(super) async fn retry_phase_overtaken(
     let Some(card) = card else {
         return Ok(Some(true));
     };
-    if !card.has_work || !card.built_in_work {
+    if !card.has_work {
         return Ok(None);
     }
-    let roles = work_roles(connection, org, project).await?;
+    let Some(registry) = ready_registry_snapshot(connection, org, project).await? else {
+        return Ok(None);
+    };
+    let boards = registry.phase_roles();
     let siblings = sqlx::query_as::<_, (String, String)>(TRANSITIONS)
         .bind(org)
         .bind(project)
@@ -435,7 +504,7 @@ pub(super) async fn retry_phase_overtaken(
         row,
         role,
         &card,
-        &roles,
+        boards.get(card.board.as_str()),
         Some(&sibling_stages),
     )))
 }
@@ -444,21 +513,23 @@ fn overtaken(
     row: &Decision,
     role: &str,
     card: &Card,
-    roles: &HashMap<String, String>,
+    roles: Option<&HashMap<String, String>>,
     siblings: Option<&HashSet<&str>>,
 ) -> bool {
     let decided_at = row.created_at.timestamp_millis();
     let skill = row.field("skillName");
     let history = &card.stage_history.0;
     let carries = |stage: &str| {
-        if !card.built_in_work {
-            return false;
-        }
-        if role == "plan" {
+        if card.built_in_work && role == "plan" {
             return stage == "planning";
         }
-        roles.get(stage).is_some_and(|context| context == role)
-            && (role != "work" || (stage == "planning") == (skill == Some("factory-plan")))
+        let carries_role = roles
+            .and_then(|roles| roles.get(stage))
+            .is_some_and(|context| context == role);
+        carries_role
+            && (!card.built_in_work
+                || role != "work"
+                || (stage == "planning") == (skill == Some("factory-plan")))
     };
     let date = |value: &Value| {
         if value.is_null() {

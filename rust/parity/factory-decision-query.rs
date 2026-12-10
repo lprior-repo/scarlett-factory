@@ -93,7 +93,7 @@ fn decode_cursor(value: &str) -> Option<Cursor> {
         serde_json::from_str(&String::from_utf8_lossy(&decoded)).ok()?;
     is_uuid(&id).then_some(())?;
     Some(Cursor {
-        millis: date_millis(&date)?,
+        millis: factory_decisions::js_date::parse_js_date(&date)?,
         id,
     })
 }

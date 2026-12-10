@@ -3,8 +3,8 @@
 
 use serde_json::{Map, Value};
 
-/// The rule evaluator (`evaluateRuleGroup` in `@mastra/factory`'s factory-contract). Not ported
-/// here: callers supply the verdict for a group of conditions against a card's facts.
+/// The rule evaluator (`evaluateRuleGroup` in `@mastra/factory`'s factory-contract), ported as
+/// [`crate::rules::ContractRules`]. Callers pass any evaluator, so tests can substitute one.
 pub trait RuleEvaluator {
     /// Whether `group` matches `facts`. Only called with a group that is present.
     fn matches(&self, group: &Value, facts: &Map<String, Value>) -> bool;

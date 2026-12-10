@@ -10,6 +10,8 @@ use super::factory_metrics_storage::SplitWindow;
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.id::text = $2";
+const LEGACY_PROJECT_CARDS_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
+    WHERE w.org_id = $1 AND w.factory_project_id::text = $2 AND w.id::text = ANY($3)";
 const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = $1) \
     OR EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id::text = $1)";
 const SOURCE_CONFLICT_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources \
@@ -175,6 +177,61 @@ pub(super) async fn copy_legacy_card_owned(
             Err(failure)
         }
     }
+}
+
+/// Copies the project's legacy cards named by `ids` in one transaction, mirroring `#copyLegacy`
+/// (cards.js:146-158): rows scoped to the org and project, split ids skipped by
+/// `copy_legacy_row_on`, and a unique race discards the batch as the original's swallowed error.
+pub(super) async fn copy_legacy_cards_owned(
+    pool: &PgPool,
+    window: &SplitWindow,
+    org_id: &str,
+    project: &str,
+    ids: &[&str],
+) -> Result<(), sqlx::Error> {
+    if !window.pending() || ids.is_empty() {
+        return Ok(());
+    }
+    let mut transaction = pool.begin().await?;
+    match copy_legacy_project_cards_on(&mut transaction, window, org_id, project, ids).await {
+        Ok(()) => {
+            transaction.commit().await?;
+            Ok(())
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(())
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
+}
+
+async fn copy_legacy_project_cards_on(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    org_id: &str,
+    project: &str,
+    ids: &[&str],
+) -> Result<(), sqlx::Error> {
+    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !exists {
+        return Ok(());
+    }
+    let rows: Vec<Value> = sqlx::query_scalar(LEGACY_PROJECT_CARDS_SQL)
+        .bind(org_id)
+        .bind(project)
+        .bind(ids)
+        .fetch_all(&mut *connection)
+        .await?;
+    for row in &rows {
+        copy_legacy_row_on(connection, window, row).await?;
+    }
+    Ok(())
 }
 
 /// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.

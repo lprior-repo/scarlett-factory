@@ -20,6 +20,7 @@ base64 = "0.22"
 chrono = "0.4"
 chrono-tz = "=0.10.4"
 cron = "=0.15.0"
+factory-decisions = { path = "../factory-decisions" }
 factory-github = { path = "../factory-github" }
 factory-live-sessions = { path = "../factory-live-sessions" }
 factory-rig = { path = "../factory-rig" }
