@@ -42,12 +42,17 @@ pub(super) fn body<'a>(cards: impl IntoIterator<Item = &'a Value>, since: i64) -
         {
             continue;
         }
-        let Some(done) = card["stageHistory"]
-            .as_array()?
-            .iter()
-            .rev()
-            .find(|entry| entry["stage"] == "done")
-        else {
+        let mut done = None;
+        for entry in card["stageHistory"].as_array()?.iter().rev() {
+            if entry.is_null() {
+                return None;
+            }
+            if entry["stage"] == "done" {
+                done = Some(entry);
+                break;
+            }
+        }
+        let Some(done) = done else {
             continue;
         };
         let date = done["enteredAt"].as_str()?;
@@ -56,4 +61,44 @@ pub(super) fn body<'a>(cards: impl IntoIterator<Item = &'a Value>, since: i64) -
         }
     }
     Some(json!({"total": total, "createdAt": created_at, "doneAt": done_at}).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAST: &str = "2026-12-10T12:00:00Z";
+    const FIRST: &str = "2026-12-09T12:00:00Z";
+
+    fn activity(history: Value) -> Option<String> {
+        let card = json!({
+            "board": "work",
+            "createdAt": FIRST,
+            "stages": ["done"],
+            "stageHistory": history,
+        });
+        body([&card], 0)
+    }
+
+    #[test]
+    fn accepts_last_completion_and_does_not_read_earlier_entries() {
+        let result = activity(json!([
+            {"stage": "done", "enteredAt": FIRST},
+            null,
+            {"stage": "done", "enteredAt": LAST},
+            {"stage": "intake"},
+        ]));
+        let expected = json!({"total": 1, "createdAt": [FIRST], "doneAt": [LAST]});
+        assert_eq!(result, Some(expected.to_string()));
+    }
+
+    #[test]
+    fn delegates_when_null_would_throw_before_last_completion() {
+        let result = activity(json!([
+            {"stage": "done", "enteredAt": FIRST},
+            null,
+            {"stage": "intake"},
+        ]));
+        assert_eq!(result, None);
+    }
 }
