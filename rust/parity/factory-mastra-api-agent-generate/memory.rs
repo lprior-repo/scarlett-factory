@@ -142,7 +142,7 @@ pub(super) async fn prepare(
             model_id: call.model_id.to_owned(),
             thread: thread.to_owned(),
             resource: resource.to_owned(),
-            user_text: turn.text.to_owned(),
+            user_text: turn.text().into_owned(),
             history,
         },
     }))
@@ -163,24 +163,18 @@ fn memory_wire(call: &Call<'_>, history: &[Value], turn: &Turn<'_>) -> Option<Wi
         }
         Provider::Anthropic => {
             let mut turns = Vec::with_capacity(history.len() + 3);
-            turns.extend([TASKLIST, RECALL].map(|text| Turn {
-                role: "system",
-                text,
-            }));
+            turns.extend([TASKLIST, RECALL].map(|text| Turn::from_text("system", text)));
             for message in history {
                 let role = message["role"].as_str()?;
                 if !matches!(role, "user" | "assistant") {
                     return None;
                 }
-                turns.push(Turn {
+                turns.push(Turn::from_text(
                     role,
-                    text: message["content"]["content"].as_str()?,
-                });
+                    message["content"]["content"].as_str()?,
+                ));
             }
-            turns.push(Turn {
-                role: turn.role,
-                text: turn.text,
-            });
+            turns.push(turn.clone());
             provider_request(
                 call.provider,
                 call.model_id,
@@ -215,7 +209,7 @@ fn openai_input(instructions: &str, history: &[Value], turn: &Turn<'_>) -> Optio
             _ => return None,
         }
     }
-    input.push(openai_user(turn.text));
+    input.push(openai_user(&turn.text()));
     Some(input)
 }
 

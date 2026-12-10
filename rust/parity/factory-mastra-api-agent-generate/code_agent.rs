@@ -9,7 +9,7 @@ pub(super) const CODE_AGENT_STREAM_CAUSE: &str = "ObservationalMemory (scope: 't
 
 pub(super) fn code_agent_stream_error(turns: &[Turn<'_>], headers: &HeaderMap) -> Response {
     let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let messages: Vec<Value> = turns.iter().map(|turn| json!({"role":turn.role,"content":[{"type":"text","text":turn.text,"providerOptions":{"mastra":{"createdAt":timestamp}}}]})).collect();
+    let messages: Vec<Value> = turns.iter().filter(|turn| turn.role != "system").map(|turn| json!({"role":turn.role,"content":[{"type":"text","text":turn.text(),"providerOptions":{"mastra":{"createdAt":timestamp}}}]})).collect();
     let events = [
         json!({"type":"start","runId":STABLE_UUID,"from":"AGENT","payload":{"id":"code-agent","messageId":STABLE_UUID}}),
         json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":{"error":{"message":format!("Processor workflow code-agent-input-processor failed with status: failed — {CODE_AGENT_STREAM_CAUSE}; step processor:observational-memory: {CODE_AGENT_STREAM_CAUSE}"),"domain":"AGENT","category":"USER","code":"PROCESSOR_WORKFLOW_FAILED","details":{},"cause":{"message":CODE_AGENT_STREAM_CAUSE,"domain":"MASTRA_MEMORY","category":"USER","code":"OBSERVATIONAL_MEMORY_THREAD_ID_REQUIRED","details":{"status":400}}}}}),

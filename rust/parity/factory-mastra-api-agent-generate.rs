@@ -34,6 +34,8 @@ mod provider;
 mod request;
 #[path = "factory-mastra-api-agent-generate/stream.rs"]
 mod stream;
+#[path = "factory-mastra-api-agent-generate/stream_events.rs"]
+mod stream_events;
 #[path = "factory-mastra-api-agent-generate/tokenx.rs"]
 mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
@@ -137,6 +139,13 @@ pub(super) async fn handle(
     let turns = match parse_turns(&input) {
         Turns::Native(turns) => turns,
         Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
+        Turns::EmptyMessages => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Argument \"messages\" is required"}),
+                &headers,
+            );
+        }
         Turns::Failed(message) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -210,6 +219,16 @@ pub(super) async fn handle(
             if let Some((status, error)) =
                 super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)
             {
+                if action == "stream" {
+                    return stream_events::missing_key_stream_error(
+                        &turns, agent_id, provider, model_id, &error, &headers,
+                    );
+                }
+                return native_json(status, json!({"error":error}), &headers);
+            }
+            if let Some((status, error)) =
+                super::factory_mastra_model_dispatch::unknown_provider_error(provider, model)
+            {
                 return native_json(status, json!({"error":error}), &headers);
             }
             return native_unavailable(&headers);
@@ -226,6 +245,20 @@ pub(super) async fn handle(
             let mut buffer = ryu_js::Buffer::new();
             return invalid_instruction(
                 buffer.format(number.as_f64().unwrap_or_default()),
+                &headers,
+            );
+        }
+        Some(Value::Array(items)) => match items.as_slice() {
+            [Value::String(text)] if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        },
+        Some(object @ Value::Object(map)) if !map.contains_key("role") => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!(
+                    "Expected role \"system\" but saw undefined for message {}",
+                    serde_json::to_string_pretty(object).unwrap_or_default()
+                )}),
                 &headers,
             );
         }

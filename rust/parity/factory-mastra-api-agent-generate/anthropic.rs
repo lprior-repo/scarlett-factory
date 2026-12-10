@@ -52,10 +52,11 @@ pub(super) fn anthropic_generate_body(
         .rev()
         .find(|turn| turn.role != "system")
         .filter(|turn| turn.role == "assistant")
-        .map(|turn| turn.text);
+        .map(|turn| turn.text());
     let prior_at = timestamp - 1;
     let with_prior = |prior_part: fn(&str, i64) -> Value, own: Value| -> Vec<Value> {
         prior
+            .as_deref()
             .map(|text| prior_part(text, prior_at))
             .into_iter()
             .chain([own])
@@ -95,7 +96,7 @@ pub(super) fn anthropic_generate_body(
     let mut messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
-        .map(|turn| stored_message(turn.role, turn.text, timestamp - 1))
+        .map(|turn| stored_message(turn, timestamp - 1))
         .collect();
     if prior.is_some() {
         messages.pop();
