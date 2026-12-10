@@ -148,6 +148,16 @@ async fn board_input_does_not_apply_to_a_missing_run_or_while_another_driver_is_
     initialize_public_workflow_schema(&pool).await?;
     let workflow = FactoryBoardWorkflow::new(&pool);
     let item = "board-run-contended";
+    let _ = claim_run_ownership(
+        &pool,
+        "factory-board:board-run-contended",
+        "board-input-cleanup",
+        0,
+        true,
+        None,
+    )
+    .await;
+    let _ = workflow.delete(item, "board-input-cleanup").await;
     let clock = || NOW_MS;
     let invoked = std::cell::Cell::new(false);
     let apply = async |_: &str, _: &str, _: &RunState, _: RunWriteFence<'_>| {
