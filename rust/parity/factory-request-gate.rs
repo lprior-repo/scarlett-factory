@@ -428,6 +428,9 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         | "/web/config/features"
         | "/web/config/default-model"
         | "/web/config/model-packs"
+        | "/web/config/om/thresholds"
+        | "/web/config/om/observe-attachments"
+        | "/web/config/om/{role}/model"
         | "/web/config/custom-providers"
         // config.js:1257-1262 registers it with requiresAuth: false; without a tenant the
         // credential lookup yields no keys (provider-credentials.js:130-137).

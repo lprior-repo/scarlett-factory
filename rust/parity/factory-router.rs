@@ -1000,6 +1000,8 @@ pub fn router(
             "/web/config/model-packs",
             any(factory_model_preferences::handle),
         )
+        .route("/web/config/om", any(factory_web_om_config::handle))
+        .route("/web/config/{*rest}", any(factory_web_om_config::handle))
         .route(
             "/web/config/providers",
             any(factory_model_catalog::provider_inventory),
