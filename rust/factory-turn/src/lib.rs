@@ -9,6 +9,7 @@
 use std::fmt;
 
 pub mod approval_park;
+pub mod complete_text;
 pub mod controller_chat;
 pub mod controller_rows;
 pub mod controller_title;
@@ -22,19 +23,29 @@ pub mod memory_settings;
 pub mod message_store;
 pub mod messages_provider;
 pub mod model_packs;
+pub mod models_dev;
+pub mod om_model;
+pub mod om_observer;
 pub mod ports;
 pub mod provider;
 pub mod provider_ids;
 pub mod reply_credential;
+pub mod reply_source;
 pub mod request;
+pub mod responses_stream;
+pub mod responses_wire;
 pub(crate) mod retry;
+pub mod rig_boundary;
+pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod sandbox_tool_runner;
+pub mod step_observer;
 pub mod suspension_mirror;
 pub mod text_token_estimate;
 pub mod thread_history;
 pub mod turn_loop;
 pub mod turn_messages;
+pub mod turn_registry;
 pub mod turn_tools;
 pub mod turn_wire;
 

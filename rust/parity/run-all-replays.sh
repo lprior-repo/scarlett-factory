@@ -203,6 +203,16 @@ run_case() {
         createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
+    replay-factory-work-item-starters-legacy.sh)
+      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+        bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-board-phases-legacy.sh)
+      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+        bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
     replay-custom-provider-mutations.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"

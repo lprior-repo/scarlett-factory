@@ -14,6 +14,7 @@ name = "dev"
 path = "src/main.rs"
 
 [dependencies]
+factory-turn = { path = "../factory-turn" }
 aes-gcm = "0.10.3"
 axum = "0.8"
 base64 = "0.22"
@@ -25,7 +26,6 @@ factory-live-sessions = { path = "../factory-live-sessions" }
 factory-rig = { path = "../factory-rig" }
 factory-sandbox = { path = "../factory-sandbox" }
 factory-stream = { path = "../factory-stream" }
-factory-turn = { path = "../factory-turn" }
 factory-turn-pg = { path = "../factory-turn-pg" }
 mastra-pg = { path = "../mastra-pg" }
 flate2 = "1"

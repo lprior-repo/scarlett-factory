@@ -173,8 +173,12 @@ mod factory_intake_test_move;
 mod factory_integration_readiness;
 #[path = "factory-integration-settings-store.rs"]
 mod factory_integration_settings_store;
+#[path = "factory-js-fault.rs"]
+mod factory_js_fault;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
+#[path = "factory-legacy-work-items.rs"]
+mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
 #[path = "factory-mastra-api-agent-controller.rs"]
@@ -318,6 +322,8 @@ mod factory_session_repository;
 mod factory_session_rows;
 #[path = "factory-session-title.rs"]
 mod factory_session_title;
+#[path = "factory-session-title-generate.rs"]
+mod factory_session_title_generate;
 #[path = "factory-session-title-threads.rs"]
 mod factory_session_title_threads;
 #[path = "factory-skill-catalog.rs"]
