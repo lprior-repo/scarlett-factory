@@ -1,0 +1,1787 @@
+[
+ {
+  "name": "get-existing",
+  "method": "get",
+  "input": {
+   "orgId": "org-a",
+   "id": "00000000-0000-4000-8000-000000000001"
+  },
+  "output": {
+   "workItem": {
+    "sources": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "workItemId": "00000000-0000-4000-8000-000000000001",
+      "provider": "github-int-1",
+      "integrationId": "github-int-1",
+      "sourceType": "issue",
+      "workspaceId": "acme",
+      "externalId": "issue:acme:42",
+      "sourceKey": "github-int-1:issue:acme:42",
+      "key": null,
+      "url": "https://github.com/acme/app/issues/42",
+      "state": "open",
+      "labels": [
+       "bug"
+      ],
+      "author": "octo",
+      "metadata": {
+       "state": "open",
+       "author": "octo",
+       "labels": [
+        {
+         "name": "bug"
+        }
+       ]
+      },
+      "revision": 1,
+      "syncedAt": null,
+      "createdAt": "2026-01-02T03:04:05.100Z",
+      "updatedAt": "2026-01-03T00:00:00.000Z"
+     }
+    ],
+    "id": "00000000-0000-4000-8000-000000000001",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "provider": "github-int-1",
+    "externalId": "issue:acme:42",
+    "key": null,
+    "url": "https://github.com/acme/app/issues/42",
+    "title": "GH issue with provider metadata",
+    "state": "open",
+    "labels": [
+     "bug"
+    ],
+    "author": "octo",
+    "parentWorkItemId": null,
+    "metadata": {
+     "state": "open",
+     "author": "octo",
+     "labels": [
+      {
+       "name": "bug"
+      }
+     ]
+    },
+    "revision": 1,
+    "syncedAt": null,
+    "createdAt": "2026-01-02T03:04:05.100Z",
+    "updatedAt": "2026-01-03T00:00:00.000Z"
+   },
+   "workItemId": "00000000-0000-4000-8000-000000000001",
+   "parentBoardItemId": null,
+   "id": "00000000-0000-4000-8000-000000000001",
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "externalSource": {
+    "url": "https://github.com/acme/app/issues/42",
+    "type": "issue",
+    "externalId": "42",
+    "workspaceId": "acme",
+    "integrationId": "github-int-1"
+   },
+   "parentWorkItemId": null,
+   "title": "GH issue with provider metadata",
+   "description": "desc",
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stageHistory": [],
+   "sessions": {},
+   "metadata": {
+    "draft": false,
+    "boardOnly": "kept",
+    "githubIssueNumber": 42,
+    "githubRepositoryId": 9
+   },
+   "triageType": null,
+   "autonomyArmedAt": null,
+   "acceptedAt": null,
+   "revision": 3,
+   "createdBy": "user-1",
+   "createdAt": "2026-01-02T03:04:05.100Z",
+   "updatedAt": "2026-01-03T00:00:00.000Z",
+   "changedAt": null
+  }
+ },
+ {
+  "name": "get-missing",
+  "method": "get",
+  "input": {
+   "orgId": "org-a",
+   "id": "00000000-0000-4000-8000-0000000000ff"
+  },
+  "output": null
+ },
+ {
+  "name": "get-wrong-org",
+  "method": "get",
+  "input": {
+   "orgId": "org-b",
+   "id": "00000000-0000-4000-8000-000000000001"
+  },
+  "output": null
+ },
+ {
+  "name": "get-for-project-hit",
+  "method": "getForProject",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "id": "00000000-0000-4000-8000-000000000003"
+  },
+  "output": {
+   "workItem": {
+    "sources": [
+     {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "workItemId": "00000000-0000-4000-8000-000000000003",
+      "provider": "github-int-1",
+      "integrationId": "github-int-1",
+      "sourceType": "pull-request",
+      "workspaceId": "acme",
+      "externalId": "pull-request:acme:7",
+      "sourceKey": "github-int-1:pull-request:acme:7",
+      "key": null,
+      "url": "https://github.com/acme/app/pull/7",
+      "state": null,
+      "labels": [],
+      "author": "pr-author",
+      "metadata": {
+       "author": "pr-author"
+      },
+      "revision": 1,
+      "syncedAt": null,
+      "createdAt": "2026-01-05T00:00:00.000Z",
+      "updatedAt": "2026-01-05T00:00:00.000Z"
+     }
+    ],
+    "id": "00000000-0000-4000-8000-000000000003",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "provider": "github-int-1",
+    "externalId": "pull-request:acme:7",
+    "key": null,
+    "url": "https://github.com/acme/app/pull/7",
+    "title": "Same project, PR-like",
+    "state": null,
+    "labels": [],
+    "author": "pr-author",
+    "parentWorkItemId": null,
+    "metadata": {
+     "author": "pr-author"
+    },
+    "revision": 1,
+    "syncedAt": null,
+    "createdAt": "2026-01-05T00:00:00.000Z",
+    "updatedAt": "2026-01-05T00:00:00.000Z"
+   },
+   "workItemId": "00000000-0000-4000-8000-000000000003",
+   "parentBoardItemId": null,
+   "id": "00000000-0000-4000-8000-000000000003",
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "externalSource": {
+    "url": "https://github.com/acme/app/pull/7",
+    "type": "pull-request",
+    "externalId": "7",
+    "workspaceId": "acme",
+    "integrationId": "github-int-1"
+   },
+   "parentWorkItemId": null,
+   "title": "Same project, PR-like",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stageHistory": [],
+   "sessions": {},
+   "metadata": {
+    "draft": true,
+    "headBranch": "feat",
+    "githubPullRequestNumber": 7
+   },
+   "triageType": "bug",
+   "autonomyArmedAt": null,
+   "acceptedAt": "2026-01-05T00:00:00.000Z",
+   "revision": 1,
+   "createdBy": "user-1",
+   "createdAt": "2026-01-05T00:00:00.000Z",
+   "updatedAt": "2026-01-05T00:00:00.000Z",
+   "changedAt": null
+  }
+ },
+ {
+  "name": "get-for-project-wrong-project",
+  "method": "getForProject",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "22222222-2222-4222-8222-222222222222",
+   "id": "00000000-0000-4000-8000-000000000003"
+  },
+  "output": null
+ },
+ {
+  "name": "get-by-project-source-hit",
+  "method": "getByProjectSource",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "42",
+    "url": "https://github.com/acme/app/issues/42"
+   }
+  },
+  "output": {
+   "workItem": {
+    "sources": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "workItemId": "00000000-0000-4000-8000-000000000001",
+      "provider": "github-int-1",
+      "integrationId": "github-int-1",
+      "sourceType": "issue",
+      "workspaceId": "acme",
+      "externalId": "issue:acme:42",
+      "sourceKey": "github-int-1:issue:acme:42",
+      "key": null,
+      "url": "https://github.com/acme/app/issues/42",
+      "state": "open",
+      "labels": [
+       "bug"
+      ],
+      "author": "octo",
+      "metadata": {
+       "state": "open",
+       "author": "octo",
+       "labels": [
+        {
+         "name": "bug"
+        }
+       ]
+      },
+      "revision": 1,
+      "syncedAt": null,
+      "createdAt": "2026-01-02T03:04:05.100Z",
+      "updatedAt": "2026-01-03T00:00:00.000Z"
+     }
+    ],
+    "id": "00000000-0000-4000-8000-000000000001",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "provider": "github-int-1",
+    "externalId": "issue:acme:42",
+    "key": null,
+    "url": "https://github.com/acme/app/issues/42",
+    "title": "GH issue with provider metadata",
+    "state": "open",
+    "labels": [
+     "bug"
+    ],
+    "author": "octo",
+    "parentWorkItemId": null,
+    "metadata": {
+     "state": "open",
+     "author": "octo",
+     "labels": [
+      {
+       "name": "bug"
+      }
+     ]
+    },
+    "revision": 1,
+    "syncedAt": null,
+    "createdAt": "2026-01-02T03:04:05.100Z",
+    "updatedAt": "2026-01-03T00:00:00.000Z"
+   },
+   "workItemId": "00000000-0000-4000-8000-000000000001",
+   "parentBoardItemId": null,
+   "id": "00000000-0000-4000-8000-000000000001",
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "externalSource": {
+    "url": "https://github.com/acme/app/issues/42",
+    "type": "issue",
+    "externalId": "42",
+    "workspaceId": "acme",
+    "integrationId": "github-int-1"
+   },
+   "parentWorkItemId": null,
+   "title": "GH issue with provider metadata",
+   "description": "desc",
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stageHistory": [],
+   "sessions": {},
+   "metadata": {
+    "draft": false,
+    "boardOnly": "kept",
+    "githubIssueNumber": 42,
+    "githubRepositoryId": 9
+   },
+   "triageType": null,
+   "autonomyArmedAt": null,
+   "acceptedAt": null,
+   "revision": 3,
+   "createdBy": "user-1",
+   "createdAt": "2026-01-02T03:04:05.100Z",
+   "updatedAt": "2026-01-03T00:00:00.000Z",
+   "changedAt": null
+  }
+ },
+ {
+  "name": "get-by-project-source-pr",
+  "method": "getByProjectSource",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "source": {
+    "integrationId": "github-int-1",
+    "type": "pull-request",
+    "workspaceId": "acme",
+    "externalId": "7",
+    "url": "https://github.com/acme/app/pull/7"
+   }
+  },
+  "output": {
+   "workItem": {
+    "sources": [
+     {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "workItemId": "00000000-0000-4000-8000-000000000003",
+      "provider": "github-int-1",
+      "integrationId": "github-int-1",
+      "sourceType": "pull-request",
+      "workspaceId": "acme",
+      "externalId": "pull-request:acme:7",
+      "sourceKey": "github-int-1:pull-request:acme:7",
+      "key": null,
+      "url": "https://github.com/acme/app/pull/7",
+      "state": null,
+      "labels": [],
+      "author": "pr-author",
+      "metadata": {
+       "author": "pr-author"
+      },
+      "revision": 1,
+      "syncedAt": null,
+      "createdAt": "2026-01-05T00:00:00.000Z",
+      "updatedAt": "2026-01-05T00:00:00.000Z"
+     }
+    ],
+    "id": "00000000-0000-4000-8000-000000000003",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "provider": "github-int-1",
+    "externalId": "pull-request:acme:7",
+    "key": null,
+    "url": "https://github.com/acme/app/pull/7",
+    "title": "Same project, PR-like",
+    "state": null,
+    "labels": [],
+    "author": "pr-author",
+    "parentWorkItemId": null,
+    "metadata": {
+     "author": "pr-author"
+    },
+    "revision": 1,
+    "syncedAt": null,
+    "createdAt": "2026-01-05T00:00:00.000Z",
+    "updatedAt": "2026-01-05T00:00:00.000Z"
+   },
+   "workItemId": "00000000-0000-4000-8000-000000000003",
+   "parentBoardItemId": null,
+   "id": "00000000-0000-4000-8000-000000000003",
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "externalSource": {
+    "url": "https://github.com/acme/app/pull/7",
+    "type": "pull-request",
+    "externalId": "7",
+    "workspaceId": "acme",
+    "integrationId": "github-int-1"
+   },
+   "parentWorkItemId": null,
+   "title": "Same project, PR-like",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stageHistory": [],
+   "sessions": {},
+   "metadata": {
+    "draft": true,
+    "headBranch": "feat",
+    "githubPullRequestNumber": 7
+   },
+   "triageType": "bug",
+   "autonomyArmedAt": null,
+   "acceptedAt": "2026-01-05T00:00:00.000Z",
+   "revision": 1,
+   "createdBy": "user-1",
+   "createdAt": "2026-01-05T00:00:00.000Z",
+   "updatedAt": "2026-01-05T00:00:00.000Z",
+   "changedAt": null
+  }
+ },
+ {
+  "name": "get-by-project-source-other-project",
+  "method": "getByProjectSource",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "22222222-2222-4222-8222-222222222222",
+   "source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "42",
+    "url": "https://github.com/acme/app/issues/42"
+   }
+  },
+  "output": {
+   "workItem": {
+    "sources": [
+     {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "workItemId": "00000000-0000-4000-8000-000000000004",
+      "provider": "github-int-1",
+      "integrationId": "github-int-1",
+      "sourceType": "issue",
+      "workspaceId": "acme",
+      "externalId": "issue:acme:42",
+      "sourceKey": "github-int-1:issue:acme:42",
+      "key": null,
+      "url": "https://github.com/acme/app/issues/42",
+      "state": null,
+      "labels": [],
+      "author": null,
+      "metadata": null,
+      "revision": 1,
+      "syncedAt": null,
+      "createdAt": "2026-01-06T00:00:00.000Z",
+      "updatedAt": "2026-01-06T00:00:00.000Z"
+     }
+    ],
+    "id": "00000000-0000-4000-8000-000000000004",
+    "orgId": "org-a",
+    "factoryProjectId": "22222222-2222-4222-8222-222222222222",
+    "provider": "github-int-1",
+    "externalId": "issue:acme:42",
+    "key": null,
+    "url": "https://github.com/acme/app/issues/42",
+    "title": "Other project, same source",
+    "state": null,
+    "labels": [],
+    "author": null,
+    "parentWorkItemId": null,
+    "metadata": null,
+    "revision": 1,
+    "syncedAt": null,
+    "createdAt": "2026-01-06T00:00:00.000Z",
+    "updatedAt": "2026-01-06T00:00:00.000Z"
+   },
+   "workItemId": "00000000-0000-4000-8000-000000000004",
+   "parentBoardItemId": null,
+   "id": "00000000-0000-4000-8000-000000000004",
+   "orgId": "org-a",
+   "factoryProjectId": "22222222-2222-4222-8222-222222222222",
+   "board": "backlog",
+   "externalSource": {
+    "url": "https://github.com/acme/app/issues/42",
+    "type": "issue",
+    "externalId": "42",
+    "workspaceId": "acme",
+    "integrationId": "github-int-1"
+   },
+   "parentWorkItemId": null,
+   "title": "Other project, same source",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stageHistory": [],
+   "sessions": {},
+   "metadata": {
+    "githubIssueNumber": 42
+   },
+   "triageType": null,
+   "autonomyArmedAt": null,
+   "acceptedAt": null,
+   "revision": 1,
+   "createdBy": "user-1",
+   "createdAt": "2026-01-06T00:00:00.000Z",
+   "updatedAt": "2026-01-06T00:00:00.000Z",
+   "changedAt": null
+  }
+ },
+ {
+  "name": "get-by-project-source-miss",
+  "method": "getByProjectSource",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "999",
+    "url": "https://github.com/acme/app/issues/999"
+   }
+  },
+  "output": null
+ },
+ {
+  "name": "get-by-source-ambiguous",
+  "method": "getBySource",
+  "input": {
+   "source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "42",
+    "url": "https://github.com/acme/app/issues/42"
+   }
+  },
+  "output": null
+ },
+ {
+  "name": "get-by-source-unique",
+  "method": "getBySource",
+  "input": {
+   "source": {
+    "integrationId": "github-int-1",
+    "type": "pull-request",
+    "workspaceId": "acme",
+    "externalId": "7",
+    "url": "https://github.com/acme/app/pull/7"
+   }
+  },
+  "output": {
+   "workItem": {
+    "sources": [
+     {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "workItemId": "00000000-0000-4000-8000-000000000003",
+      "provider": "github-int-1",
+      "integrationId": "github-int-1",
+      "sourceType": "pull-request",
+      "workspaceId": "acme",
+      "externalId": "pull-request:acme:7",
+      "sourceKey": "github-int-1:pull-request:acme:7",
+      "key": null,
+      "url": "https://github.com/acme/app/pull/7",
+      "state": null,
+      "labels": [],
+      "author": "pr-author",
+      "metadata": {
+       "author": "pr-author"
+      },
+      "revision": 1,
+      "syncedAt": null,
+      "createdAt": "2026-01-05T00:00:00.000Z",
+      "updatedAt": "2026-01-05T00:00:00.000Z"
+     }
+    ],
+    "id": "00000000-0000-4000-8000-000000000003",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "provider": "github-int-1",
+    "externalId": "pull-request:acme:7",
+    "key": null,
+    "url": "https://github.com/acme/app/pull/7",
+    "title": "Same project, PR-like",
+    "state": null,
+    "labels": [],
+    "author": "pr-author",
+    "parentWorkItemId": null,
+    "metadata": {
+     "author": "pr-author"
+    },
+    "revision": 1,
+    "syncedAt": null,
+    "createdAt": "2026-01-05T00:00:00.000Z",
+    "updatedAt": "2026-01-05T00:00:00.000Z"
+   },
+   "workItemId": "00000000-0000-4000-8000-000000000003",
+   "parentBoardItemId": null,
+   "id": "00000000-0000-4000-8000-000000000003",
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "externalSource": {
+    "url": "https://github.com/acme/app/pull/7",
+    "type": "pull-request",
+    "externalId": "7",
+    "workspaceId": "acme",
+    "integrationId": "github-int-1"
+   },
+   "parentWorkItemId": null,
+   "title": "Same project, PR-like",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stageHistory": [],
+   "sessions": {},
+   "metadata": {
+    "draft": true,
+    "headBranch": "feat",
+    "githubPullRequestNumber": 7
+   },
+   "triageType": "bug",
+   "autonomyArmedAt": null,
+   "acceptedAt": "2026-01-05T00:00:00.000Z",
+   "revision": 1,
+   "createdBy": "user-1",
+   "createdAt": "2026-01-05T00:00:00.000Z",
+   "updatedAt": "2026-01-05T00:00:00.000Z",
+   "changedAt": null
+  }
+ },
+ {
+  "name": "get-by-source-custom",
+  "method": "getBySource",
+  "input": {
+   "source": {
+    "integrationId": "custom-x",
+    "type": "thing",
+    "externalId": "abc"
+   }
+  },
+  "output": {
+   "workItem": {
+    "sources": [
+     {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "workItemId": "00000000-0000-4000-8000-000000000007",
+      "provider": "custom-x",
+      "integrationId": "custom-x",
+      "sourceType": "thing",
+      "workspaceId": null,
+      "externalId": "thing:abc",
+      "sourceKey": "custom-x:thing:abc",
+      "key": null,
+      "url": null,
+      "state": null,
+      "labels": [],
+      "author": null,
+      "metadata": null,
+      "revision": 1,
+      "syncedAt": null,
+      "createdAt": "2026-01-08T00:00:00.000Z",
+      "updatedAt": "2026-01-08T00:00:00.000Z"
+     }
+    ],
+    "id": "00000000-0000-4000-8000-000000000007",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "provider": "custom-x",
+    "externalId": "thing:abc",
+    "key": null,
+    "url": null,
+    "title": "Unknown integration",
+    "state": null,
+    "labels": [],
+    "author": null,
+    "parentWorkItemId": null,
+    "metadata": null,
+    "revision": 1,
+    "syncedAt": null,
+    "createdAt": "2026-01-08T00:00:00.000Z",
+    "updatedAt": "2026-01-08T00:00:00.000Z"
+   },
+   "workItemId": "00000000-0000-4000-8000-000000000007",
+   "parentBoardItemId": null,
+   "id": "00000000-0000-4000-8000-000000000007",
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "externalSource": {
+    "type": "thing",
+    "externalId": "abc",
+    "integrationId": "custom-x"
+   },
+   "parentWorkItemId": null,
+   "title": "Unknown integration",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stageHistory": [],
+   "sessions": {},
+   "metadata": {
+    "foo": 1
+   },
+   "triageType": null,
+   "autonomyArmedAt": null,
+   "acceptedAt": null,
+   "revision": 1,
+   "createdBy": "user-1",
+   "createdAt": "2026-01-08T00:00:00.000Z",
+   "updatedAt": "2026-01-08T00:00:00.000Z",
+   "changedAt": null
+  }
+ },
+ {
+  "name": "list-by-source-gh",
+  "method": "listBySource",
+  "input": {
+   "orgId": "org-a",
+   "source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "42",
+    "url": "https://github.com/acme/app/issues/42"
+   }
+  },
+  "output": [
+   {
+    "workItem": {
+     "sources": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "workItemId": "00000000-0000-4000-8000-000000000001",
+       "provider": "github-int-1",
+       "integrationId": "github-int-1",
+       "sourceType": "issue",
+       "workspaceId": "acme",
+       "externalId": "issue:acme:42",
+       "sourceKey": "github-int-1:issue:acme:42",
+       "key": null,
+       "url": "https://github.com/acme/app/issues/42",
+       "state": "open",
+       "labels": [
+        "bug"
+       ],
+       "author": "octo",
+       "metadata": {
+        "state": "open",
+        "author": "octo",
+        "labels": [
+         {
+          "name": "bug"
+         }
+        ]
+       },
+       "revision": 1,
+       "syncedAt": null,
+       "createdAt": "2026-01-02T03:04:05.100Z",
+       "updatedAt": "2026-01-03T00:00:00.000Z"
+      }
+     ],
+     "id": "00000000-0000-4000-8000-000000000001",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "github-int-1",
+     "externalId": "issue:acme:42",
+     "key": null,
+     "url": "https://github.com/acme/app/issues/42",
+     "title": "GH issue with provider metadata",
+     "state": "open",
+     "labels": [
+      "bug"
+     ],
+     "author": "octo",
+     "parentWorkItemId": null,
+     "metadata": {
+      "state": "open",
+      "author": "octo",
+      "labels": [
+       {
+        "name": "bug"
+       }
+      ]
+     },
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-02T03:04:05.100Z",
+     "updatedAt": "2026-01-03T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000001",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "backlog",
+    "externalSource": {
+     "url": "https://github.com/acme/app/issues/42",
+     "type": "issue",
+     "externalId": "42",
+     "workspaceId": "acme",
+     "integrationId": "github-int-1"
+    },
+    "parentWorkItemId": null,
+    "title": "GH issue with provider metadata",
+    "description": "desc",
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": {
+     "draft": false,
+     "boardOnly": "kept",
+     "githubIssueNumber": 42,
+     "githubRepositoryId": 9
+    },
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 3,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-02T03:04:05.100Z",
+    "updatedAt": "2026-01-03T00:00:00.000Z",
+    "changedAt": null
+   },
+   {
+    "workItem": {
+     "sources": [
+      {
+       "id": "00000000-0000-4000-8000-000000000004",
+       "workItemId": "00000000-0000-4000-8000-000000000004",
+       "provider": "github-int-1",
+       "integrationId": "github-int-1",
+       "sourceType": "issue",
+       "workspaceId": "acme",
+       "externalId": "issue:acme:42",
+       "sourceKey": "github-int-1:issue:acme:42",
+       "key": null,
+       "url": "https://github.com/acme/app/issues/42",
+       "state": null,
+       "labels": [],
+       "author": null,
+       "metadata": null,
+       "revision": 1,
+       "syncedAt": null,
+       "createdAt": "2026-01-06T00:00:00.000Z",
+       "updatedAt": "2026-01-06T00:00:00.000Z"
+      }
+     ],
+     "id": "00000000-0000-4000-8000-000000000004",
+     "orgId": "org-a",
+     "factoryProjectId": "22222222-2222-4222-8222-222222222222",
+     "provider": "github-int-1",
+     "externalId": "issue:acme:42",
+     "key": null,
+     "url": "https://github.com/acme/app/issues/42",
+     "title": "Other project, same source",
+     "state": null,
+     "labels": [],
+     "author": null,
+     "parentWorkItemId": null,
+     "metadata": null,
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-06T00:00:00.000Z",
+     "updatedAt": "2026-01-06T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000004",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000004",
+    "orgId": "org-a",
+    "factoryProjectId": "22222222-2222-4222-8222-222222222222",
+    "board": "backlog",
+    "externalSource": {
+     "url": "https://github.com/acme/app/issues/42",
+     "type": "issue",
+     "externalId": "42",
+     "workspaceId": "acme",
+     "integrationId": "github-int-1"
+    },
+    "parentWorkItemId": null,
+    "title": "Other project, same source",
+    "description": null,
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": {
+     "githubIssueNumber": 42
+    },
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 1,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-06T00:00:00.000Z",
+    "updatedAt": "2026-01-06T00:00:00.000Z",
+    "changedAt": null
+   }
+  ]
+ },
+ {
+  "name": "list-by-source-other-org",
+  "method": "listBySource",
+  "input": {
+   "orgId": "org-b",
+   "source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "42",
+    "url": "https://github.com/acme/app/issues/42"
+   }
+  },
+  "output": [
+   {
+    "workItem": {
+     "sources": [
+      {
+       "id": "00000000-0000-4000-8000-000000000005",
+       "workItemId": "00000000-0000-4000-8000-000000000005",
+       "provider": "github-int-1",
+       "integrationId": "github-int-1",
+       "sourceType": "issue",
+       "workspaceId": "acme",
+       "externalId": "issue:acme:42",
+       "sourceKey": "github-int-1:issue:acme:42",
+       "key": null,
+       "url": "https://github.com/acme/app/issues/42",
+       "state": null,
+       "labels": [],
+       "author": null,
+       "metadata": null,
+       "revision": 1,
+       "syncedAt": null,
+       "createdAt": "2026-01-07T00:00:00.000Z",
+       "updatedAt": "2026-01-07T00:00:00.000Z"
+      }
+     ],
+     "id": "00000000-0000-4000-8000-000000000005",
+     "orgId": "org-b",
+     "factoryProjectId": "33333333-3333-4333-8333-333333333333",
+     "provider": "github-int-1",
+     "externalId": "issue:acme:42",
+     "key": null,
+     "url": "https://github.com/acme/app/issues/42",
+     "title": "Other org same source",
+     "state": null,
+     "labels": [],
+     "author": null,
+     "parentWorkItemId": null,
+     "metadata": null,
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-07T00:00:00.000Z",
+     "updatedAt": "2026-01-07T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000005",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000005",
+    "orgId": "org-b",
+    "factoryProjectId": "33333333-3333-4333-8333-333333333333",
+    "board": "backlog",
+    "externalSource": {
+     "url": "https://github.com/acme/app/issues/42",
+     "type": "issue",
+     "externalId": "42",
+     "workspaceId": "acme",
+     "integrationId": "github-int-1"
+    },
+    "parentWorkItemId": null,
+    "title": "Other org same source",
+    "description": null,
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": null,
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 1,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-07T00:00:00.000Z",
+    "updatedAt": "2026-01-07T00:00:00.000Z",
+    "changedAt": null
+   }
+  ]
+ },
+ {
+  "name": "list-by-ids-dup",
+  "method": "listByIds",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "ids": [
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000004"
+   ]
+  },
+  "output": [
+   {
+    "workItem": {
+     "sources": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "workItemId": "00000000-0000-4000-8000-000000000001",
+       "provider": "github-int-1",
+       "integrationId": "github-int-1",
+       "sourceType": "issue",
+       "workspaceId": "acme",
+       "externalId": "issue:acme:42",
+       "sourceKey": "github-int-1:issue:acme:42",
+       "key": null,
+       "url": "https://github.com/acme/app/issues/42",
+       "state": "open",
+       "labels": [
+        "bug"
+       ],
+       "author": "octo",
+       "metadata": {
+        "state": "open",
+        "author": "octo",
+        "labels": [
+         {
+          "name": "bug"
+         }
+        ]
+       },
+       "revision": 1,
+       "syncedAt": null,
+       "createdAt": "2026-01-02T03:04:05.100Z",
+       "updatedAt": "2026-01-03T00:00:00.000Z"
+      }
+     ],
+     "id": "00000000-0000-4000-8000-000000000001",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "github-int-1",
+     "externalId": "issue:acme:42",
+     "key": null,
+     "url": "https://github.com/acme/app/issues/42",
+     "title": "GH issue with provider metadata",
+     "state": "open",
+     "labels": [
+      "bug"
+     ],
+     "author": "octo",
+     "parentWorkItemId": null,
+     "metadata": {
+      "state": "open",
+      "author": "octo",
+      "labels": [
+       {
+        "name": "bug"
+       }
+      ]
+     },
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-02T03:04:05.100Z",
+     "updatedAt": "2026-01-03T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000001",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "backlog",
+    "externalSource": {
+     "url": "https://github.com/acme/app/issues/42",
+     "type": "issue",
+     "externalId": "42",
+     "workspaceId": "acme",
+     "integrationId": "github-int-1"
+    },
+    "parentWorkItemId": null,
+    "title": "GH issue with provider metadata",
+    "description": "desc",
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": {
+     "draft": false,
+     "boardOnly": "kept",
+     "githubIssueNumber": 42,
+     "githubRepositoryId": 9
+    },
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 3,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-02T03:04:05.100Z",
+    "updatedAt": "2026-01-03T00:00:00.000Z",
+    "changedAt": null
+   },
+   {
+    "workItem": {
+     "sources": [],
+     "id": "00000000-0000-4000-8000-000000000002",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "factory",
+     "externalId": "00000000-0000-4000-8000-000000000002",
+     "key": null,
+     "url": null,
+     "title": "Child of 1",
+     "state": null,
+     "labels": [],
+     "author": null,
+     "parentWorkItemId": null,
+     "metadata": null,
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-04T00:00:00.000Z",
+     "updatedAt": "2026-01-04T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000002",
+    "parentBoardItemId": "00000000-0000-4000-8000-000000000001",
+    "id": "00000000-0000-4000-8000-000000000002",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "review",
+    "externalSource": null,
+    "parentWorkItemId": "00000000-0000-4000-8000-000000000001",
+    "title": "Child of 1",
+    "description": null,
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {
+     "s1": {
+      "sessionId": "s1"
+     }
+    },
+    "metadata": null,
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 1,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-04T00:00:00.000Z",
+    "updatedAt": "2026-01-04T00:00:00.000Z",
+    "changedAt": null
+   }
+  ]
+ },
+ {
+  "name": "list-by-ids-empty",
+  "method": "listByIds",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+   "ids": []
+  },
+  "output": []
+ },
+ {
+  "name": "list-project-a",
+  "method": "list",
+  "input": {
+   "orgId": "org-a",
+   "factoryProjectId": "11111111-1111-4111-8111-111111111111"
+  },
+  "output": [
+   {
+    "workItem": {
+     "sources": [
+      {
+       "id": "00000000-0000-4000-8000-000000000007",
+       "workItemId": "00000000-0000-4000-8000-000000000007",
+       "provider": "custom-x",
+       "integrationId": "custom-x",
+       "sourceType": "thing",
+       "workspaceId": null,
+       "externalId": "thing:abc",
+       "sourceKey": "custom-x:thing:abc",
+       "key": null,
+       "url": null,
+       "state": null,
+       "labels": [],
+       "author": null,
+       "metadata": null,
+       "revision": 1,
+       "syncedAt": null,
+       "createdAt": "2026-01-08T00:00:00.000Z",
+       "updatedAt": "2026-01-08T00:00:00.000Z"
+      }
+     ],
+     "id": "00000000-0000-4000-8000-000000000007",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "custom-x",
+     "externalId": "thing:abc",
+     "key": null,
+     "url": null,
+     "title": "Unknown integration",
+     "state": null,
+     "labels": [],
+     "author": null,
+     "parentWorkItemId": null,
+     "metadata": null,
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-08T00:00:00.000Z",
+     "updatedAt": "2026-01-08T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000007",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000007",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "backlog",
+    "externalSource": {
+     "type": "thing",
+     "externalId": "abc",
+     "integrationId": "custom-x"
+    },
+    "parentWorkItemId": null,
+    "title": "Unknown integration",
+    "description": null,
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": {
+     "foo": 1
+    },
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 1,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-08T00:00:00.000Z",
+    "updatedAt": "2026-01-08T00:00:00.000Z",
+    "changedAt": null
+   },
+   {
+    "workItem": {
+     "sources": [
+      {
+       "id": "00000000-0000-4000-8000-000000000003",
+       "workItemId": "00000000-0000-4000-8000-000000000003",
+       "provider": "github-int-1",
+       "integrationId": "github-int-1",
+       "sourceType": "pull-request",
+       "workspaceId": "acme",
+       "externalId": "pull-request:acme:7",
+       "sourceKey": "github-int-1:pull-request:acme:7",
+       "key": null,
+       "url": "https://github.com/acme/app/pull/7",
+       "state": null,
+       "labels": [],
+       "author": "pr-author",
+       "metadata": {
+        "author": "pr-author"
+       },
+       "revision": 1,
+       "syncedAt": null,
+       "createdAt": "2026-01-05T00:00:00.000Z",
+       "updatedAt": "2026-01-05T00:00:00.000Z"
+      }
+     ],
+     "id": "00000000-0000-4000-8000-000000000003",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "github-int-1",
+     "externalId": "pull-request:acme:7",
+     "key": null,
+     "url": "https://github.com/acme/app/pull/7",
+     "title": "Same project, PR-like",
+     "state": null,
+     "labels": [],
+     "author": "pr-author",
+     "parentWorkItemId": null,
+     "metadata": {
+      "author": "pr-author"
+     },
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-05T00:00:00.000Z",
+     "updatedAt": "2026-01-05T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000003",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000003",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "backlog",
+    "externalSource": {
+     "url": "https://github.com/acme/app/pull/7",
+     "type": "pull-request",
+     "externalId": "7",
+     "workspaceId": "acme",
+     "integrationId": "github-int-1"
+    },
+    "parentWorkItemId": null,
+    "title": "Same project, PR-like",
+    "description": null,
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": {
+     "draft": true,
+     "headBranch": "feat",
+     "githubPullRequestNumber": 7
+    },
+    "triageType": "bug",
+    "autonomyArmedAt": null,
+    "acceptedAt": "2026-01-05T00:00:00.000Z",
+    "revision": 1,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-05T00:00:00.000Z",
+    "updatedAt": "2026-01-05T00:00:00.000Z",
+    "changedAt": null
+   },
+   {
+    "workItem": {
+     "sources": [],
+     "id": "00000000-0000-4000-8000-000000000002",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "factory",
+     "externalId": "00000000-0000-4000-8000-000000000002",
+     "key": null,
+     "url": null,
+     "title": "Child of 1",
+     "state": null,
+     "labels": [],
+     "author": null,
+     "parentWorkItemId": null,
+     "metadata": null,
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-04T00:00:00.000Z",
+     "updatedAt": "2026-01-04T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000002",
+    "parentBoardItemId": "00000000-0000-4000-8000-000000000001",
+    "id": "00000000-0000-4000-8000-000000000002",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "review",
+    "externalSource": null,
+    "parentWorkItemId": "00000000-0000-4000-8000-000000000001",
+    "title": "Child of 1",
+    "description": null,
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {
+     "s1": {
+      "sessionId": "s1"
+     }
+    },
+    "metadata": null,
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 1,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-04T00:00:00.000Z",
+    "updatedAt": "2026-01-04T00:00:00.000Z",
+    "changedAt": null
+   },
+   {
+    "workItem": {
+     "sources": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "workItemId": "00000000-0000-4000-8000-000000000001",
+       "provider": "github-int-1",
+       "integrationId": "github-int-1",
+       "sourceType": "issue",
+       "workspaceId": "acme",
+       "externalId": "issue:acme:42",
+       "sourceKey": "github-int-1:issue:acme:42",
+       "key": null,
+       "url": "https://github.com/acme/app/issues/42",
+       "state": "open",
+       "labels": [
+        "bug"
+       ],
+       "author": "octo",
+       "metadata": {
+        "state": "open",
+        "author": "octo",
+        "labels": [
+         {
+          "name": "bug"
+         }
+        ]
+       },
+       "revision": 1,
+       "syncedAt": null,
+       "createdAt": "2026-01-02T03:04:05.100Z",
+       "updatedAt": "2026-01-03T00:00:00.000Z"
+      }
+     ],
+     "id": "00000000-0000-4000-8000-000000000001",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "github-int-1",
+     "externalId": "issue:acme:42",
+     "key": null,
+     "url": "https://github.com/acme/app/issues/42",
+     "title": "GH issue with provider metadata",
+     "state": "open",
+     "labels": [
+      "bug"
+     ],
+     "author": "octo",
+     "parentWorkItemId": null,
+     "metadata": {
+      "state": "open",
+      "author": "octo",
+      "labels": [
+       {
+        "name": "bug"
+       }
+      ]
+     },
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-02T03:04:05.100Z",
+     "updatedAt": "2026-01-03T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000001",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "backlog",
+    "externalSource": {
+     "url": "https://github.com/acme/app/issues/42",
+     "type": "issue",
+     "externalId": "42",
+     "workspaceId": "acme",
+     "integrationId": "github-int-1"
+    },
+    "parentWorkItemId": null,
+    "title": "GH issue with provider metadata",
+    "description": "desc",
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": {
+     "draft": false,
+     "boardOnly": "kept",
+     "githubIssueNumber": 42,
+     "githubRepositoryId": 9
+    },
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 3,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-02T03:04:05.100Z",
+    "updatedAt": "2026-01-03T00:00:00.000Z",
+    "changedAt": null
+   },
+   {
+    "workItem": {
+     "sources": [],
+     "id": "00000000-0000-4000-8000-000000000006",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "factory",
+     "externalId": "00000000-0000-4000-8000-000000000006",
+     "key": null,
+     "url": null,
+     "title": "Plain factory card",
+     "state": null,
+     "labels": [],
+     "author": null,
+     "parentWorkItemId": null,
+     "metadata": null,
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-01T00:00:00.000Z",
+     "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000006",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000006",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "backlog",
+    "externalSource": null,
+    "parentWorkItemId": null,
+    "title": "Plain factory card",
+    "description": null,
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": null,
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 1,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z",
+    "changedAt": null
+   }
+  ]
+ },
+ {
+  "name": "list-project-b-empty-org",
+  "method": "list",
+  "input": {
+   "orgId": "org-b",
+   "factoryProjectId": "22222222-2222-4222-8222-222222222222"
+  },
+  "output": []
+ },
+ {
+  "name": "list-linked-parent-and-children",
+  "method": "listLinked",
+  "input": {
+   "item": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "parentWorkItemId": null
+   },
+   "limit": 10
+  },
+  "output": [
+   {
+    "workItem": {
+     "sources": [],
+     "id": "00000000-0000-4000-8000-000000000002",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "factory",
+     "externalId": "00000000-0000-4000-8000-000000000002",
+     "key": null,
+     "url": null,
+     "title": "Child of 1",
+     "state": null,
+     "labels": [],
+     "author": null,
+     "parentWorkItemId": null,
+     "metadata": null,
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-04T00:00:00.000Z",
+     "updatedAt": "2026-01-04T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000002",
+    "parentBoardItemId": "00000000-0000-4000-8000-000000000001",
+    "id": "00000000-0000-4000-8000-000000000002",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "review",
+    "externalSource": null,
+    "parentWorkItemId": "00000000-0000-4000-8000-000000000001",
+    "title": "Child of 1",
+    "description": null,
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {
+     "s1": {
+      "sessionId": "s1"
+     }
+    },
+    "metadata": null,
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 1,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-04T00:00:00.000Z",
+    "updatedAt": "2026-01-04T00:00:00.000Z",
+    "changedAt": null
+   }
+  ]
+ },
+ {
+  "name": "list-linked-child-with-parent-limit1",
+  "method": "listLinked",
+  "input": {
+   "item": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "parentWorkItemId": "00000000-0000-4000-8000-000000000001"
+   },
+   "limit": 1
+  },
+  "output": [
+   {
+    "workItem": {
+     "sources": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "workItemId": "00000000-0000-4000-8000-000000000001",
+       "provider": "github-int-1",
+       "integrationId": "github-int-1",
+       "sourceType": "issue",
+       "workspaceId": "acme",
+       "externalId": "issue:acme:42",
+       "sourceKey": "github-int-1:issue:acme:42",
+       "key": null,
+       "url": "https://github.com/acme/app/issues/42",
+       "state": "open",
+       "labels": [
+        "bug"
+       ],
+       "author": "octo",
+       "metadata": {
+        "state": "open",
+        "author": "octo",
+        "labels": [
+         {
+          "name": "bug"
+         }
+        ]
+       },
+       "revision": 1,
+       "syncedAt": null,
+       "createdAt": "2026-01-02T03:04:05.100Z",
+       "updatedAt": "2026-01-03T00:00:00.000Z"
+      }
+     ],
+     "id": "00000000-0000-4000-8000-000000000001",
+     "orgId": "org-a",
+     "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+     "provider": "github-int-1",
+     "externalId": "issue:acme:42",
+     "key": null,
+     "url": "https://github.com/acme/app/issues/42",
+     "title": "GH issue with provider metadata",
+     "state": "open",
+     "labels": [
+      "bug"
+     ],
+     "author": "octo",
+     "parentWorkItemId": null,
+     "metadata": {
+      "state": "open",
+      "author": "octo",
+      "labels": [
+       {
+        "name": "bug"
+       }
+      ]
+     },
+     "revision": 1,
+     "syncedAt": null,
+     "createdAt": "2026-01-02T03:04:05.100Z",
+     "updatedAt": "2026-01-03T00:00:00.000Z"
+    },
+    "workItemId": "00000000-0000-4000-8000-000000000001",
+    "parentBoardItemId": null,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "orgId": "org-a",
+    "factoryProjectId": "11111111-1111-4111-8111-111111111111",
+    "board": "backlog",
+    "externalSource": {
+     "url": "https://github.com/acme/app/issues/42",
+     "type": "issue",
+     "externalId": "42",
+     "workspaceId": "acme",
+     "integrationId": "github-int-1"
+    },
+    "parentWorkItemId": null,
+    "title": "GH issue with provider metadata",
+    "description": "desc",
+    "stages": [
+     {
+      "id": "todo",
+      "status": "open"
+     }
+    ],
+    "stageHistory": [],
+    "sessions": {},
+    "metadata": {
+     "draft": false,
+     "boardOnly": "kept",
+     "githubIssueNumber": 42,
+     "githubRepositoryId": 9
+    },
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "revision": 3,
+    "createdBy": "user-1",
+    "createdAt": "2026-01-02T03:04:05.100Z",
+    "updatedAt": "2026-01-03T00:00:00.000Z",
+    "changedAt": null
+   }
+  ]
+ }
+]

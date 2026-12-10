@@ -1,7 +1,9 @@
 //! Read-only Factory card activity over a shared board snapshot.
 
-use chrono::DateTime;
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use serde_json::{Value, json};
+
+use super::factory_js_fault::{JsFault, includes_done};
 
 pub(super) fn since(input: Option<&str>) -> Option<i64> {
     let input = input?;
@@ -22,30 +24,49 @@ pub(super) fn since(input: Option<&str>) -> Option<i64> {
 
 /// Use only after the storage guard proves the built-in Work definition, whose completed stage
 /// is `done`. A card on a missing board has no completed phase. Sessions are irrelevant.
-pub(super) fn body<'a>(cards: impl IntoIterator<Item = &'a Value>, since: i64) -> Option<String> {
+/// `Ok(None)` is a shape the native body does not model, so the Node route answers it. `work_done`
+/// is whether the stored Work board has its completed phase; an absent Work board (a failed seed)
+/// gives its cards no completed phase (`boardFlow(undefined)`, semantics.js:37-38).
+pub(super) fn body<'a>(
+    cards: impl IntoIterator<Item = &'a Value>,
+    since: i64,
+    work_done: bool,
+) -> Result<Option<String>, JsFault> {
     let mut total = 0;
     let mut created_at = Vec::new();
     let mut done_at = Vec::new();
     for card in cards {
         total += 1;
-        let date = card["createdAt"].as_str()?;
-        if DateTime::parse_from_rfc3339(date).ok()?.timestamp_millis() >= since {
+        let Some(date) = card["createdAt"].as_str() else {
+            return Ok(None);
+        };
+        let Ok(created) = DateTime::parse_from_rfc3339(date) else {
+            return Ok(None);
+        };
+        if created.timestamp_millis() >= since {
             created_at.push(date);
         }
-        if !card["board"].is_null() && card["board"].as_str()? != "work" {
+        if !card["board"].is_null() {
+            let Some(board) = card["board"].as_str() else {
+                return Ok(None);
+            };
+            if board != "work" {
+                continue;
+            }
+        }
+        if !work_done {
             continue;
         }
-        if !card["stages"]
-            .as_array()?
-            .iter()
-            .any(|stage| stage == "done")
-        {
+        if !includes_done(card.get("stages"))? {
             continue;
         }
+        let Some(history) = card["stageHistory"].as_array() else {
+            return Ok(None);
+        };
         let mut done = None;
-        for entry in card["stageHistory"].as_array()?.iter().rev() {
+        for entry in history.iter().rev() {
             if entry.is_null() {
-                return None;
+                return Ok(None);
             }
             if entry["stage"] == "done" {
                 done = Some(entry);
@@ -55,12 +76,44 @@ pub(super) fn body<'a>(cards: impl IntoIterator<Item = &'a Value>, since: i64) -
         let Some(done) = done else {
             continue;
         };
-        let date = done["enteredAt"].as_str()?;
-        if DateTime::parse_from_rfc3339(date).ok()?.timestamp_millis() >= since {
+        // `Date.parse(doneAt)` (routes/work-item-activity.js:19-20): null and booleans give NaN, so the
+        // entry never passes the cursor. Strings are parsed in the forms `js_date_parse` models.
+        let date = match done.get("enteredAt") {
+            None | Some(Value::Null | Value::Bool(_)) => continue,
+            Some(Value::String(date)) => date.as_str(),
+            Some(_) => return Ok(None),
+        };
+        let Some(entered) = js_date_parse(date) else {
+            return Ok(None);
+        };
+        if entered >= since {
             done_at.push(date);
         }
     }
-    Some(json!({"total": total, "createdAt": created_at, "doneAt": done_at}).to_string())
+    Ok(Some(
+        json!({"total": total, "createdAt": created_at, "doneAt": done_at}).to_string(),
+    ))
+}
+
+/// `Date.parse` for the string forms modelled here: an offset date-time, a date-only (UTC), a
+/// date-time without offset (local time, as V8 reads it), and RFC 2822. Any other string is `None`
+/// so the original answers it.
+fn js_date_parse(raw: &str) -> Option<i64> {
+    if let Ok(at) = DateTime::parse_from_rfc3339(raw) {
+        return Some(at.timestamp_millis());
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
+    }
+    if let Ok(at) = NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f") {
+        return at
+            .and_local_timezone(Local)
+            .single()
+            .map(|at| at.timestamp_millis());
+    }
+    DateTime::parse_from_rfc2822(raw)
+        .ok()
+        .map(|at| at.timestamp_millis())
 }
 
 #[cfg(test)]
@@ -77,8 +130,7 @@ mod tests {
             "stages": ["done"],
             "stageHistory": history,
         });
-        body([&card], 0)
-    }
+        body([&card], 0, true).ok().flatten()
 
     #[test]
     fn accepts_last_completion_and_does_not_read_earlier_entries() {

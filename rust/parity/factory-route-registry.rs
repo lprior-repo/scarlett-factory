@@ -128,14 +128,17 @@ fn vite_html_fallback(
             matches!(prefix, "api" | "web" | "auth" | "connect" | "health")
                 || (mcp_routes && prefix == "mcp")
         });
+    // The recorded original (docs disabled) serves the studio shell for `GET /swagger-ui`.
+    let swagger_ui = path == "/swagger-ui";
     let is_registered = is_registered(method, path)
         || (*method == Method::HEAD && is_registered(&Method::GET, path));
     is_get_or_head
         && (path == "/" || explicitly_accepts_html(request_headers))
         && !server_owned
-        && !path.starts_with("/swagger-ui")
-        && !path.starts_with("/openapi.json")
-        && !is_registered
+        && (swagger_ui
+            || (!path.starts_with("/swagger-ui")
+                && !path.starts_with("/openapi.json")
+                && !is_registered))
 }
 
 fn explicitly_accepts_json(request_headers: &HeaderMap) -> bool {

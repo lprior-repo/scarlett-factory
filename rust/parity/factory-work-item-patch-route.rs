@@ -4,13 +4,11 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::{HttpBody, to_bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-
-use crate::original::{self, Original};
 
 use super::factory_audit_write;
 use super::factory_feed_events::Feed;
@@ -23,16 +21,11 @@ const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // The outer gate reproduces host/origin and method misses before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
-    if !matches!(original, Original::Disabled) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(id)) = path else {
         // The shipped update route rejects an invalid work-item path as 404 (board-work-items.js:373-379).
         return native_json(

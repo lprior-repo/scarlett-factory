@@ -1,0 +1,300 @@
+{
+ "columns": [
+  "id",
+  "org_id",
+  "factory_project_id",
+  "board",
+  "external_source",
+  "source_key",
+  "claim_key",
+  "parent_work_item_id",
+  "title",
+  "description",
+  "stages",
+  "stage_history",
+  "sessions",
+  "metadata",
+  "triage_type",
+  "autonomy_armed_at",
+  "plans_preapproved_at",
+  "accepted_at",
+  "comment_count",
+  "feed_activity_at",
+  "revision",
+  "created_by",
+  "created_at",
+  "updated_at"
+ ],
+ "rows": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "org_id": "org-a",
+   "factory_project_id": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "external_source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "42",
+    "url": "https://github.com/acme/app/issues/42"
+   },
+   "source_key": "github-int-1:issue:acme:42",
+   "claim_key": null,
+   "parent_work_item_id": null,
+   "title": "GH issue with provider metadata",
+   "description": "desc",
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stage_history": [],
+   "sessions": {},
+   "metadata": {
+    "githubIssueNumber": 42,
+    "githubRepositoryId": 9,
+    "labels": [
+     {
+      "name": "bug"
+     }
+    ],
+    "state": "open",
+    "author": "octo",
+    "boardOnly": "kept",
+    "draft": false
+   },
+   "triage_type": null,
+   "autonomy_armed_at": null,
+   "plans_preapproved_at": null,
+   "accepted_at": null,
+   "comment_count": 0,
+   "feed_activity_at": null,
+   "revision": 3,
+   "created_by": "user-1",
+   "created_at": "2026-01-02T03:04:05.100Z",
+   "updated_at": "2026-01-03T00:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "org_id": "org-a",
+   "factory_project_id": "11111111-1111-4111-8111-111111111111",
+   "board": "review",
+   "external_source": null,
+   "source_key": null,
+   "claim_key": null,
+   "parent_work_item_id": "00000000-0000-4000-8000-000000000001",
+   "title": "Child of 1",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stage_history": [],
+   "sessions": {
+    "s1": {
+     "sessionId": "s1"
+    }
+   },
+   "metadata": null,
+   "triage_type": null,
+   "autonomy_armed_at": null,
+   "plans_preapproved_at": null,
+   "accepted_at": null,
+   "comment_count": 0,
+   "feed_activity_at": null,
+   "revision": 1,
+   "created_by": "user-1",
+   "created_at": "2026-01-04T00:00:00.000Z",
+   "updated_at": "2026-01-04T00:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000003",
+   "org_id": "org-a",
+   "factory_project_id": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "external_source": {
+    "integrationId": "github-int-1",
+    "type": "pull-request",
+    "workspaceId": "acme",
+    "externalId": "7",
+    "url": "https://github.com/acme/app/pull/7"
+   },
+   "source_key": "github-int-1:pull-request:acme:7",
+   "claim_key": null,
+   "parent_work_item_id": null,
+   "title": "Same project, PR-like",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stage_history": [],
+   "sessions": {},
+   "metadata": {
+    "githubPullRequestNumber": 7,
+    "headBranch": "feat",
+    "draft": true,
+    "author": "pr-author"
+   },
+   "triage_type": "bug",
+   "autonomy_armed_at": null,
+   "plans_preapproved_at": null,
+   "accepted_at": "2026-01-05T00:00:00.000Z",
+   "comment_count": 0,
+   "feed_activity_at": null,
+   "revision": 1,
+   "created_by": "user-1",
+   "created_at": "2026-01-05T00:00:00.000Z",
+   "updated_at": "2026-01-05T00:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000004",
+   "org_id": "org-a",
+   "factory_project_id": "22222222-2222-4222-8222-222222222222",
+   "board": "backlog",
+   "external_source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "42",
+    "url": "https://github.com/acme/app/issues/42"
+   },
+   "source_key": "github-int-1:issue:acme:42",
+   "claim_key": null,
+   "parent_work_item_id": null,
+   "title": "Other project, same source",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stage_history": [],
+   "sessions": {},
+   "metadata": {
+    "githubIssueNumber": 42
+   },
+   "triage_type": null,
+   "autonomy_armed_at": null,
+   "plans_preapproved_at": null,
+   "accepted_at": null,
+   "comment_count": 0,
+   "feed_activity_at": null,
+   "revision": 1,
+   "created_by": "user-1",
+   "created_at": "2026-01-06T00:00:00.000Z",
+   "updated_at": "2026-01-06T00:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000005",
+   "org_id": "org-b",
+   "factory_project_id": "33333333-3333-4333-8333-333333333333",
+   "board": "backlog",
+   "external_source": {
+    "integrationId": "github-int-1",
+    "type": "issue",
+    "workspaceId": "acme",
+    "externalId": "42",
+    "url": "https://github.com/acme/app/issues/42"
+   },
+   "source_key": "github-int-1:issue:acme:42",
+   "claim_key": null,
+   "parent_work_item_id": null,
+   "title": "Other org same source",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stage_history": [],
+   "sessions": {},
+   "metadata": null,
+   "triage_type": null,
+   "autonomy_armed_at": null,
+   "plans_preapproved_at": null,
+   "accepted_at": null,
+   "comment_count": 0,
+   "feed_activity_at": null,
+   "revision": 1,
+   "created_by": "user-1",
+   "created_at": "2026-01-07T00:00:00.000Z",
+   "updated_at": "2026-01-07T00:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000006",
+   "org_id": "org-a",
+   "factory_project_id": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "external_source": null,
+   "source_key": null,
+   "claim_key": null,
+   "parent_work_item_id": null,
+   "title": "Plain factory card",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stage_history": [],
+   "sessions": {},
+   "metadata": null,
+   "triage_type": null,
+   "autonomy_armed_at": null,
+   "plans_preapproved_at": null,
+   "accepted_at": null,
+   "comment_count": 0,
+   "feed_activity_at": null,
+   "revision": 1,
+   "created_by": "user-1",
+   "created_at": "2026-01-01T00:00:00.000Z",
+   "updated_at": "2026-01-01T00:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000007",
+   "org_id": "org-a",
+   "factory_project_id": "11111111-1111-4111-8111-111111111111",
+   "board": "backlog",
+   "external_source": {
+    "integrationId": "custom-x",
+    "type": "thing",
+    "externalId": "abc"
+   },
+   "source_key": "custom-x:thing:abc",
+   "claim_key": null,
+   "parent_work_item_id": null,
+   "title": "Unknown integration",
+   "description": null,
+   "stages": [
+    {
+     "id": "todo",
+     "status": "open"
+    }
+   ],
+   "stage_history": [],
+   "sessions": {},
+   "metadata": {
+    "foo": 1
+   },
+   "triage_type": null,
+   "autonomy_armed_at": null,
+   "plans_preapproved_at": null,
+   "accepted_at": null,
+   "comment_count": 0,
+   "feed_activity_at": null,
+   "revision": 1,
+   "created_by": "user-1",
+   "created_at": "2026-01-08T00:00:00.000Z",
+   "updated_at": "2026-01-08T00:00:00.000Z"
+  }
+ ]
+}

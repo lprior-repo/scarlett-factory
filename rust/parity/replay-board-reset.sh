@@ -84,7 +84,7 @@ start_server() {
     PORT=4133 RUST_ANYTHING_FALLBACK_JOURNAL="$root/$label.journal" \
         setsid bash -c "$command" >"$root/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
+    for ((attempt=0; attempt<600; attempt++)); do
         if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$server" || break
         sleep 0.2

@@ -1,0 +1,117 @@
+{
+  "cases": [
+    {
+      "name": "fresh-create",
+      "input": "fresh-create",
+      "result": {
+        "replayed": false,
+        "item": {
+          "title": "First card",
+          "stages": [
+            "Plan",
+            "Build"
+          ],
+          "board": null
+        },
+        "binding": {
+          "role": "build",
+          "status": "active",
+          "branch": "branch-a",
+          "sessionId": "session-a"
+        },
+        "pendingStart": {
+          "kickoffKey": "kickoff-1",
+          "status": "pending",
+          "attempts": 0
+        }
+      },
+      "db": {
+        "bindings": [
+          {
+            "role": "build",
+            "thread_id": "thread-a",
+            "session_id": "session-a",
+            "branch": "branch-a",
+            "status": "active"
+          }
+        ],
+        "pendingStarts": [
+          {
+            "kickoff_key": "kickoff-1",
+            "message": "start",
+            "status": "pending",
+            "attempts": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "replay-same-kickoff",
+      "input": "replay-same-kickoff",
+      "result": {
+        "replayed": true,
+        "item": {
+          "title": "First card",
+          "stages": [
+            "Plan",
+            "Build"
+          ],
+          "board": null
+        },
+        "binding": {
+          "role": "build",
+          "status": "active",
+          "branch": "branch-a",
+          "sessionId": "session-a"
+        },
+        "pendingStart": {
+          "kickoffKey": "kickoff-1",
+          "status": "pending",
+          "attempts": 0
+        }
+      },
+      "db": {
+        "bindings": [
+          {
+            "role": "build",
+            "thread_id": "thread-a",
+            "session_id": "session-a",
+            "branch": "branch-a",
+            "status": "active"
+          }
+        ],
+        "pendingStarts": [
+          {
+            "kickoff_key": "kickoff-1",
+            "message": "start",
+            "status": "pending",
+            "attempts": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "superseded-expected-binding",
+      "error": "superseded",
+      "db": {
+        "bindings": [
+          {
+            "role": "build",
+            "thread_id": "thread-a",
+            "session_id": "session-a",
+            "branch": "branch-a",
+            "status": "active"
+          }
+        ],
+        "pendingStarts": [
+          {
+            "kickoff_key": "kickoff-1",
+            "message": "start",
+            "status": "pending",
+            "attempts": 0
+          }
+        ]
+      }
+    }
+  ]
+}

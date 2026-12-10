@@ -394,11 +394,11 @@ impl LiveSession for FakeLive {
     fn is_running(&self) -> bool {
         self.running
     }
-    fn thread_id(&self) -> Option<&str> {
-        self.thread.as_deref()
+    fn thread_id(&self) -> Option<String> {
+        self.thread.clone()
     }
-    fn project_id(&self) -> Option<&str> {
-        self.project.as_deref()
+    fn project_id(&self) -> Option<String> {
+        self.project.clone()
     }
     fn pending_suspensions(&self) -> Vec<PendingSuspension> {
         self.pending.clone()

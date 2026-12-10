@@ -69,7 +69,7 @@ struct ConnectionRow {
     repository_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-fn date_string(value: &chrono::DateTime<chrono::Utc>) -> String {
+pub(super) fn date_string(value: &chrono::DateTime<chrono::Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 

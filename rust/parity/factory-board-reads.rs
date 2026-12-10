@@ -85,8 +85,22 @@ pub(super) async fn get(
 ) -> Result<BoardRead, BoardCatalogError> {
     match board_key {
         None => catalog(pool, org_id, project_id).await,
-        Some(WORK_BOARD_KEY) => work_detail(pool, org_id, project_id).await,
+        Some(WORK_BOARD_KEY) => work_detail(pool, org_id, project_id, true).await,
         Some(key) => custom_detail(pool, org_id, project_id, key).await,
+    }
+}
+
+/// The board whose phase keys a phases read lists. The original's phases route
+/// reads only the merged phase list, so board problems do not delegate it.
+pub(super) async fn get_for_phases(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+    board_key: &str,
+) -> Result<BoardRead, BoardCatalogError> {
+    match board_key {
+        WORK_BOARD_KEY => work_detail(pool, org_id, project_id, false).await,
+        key => get(pool, org_id, project_id, Some(key)).await,
     }
 }
 
@@ -94,6 +108,7 @@ async fn work_detail(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,
+    gate_problems: bool,
 ) -> Result<BoardRead, BoardCatalogError> {
     let skills = BTreeSet::new();
     let env = SkillEnv {
@@ -121,7 +136,7 @@ async fn work_detail(
     if !work_definition_ready(pool, org_id, project_id).await? {
         return Ok(delegate(DelegateReason::WorkNotReady));
     }
-    if !board.problems.is_empty() {
+    if gate_problems && !board.problems.is_empty() {
         return Ok(delegate(DelegateReason::BoardProblems));
     }
     Ok(BoardRead::Native(detail_response(&board, true)))

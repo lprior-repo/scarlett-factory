@@ -19,7 +19,8 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
     --setenv SCARLETT_CREDENTIAL_READ_RECEIPTS "$lab/receipts.json" \
     /usr/bin/bash -euo pipefail -c '
         initdb -D "$TMPDIR/data" -U factory -A trust --locale=C.UTF-8 >"$TMPDIR/initdb.log"
-        pg_ctl -D "$TMPDIR/data" -w -l "$TMPDIR/pg.log" -o "-p 54339 -h 127.0.0.1 -k $TMPDIR" start >/dev/null
+        pg_ctl -D "$TMPDIR/data" -w -l "$TMPDIR/pg.log" -o "-p 54339 -h 127.0.0.1 -k $TMPDIR" start >/dev/null || exit 1
+        pg_ctl -D "$TMPDIR/data" status >/dev/null || exit 1
         trap '\''pg_ctl -D "$TMPDIR/data" -m fast -w stop >/dev/null'\'' EXIT
         createdb -h 127.0.0.1 -p 54339 -U factory scarlett_credential_reads
         jq -s . "$1/factory-model-credential-reads-original.jsonl" >"$SCARLETT_CREDENTIAL_READ_RECEIPTS"

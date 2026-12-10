@@ -3,12 +3,10 @@
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;
-
-use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_feed_events::Feed;
@@ -19,16 +17,11 @@ use super::{ProjectReads, native_json};
 const LOCAL: &str = "local";
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // The outer request gate reproduces host/origin gating before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
-    if !matches!(original, Original::Disabled) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(id)) = path else {
         // The shipped delete route rejects an invalid work-item path as 404 (board-work-items.js:435-437).
         return native_json(

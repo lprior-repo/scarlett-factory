@@ -118,8 +118,10 @@ WHERE d.idempotency_key LIKE 'parity-session-activity-%'
 
 UPDATE factory_deferred_decisions SET lease_expires_at = '2099-01-01T00:00:00Z'
 WHERE id = '76400000-0000-4000-8000-000000000007';
+-- Session 2 stays unready: the original activity reader does not gate on readiness, so card 2 must still be waiting.
 UPDATE source_control_sessions SET resources_migrated_at = created_at, visibility_checked_at = created_at
-WHERE id BETWEEN '76300000-0000-4000-8000-000000000001' AND '76300000-0000-4000-8000-000000000013';
+WHERE id BETWEEN '76300000-0000-4000-8000-000000000001' AND '76300000-0000-4000-8000-000000000013'
+  AND id <> '76300000-0000-4000-8000-000000000002';
 COMMIT;
 SQL
 }
