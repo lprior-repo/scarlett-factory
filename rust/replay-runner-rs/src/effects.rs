@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::process::Stdio;
 
 use serde_json::{Map, Value};
-use sqlx::{Column, Connection, Row};
+use sqlx::{Column, Connection, Row, TypeInfo};
 
 use crate::error::ReplayError;
 use crate::plan::ReplayPlan;
@@ -112,33 +112,54 @@ impl RowStore for PgRowStore {
                 .map_err(|error| ReplayError::RowQuery {
                     message: error.to_string(),
                 })?;
-            Ok(rows.iter().map(pg_row_to_json).collect())
+            rows.iter().map(pg_row_to_json).collect()
         })
     }
 }
 
-fn pg_row_to_json(row: &sqlx::postgres::PgRow) -> Value {
-    let map = row
-        .columns()
-        .iter()
-        .enumerate()
-        .map(|(index, column)| (column.name().to_owned(), column_value(row, index)))
-        .collect::<Map<String, Value>>();
-    Value::Object(map)
+fn pg_row_to_json(row: &sqlx::postgres::PgRow) -> Result<Value, ReplayError> {
+    let mut map = Map::new();
+    for (index, column) in row.columns().iter().enumerate() {
+        map.insert(
+            column.name().to_owned(),
+            column_value(row, index, column.type_info().name())?,
+        );
+    }
+    Ok(Value::Object(map))
 }
 
-fn column_value(row: &sqlx::postgres::PgRow, index: usize) -> Value {
-    if let Ok(value) = row.try_get::<String, _>(index) {
-        return Value::from(value);
+fn column_value(
+    row: &sqlx::postgres::PgRow,
+    index: usize,
+    type_name: &str,
+) -> Result<Value, ReplayError> {
+    macro_rules! typed {
+        ($type:ty) => {
+            match row.try_get::<Option<$type>, _>(index) {
+                Ok(Some(value)) => Value::from(value),
+                Ok(None) => Value::Null,
+                Err(error) => {
+                    return Err(ReplayError::RowQuery {
+                        message: format!("{type_name} column {index}: {error}"),
+                    })
+                }
+            }
+        };
     }
-    if let Ok(value) = row.try_get::<i64, _>(index) {
-        return Value::from(value);
-    }
-    if let Ok(value) = row.try_get::<f64, _>(index) {
-        return Value::from(value);
-    }
-    if let Ok(value) = row.try_get::<bool, _>(index) {
-        return Value::from(value);
-    }
-    Value::Null
+    let value = match type_name {
+        "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" => typed!(String),
+        "INT8" => typed!(i64),
+        "INT4" => typed!(i32),
+        "INT2" => typed!(i16),
+        "FLOAT8" => typed!(f64),
+        "FLOAT4" => typed!(f32),
+        "BOOL" => typed!(bool),
+        "JSON" | "JSONB" => typed!(Value),
+        other => {
+            return Err(ReplayError::RowQuery {
+                message: format!("unsupported column type {other} at index {index}"),
+            });
+        }
+    };
+    Ok(value)
 }

@@ -43,8 +43,12 @@ impl FixtureEntry {
 
 #[derive(Clone, Debug)]
 pub enum FixtureResponse {
-    Stream { chunks: Vec<Value> },
-    Completion { completion: Value },
+    Stream {
+        chunks: Vec<Value>,
+    },
+    Completion {
+        completion: Value,
+    },
     Error {
         status: u16,
         message: String,
@@ -70,8 +74,12 @@ struct RawEntry {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum RawResponse {
-    Stream { chunks: Vec<Value> },
-    Completion { completion: Value },
+    Stream {
+        chunks: Vec<Value>,
+    },
+    Completion {
+        completion: Value,
+    },
     Error {
         status: u16,
         message: String,
@@ -86,7 +94,9 @@ impl RawResponse {
     fn into_response(self, line: usize) -> Result<FixtureResponse, LoopbackError> {
         match self {
             RawResponse::Stream { chunks } => Ok(FixtureResponse::Stream { chunks }),
-            RawResponse::Completion { completion } => Ok(FixtureResponse::Completion { completion }),
+            RawResponse::Completion { completion } => {
+                Ok(FixtureResponse::Completion { completion })
+            }
             RawResponse::Error {
                 status,
                 message,
@@ -135,15 +145,19 @@ impl Fixtures {
                 path: dir.to_path_buf(),
                 source,
             })?;
-        paths.retain(|path| path.extension().is_some_and(|extension| extension == "jsonl"));
+        paths.retain(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+        });
         paths.sort();
         let parsed = paths
             .iter()
             .map(|path| {
-                let text = fs::read_to_string(path).map_err(|source| LoopbackError::FixtureFile {
-                    path: path.clone(),
-                    source,
-                })?;
+                let text =
+                    fs::read_to_string(path).map_err(|source| LoopbackError::FixtureFile {
+                        path: path.clone(),
+                        source,
+                    })?;
                 Self::from_jsonl(&text).map(|fixtures| fixtures.entries)
             })
             .collect::<Result<Vec<Vec<FixtureEntry>>, LoopbackError>>()?;

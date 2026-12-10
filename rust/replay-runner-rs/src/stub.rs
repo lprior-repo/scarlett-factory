@@ -283,7 +283,7 @@ impl ServerControl for StubServerControl {
 pub struct StubRowStore {
     pub first: Vec<Value>,
     pub second: Vec<Value>,
-    calls: AtomicUsize,
+    calls: Arc<AtomicUsize>,
 }
 
 impl StubRowStore {
@@ -291,8 +291,12 @@ impl StubRowStore {
         Self {
             first,
             second,
-            calls: AtomicUsize::new(0),
+            calls: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    pub fn call_counter(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.calls)
     }
 }
 

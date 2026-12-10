@@ -205,6 +205,25 @@ async fn stream_text_fixture_serves_exact_sse_bytes() -> TestResult<()> {
     assert_eq!(reply.status, 200);
     assert_eq!(reply.header("content-type"), Some("text/event-stream"));
     assert_eq!(reply.body, expected);
+    assert!(
+        reply.body_text()?.contains("Loopback replay stream."),
+        "{:?}",
+        reply.body_text()?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_body_is_refused() -> TestResult<()> {
+    let fixtures = shipped_fixtures()?;
+    let (address, _handle) = spawn(fixtures).await?;
+    let body = vec![b'x'; 4 * 1024 * 1024 + 1];
+    let reply = reply(address, "POST", "/v1/chat/completions", &body).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.body_text()?,
+        r#"{"error":{"message":"request body exceeds the loopback limit","type":"invalid_request_error","code":"body_too_large","param":null}}"#
+    );
     Ok(())
 }
 
@@ -230,7 +249,7 @@ async fn tool_call_fixture_serves_exact_sse_bytes_with_tool_call() -> TestResult
         .lines()
         .filter_map(|line| line.strip_prefix("data: "))
         .filter(|line| *line != "[DONE]")
-        .map(|line| serde_json::from_str::<Value>(line))
+        .map(serde_json::from_str::<Value>)
         .collect::<Result<Vec<Value>, _>>()?;
     assert_eq!(events.len(), 3);
     assert_eq!(

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use rig_core::completion::message::ToolChoice;
 use rig_core::completion::CompletionRequest;
+use rig_core::completion::message::ToolChoice;
 use rig_core::prelude::{Message, ProviderError, Tool};
 use rig_core::providers::openai::OpenAIConfig;
 use rig_core::tool::{ToolContext, decode_args, tool_definition};
@@ -10,9 +10,9 @@ use rig_core::wasm_compat::WasmCompatSend;
 use serde_json::{Value, json};
 
 use factory_sandbox::AllowedRoots;
+use factory_turn::FactoryError;
 use factory_turn::controller_turn::ToolRunner;
 use factory_turn::sandbox_tool_runner::{RUN_CARGO_TEST, SandboxToolRunner};
-use factory_turn::FactoryError;
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -72,10 +72,14 @@ impl Tool for RunCargoTestTool {
             let encoded = serde_json::to_value(&args)
                 .map_err(|error| FactoryError::new(error.to_string()))?;
             let runner = Arc::clone(&self.runner);
-            let mut guard = runner
-                .lock()
-                .map_err(|_| FactoryError::new("sandbox runner lock poisoned".to_owned()))?;
-            guard.run(Self::NAME, &encoded)
+            tokio::task::spawn_blocking(move || {
+                let mut guard = runner
+                    .lock()
+                    .map_err(|_| FactoryError::new("sandbox runner lock poisoned".to_owned()))?;
+                guard.run(Self::NAME, &encoded)
+            })
+            .await
+            .map_err(|error| FactoryError::new(format!("sandbox task failed: {error}")))?
         }
     }
 }

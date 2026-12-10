@@ -6,6 +6,7 @@ use crate::paths::Scope;
 use crate::{CURL, JobRequest, JobSpec, Probe, SLEEP, STAT, SandboxError};
 
 const BWRAP: &str = "/usr/bin/bwrap";
+const SH: &str = "/usr/bin/sh";
 const NAME_MAX_LEN: usize = 64;
 const ARGV_CAPACITY: usize = 64;
 const LIB64: &str = "/lib64";
@@ -242,6 +243,46 @@ fn ensure_present(path: &str) -> Result<(), SandboxError> {
         })
 }
 
+pub fn ensure_isolated_root() -> Result<(), SandboxError> {
+    static CHECKED: std::sync::LazyLock<Result<(), SandboxError>> =
+        std::sync::LazyLock::new(probe_isolated_root);
+    CHECKED.clone()
+}
+
+fn probe_isolated_root() -> Result<(), SandboxError> {
+    ensure_present(BWRAP)?;
+    ensure_present(SH)?;
+    let mut command = std::process::Command::new(BWRAP);
+    command
+        .arg("--unshare-all")
+        .arg("--die-with-parent")
+        .arg("--clearenv")
+        .arg("--ro-bind")
+        .arg("/usr")
+        .arg("/usr");
+    for (target, link) in merged_usr_symlinks() {
+        command.arg("--symlink").arg(target).arg(link);
+    }
+    command
+        .arg("--")
+        .arg(SH)
+        .arg("-c")
+        .arg("test -x /usr/bin/sh && test ! -e /home && test ! -e /etc/passwd");
+    let output = command.output().map_err(|error| SandboxError::Isolation {
+        message: format!("could not run the bubblewrap isolation probe: {error}"),
+    })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(SandboxError::Isolation {
+        message: format!(
+            "the bubblewrap jail does not hide the host root (status {}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error;
@@ -278,6 +319,7 @@ mod tests {
             request,
             timeout: Duration::from_secs(1),
             output_limit_bytes: 1024,
+            staging_limit_bytes: crate::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
         };
         let plan = BwrapPlan::build(&spec, &scope)?;
@@ -440,6 +482,7 @@ mod tests {
             },
             timeout: Duration::from_secs(1),
             output_limit_bytes: 1024,
+            staging_limit_bytes: crate::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
         };
         let long = "a".repeat(65);
@@ -488,6 +531,7 @@ mod tests {
             },
             timeout: Duration::from_secs(1),
             output_limit_bytes: 1024,
+            staging_limit_bytes: crate::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
         };
         let long = "a".repeat(65);
@@ -523,6 +567,7 @@ mod tests {
             }),
             timeout: Duration::from_secs(1),
             output_limit_bytes: 1024,
+            staging_limit_bytes: crate::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
         };
         assert!(matches!(

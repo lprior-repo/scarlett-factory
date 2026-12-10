@@ -197,10 +197,7 @@ mod tests {
         let fixture = fixture()?;
         let scope = scope(&fixture)?;
         let inner = fixture.worktree.join("inner");
-        assert_eq!(
-            scope.validate(&inner, Root::Worktree),
-            Ok(inner.clone())
-        );
+        assert_eq!(scope.validate(&inner, Root::Worktree), Ok(inner.clone()));
         assert_eq!(
             scope.validate(&fixture.worktree, Root::Worktree),
             Ok(fixture.worktree.clone())
@@ -301,7 +298,9 @@ mod tests {
                 worktree: missing_worktree.clone(),
                 temp: base.join("temp"),
             }),
-            Err(SandboxError::PathEscape { path: missing_worktree })
+            Err(SandboxError::PathEscape {
+                path: missing_worktree
+            })
         );
         let missing_temp = base.join("nope");
         assert_eq!(
@@ -309,7 +308,9 @@ mod tests {
                 worktree: base.join("work"),
                 temp: missing_temp,
             }),
-            Err(SandboxError::PathEscape { path: base.join("nope") })
+            Err(SandboxError::PathEscape {
+                path: base.join("nope")
+            })
         );
         Ok(())
     }

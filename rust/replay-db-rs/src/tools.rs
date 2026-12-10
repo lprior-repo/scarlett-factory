@@ -44,7 +44,11 @@ impl ToolPaths {
 fn resolve_tool(name: &'static str) -> Result<PathBuf, ReplayDbError> {
     let candidates = std::env::var_os("PATH").map_or_else(
         || vec![PathBuf::from(name)],
-        |paths| std::env::split_paths(&paths).map(|dir| dir.join(name)).collect(),
+        |paths| {
+            std::env::split_paths(&paths)
+                .map(|dir| dir.join(name))
+                .collect()
+        },
     );
     candidates
         .into_iter()

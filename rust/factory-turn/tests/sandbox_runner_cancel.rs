@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use serde_json::json;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn fixture(worktree: &PathBuf) -> TestResult {
+fn fixture(worktree: &Path) -> TestResult {
     std::fs::write(
         worktree.join("Cargo.toml"),
         "[package]\nname = \"slow\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
@@ -52,7 +52,7 @@ fn cancel_stops_a_running_tool_call() -> TestResult {
             )),
         })
     };
-    std::thread::sleep(Duration::from_secs(5));
+    wait_for_test_binary(&temp)?;
     cancel.cancel()?;
     let outcome = worker.join().map_err(|_| "worker panicked")??;
     assert_eq!(outcome["status"], "cancelled", "{outcome}");
@@ -64,9 +64,24 @@ fn cancel_stops_a_running_tool_call() -> TestResult {
     Ok(())
 }
 
+fn wait_for_test_binary(temp: &Path) -> TestResult {
+    let deps = temp.join("target").join("debug").join("deps");
+    for _ in 0..1800 {
+        if std::fs::read_dir(&deps).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with("slow-"))
+        }) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("the test binary never appeared under {}", deps.display()).into())
+}
+
 fn has_process_group_member(pgid: u32) -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
-        return false;
+        return true;
     };
     for entry in entries.flatten() {
         let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {

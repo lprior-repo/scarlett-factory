@@ -31,6 +31,7 @@ fn spec(worktree: &Path, temp: &Path, request: JobRequest) -> Result<JobSpec, Bo
         request,
         timeout: Duration::from_secs(120),
         output_limit_bytes: 1_048_576,
+        staging_limit_bytes: factory_sandbox::DEFAULT_STAGING_LIMIT_BYTES,
         cpu_seconds: Some(60),
     })
 }
@@ -55,6 +56,12 @@ fn fixture_crate(worktree: &Path) -> TestResult {
 async fn run(spec: JobSpec) -> Result<JobOutcome, Box<dyn Error>> {
     let (_tx, rx) = tokio::sync::watch::channel(false);
     Ok(supervisor::run(spec, rx).await?)
+}
+
+#[test]
+fn isolation_probe_confirms_a_fresh_root() -> TestResult {
+    factory_sandbox::bwrap::ensure_isolated_root()?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -83,7 +90,10 @@ async fn relative_parent_and_escaping_paths_are_refused() -> TestResult {
     ));
     std::os::unix::fs::symlink("/etc", worktree.path().join("etc-link"))?;
     assert!(matches!(
-        scope.validate(&worktree.path().join("etc-link").join("passwd"), Root::Worktree),
+        scope.validate(
+            &worktree.path().join("etc-link").join("passwd"),
+            Root::Worktree
+        ),
         Err(SandboxError::PathEscape { .. })
     ));
     std::fs::remove_dir_all(&sibling)?;

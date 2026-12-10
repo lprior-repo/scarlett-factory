@@ -8,7 +8,8 @@ use tokio::sync::Mutex;
 
 const CYCLE_SCHEMA: &str = "CREATE TABLE replay_events (id bigint PRIMARY KEY, note text NOT NULL); INSERT INTO replay_events (id, note) VALUES (1, 'cycle-a'), (2, 'cycle-b');";
 
-const TABLE_SCHEMA: &str = "CREATE TABLE replay_events (id bigint PRIMARY KEY, note text NOT NULL);";
+const TABLE_SCHEMA: &str =
+    "CREATE TABLE replay_events (id bigint PRIMARY KEY, note text NOT NULL);";
 
 static LIVE_LOCK: Mutex<()> = Mutex::const_new(());
 
@@ -71,6 +72,17 @@ async fn start_apply_query_stop_cycle() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn drop_without_explicit_stop_stops_the_postmaster() -> Result<(), Box<dyn Error>> {
+    let _live = LIVE_LOCK.lock().await;
+    let tools = ToolPaths::from_path()?;
+    let db = ReplayDb::start(tools).await?;
+    let port = db.port();
+    drop(db);
+    assert!(TcpStream::connect(format!("127.0.0.1:{port}")).is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_live_instances_isolate_ports_and_data() -> Result<(), Box<dyn Error>> {
     let _live = LIVE_LOCK.lock().await;
     let tools = ToolPaths::from_path()?;
@@ -118,9 +130,7 @@ async fn missing_tool_paths_fail_closed() -> Result<(), Box<dyn Error>> {
     let result = ReplayDb::start(missing).await;
     assert!(matches!(
         result,
-        Err(ReplayDbError::ToolMissing {
-            tool: "initdb", ..
-        })
+        Err(ReplayDbError::ToolMissing { tool: "initdb", .. })
     ));
 
     let mut tools = ToolPaths::from_path()?;
@@ -128,9 +138,7 @@ async fn missing_tool_paths_fail_closed() -> Result<(), Box<dyn Error>> {
     let result = ReplayDb::start(tools).await;
     assert!(matches!(
         result,
-        Err(ReplayDbError::ToolMissing {
-            tool: "pg_ctl", ..
-        })
+        Err(ReplayDbError::ToolMissing { tool: "pg_ctl", .. })
     ));
     Ok(())
 }

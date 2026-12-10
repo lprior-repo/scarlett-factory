@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use tokio::runtime::Builder;
 use tokio::sync::watch;
 
-use crate::controller_turn::ToolRunner;
 use crate::FactoryError;
+use crate::controller_turn::ToolRunner;
 use factory_sandbox::supervisor;
 use factory_sandbox::{
     AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, SandboxError, Toolchain,
@@ -46,9 +46,7 @@ impl Worker {
             .name("factory-sandbox-runner".to_owned())
             .spawn(move || run_worker(receiver, ready_sender))
             .map_err(|error| {
-                FactoryError::new(format!(
-                    "sandbox runner thread spawn failed: {error}"
-                ))
+                FactoryError::new(format!("sandbox runner thread spawn failed: {error}"))
             })?;
         match ready_receiver.recv() {
             Ok(Ok(())) => Ok(Self {
@@ -76,18 +74,15 @@ impl Drop for Worker {
         let (closed, _) = mpsc::channel();
         let commands = std::mem::replace(&mut self.commands, closed);
         drop(commands);
-        if let Some(thread) = self.thread.take() {
-            if thread.join().is_err() {
-                tracing::error!("sandbox runner worker panicked during shutdown");
-            }
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            tracing::error!("sandbox runner worker panicked during shutdown");
         }
     }
 }
 
-fn run_worker(
-    receiver: Receiver<Command>,
-    ready: SyncSender<Result<(), String>>,
-) {
+fn run_worker(receiver: Receiver<Command>, ready: SyncSender<Result<(), String>>) {
     let runtime = match Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -140,6 +135,7 @@ fn outcome_json(outcome: &JobOutcome) -> Value {
 pub struct RunnerLimits {
     pub timeout: Duration,
     pub output_limit_bytes: usize,
+    pub staging_limit_bytes: u64,
     pub cpu_seconds: Option<u64>,
 }
 
@@ -148,6 +144,7 @@ impl Default for RunnerLimits {
         Self {
             timeout: JOB_TIMEOUT,
             output_limit_bytes: OUTPUT_LIMIT_BYTES,
+            staging_limit_bytes: factory_sandbox::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: Some(300),
         }
     }
@@ -167,9 +164,7 @@ impl CancelHandle {
                 }
                 Ok(())
             }
-            Err(_) => Err(FactoryError::new(
-                "sandbox cancel slot poisoned".to_owned(),
-            )),
+            Err(_) => Err(FactoryError::new("sandbox cancel slot poisoned".to_owned())),
         }
     }
 }
@@ -209,9 +204,7 @@ impl SandboxToolRunner {
 impl ToolRunner for SandboxToolRunner {
     fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
         if name != RUN_CARGO_TEST {
-            return Err(FactoryError::new(format!(
-                "unsupported tool: {name}"
-            )));
+            return Err(FactoryError::new(format!("unsupported tool: {name}")));
         }
         let parsed: CargoTestArgs = serde_json::from_value(args.clone())
             .map_err(|error| FactoryError::new(error.to_string()))?;
@@ -224,16 +217,13 @@ impl ToolRunner for SandboxToolRunner {
             },
             timeout: self.limits.timeout,
             output_limit_bytes: self.limits.output_limit_bytes,
+            staging_limit_bytes: self.limits.staging_limit_bytes,
             cpu_seconds: self.limits.cpu_seconds,
         };
         let (cancel_sender, cancel_receiver) = watch::channel(false);
         match self.cancel.lock() {
             Ok(mut guard) => *guard = Some(cancel_sender),
-            Err(_) => {
-                return Err(FactoryError::new(
-                    "sandbox cancel slot poisoned".to_owned(),
-                ))
-            }
+            Err(_) => return Err(FactoryError::new("sandbox cancel slot poisoned".to_owned())),
         }
         let (reply_sender, reply_receiver) = mpsc::channel();
         self.worker

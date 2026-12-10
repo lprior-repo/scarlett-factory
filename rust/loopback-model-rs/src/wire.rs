@@ -11,9 +11,10 @@ pub const OWNED_BY: &str = "loopback";
 pub fn json_response(status: StatusCode, body: Value) -> Response {
     let mut response = Response::new(axum::body::Body::from(body.to_string()));
     *response.status_mut() = status;
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
     response
 }
 
@@ -33,8 +34,7 @@ pub fn sse_stream(chunks: &[Value]) -> Vec<u8> {
     let mut bytes = chunks
         .iter()
         .filter_map(|chunk| serde_json::to_string(chunk).ok())
-        .map(|line| format!("data: {line}\n\n").into_bytes())
-        .flatten()
+        .flat_map(|line| format!("data: {line}\n\n").into_bytes())
         .collect::<Vec<u8>>();
     bytes.extend_from_slice(b"data: [DONE]\n\n");
     bytes

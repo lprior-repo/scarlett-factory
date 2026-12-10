@@ -11,11 +11,12 @@ futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
+sqlx = { version = "0.8", default-features = false, features = ["json", "postgres", "runtime-tokio", "tls-rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "process", "rt", "rt-multi-thread", "time"] }
 
 [dev-dependencies]
+replay-db-rs = { path = "../replay-db-rs" }
 tempfile = "3"
 
 [lints.rust]

@@ -198,13 +198,15 @@ async fn assert_durable_row(
             Some(before) if before == &rows => {}
             Some(before) => {
                 return Err(ReplayError::RowDiverged {
-                    message: format!("durable rows changed across restart: before={before:?} after={rows:?}"),
-                })
+                    message: format!(
+                        "durable rows changed across restart: before={before:?} after={rows:?}"
+                    ),
+                });
             }
             None => {
                 return Err(ReplayError::RowDiverged {
                     message: String::from("no durable row was read before restart"),
-                })
+                });
             }
         }
     } else {
@@ -286,14 +288,33 @@ mod tests {
         let mut stub = StubServer::start(stub_events())?;
         let shared = stub.shared_state();
         let plan = fast_plan(stub.base_url())?;
-        let mut hooks = hooks_for(
-            &stub,
-            StubRowStore::new(vec![json!({"id": 1})], vec![json!({"id": 1})]),
-            permissive_assertion(),
-        );
+        let rows = StubRowStore::new(vec![json!({"id": 1})], vec![json!({"id": 1})]);
+        let row_calls = rows.call_counter();
+        let mut hooks = hooks_for(&stub, rows, permissive_assertion());
         let report = run_with(&plan, &mut hooks).await;
         assert!(report.passed, "report: {}", serde_json::to_string(&report)?);
         assert_eq!(report.steps.len(), ALL_STEPS.len());
+        let kinds: Vec<StepKind> = report.steps.iter().map(|record| record.step).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                StepKind::StartServer,
+                StepKind::WaitReady,
+                StepKind::PostIntake,
+                StepKind::ReadSse,
+                StepKind::AssertToolCallEvent,
+                StepKind::AssertApprovalDecisionEvent,
+                StepKind::AssertDurableRow,
+                StepKind::RestartServer,
+                StepKind::WaitReadyAfterRestart,
+                StepKind::AssertRowAfterRestart,
+            ]
+        );
+        assert_eq!(
+            row_calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "both durable reads must reach storage"
+        );
         for record in &report.steps {
             assert_eq!(
                 record.outcome,

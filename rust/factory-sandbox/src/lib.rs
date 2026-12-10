@@ -20,8 +20,13 @@ pub enum Probe {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobRequest {
-    CargoTest { package: String, filter: Option<String> },
-    CargoCheck { package: String },
+    CargoTest {
+        package: String,
+        filter: Option<String>,
+    },
+    CargoCheck {
+        package: String,
+    },
     Probe(Probe),
 }
 
@@ -38,8 +43,11 @@ pub struct JobSpec {
     pub request: JobRequest,
     pub timeout: Duration,
     pub output_limit_bytes: usize,
+    pub staging_limit_bytes: u64,
     pub cpu_seconds: Option<u64>,
 }
+
+pub const DEFAULT_STAGING_LIMIT_BYTES: u64 = 2_147_483_648;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobStatus {
@@ -72,6 +80,10 @@ pub enum SandboxError {
     MissingTool { path: PathBuf },
     #[error("spawn failed: {message}")]
     Spawn { message: String },
+    #[error("staging failed: {message}")]
+    Staging { message: String },
+    #[error("sandbox isolation check failed: {message}")]
+    Isolation { message: String },
 }
 
 pub const STAT: &str = "/usr/bin/stat";
