@@ -8,6 +8,12 @@ Measured on merged `main`: `a42778ba` plus the merged `gap/projects`, `gap/ui-ro
 
 **Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched.** The wire shim `index.cjs` and original `eligibility.ts`, removed by `049d691d` when the Velvet workers cut over to Rust, were restored by the config-providers slice (`202f05b0`), so `behavior` and `rust-anything report` resolve the unit's JS bridge and the original-vs-port comparison runs again.
 
+## Acceptance boundary
+
+These are scoped replay results for the recorded revisions and cases, not the current migration acceptance ledger. A passing unit gate or a native-only replay with zero fallback does not establish whole-app parity or measure how much of the shipped Factory has been ported.
+
+For cutover, use the [migration map](../MAP.md) and [shipped Mastra inventory](../MASTRA-INVENTORY.md) together. Match the shipped Factory package’s mounted routes and runtime surfaces to original recordings and native evidence. On the same candidate commit, require `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass without waivers, plus the Node-free release checks in the map. This report records no whole-app lift or cutover pass.
+
 ## Dynamic web paths slice (gap/web-paths, 2026-12-10)
 
 Measured on branch `gap/web-paths` (slice: dynamic web paths) off `origin/main` `a42778ba`, with Rust Anything 5.2.0 and the toolchain pinned by `rust-toolchain.toml` (1.97.1). The native HTTP executable is `rust/app` (`dev`); the checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`).
