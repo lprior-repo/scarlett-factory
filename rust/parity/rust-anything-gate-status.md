@@ -1,6 +1,12 @@
 # Rust Anything gate status
 
-## Scope and result
+## What this report establishes
+
+This is a historical run, not the current migration acceptance ledger. Its passing unit gate does not establish native application parity or cutover readiness. The failing native-only replay below is evidence for that tested commit and corpus only, not a current route count or percentage migrated.
+
+For cutover, use the [migration map](../MAP.md) and [shipped Mastra inventory](../MASTRA-INVENTORY.md) together. Match the installed Factory package’s mounted routes and runtime surfaces to recorded and native evidence. On the same candidate commit, require both `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass without waivers, plus the Node-free release checks in the map. A scoped replay, a replay that uses the original Node server, or an analyzer inventory that omits mounted routes does not satisfy those requirements. This report records no whole-app lift or cutover pass.
+
+## Historical scope and result
 
 Measured the isolated clone at `4adc15bb859ad2803bf58b496133c106e39710c3` (Rust Anything 5.1.1). The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). No gate configuration was changed, and the shipped app was not modified.
 
