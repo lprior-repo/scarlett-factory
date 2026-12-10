@@ -1,6 +1,6 @@
 //! Local, read-only intake test with arrival and recent card-event traces.
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{Extension, Path, Request};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde::Serialize;
@@ -22,20 +22,16 @@ use super::factory_intake_test_history::{ReplayOutcome, events};
 use super::factory_intake_test_item::{Catalog, Item, resolve};
 use super::factory_intake_test_move::{MoveCard, plan};
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, native_json, original};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 type Reply = (StatusCode, Value);
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project)) = path else {
         // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(

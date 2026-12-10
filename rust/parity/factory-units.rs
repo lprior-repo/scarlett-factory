@@ -145,6 +145,8 @@ mod factory_intake_route_again;
 mod factory_intake_route_again_arrival;
 #[path = "factory-intake-route-again-file.rs"]
 mod factory_intake_route_again_file;
+#[path = "factory-intake-route-again-legacy.rs"]
+mod factory_intake_route_again_legacy;
 #[path = "factory-intake-route-again-queue.rs"]
 mod factory_intake_route_again_queue;
 #[path = "factory-intake-route-again-worker.rs"]
@@ -175,6 +177,12 @@ mod factory_integration_readiness;
 mod factory_integration_settings_store;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
+#[path = "factory-legacy-commit.rs"]
+mod factory_legacy_commit;
+#[path = "factory-legacy-reroute-store.rs"]
+mod factory_legacy_reroute_store;
+#[path = "factory-legacy-work-items.rs"]
+mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
 #[path = "factory-mastra-api-agent-controller.rs"]

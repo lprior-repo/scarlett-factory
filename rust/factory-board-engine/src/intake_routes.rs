@@ -27,6 +27,9 @@ pub struct IntakeRoute {
 #[serde(rename_all = "camelCase")]
 pub struct RouteTarget {
     pub board_key: String,
+    /// The phase a routed card lands in; unset lands it in the board's first phase.
+    #[serde(default)]
+    pub phase_key: Option<String>,
     #[serde(default)]
     pub join_closed_issue: bool,
 }

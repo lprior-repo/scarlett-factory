@@ -10,6 +10,7 @@ pub mod board_definition;
 pub mod decl;
 mod exit_tool;
 pub mod flow;
+pub mod landing;
 mod notices;
 pub mod phase;
 pub mod project_board_cache;
@@ -25,6 +26,7 @@ mod work_seed;
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
 pub use board_definition::board_definition_of;
 pub use flow::{BoardFlow, PhaseRef, board_flow};
+pub use landing::{landing_phase, placement_takes_card, resume_landing_phase};
 pub use phase::{Outcome, Phase, PhaseKind};
 pub use project_board_cache::{
     BoardDescription, BoardDetails, BoardStorage, CodeBoard, ForProject, ProjectBoardCache,

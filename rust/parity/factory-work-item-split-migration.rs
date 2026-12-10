@@ -1,9 +1,9 @@
 //! Lazy, atomic copy of one legacy work-item card into the split tables.
 
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgConnection, PgPool, types::Json};
+use sqlx::{Connection as _, PgConnection, PgPool, types::Json};
 
 use super::factory_metrics_storage::SplitWindow;
 
@@ -151,6 +151,32 @@ pub(super) async fn copy_legacy_card(
     copy_legacy_row(pool, window, &row).await
 }
 
+/// Copies the legacy card on a connection the caller already holds, in its own transaction:
+/// a unique race is the original's benign no-op. It never acquires from the pool, so a
+/// request holding a connection can copy without a nested acquire.
+pub(super) async fn copy_legacy_card_owned(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    org_id: &str,
+    card_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = connection.begin().await?;
+    match copy_legacy_card_on(&mut transaction, window, org_id, card_id).await {
+        Ok(copied) => {
+            transaction.commit().await?;
+            Ok(copied)
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
+}
+
 /// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
 pub(super) async fn copy_legacy_row(
     pool: &PgPool,
@@ -269,6 +295,91 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     })
 }
 
+/// `toWorkItem(row)` for a legacy row read in dry-run (base.js:175-230) over the split fallback
+/// (cards.js:26-36, split-migration.js:63-124). The fallback's work item has no parent, revision 1,
+/// and its only source carries the row's timestamps and revision 1. Card fields are raw row values.
+pub(super) fn legacy_read_wire(row: &Value) -> Option<Value> {
+    let id = text(row, "id")?;
+    let card = split_legacy_work_item(row, id)?;
+    let created_at = card.created_at.map(iso_millis);
+    let updated_at = card.updated_at.map(iso_millis);
+    let primary = card.source.as_ref();
+    let sources: Vec<Value> = primary
+        .map(|source| {
+            json!({
+                "id": id,
+                "workItemId": id,
+                "provider": source.provider,
+                "integrationId": source.integration_id,
+                "sourceType": source.source_type,
+                "workspaceId": source.workspace_id,
+                "externalId": source.external_id,
+                "sourceKey": source.source_key,
+                "key": source.key,
+                "url": source.url,
+                "state": source.state,
+                "labels": source.labels,
+                "author": source.author,
+                "metadata": source.metadata,
+                "revision": 1,
+                "syncedAt": null,
+                "createdAt": created_at,
+                "updatedAt": updated_at,
+            })
+        })
+        .into_iter()
+        .collect();
+    Some(json!({
+        "workItem": {
+            "sources": sources,
+            "id": id,
+            "orgId": card.org_id,
+            "factoryProjectId": card.project,
+            "provider": primary.map_or("factory", |source| source.provider.as_str()),
+            "externalId": primary.map_or(id, |source| source.external_id.as_str()),
+            "key": primary.and_then(|source| source.key.as_deref()),
+            "url": primary.and_then(|source| source.url.as_deref()),
+            "title": card.title,
+            "state": primary.and_then(|source| source.state.as_deref()),
+            "labels": primary.map_or_else(|| json!([]), |source| source.labels.clone()),
+            "author": primary.and_then(|source| source.author.as_deref()),
+            "parentWorkItemId": null,
+            "metadata": primary.and_then(|source| source.metadata.clone()),
+            "revision": 1,
+            "syncedAt": null,
+            "createdAt": created_at,
+            "updatedAt": updated_at,
+        },
+        "workItemId": id,
+        "parentBoardItemId": json_field(row, "parent_work_item_id"),
+        "id": id,
+        "orgId": card.org_id,
+        "factoryProjectId": card.project,
+        "board": json_field(row, "board"),
+        "externalSource": json_field(row, "external_source"),
+        "parentWorkItemId": json_field(row, "parent_work_item_id"),
+        "title": json_field(row, "title"),
+        "description": json_field(row, "description"),
+        "stages": json_field(row, "stages"),
+        "stageHistory": json_field(row, "stage_history"),
+        "sessions": json_field(row, "sessions"),
+        "metadata": card.metadata,
+        "triageType": json_field(row, "triage_type"),
+        "autonomyArmedAt": card.autonomy_armed_at.map(iso_millis),
+        "acceptedAt": card.accepted_at.map(iso_millis),
+        "revision": json_field(row, "revision"),
+        "createdBy": json_field(row, "created_by"),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "changedAt": json_field(row, "changed_at"),
+    }))
+}
+
+/// Millisecond ISO-8601 UTC, as JSON.stringify writes a JS Date (pg timestamps arrive as Date).
+fn iso_millis(time: DateTime<Utc>) -> Value {
+    Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
 /// Adapter selection and provider facts mirror providers/index.js:11-31, base.js:13-45,
 /// github.js:3-30, gitlab.js:4-34, jira.js:4-14, linear.js:4-22, slack.js:3-12,
 /// and incidentio.js:3-20.
@@ -287,9 +398,16 @@ fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceR
         .unwrap_or_default();
     let url = optional_text(source, "url");
     let provider = integration_id.clone();
-    let key = provider_key(&provider, &source_type, url.as_deref(), metadata);
-    let state = provider_state(&provider, metadata);
-    let author = provider_author(&provider, metadata);
+    // workItemProviderAdapter (providers/index.js:27-30) picks the Slack adapter for every
+    // slack-thread source, whatever its integration; `provider` stays the integration id.
+    let adapter = if source_type == "slack-thread" {
+        "slack"
+    } else {
+        provider.as_str()
+    };
+    let key = provider_key(adapter, &source_type, url.as_deref(), metadata);
+    let state = provider_state(adapter, metadata);
+    let author = provider_author(adapter, metadata);
     let provider_external_id = format!("{source_type}:{workspace_prefix}{raw_external_id}");
     let source_key = format!("{integration_id}:{source_type}:{workspace_prefix}{raw_external_id}");
     Some(Some(SourceRow {
@@ -668,7 +786,7 @@ fn legacy_hash(row: &Value) -> Option<String> {
                 | "updated_at"
         ) {
             timestamp_field(row, field)
-                .map(|time| Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true)))
+                .map(iso_millis)
                 .unwrap_or(Value::Null)
         } else {
             row.get(*field).cloned().unwrap_or(Value::Null)
@@ -741,4 +859,29 @@ fn unique_violation(error: &sqlx::Error) -> bool {
         .and_then(|database| database.code())
         .as_deref()
         == Some("23505")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::source_row;
+
+    #[test]
+    fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
+        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
+        // adapter, which returns null key and state (providers/slack.js:7-12).
+        let source = json!({
+            "integrationId": "slack-conn-1",
+            "type": "slack-thread",
+            "externalId": "1712345.0001"
+        });
+        let metadata = json!({"identifier": "ENG-42", "state": "open"});
+        let row = source_row(Some(&source), &metadata)
+            .flatten()
+            .expect("slack-thread source is a row");
+        assert_eq!(row.provider, "slack-conn-1");
+        assert_eq!(row.key, None);
+        assert_eq!(row.state, None);
+    }
 }

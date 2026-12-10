@@ -99,6 +99,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "mastra-contracts",
+ "regex",
  "ryu-js",
  "serde",
  "serde_json",

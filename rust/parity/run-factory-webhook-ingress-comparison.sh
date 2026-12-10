@@ -79,10 +79,14 @@ run_inner() {
     local name event action linked sender comment body sig status before after
     : >"$LAB/$kind.out"
     while IFS='|' read -r name event action linked sender comment; do
-      body=$(jq -nc --arg action "$action" --arg sender "${sender:-octocat}" --arg comment "${comment:-}" '{action:$action,installation:{id:42},repository:{id:99,full_name:"octo/repo"},sender:{login:$sender,type:(if ($sender | endswith("[bot]")) then "Bot" else "User" end)},issue:{number:7,pull_request:{url:"x"}},pull_request:{number:7,html_url:"https://github.com/octo/repo/pull/7",merged:true},comment:{body:($comment|if .=="" then "please look" else . end),html_url:"https://github.com/octo/repo/pull/7#c"}}')
+      body=$(jq -nc --arg action "$action" --arg event "$event" --arg sender "${sender:-octocat}" --arg comment "${comment:-}" '{action:$action,installation:{id:42},repository:{id:99,full_name:"octo/repo"},sender:{login:$sender,type:(if ($sender | endswith("[bot]")) then "Bot" else "User" end)},issue:(if $event=="issues" then {number:7,title:"oracle issue",body:"please look",html_url:"https://github.com/octo/repo/issues/7"} else {number:7,pull_request:{url:"x"}} end),pull_request:{number:7,html_url:"https://github.com/octo/repo/pull/7",merged:true},comment:{body:($comment|if .=="" then "please look" else . end),html_url:"https://github.com/octo/repo/pull/7#c"}}')
       sig="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $NF}')"
       local broken=0
-      link_seed "$(( ${linked:-0} == 2 ? 1 : ${linked:-0} ))"
+      link_seed "$(( ${linked:-0} >= 1 ? 1 : 0 ))"
+      # Level 3: linked project plus intake config (one Alpha board, one enabled issue route).
+      if [[ ${linked:-0} == 3 ]]; then
+        psql -h "$LAB/pgsock" -U factory -d "$DB" -Xq -v ON_ERROR_STOP=1 -f "$(dirname "$SCRIPT")/webhook-intake-fixtures.sql" >/dev/null
+      fi
       before=$LAB/$kind.$name.before; after=$LAB/$kind.$name.after
       snapshot >"$before"
       if [[ ${linked:-0} == 2 ]]; then

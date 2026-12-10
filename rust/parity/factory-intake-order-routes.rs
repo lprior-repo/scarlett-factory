@@ -27,6 +27,7 @@ use super::factory_intake_order_store::{
 use super::factory_intake_registry::{RegisteredBoard, registry, registry_snapshot};
 use super::factory_intake_reroute_store::{self, PlannedMove};
 use super::factory_intake_sample::{SampleError, sample, untouched_cards};
+use super::factory_legacy_reroute_store;
 use super::factory_sandbox_env_read::project_exists;
 use super::{Original, ProjectReads, native_json, original};
 
@@ -44,28 +45,21 @@ pub(super) enum OrderError {
     Sample(#[from] SampleError),
     #[error("cannot read a stored intake rule: {0}")]
     RuleShape(String),
-    #[error("intake order became unavailable after updating it")]
-    Unavailable,
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     if request.method() == Method::PUT {
-        return update(original, storage, path, request).await;
+        return update(storage, path, request).await;
     }
     let Ok(Path(project)) = path else {
         return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
     match get(&storage.pool, LOCAL, &project).await {
-        Ok(Some((status, body))) => native_json(status, body, request.headers()),
-        Ok(None) => original::proxy(State(original), request).await,
+        Ok((status, body)) => native_json(status, body, request.headers()),
         Err(error) => {
             eprintln!("Native intake order read error: {error}");
             // intake-routes.js:294-315 rethrows storage failures to the server's 500 handler.
@@ -93,9 +87,6 @@ pub(super) async fn reroute(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let operation = match *request.method() {
         Method::GET => Reroute::Preview,
         Method::POST => Reroute::Apply,
@@ -128,9 +119,6 @@ async fn reroute_inner(
     if !project_exists(pool, LOCAL, project).await? {
         return Ok(Some((StatusCode::NOT_FOUND, not_found())));
     }
-    if split_pending(pool, LOCAL, project).await? {
-        return Ok(None);
-    }
     let plan = plan_reroute(pool, LOCAL, project, operation).await?;
     let body = match operation {
         Reroute::Preview => json!({"total":plan.total,"moves":plan.groups}),
@@ -151,10 +139,17 @@ async fn apply_reroute(
     let boards = snapshot.compile();
     let mut moved = 0;
     let mut route_ids = IndexSet::new();
+    // Dry-run keeps the legacy `work_items` table as the card store (relocate.js moveCardToBoard).
+    let dry_run = split_pending(pool, LOCAL, project).await?;
     for item in &plan.moves {
         route_ids.insert(item.route.as_str());
-        if item.can_move(&boards)
-            && factory_intake_reroute_store::move_card(
+        if !item.can_move(&boards) {
+            continue;
+        }
+        let did_move = if dry_run {
+            factory_legacy_reroute_store::move_card(pool, LOCAL, LOCAL, item, feed).await?
+        } else {
+            factory_intake_reroute_store::move_card(
                 pool,
                 LOCAL,
                 project,
@@ -164,7 +159,8 @@ async fn apply_reroute(
                 feed,
             )
             .await?
-        {
+        };
+        if did_move {
             moved += 1;
         }
     }
@@ -189,14 +185,10 @@ async fn apply_reroute(
 }
 
 async fn update(
-    original: Original,
     storage: ProjectReads,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project)) = path else {
         return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
@@ -204,11 +196,6 @@ async fn update(
     match project_exists(pool, LOCAL, &project).await {
         Ok(true) => {}
         Ok(false) => return native_json(StatusCode::NOT_FOUND, not_found(), request.headers()),
-        Err(error) => return write_error("order update", error, request.headers()),
-    }
-    match split_pending(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return original::proxy(State(original), request).await,
         Err(error) => return write_error("order update", error, request.headers()),
     }
     let (parts, body) = request.into_parts();
@@ -295,9 +282,7 @@ async fn apply(
             .await;
         }
     }
-    get(pool, LOCAL, project)
-        .await?
-        .ok_or(OrderError::Unavailable)
+    get(pool, LOCAL, project).await
 }
 
 async fn audit(pool: &PgPool, project: &str, action: &str, metadata: Value, headers: &HeaderMap) {
@@ -318,8 +303,8 @@ fn not_found() -> Value {
     json!({"error":"Project not found"})
 }
 
-/// Delegates only in the dry-run mode, which native does not serve. Pending is not checked: the
-/// boot pass finishes the whole-table split before the server listens.
+/// True only in dry-run split mode, where the legacy `work_items` table is the card store.
+/// Reroute apply picks the legacy move on it; route-again still delegates on it.
 pub(super) async fn split_pending(
     _pool: &PgPool,
     _org: &str,
@@ -383,14 +368,9 @@ async fn plan_reroute(
     })
 }
 
-async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, OrderError> {
+async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Reply, OrderError> {
     if !project_exists(pool, org, project).await? {
-        return Ok(Some((StatusCode::NOT_FOUND, not_found())));
-    }
-    // listShared is a split-table read. The original process still owns any in-flight legacy
-    // card copying and its dry-run mode; do not silently compare against an incomplete sample.
-    if split_pending(pool, org, project).await? {
-        return Ok(None);
+        return Ok((StatusCode::NOT_FOUND, not_found()));
     }
     let registry = registry(pool, org, project).await?;
     let board_keys: Vec<_> = registry
@@ -441,7 +421,7 @@ async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, O
     } else {
         ("route-list", "legacy")
     };
-    Ok(Some((
+    Ok((
         StatusCode::OK,
         json!({
             "boards": board_names,
@@ -452,7 +432,7 @@ async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, O
             "comparison": compare(&routes, &order, &boards, &cards),
             "canEdit": true,
         }),
-    )))
+    ))
 }
 
 pub(super) async fn routes(

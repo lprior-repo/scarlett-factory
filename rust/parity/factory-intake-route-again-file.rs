@@ -173,7 +173,7 @@ async fn move_card(
     Ok(())
 }
 
-async fn insert_receipt(
+pub(super) async fn insert_receipt(
     connection: &mut PgConnection,
     input: &Filing<'_>,
     card_id: &str,
@@ -324,7 +324,10 @@ pub(super) fn source_type(source: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn required_text<'a>(value: &'a Value, key: &'static str) -> Result<&'a str, sqlx::Error> {
+pub(super) fn required_text<'a>(
+    value: &'a Value,
+    key: &'static str,
+) -> Result<&'a str, sqlx::Error> {
     value[key].as_str().ok_or_else(|| {
         sqlx::Error::Protocol(format!("validated Route Again arrival is missing {key}"))
     })

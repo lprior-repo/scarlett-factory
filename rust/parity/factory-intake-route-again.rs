@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Request};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -17,16 +17,15 @@ use super::factory_intake_dry_sample::decision_facts;
 use super::factory_intake_order_compare::{
     PhaseKind, landing_phase, match_order, no_match_reason, order_for,
 };
-use super::factory_intake_order_routes::{OrderError, routes, split_pending};
+use super::factory_intake_order_routes::{OrderError, routes};
 use super::factory_intake_order_store::read_order;
 use super::factory_intake_registry::{RegisteredBoard, registry_snapshot};
-use super::factory_intake_route_again_arrival::normalize;
 use super::factory_intake_route_again_file::{CanonicalJiraOrigin, source_type};
 use super::factory_intake_route_again_queue::enqueue;
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, native_json, original};
+use super::{ProjectReads, native_json};
 
 pub(super) const LOCAL: &str = "local";
 type Reply = (StatusCode, Value);
@@ -49,15 +48,11 @@ pub(super) enum Resolution {
 pub(crate) struct Wake(pub(crate) Arc<Notify>);
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(wake): Extension<Wake>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path((project, decision))) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -66,12 +61,7 @@ pub(super) async fn handle(
         );
     };
     match check(&storage.pool, &project, &decision, &wake, request.headers()).await {
-        Ok(Some((status, body))) => native_json(status, body, request.headers()),
-        Ok(None) => native_json(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({"error":"intake_not_routed","message":"No board's intake rules match it."}),
-            request.headers(),
-        ),
+        Ok((status, body)) => native_json(status, body, request.headers()),
         Err(error) => {
             eprintln!("Native Route Again failed: {error}");
             native_json(
@@ -89,55 +79,33 @@ async fn check(
     id: &str,
     wake: &Wake,
     headers: &axum::http::HeaderMap,
-) -> Result<Option<Reply>, OrderError> {
+) -> Result<Reply, OrderError> {
     if !project_exists(pool, LOCAL, project).await? {
-        return Ok(Some((StatusCode::NOT_FOUND, project_not_found_body())));
+        return Ok((StatusCode::NOT_FOUND, project_not_found_body()));
     }
     let Some((arrival, resolved, source_key, title)) = pending_arrival(pool, project, id).await?
     else {
-        return Ok(Some((
+        return Ok((
             StatusCode::NOT_FOUND,
             json!({"error":"intake_decision_not_found"}),
-        )));
+        ));
     };
     if resolved {
-        return Ok(Some((
+        return Ok((
             StatusCode::CONFLICT,
             json!({"error":"intake_decision_resolved","message":"This item has been filed since."}),
-        )));
+        ));
     }
-    let Some(resolution) = resolve(pool, project, &arrival).await? else {
-        return Ok(None);
-    };
-    let placement = match resolution {
-        Resolution::Placed(placement) if placement.cold => placement,
-        Resolution::Placed(_) => return Ok(None),
+    let placement = match placement(pool, project, &arrival).await? {
+        Resolution::Placed(placement) => placement,
         Resolution::NotRouted(reason) => {
-            return Ok(Some((
+            return Ok((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({"error":"intake_not_routed","message":reason}),
-            )));
+            ));
         }
     };
-    let Ok(arrival) = normalize(arrival) else {
-        return Ok(None);
-    };
-    let Some(source) = Source::from_arrival(arrival.value()) else {
-        return Ok(None);
-    };
-    let mut connection = pool.acquire().await?;
-    match source.ownership(&mut connection, project).await? {
-        SourceOwnership::Unlinked => {}
-        SourceOwnership::JiraAlias if retains_jira_alias(arrival.value()) => {}
-        SourceOwnership::Linked
-            if source
-                .canonical_jira_origin(&mut connection, project, &placement, arrival.value())
-                .await?
-                .is_some() => {}
-        SourceOwnership::JiraAlias | SourceOwnership::Linked => return Ok(None),
-    }
-    drop(connection);
-    enqueue(pool, project, id, arrival.value()).await?;
+    enqueue(pool, project, id, &arrival).await?;
     wake.0.notify_one();
     let event = Event {
         org: LOCAL,
@@ -150,13 +118,13 @@ async fn check(
     if let Err(error) = factory_audit_write::record(pool, event, headers).await {
         eprintln!("Native Route Again audit failed: {error}");
     }
-    Ok(Some((
+    Ok((
         StatusCode::ACCEPTED,
         json!({
             "status":"queued","boardKey":placement.board,
             "phaseKey":placement.destination,"routeId":placement.route
         }),
-    )))
+    ))
 }
 
 async fn pending_arrival(
@@ -184,10 +152,16 @@ pub(super) async fn resolve(
     pool: &PgPool,
     project: &str,
     arrival: &Value,
-) -> Result<Option<Resolution>, OrderError> {
-    if split_pending(pool, LOCAL, project).await? {
-        return Ok(None);
-    }
+) -> Result<Resolution, OrderError> {
+    placement(pool, project, arrival).await
+}
+
+/// Dry-run serves the same intake order and rules as the original; only filing differs.
+async fn placement(
+    pool: &PgPool,
+    project: &str,
+    arrival: &Value,
+) -> Result<Resolution, OrderError> {
     let snapshot = registry_snapshot(pool, LOCAL, project).await?;
     let keeps_review = snapshot.keeps_review_placements();
     let (names, boards): (Vec<_>, Vec<_>) = snapshot
@@ -225,14 +199,14 @@ pub(super) async fn resolve(
         } else {
             Vec::new()
         };
-        return Ok(Some(Resolution::Placed(Placement {
+        return Ok(Resolution::Placed(Placement {
             board: board.id.clone(),
             initial: board.initial_phase.clone(),
             destination: destination.into(),
             route: rule.id.clone(),
             cold,
             resting_phases,
-        })));
+        }));
     }
     let checked: Vec<_> = order
         .iter()
@@ -243,7 +217,7 @@ pub(super) async fn resolve(
                 .find_map(|(board, name)| (board.id == *key).then_some(name.as_str()))
         })
         .collect();
-    Ok(Some(Resolution::NotRouted(no_match_reason(&checked))))
+    Ok(Resolution::NotRouted(no_match_reason(&checked)))
 }
 
 #[derive(PartialEq, Eq)]
@@ -259,8 +233,8 @@ pub(super) fn retains_jira_alias(arrival: &Value) -> bool {
 }
 
 pub(super) struct Source<'a> {
-    integration: &'static str,
-    kind: &'static str,
+    pub(super) integration: &'static str,
+    pub(super) kind: &'static str,
     pub(super) key: &'a str,
 }
 

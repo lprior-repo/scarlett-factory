@@ -193,7 +193,7 @@ run_case() {
       fi
       return 1
       ;;
-    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh)
+    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-intake-route-again-live-rules.sh|replay-factory-work-item-delete.sh|replay-factory-webhook-ingress.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
@@ -202,6 +202,12 @@ run_case() {
       dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
         createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-intake-order-legacy.sh)
+      # Legacy (dry-run) mode needs an empty database too; this replay takes the recorder argument.
+      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+        bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
     replay-custom-provider-mutations.sh)
       mkdir -p "$RUN_ROOT/output/$key"
@@ -311,6 +317,9 @@ run_case() {
     replay-session-rows.sh)
       SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab \
         bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-legacy-reroute.sh)
+      bash "$script" "$LAB"
       ;;
     *)
       bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
