@@ -17,6 +17,18 @@ mod stream;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MODEL_LIST: Duration = Duration::from_secs(10);
 const REPLY_TEST: Duration = Duration::from_secs(30);
+const BAD_PORTS: [u16; 82] = [
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102,
+    103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465,
+    512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993,
+    995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668,
+    6669, 6679, 6697, 10080,
+];
+
+fn bad_port(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.port().is_some_and(|port| BAD_PORTS.contains(&port))
+}
 
 #[derive(Serialize)]
 pub(super) struct Failure {
@@ -113,6 +125,9 @@ impl<'a> Check<'a> {
     ) -> Result<Response, Failure> {
         let url = Url::parse(&self.url)
             .map_err(|_| self.failure("network", "Invalid provider endpoint URL".to_owned()))?;
+        if bad_port(&url) {
+            return Err(self.failure("network", format!("Could not reach {}: bad port", self.url)));
+        }
         if !url.username().is_empty() || url.password().is_some() {
             return Err(self.failure(
                 "network",
@@ -374,4 +389,58 @@ async fn complete_once(
         ));
     }
     stream::read(&mut response, check).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::draft::{AuthScheme, Resolved};
+    use super::*;
+    use serde_json::Value;
+
+    const RECORDING: &str = include_str!("web-custom-providers-original.json");
+
+    fn failure_of(name: &str) -> Value {
+        let cases = serde_json::from_str::<Vec<Value>>(RECORDING).expect("valid pinned recording");
+        let case = cases
+            .iter()
+            .find(|case| case["name"] == name)
+            .expect("recorded case");
+        case["body"]["check"]["models"]["failure"].clone()
+    }
+
+    #[tokio::test]
+    async fn bad_port_refuses_before_dialing_and_matches_the_original() {
+        let client = Client::new();
+        let connection = Resolved {
+            api_key: Some("synthetic-capture-key"),
+            auth: Some(AuthScheme::Bearer),
+            headers: Vec::new(),
+            keep_check: false,
+        };
+        let check = Check::new("http://127.0.0.1:9/v1", "/models", &connection, MODEL_LIST);
+        let failure = check
+            .send(&client, &connection, None)
+            .await
+            .expect_err("a bad port is refused without a network");
+        assert_eq!(
+            serde_json::to_value(&failure).expect("serializable failure"),
+            failure_of("check_invalid_base_url")
+        );
+    }
+
+    #[test]
+    fn bad_port_follows_the_undici_block_list() {
+        for port in BAD_PORTS {
+            let url = Url::parse(&format!("http://127.0.0.1:{port}/v1")).expect("valid URL");
+            assert!(bad_port(&url), "port {port} is refused by the original");
+        }
+        for url in [
+            "http://127.0.0.1/v1",
+            "https://127.0.0.1/v1",
+            "http://127.0.0.1:8080/v1",
+        ] {
+            let url = Url::parse(url).expect("valid URL");
+            assert!(!bad_port(&url), "{url} is not a bad port");
+        }
+    }
 }
