@@ -254,6 +254,8 @@ mod factory_project_create;
 mod factory_project_delete;
 #[path = "factory-project-patch.rs"]
 mod factory_project_patch;
+#[path = "factory-project-source-control-routes.rs"]
+mod factory_project_source_control_routes;
 #[path = "factory-projects.rs"]
 mod factory_projects;
 #[cfg(test)]

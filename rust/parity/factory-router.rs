@@ -1224,7 +1224,9 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/source-control-connections",
-            any(original::proxy).get(source_control_connections_or_original),
+            any(original::proxy)
+                .get(source_control_connections_or_original)
+                .post(factory_project_source_control_routes::create_connection),
         )
         .route(
             "/web/factory/projects/{id}/feed-events",
@@ -1248,6 +1250,7 @@ pub fn router(
             any(factory_sandbox_env_routes::named),
         )
         .merge(boards)
+        .merge(factory_project_source_control_routes::router())
         .route(
             "/web/factory/projects/{id}/work-items",
             any(work_items_or_original).post(factory_work_item_create_route::handle),
