@@ -1,0 +1,867 @@
+{
+  "scenario": {
+    "prompt": "Read notes.txt, then try the others.",
+    "instructions": "Use tools.",
+    "model": "claude-sonnet-4-5",
+    "maxTokens": 64000,
+    "activeTools": [
+      "read",
+      "factory_list_work_items"
+    ],
+    "workspaceFiles": {
+      "notes.txt": "alpha\nbeta\n"
+    },
+    "tools": [
+      {
+        "name": "factory_list_work_items",
+        "description": "List this Factory's work items, newest activity first, with counts per stage for the whole Factory. Filter by text or #number, stage, board (id or displayed name; the result lists each board's id and name), role, whether an agent is working on it, items you filed, or items this session follows. Check here for an existing item before filing a new one.",
+        "input_schema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "query": {
+              "description": "What the board's search box takes: case-insensitive words of the title, a whole card number like \"#123\", a key (ENG-42, owner/repo#123), a branch or card id, or the link of an issue or pull request, which finds the cards tracking it, a pull request attached to its issue's card included.\nconstraints: minimum length 1, maximum length 200",
+              "type": "string"
+            },
+            "stage": {
+              "description": "Only items in this stage, by its key as items list it (e.g. \"intake\" or \"planning\"); a board's review stage key can differ from its name.\nconstraints: minimum length 1, maximum length 64",
+              "type": "string"
+            },
+            "board": {
+              "description": "Only items on this board: its id, e.g. \"work\", or its displayed name.\nconstraints: minimum length 1, maximum length 200",
+              "type": "string"
+            },
+            "role": {
+              "description": "Only items that have a session for this role.\nconstraints: minimum length 1, maximum length 64",
+              "type": "string"
+            },
+            "active": {
+              "description": "true: only items with an agent working now; false: only idle items.",
+              "type": "boolean"
+            },
+            "requestedBy": {
+              "description": "\"me\": only items you filed.",
+              "type": "string",
+              "const": "me"
+            },
+            "subscribed": {
+              "description": "true: only items this session follows; false: only items it does not.",
+              "type": "boolean"
+            },
+            "limit": {
+              "description": "Default 25, max 50.\nconstraints: greater than or equal to 1, lower than or equal to 50",
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "read",
+        "description": "Read a workspace file.",
+        "input_schema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Workspace-relative path"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "write_file",
+        "description": "Write a workspace file.",
+        "input_schema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "script": [
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "read",
+            "input": {
+              "path": "notes.txt"
+            }
+          }
+        ],
+        "stop": "tool_use"
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_2",
+            "name": "read",
+            "input": {
+              "path": "missing.txt"
+            }
+          }
+        ],
+        "stop": "tool_use"
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_3",
+            "name": "write_file",
+            "input": {
+              "path": "x.txt",
+              "content": "hi"
+            }
+          }
+        ],
+        "stop": "tool_use"
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_4",
+            "name": "ghost_tool",
+            "input": {
+              "q": 1
+            }
+          }
+        ],
+        "stop": "tool_use"
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Done: read worked, the rest was reported."
+          }
+        ],
+        "stop": "end_turn"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "path": "/v1/messages",
+      "body": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 64000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Use tools."
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read notes.txt, then try the others."
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "factory_list_work_items",
+            "description": "List this Factory's work items, newest activity first, with counts per stage for the whole Factory. Filter by text or #number, stage, board (id or displayed name; the result lists each board's id and name), role, whether an agent is working on it, items you filed, or items this session follows. Check here for an existing item before filing a new one.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "query": {
+                  "description": "What the board's search box takes: case-insensitive words of the title, a whole card number like \"#123\", a key (ENG-42, owner/repo#123), a branch or card id, or the link of an issue or pull request, which finds the cards tracking it, a pull request attached to its issue's card included.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "stage": {
+                  "description": "Only items in this stage, by its key as items list it (e.g. \"intake\" or \"planning\"); a board's review stage key can differ from its name.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "board": {
+                  "description": "Only items on this board: its id, e.g. \"work\", or its displayed name.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "Only items that have a session for this role.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "active": {
+                  "description": "true: only items with an agent working now; false: only idle items.",
+                  "type": "boolean"
+                },
+                "requestedBy": {
+                  "description": "\"me\": only items you filed.",
+                  "type": "string",
+                  "const": "me"
+                },
+                "subscribed": {
+                  "description": "true: only items this session follows; false: only items it does not.",
+                  "type": "boolean"
+                },
+                "limit": {
+                  "description": "Default 25, max 50.\nconstraints: greater than or equal to 1, lower than or equal to 50",
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "read",
+            "description": "Read a workspace file.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Workspace-relative path"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "tool_choice": {
+          "type": "auto"
+        }
+      }
+    },
+    {
+      "path": "/v1/messages",
+      "body": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 64000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Use tools."
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read notes.txt, then try the others."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "read",
+                "input": {
+                  "path": "notes.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_1",
+                "content": "{\"content\":\"alpha\\nbeta\\n\"}"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "factory_list_work_items",
+            "description": "List this Factory's work items, newest activity first, with counts per stage for the whole Factory. Filter by text or #number, stage, board (id or displayed name; the result lists each board's id and name), role, whether an agent is working on it, items you filed, or items this session follows. Check here for an existing item before filing a new one.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "query": {
+                  "description": "What the board's search box takes: case-insensitive words of the title, a whole card number like \"#123\", a key (ENG-42, owner/repo#123), a branch or card id, or the link of an issue or pull request, which finds the cards tracking it, a pull request attached to its issue's card included.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "stage": {
+                  "description": "Only items in this stage, by its key as items list it (e.g. \"intake\" or \"planning\"); a board's review stage key can differ from its name.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "board": {
+                  "description": "Only items on this board: its id, e.g. \"work\", or its displayed name.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "Only items that have a session for this role.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "active": {
+                  "description": "true: only items with an agent working now; false: only idle items.",
+                  "type": "boolean"
+                },
+                "requestedBy": {
+                  "description": "\"me\": only items you filed.",
+                  "type": "string",
+                  "const": "me"
+                },
+                "subscribed": {
+                  "description": "true: only items this session follows; false: only items it does not.",
+                  "type": "boolean"
+                },
+                "limit": {
+                  "description": "Default 25, max 50.\nconstraints: greater than or equal to 1, lower than or equal to 50",
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "read",
+            "description": "Read a workspace file.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Workspace-relative path"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "tool_choice": {
+          "type": "auto"
+        }
+      }
+    },
+    {
+      "path": "/v1/messages",
+      "body": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 64000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Use tools."
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read notes.txt, then try the others."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "read",
+                "input": {
+                  "path": "notes.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_1",
+                "content": "{\"content\":\"alpha\\nbeta\\n\"}"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_2",
+                "name": "read",
+                "input": {
+                  "path": "missing.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_2",
+                "content": "ENOENT: no such file or directory, open '<workspace>/missing.txt'",
+                "is_error": true
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "factory_list_work_items",
+            "description": "List this Factory's work items, newest activity first, with counts per stage for the whole Factory. Filter by text or #number, stage, board (id or displayed name; the result lists each board's id and name), role, whether an agent is working on it, items you filed, or items this session follows. Check here for an existing item before filing a new one.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "query": {
+                  "description": "What the board's search box takes: case-insensitive words of the title, a whole card number like \"#123\", a key (ENG-42, owner/repo#123), a branch or card id, or the link of an issue or pull request, which finds the cards tracking it, a pull request attached to its issue's card included.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "stage": {
+                  "description": "Only items in this stage, by its key as items list it (e.g. \"intake\" or \"planning\"); a board's review stage key can differ from its name.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "board": {
+                  "description": "Only items on this board: its id, e.g. \"work\", or its displayed name.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "Only items that have a session for this role.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "active": {
+                  "description": "true: only items with an agent working now; false: only idle items.",
+                  "type": "boolean"
+                },
+                "requestedBy": {
+                  "description": "\"me\": only items you filed.",
+                  "type": "string",
+                  "const": "me"
+                },
+                "subscribed": {
+                  "description": "true: only items this session follows; false: only items it does not.",
+                  "type": "boolean"
+                },
+                "limit": {
+                  "description": "Default 25, max 50.\nconstraints: greater than or equal to 1, lower than or equal to 50",
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "read",
+            "description": "Read a workspace file.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Workspace-relative path"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "tool_choice": {
+          "type": "auto"
+        }
+      }
+    },
+    {
+      "path": "/v1/messages",
+      "body": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 64000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Use tools."
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read notes.txt, then try the others."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "read",
+                "input": {
+                  "path": "notes.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_1",
+                "content": "{\"content\":\"alpha\\nbeta\\n\"}"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_2",
+                "name": "read",
+                "input": {
+                  "path": "missing.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_2",
+                "content": "ENOENT: no such file or directory, open '<workspace>/missing.txt'",
+                "is_error": true
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_3",
+                "name": "write_file",
+                "input": {
+                  "content": "hi",
+                  "path": "x.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_3",
+                "content": "Tool \"write_file\" not found. Available tools: read, factory_list_work_items. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
+                "is_error": true
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "factory_list_work_items",
+            "description": "List this Factory's work items, newest activity first, with counts per stage for the whole Factory. Filter by text or #number, stage, board (id or displayed name; the result lists each board's id and name), role, whether an agent is working on it, items you filed, or items this session follows. Check here for an existing item before filing a new one.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "query": {
+                  "description": "What the board's search box takes: case-insensitive words of the title, a whole card number like \"#123\", a key (ENG-42, owner/repo#123), a branch or card id, or the link of an issue or pull request, which finds the cards tracking it, a pull request attached to its issue's card included.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "stage": {
+                  "description": "Only items in this stage, by its key as items list it (e.g. \"intake\" or \"planning\"); a board's review stage key can differ from its name.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "board": {
+                  "description": "Only items on this board: its id, e.g. \"work\", or its displayed name.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "Only items that have a session for this role.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "active": {
+                  "description": "true: only items with an agent working now; false: only idle items.",
+                  "type": "boolean"
+                },
+                "requestedBy": {
+                  "description": "\"me\": only items you filed.",
+                  "type": "string",
+                  "const": "me"
+                },
+                "subscribed": {
+                  "description": "true: only items this session follows; false: only items it does not.",
+                  "type": "boolean"
+                },
+                "limit": {
+                  "description": "Default 25, max 50.\nconstraints: greater than or equal to 1, lower than or equal to 50",
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "read",
+            "description": "Read a workspace file.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Workspace-relative path"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "tool_choice": {
+          "type": "auto"
+        }
+      }
+    },
+    {
+      "path": "/v1/messages",
+      "body": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 64000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Use tools."
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read notes.txt, then try the others."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "read",
+                "input": {
+                  "path": "notes.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_1",
+                "content": "{\"content\":\"alpha\\nbeta\\n\"}"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_2",
+                "name": "read",
+                "input": {
+                  "path": "missing.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_2",
+                "content": "ENOENT: no such file or directory, open '<workspace>/missing.txt'",
+                "is_error": true
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_3",
+                "name": "write_file",
+                "input": {
+                  "content": "hi",
+                  "path": "x.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_3",
+                "content": "Tool \"write_file\" not found. Available tools: read, factory_list_work_items. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
+                "is_error": true
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_4",
+                "name": "ghost_tool",
+                "input": {
+                  "q": 1
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_4",
+                "content": "Tool \"ghost_tool\" not found. Available tools: read, factory_list_work_items. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
+                "is_error": true
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "factory_list_work_items",
+            "description": "List this Factory's work items, newest activity first, with counts per stage for the whole Factory. Filter by text or #number, stage, board (id or displayed name; the result lists each board's id and name), role, whether an agent is working on it, items you filed, or items this session follows. Check here for an existing item before filing a new one.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "query": {
+                  "description": "What the board's search box takes: case-insensitive words of the title, a whole card number like \"#123\", a key (ENG-42, owner/repo#123), a branch or card id, or the link of an issue or pull request, which finds the cards tracking it, a pull request attached to its issue's card included.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "stage": {
+                  "description": "Only items in this stage, by its key as items list it (e.g. \"intake\" or \"planning\"); a board's review stage key can differ from its name.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "board": {
+                  "description": "Only items on this board: its id, e.g. \"work\", or its displayed name.\nconstraints: minimum length 1, maximum length 200",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "Only items that have a session for this role.\nconstraints: minimum length 1, maximum length 64",
+                  "type": "string"
+                },
+                "active": {
+                  "description": "true: only items with an agent working now; false: only idle items.",
+                  "type": "boolean"
+                },
+                "requestedBy": {
+                  "description": "\"me\": only items you filed.",
+                  "type": "string",
+                  "const": "me"
+                },
+                "subscribed": {
+                  "description": "true: only items this session follows; false: only items it does not.",
+                  "type": "boolean"
+                },
+                "limit": {
+                  "description": "Default 25, max 50.\nconstraints: greater than or equal to 1, lower than or equal to 50",
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "read",
+            "description": "Read a workspace file.",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Workspace-relative path"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "tool_choice": {
+          "type": "auto"
+        }
+      }
+    }
+  ],
+  "outcome": {
+    "text": "Done: read worked, the rest was reported.",
+    "finishReason": "stop",
+    "steps": 5
+  },
+  "effects": {
+    "xWritten": false
+  }
+}

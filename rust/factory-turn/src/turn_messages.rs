@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 pub enum ToolOutput {
     Json(Value),
     ErrorText(String),
+    /// The call was refused before it ran; the reason is what the model sees.
+    Denied(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,36 +66,6 @@ pub fn upsert(messages: &mut Vec<Message>, message: Message) {
     }
 }
 
-/// The message in provider wire form. Tool results go out as a `user` turn.
-pub fn to_wire(message: &Message) -> Value {
-    let role = match message.role {
-        Role::Assistant => "assistant",
-        Role::Tool => "user",
-    };
-    let content: Vec<Value> = message.parts.iter().map(wire_part).collect();
-    json!({"role": role, "content": content})
-}
-
-fn wire_part(part: &Part) -> Value {
-    match part {
-        Part::Text(text) => json!({"type": "text", "text": text}),
-        Part::ToolCall { id, name, input } => {
-            json!({"type": "tool_use", "id": id, "name": name, "input": input})
-        }
-        Part::ToolResult { id, output, .. } => match output {
-            ToolOutput::Json(value) => {
-                json!({"type": "tool_result", "tool_use_id": id, "content": value.to_string()})
-            }
-            ToolOutput::ErrorText(text) => json!({
-                "type": "tool_result",
-                "tool_use_id": id,
-                "content": text,
-                "is_error": true,
-            }),
-        },
-    }
-}
-
 /// The message in the outcome's response form.
 pub fn to_outcome(message: &Message) -> Value {
     let role = match message.role {
@@ -136,5 +108,6 @@ fn outcome_output(output: &ToolOutput) -> Value {
     match output {
         ToolOutput::Json(value) => json!({"type": "json", "value": value}),
         ToolOutput::ErrorText(text) => json!({"type": "error-text", "value": text}),
+        ToolOutput::Denied(reason) => json!({"type": "execution-denied", "reason": reason}),
     }
 }
