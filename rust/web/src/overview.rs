@@ -104,9 +104,8 @@ struct ThresholdsResponse {
     thresholds: Vec<f64>,
 }
 
-async fn load_metrics(project: &str, range: &Range) -> Result<Metrics, ApiError> {
-    let url = format!("{PROJECTS}/{}/metrics{}", encode(project), range.query());
-    Ok(api::get::<MetricsResponse>(&url).await?.metrics)
+fn metrics_url(project: &str, range: &Range) -> String {
+    format!("{PROJECTS}/{}/metrics{}", encode(project), range.query())
 }
 
 async fn load_thresholds(project: &str) -> Result<Vec<f64>, ApiError> {
@@ -152,23 +151,19 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
     let mut draft = use_signal(Range::default);
     let mut applied = use_signal(Range::default);
 
-    let metrics = use_resource(use_reactive!(|project_id| {
-        let range = applied();
-        let project = project_id.clone();
-        async move { load_metrics(&project, &range).await }
-    }));
+    let metrics_url = metrics_url(&project_id, &applied.read());
     let thresholds = use_resource(use_reactive!(|project_id| async move {
         load_thresholds(&project_id).await
     }));
 
     let reversed = draft.read().is_reversed();
-    let metrics = metrics.read();
     let thresholds = thresholds.read();
 
     rsx! {
         main { class: "overview", "data-testid": "factory-overview",
             header { class: "overview-header",
                 h1 { "Overview" }
+                p { "Project-wide metrics" }
             }
             form { class: "overview-range", "aria-label": "Metrics date range",
                 onsubmit: move |event| {
@@ -204,10 +199,8 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                     p { class: "error", role: "alert", "From must be on or before To." }
                 }
             }
-            match &*metrics {
-                None => rsx! { p { role: "status", "Loading metrics…" } },
-                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
-                Some(Ok(metrics)) => rsx! { MetricsBody { metrics: metrics.clone() } },
+            for url in [metrics_url] {
+                ScopedMetrics { key: "{url}", url }
             }
             section { class: "overview-thresholds", "aria-labelledby": "overview-thresholds-title",
                 h2 { id: "overview-thresholds-title", "Queue-health thresholds" }
@@ -239,6 +232,24 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                 }
             }
         }
+    }
+}
+
+#[component]
+fn ScopedMetrics(url: String) -> Element {
+    let metrics = use_resource(move || {
+        let url = url.clone();
+        async move {
+            api::get::<MetricsResponse>(&url)
+                .await
+                .map(|body| body.metrics)
+        }
+    });
+    let metrics = metrics.read();
+    match &*metrics {
+        None => rsx! { p { role: "status", "Loading metrics…" } },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Ok(metrics)) => rsx! { MetricsBody { metrics: metrics.clone() } },
     }
 }
 

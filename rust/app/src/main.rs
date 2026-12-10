@@ -1,6 +1,7 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
 mod catalog_environment;
+mod health_mode;
 mod launch_environment;
 
 #[path = "../../parity/factory-spa.rs"]
@@ -216,6 +217,9 @@ fn is_js_whitespace(character: char) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
+        return serve_health_only(address).await;
+    }
     launch_environment::load(generated_original::root())?;
     let database_url = disposable_database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
@@ -467,6 +471,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     stage_result?;
     intake_result?;
     custom_provider_result??;
+    Ok(())
+}
+
+async fn serve_health_only(address: std::net::SocketAddrV4) -> Result<(), Box<dyn Error>> {
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    let router = axum::Router::new().route(
+        "/health",
+        axum::routing::get(|| async {
+            scarlett_health_rs::get(&axum::http::HeaderMap::new())
+        }),
+    );
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }
 
