@@ -46,23 +46,31 @@ fn mcp_path(path: &str) -> bool {
 pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
     let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(&original, Original::Disabled) && !is_registered(request.method(), &routed) {
-        if request.method() == Method::OPTIONS {
-            return preflight(request.headers());
-        }
-        if should_serve_spa_fallback(request.method(), request.uri().path(), request.headers()) {
-            return welcome_html(request.headers());
-        }
-        // `/mcp` is the original's MCP handler path. With MCP disabled, Hono has no route there:
-        // GET/HEAD fall through to the welcome page and every other method is a 404.
-        if mcp_path(request.uri().path()) {
-            return match *request.method() {
-                Method::GET | Method::HEAD => welcome_html(request.headers()),
-                _ => not_found(request.headers()),
-            };
-        }
-        return not_found(request.headers());
+        return no_route_response(request.method(), request.uri().path(), request.headers());
     }
     original::proxy(State(original), request).await
+}
+
+pub(super) fn no_route_response(
+    method: &Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> Response {
+    if *method == Method::OPTIONS {
+        return preflight(request_headers);
+    }
+    if should_serve_spa_fallback(method, path, request_headers) {
+        return welcome_html(request_headers);
+    }
+    // `/mcp` is the original's MCP handler path. With MCP disabled, Hono has no route there:
+    // GET/HEAD fall through to the welcome page and every other method is a 404.
+    if mcp_path(path) {
+        return match *method {
+            Method::GET | Method::HEAD => welcome_html(request_headers),
+            _ => not_found(request_headers),
+        };
+    }
+    not_found(request_headers)
 }
 
 fn welcome_html(request_headers: &HeaderMap) -> Response {
