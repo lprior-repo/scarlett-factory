@@ -34,8 +34,8 @@ mise exec node@20.20.2 -- rust-anything app replay . --build "$CARGO_TARGET_DIR/
 | Route | Method | Native response | Serving path |
 |---|---|---|---|
 | `/web/intake/label-routes` | GET, PUT | 410 `{"error":"label_routes_removed", ...}` | `factory_intake_catalog.rs::removed_label_routes` |
-| `/web/intake/sources` | GET | native source list, or `{"sources":[],"failures":[]}` when none configured | `factory_intake_reads.rs::handle` |
-| `/web/intake/items` | GET | native item page, or `{"items":[],"nextCursor":null,"failures":[]}` | `factory_intake_reads.rs::handle` |
+| `/web/intake/sources` | GET | native source list, or `{"sources":[],"failures":[]}` when none configured | `factory_intake_catalog.rs::handle`, delegating to `factory_intake_reads::handle` when integrations are configured |
+| `/web/intake/items` | GET | native item page, or `{"items":[],"nextCursor":null,"failures":[]}` | `factory_intake_catalog.rs::handle`, delegating to `factory_intake_reads::handle` when integrations are configured |
 | `/web/voice/transcribe` | POST | native transcription result | `factory_web_voice.rs::transcribe` |
 | `/web/voice/live-session` | POST | native live-session mint | `factory_web_voice.rs::live_session` |
 | `/web/status` | GET | 200 `{"problems":[]}` | `factory_status_voice.rs` |
