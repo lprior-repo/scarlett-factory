@@ -1,0 +1,288 @@
+//! Request input parsing: turns, activeTools, and provider request bodies.
+use super::STABLE_UUID;
+use super::provider::Provider;
+use factory_turn::FactoryError;
+use factory_turn::provider::WireRequest;
+use factory_turn::rig_boundary::{
+    Exchange, Speaker, Turn as RigTurn, anthropic_body, responses_body,
+};
+use rig_core::wire::Mode;
+use serde_json::{Value, json};
+use std::borrow::Cow;
+
+/// The media type an image part is sent as; the request carries none.
+const IMAGE_MIME: &str = "image/jpeg";
+
+/// Mastra filters the agent's tools by `activeTools`; a request with no
+/// overlapping names sends no tools upstream and runs the tool-less path.
+/// An absent list, or a list with a non-string entry, keeps the proxied path.
+pub(super) fn active_tools_are_inert(input: &Value, agent: &Value) -> bool {
+    let Some(active) = input.get("activeTools").and_then(Value::as_array) else {
+        return false;
+    };
+    let agent_tools = agent.get("tools").and_then(Value::as_object);
+    active.iter().all(|name| {
+        name.as_str()
+            .is_some_and(|name| !agent_tools.is_some_and(|tools| tools.contains_key(name)))
+    })
+}
+
+pub(super) fn integer_content_error(message: &Value) -> Option<String> {
+    let content = message.get("content")?.as_i64()?;
+    Some(format!(
+        "Cannot use 'in' operator to search for 'format' in {content}"
+    ))
+}
+
+/// One content part of a message, in the order the caller sent it.
+#[derive(Clone)]
+pub(super) enum Part<'a> {
+    Text(Cow<'a, str>),
+    /// The raw image value; the provider receives only a placeholder for it.
+    Image(&'a str),
+}
+
+impl Part<'_> {
+    pub(super) fn text(&self) -> Option<&str> {
+        match self {
+            Part::Text(text) => Some(text.as_ref()),
+            Part::Image(_) => None,
+        }
+    }
+
+    /// The text the provider receives for this part.
+    fn upstream(&self) -> Cow<'_, str> {
+        match self {
+            Part::Text(text) => Cow::Borrowed(text.as_ref()),
+            Part::Image(_) => Cow::Owned(format!("[Attachment unavailable: {IMAGE_MIME}]")),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Turn<'a> {
+    pub(super) role: &'a str,
+    pub(super) parts: Vec<Part<'a>>,
+}
+
+impl<'a> Turn<'a> {
+    /// A turn whose only content is one text part.
+    pub(super) fn from_text(role: &'a str, text: &'a str) -> Self {
+        Turn {
+            role,
+            parts: vec![Part::Text(Cow::Borrowed(text))],
+        }
+    }
+
+    /// The message's text: its text parts, one per line.
+    pub(super) fn text(&self) -> Cow<'_, str> {
+        let texts: Vec<&str> = self.parts.iter().filter_map(Part::text).collect();
+        match texts.as_slice() {
+            [] => Cow::Borrowed(""),
+            [only] => Cow::Borrowed(*only),
+            _ => Cow::Owned(texts.join("\n")),
+        }
+    }
+}
+
+pub(super) enum Turns<'a> {
+    Native(Vec<Turn<'a>>),
+    Invalid,
+    Failed(String),
+    EmptyMessages,
+    Proxy,
+}
+
+pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
+    match input.get("messages") {
+        Some(Value::String(text)) if text.is_empty() => Turns::EmptyMessages,
+        Some(Value::String(text)) => Turns::Native(vec![Turn::from_text("user", text)]),
+        Some(Value::Array(messages)) => parse_message_array(messages),
+        _ => Turns::Invalid,
+    }
+}
+
+pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
+    if messages
+        .iter()
+        .any(|message| message.get("role").and_then(Value::as_str).is_none())
+    {
+        return Turns::Invalid;
+    }
+    if let Some(message) = messages.iter().find_map(integer_content_error) {
+        return Turns::Failed(message);
+    }
+    let mut turns = Vec::with_capacity(messages.len());
+    for message in messages {
+        let raw_role = message["role"].as_str().unwrap_or_default();
+        let role = match raw_role {
+            "system" | "user" | "assistant" => raw_role,
+            "tool" => "assistant",
+            _ => return Turns::Failed(format!("Unsupported role: {raw_role}")),
+        };
+        match parse_content(&message["content"], role) {
+            Ok(parts) => turns.push(Turn { role, parts }),
+            Err(stop) => return stop,
+        }
+    }
+    Turns::Native(turns)
+}
+
+/// A message's content as parts. Non-string, non-array content is invalid input.
+fn parse_content<'a>(content: &'a Value, role: &str) -> Result<Vec<Part<'a>>, Turns<'a>> {
+    match content {
+        Value::String(text) => Ok(vec![Part::Text(Cow::Borrowed(text.as_str()))]),
+        Value::Array(parts) => parse_part_array(parts, role),
+        _ => Err(Turns::Invalid),
+    }
+}
+
+/// User parts stay separate. The text of a system, assistant or tool array
+/// concatenates into one part, since those messages carry a single text.
+fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>, Turns<'a>> {
+    let mut native = Vec::with_capacity(parts.len());
+    for part in parts {
+        let Some(kind) = part.get("type") else {
+            continue;
+        };
+        match kind.as_str() {
+            Some("text") => match part["text"].as_str() {
+                Some(text) => native.push(Part::Text(Cow::Borrowed(text))),
+                None => return Err(Turns::Failed("p.text?.trim is not a function".to_owned())),
+            },
+            Some("image") => match part["image"].as_str() {
+                Some(image) => native.push(Part::Image(image)),
+                None => return Err(Turns::Proxy),
+            },
+            _ => return Err(Turns::Proxy),
+        }
+    }
+    if role == "user" {
+        return Ok(native);
+    }
+    if native.iter().any(|part| matches!(part, Part::Image(_))) {
+        return Err(Turns::Proxy);
+    }
+    if native.is_empty() {
+        return Ok(native);
+    }
+    let joined: String = native.iter().filter_map(Part::text).collect();
+    Ok(vec![Part::Text(Cow::Owned(joined))])
+}
+
+/// The provider body for one model call. The instructions lead as a system turn, as the original sends them.
+pub(super) fn provider_request(
+    provider: Provider,
+    model_id: &str,
+    instructions: &str,
+    turns: &[Turn<'_>],
+    streaming: bool,
+) -> Result<WireRequest, FactoryError> {
+    let upstream: Vec<(Speaker, Cow<'_, str>)> = turns
+        .iter()
+        .flat_map(|turn| {
+            let who = speaker(turn.role);
+            turn.parts.iter().map(move |part| (who, part.upstream()))
+        })
+        .collect();
+    let mut rig_turns = Vec::with_capacity(upstream.len() + 1);
+    if !instructions.is_empty() {
+        rig_turns.push(RigTurn {
+            speaker: Speaker::System,
+            text: instructions,
+        });
+    }
+    rig_turns.extend(upstream.iter().map(|(who, text)| RigTurn {
+        speaker: *who,
+        text: text.as_ref(),
+    }));
+    let mode = if streaming {
+        Mode::Streaming
+    } else {
+        Mode::Unary
+    };
+    let api_key = provider.api_key();
+    match provider {
+        Provider::OpenAi => responses_body(
+            &api_key,
+            &Exchange {
+                model: model_id,
+                max_tokens: None,
+                turns: &rig_turns,
+            },
+            mode,
+        ),
+        Provider::Anthropic => {
+            let max_tokens =
+                super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
+                    .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
+            anthropic_body(
+                &api_key,
+                &Exchange {
+                    model: model_id,
+                    max_tokens: Some(max_tokens),
+                    turns: &rig_turns,
+                },
+                mode,
+            )
+        }
+    }
+}
+
+fn speaker(role: &str) -> Speaker {
+    match role {
+        "system" => Speaker::System,
+        "user" => Speaker::User,
+        "assistant" => Speaker::Assistant,
+        _ => unreachable!("parse_message_array admits only system, user and assistant"),
+    }
+}
+
+/// The stored message. A message with no text part has no `content` string;
+/// images are kept as file parts plus experimental attachments.
+pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
+    let mut attachments = Vec::new();
+    let parts: Vec<Value> = turn
+        .parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => {
+                json!({"type":"text","text":&**text,"createdAt":created_at})
+            }
+            Part::Image(image) => {
+                let url = format!("data:{IMAGE_MIME};base64,{image}");
+                attachments.push(json!({"contentType":IMAGE_MIME,"url":url}));
+                json!({"createdAt":created_at,"data":url,"mimeType":IMAGE_MIME,"type":"file"})
+            }
+        })
+        .collect();
+    let mut content = json!({"format":2,"parts":parts});
+    if turn.parts.iter().any(|part| part.text().is_some()) {
+        content["content"] = json!(turn.text());
+    }
+    if !attachments.is_empty() {
+        content["experimental_attachments"] = Value::Array(attachments);
+    }
+    json!({
+        "id":STABLE_UUID,
+        "role":turn.role,
+        "createdAt":created_at,
+        "content":content
+    })
+}
+
+pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
+    turns
+        .iter()
+        .filter(|turn| turn.role != "system")
+        .map(|turn| {
+            let content: Vec<Value> = turn
+                .parts
+                .iter()
+                .filter_map(Part::text)
+                .map(|text| json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":created_at}}}))
+                .collect();
+            json!({"role":turn.role,"content":content})
+        })
+        .collect()
+}

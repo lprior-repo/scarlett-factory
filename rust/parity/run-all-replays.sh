@@ -42,11 +42,16 @@ if ((node_major < 22 || (node_major == 22 && node_minor < 19))); then
 fi
 node_bin=$(dirname -- "$node_path")
 recorder_bin=$(dirname -- "$recorder")
+host_tmp="$HOME/.cache/tmp"
+mkdir -p -- "$host_tmp"
+export TMPDIR="$host_tmp"
+PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+export PGPORT=$PG_PORT
 summary="${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/summary.tsv"
 replay_only=${SCARLETT_REPLAY_ONLY:-}
 run_root=$(mktemp -d "$TMPDIR/scarlett-all-replays.XXXXXX")
 : > "$summary"
-mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/logs" "$run_root/output" "$run_root/lab"
+mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
@@ -86,9 +91,10 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
   --setenv REPLAY_ONLY "$replay_only" \
+  --setenv FAKE_PROVIDER_SERVER "${FAKE_PROVIDER_SERVER:-}" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
-  --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
-  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+  --setenv PGHOST 127.0.0.1 --setenv PGPORT $PG_PORT --setenv PGUSER factory --setenv PGPASSWORD factory \
+  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
   --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   --setenv FACTORY_STATE_SECRET scarlett-isolated-replay \
@@ -99,7 +105,7 @@ set -uo pipefail
 
 pgdata="$RUN_ROOT/pgdata"
 template_db=scarlett_rust_parity_template
-template_url="postgres://factory:factory@127.0.0.1:54339/$template_db"
+template_url="postgres://factory:factory@127.0.0.1:$PGPORT/$template_db"
 server_pid=
 passed=0
 failed=0
@@ -143,11 +149,8 @@ start_server() {
 
 prepare_template() {
   initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null || return
-  if ! pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k /tmp" -l "$RUN_ROOT/postgres.log" start >/dev/null; then
-    cat "$RUN_ROOT/postgres.log" >&2
-    return 1
-  fi
-  createdb -h 127.0.0.1 -p 54339 -U factory "$template_db" || return
+  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p $PGPORT -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  createdb -h 127.0.0.1 -p $PGPORT -U factory "$template_db" || return
   # Let the shipped Node app create the exact schema expected by its replay scripts.
   start_server 4111 "$RUN_ROOT/schema-warmup.log" env -u SCARLETT_PARITY_NATIVE_ONLY -u SCARLETT_PARITY_DISPOSABLE_DB \
     DATABASE_URL="$template_url" MASTRA_OFFLINE=true MASTRA_AUTO_REFRESH_PROVIDERS=false \
@@ -157,8 +160,8 @@ prepare_template() {
 }
 
 reset_database() {
-  dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null || return
-  createdb -h 127.0.0.1 -p 54339 -U factory -T "$template_db" scarlett_rust_parity
+  dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null || return
+  createdb -h 127.0.0.1 -p $PGPORT -U factory -T "$template_db" scarlett_rust_parity
 }
 
 
@@ -199,8 +202,8 @@ run_case() {
     replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
       # Legacy (dry-run) mode refuses a database that already holds split cards, so this replay
       # builds its own schema in an empty database instead of using the split-mode template.
-      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
-        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+      dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p $PGPORT -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-custom-provider-mutations.sh)
@@ -297,6 +300,9 @@ run_case() {
       ;;
     replay-provider-capability-source.sh)
       bash "$script"
+      ;;
+    replay-factory-tool-run.sh)
+      bash "$script" "$LAB" "$CANDIDATE"
       ;;
     replay-whole-schema.sh)
       bash "$script" "$LAB"

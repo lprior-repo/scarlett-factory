@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+factory-turn = { path = "../factory-turn" }
+futures-executor = "0.3.34"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 

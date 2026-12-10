@@ -276,6 +276,17 @@ fn tool_args(schema: &Value) -> Value {
 }
 
 fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
+    if let Some(start) = text.find("[tool:") {
+        let rest = &text[start + "[tool:".len()..];
+        let (name, after) = rest.split_once(']').unwrap_or((rest, ""));
+        let arguments =
+            serde_json::from_str::<Value>(after.trim()).unwrap_or_else(|_| json!({"input": text}));
+        return Some(json!({
+            "id": format!("call_{request_id}"),
+            "name": name,
+            "arguments": arguments.to_string(),
+        }));
+    }
     if !text.contains("[tool]") {
         return None;
     }
@@ -418,7 +429,30 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
 }
 
 fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
-    let full = response_object(request, request_id, text, call);
+    let mut full = response_object(request, request_id, text, call);
+    let terminal = match text {
+        "oracle:[stream-token-limit]" => {
+            full["status"] = json!("incomplete");
+            full["incomplete_details"] = json!({"reason": "max_output_tokens"});
+            "response.incomplete"
+        }
+        "oracle:[stream-content-filter]" => {
+            full["status"] = json!("incomplete");
+            full["incomplete_details"] = json!({"reason": "content_filter"});
+            "response.incomplete"
+        }
+        "oracle:[stream-provider-failed]" => {
+            full["status"] = json!("failed");
+            full["error"] = json!({"code": "server_error", "message": "Provider could not finish"});
+            "response.failed"
+        }
+        "oracle:[stream-invalid-request]" => {
+            full["status"] = json!("failed");
+            full["error"] = json!({"code": "invalid_request_error", "message": "Provider rejected the input"});
+            "response.failed"
+        }
+        _ => "response.completed",
+    };
     let id = full["id"].clone();
     let created = json!({"id": id, "created_at": CREATED_AT, "model": full["model"]});
     let mut events = String::new();
@@ -485,16 +519,36 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
             );
         }
     }
-    sse_event(
-        &mut events,
-        "response.output_item.done",
-        &json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
-    );
-    sse_event(
-        &mut events,
-        "response.completed",
-        &json!({"type": "response.completed", "response": full}),
-    );
+    sse_event(&mut events, "response.output_item.done", &json!({"type": "response.output_item.done", "output_index": 0, "item": item}));
+    let frame = match text {
+        "oracle:[stream-failed-type-only]" | "oracle:[stream-error-type-only]" =>
+            Some(json!({"type":"invalid_request_error","message":"Typed provider failure"})),
+        "oracle:[stream-failed-numeric-code]" | "oracle:[stream-error-numeric-code]" =>
+            Some(json!({"type":"invalid_request_error","code":409,"message":"Numeric provider failure"})),
+        "oracle:[stream-failed-code-and-type]" | "oracle:[stream-error-code-and-type]" =>
+            Some(json!({"type":"invalid_request_error","code":"overloaded","message":"Conflicting provider failure","unknown":"must not leak"})),
+        "oracle:[stream-failed-missing-message]" =>
+            Some(json!({"code":"invalid_request_error"})),
+        "oracle:[stream-error-flat-string-code]" =>
+            Some(json!({"code":"409","message":"Conflict","param":null,"unknown":"must not leak"})),
+        _ => None,
+    };
+    let frame = match frame {
+        Some(mut error) if text == "oracle:[stream-error-flat-string-code]" => {
+            error["type"] = json!("error");
+            error["sequence_number"] = json!(9);
+            error
+        }
+        Some(error) if text.starts_with("oracle:[stream-error-") =>
+            json!({"type":"error","sequence_number":9,"error":error}),
+        Some(error) => {
+            full["status"] = json!("failed");
+            full["error"] = error;
+            json!({"type":"response.failed","sequence_number":9,"response":full})
+        }
+        None => json!({"type":terminal,"sequence_number":9,"response":full}),
+    };
+    sse_event(&mut events, frame["type"].as_str().unwrap_or(terminal), &frame);
     events.push_str("data: [DONE]\n\n");
     events
 }
@@ -553,10 +607,9 @@ fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Valu
 }
 
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
-    let method = request.method().clone();
-    let path = request.uri().path().to_string();
+    let (head, request_body) = request.into_parts();
 
-    let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
+    let body_bytes = match axum::body::to_bytes(request_body, MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return json_response(
@@ -576,15 +629,16 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
         }
     };
 
+    let path = head.uri.path();
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
-    let response = respond(&state, &method, &path, &body, &request_id).await;
-    log_exchange(&state, &method, &path, &body, response).await
+    let response = respond(&state, &head.method, path, &body, &request_id).await;
+    log_exchange(&state, &head, path, &body, response).await
 }
 
 // Logs one exchange as request plus the exact response bytes, so recorders can replay it.
 async fn log_exchange(
     state: &ProviderState,
-    method: &axum::http::Method,
+    head: &axum::http::request::Parts,
     path: &str,
     body: &Value,
     response: Response,
@@ -603,10 +657,17 @@ async fn log_exchange(
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
     };
+    let user_agent: Vec<_> = head
+        .headers
+        .get_all(axum::http::header::USER_AGENT)
+        .iter()
+        .map(|value| value.as_bytes())
+        .collect();
     let entry = json!({
-        "method": method.to_string(),
+        "method": head.method.as_str(),
         "path": path,
         "body": body,
+        "userAgent": user_agent,
         "response": {
             "status": parts.status.as_u16(),
             "headers": {"content-type": header("content-type"), "content-length": header("content-length")},

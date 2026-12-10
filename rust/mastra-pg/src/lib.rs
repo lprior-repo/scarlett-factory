@@ -12,6 +12,7 @@ pub mod factory_tool_result_cursors;
 pub mod js_json;
 pub mod js_value;
 mod locale_order;
+pub mod mastra_memory;
 pub mod memory_message_include;
 pub mod memory_message_list;
 pub mod memory_message_query;
