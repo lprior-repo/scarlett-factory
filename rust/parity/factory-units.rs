@@ -416,6 +416,8 @@ mod factory_work_item_working_pr;
 mod factory_workspace_fs;
 #[path = "github-collaborator.rs"]
 pub(crate) mod github_collaborator;
+#[path = "github-intake-ports.rs"]
+pub(crate) mod github_intake_ports;
 #[path = "factory-gitlab.rs"]
 pub(crate) mod gitlab;
 
@@ -486,7 +488,7 @@ pub struct ProjectReads {
     pub cold_model_catalog: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: reqwest::Client,
-    pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
+    pub(crate) gitlab: Option<Arc<gitlab::DirectGitLab>>,
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,
@@ -552,11 +554,6 @@ type QueryPairs<'a> = Vec<(Cow<'a, str>, Cow<'a, str>)>;
 
 fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
     Some(form_urlencoded::parse(query_bytes(request)?).collect())
-}
-
-/// Hono `c.req.query()` pairs for routes that must not fail on malformed escapes.
-fn hono_query_pairs(request: &Request) -> QueryPairs<'_> {
-    factory_hono_query::pairs(request.uri().query())
 }
 
 /// Express `qs` query parsing: a component whose percent-decoding fails keeps its

@@ -14,16 +14,16 @@ use super::super::{
     Original, ProjectReads, factory_audit_write, factory_gitlab_identity_store, native_json,
     plain_loopback_request,
 };
-use super::{LoopbackGitLab, error, respond};
 use super::result::{
     StatusResponse, TransportOutcome, fetch_failure, fetch_json_text, map_status, redact,
 };
+use super::{DirectGitLab, respond, tenant_refusal};
 use list::Projects;
 
 const LOCAL: &str = "local";
 
 pub(in crate::units) async fn handle(
-    State(_original): State<Original>,
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -42,28 +42,29 @@ pub(in crate::units) async fn handle(
     let Some(gitlab) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
+        .filter(|_| request.method() == Method::GET)
     else {
-        return respond(
-            error(StatusCode::NOT_FOUND, "route_not_found"),
-            request.headers(),
-        );
+        return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
+    if let Some(refusal) = tenant_refusal(&request) {
+        return respond(refusal, request.headers());
+    }
     let projects = match list_projects(gitlab).await {
         Ok(projects) => projects,
         Err(error) => return native_json(error.status, error.body, request.headers()),
     };
     let ids = projects.ids().collect::<Vec<_>>();
     let receipt = match factory_gitlab_identity_store::reconcile(&storage.pool, LOCAL, &ids).await {
-        Ok(factory_gitlab_identity_store::Outcome::Ready(receipt)) => receipt,
-        Ok(factory_gitlab_identity_store::Outcome::UseOriginal) => {
-            return native_json(StatusCode::OK, projects.into_json(), request.headers());
-        }
-        Err(error) => {
+        Ok(receipt) => receipt,
+        Err(factory_gitlab_identity_store::Failure::Database(error)) => {
             let message = error
                 .as_database_error()
                 .map_or_else(|| error.to_string(), |error| error.message().to_owned());
             let failure = fetch_failure(message);
+            return native_json(failure.status, failure.body, request.headers());
+        }
+        Err(factory_gitlab_identity_store::Failure::Js(message)) => {
+            let failure = fetch_failure(message.to_owned());
             return native_json(failure.status, failure.body, request.headers());
         }
     };
@@ -107,7 +108,7 @@ pub(in crate::units) async fn handle(
     native_json(StatusCode::OK, projects.into_json(), request.headers())
 }
 
-pub(super) async fn list_projects(gitlab: &LoopbackGitLab) -> Result<Projects, StatusResponse> {
+pub(super) async fn list_projects(gitlab: &DirectGitLab) -> Result<Projects, StatusResponse> {
     let mut projects = Projects::default();
     let token = String::from_utf8_lossy(gitlab.token.as_bytes());
     for page in 1..=u64::MAX {

@@ -314,21 +314,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         catalog_environment::CatalogState::Unavailable
     };
+    // Mirrors `integrations/gitlab/integration.js:557`: GITLAB_BASE_URL, else gitlab.com.
     let gitlab = (native_only
         && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
         && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
-    .then(|| {
-        let gitlab_auth = source_control_config
-            .gitlab
-            .as_ref()
-            .ok_or_else(|| environment::required_message("GITLAB_ACCESS_TOKEN"))?;
+    .then_some(source_control_config.gitlab.as_ref())
+    .flatten()
+    .map(|gitlab_auth| {
         let base_url = gitlab_auth
             .base_url
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .ok_or_else(|| environment::required_message("GITLAB_BASE_URL"))?;
-        units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
+            .unwrap_or("https://gitlab.com");
+        units::gitlab::DirectGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
     let original = if native_only {

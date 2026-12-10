@@ -7,29 +7,29 @@ use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::super::{Original, ProjectReads, factory_js_text, local_mutation_request};
+use super::super::{Original, ProjectReads, factory_js_text};
 use super::installation_store::{RegisterDirectError, register_direct};
 use super::projects::list_projects;
 use super::result::{StatusResponse, fetch_failure};
-use super::{LOCAL, error, respond};
+use super::{LOCAL, error, respond, tenant_refusal};
 
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(in crate::units) async fn handle(
-    State(_original): State<Original>,
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
     let Some(gitlab) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::POST && local_mutation_request(&request))
+        .filter(|_| request.method() == Method::POST)
     else {
-        return respond(
-            error(StatusCode::NOT_FOUND, "route_not_found"),
-            request.headers(),
-        );
+        return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
+    if let Some(refusal) = tenant_refusal(&request) {
+        return respond(refusal, request.headers());
+    }
     let (parts, body) = request.into_parts();
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
         return respond(

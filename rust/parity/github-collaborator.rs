@@ -197,17 +197,28 @@ impl GithubAppAuth {
         async move { task.await.ok().flatten() }.boxed().shared()
     }
 
-    /// One uncached lookup: the installation's token (shared by every login on it), then the
-    /// collaborator's permission. A 401 drops the cached token so the next lookup mints one.
+    /// One uncached lookup: the collaborator's permission on the repository, read as the installation.
     async fn fetch_permission(
         &self,
         installation_id: f64,
         repository: &str,
         login: &str,
     ) -> Option<String> {
-        let token = self.installation_token(installation_id).await?;
         let parts = factory_github::rest::split_repo_full_name(repository)?;
         let path = factory_github::rest::collaborator_permission_path(&parts, login);
+        let permission: CollaboratorPermission =
+            self.installation_get(installation_id, &path).await?;
+        Some(permission.permission)
+    }
+
+    /// `GET {path}` on the API as the installation. The installation's token is shared by every
+    /// read on it; a 401 drops the cached token so the next read mints one. Any failure is `None`.
+    pub(crate) async fn installation_get<T: DeserializeOwned>(
+        &self,
+        installation_id: f64,
+        path: &str,
+    ) -> Option<T> {
+        let token = self.installation_token(installation_id).await?;
         let response = self
             .client
             .get(format!("{API_BASE}{path}"))
@@ -222,8 +233,7 @@ impl GithubAppAuth {
             return None;
         }
         let body = response.error_for_status().ok()?.bytes().await.ok()?;
-        let permission: CollaboratorPermission = serde_json::from_slice(&body).ok()?;
-        Some(permission.permission)
+        serde_json::from_slice(&body).ok()
     }
 
     /// The installation's access token. Octokit's auth-app reuses a minted token until its

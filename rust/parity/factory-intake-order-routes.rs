@@ -119,6 +119,11 @@ async fn reroute_inner(
     if !project_exists(pool, LOCAL, project).await? {
         return Ok(Some((StatusCode::NOT_FOUND, not_found())));
     }
+    // Preview reads through the shared adapter, which merges legacy rows in dry-run. Apply writes
+    // split tables, which dry-run cannot serve, so it still delegates there.
+    if matches!(operation, Reroute::Apply) && split_pending(pool, LOCAL, project).await? {
+        return Ok(None);
+    }
     let plan = plan_reroute(pool, LOCAL, project, operation).await?;
     let body = match operation {
         Reroute::Preview => json!({"total":plan.total,"moves":plan.groups}),
@@ -303,8 +308,8 @@ fn not_found() -> Value {
     json!({"error":"Project not found"})
 }
 
-/// True only in dry-run split mode, where the legacy `work_items` table is the card store.
-/// Reroute apply picks the legacy move on it; route-again still delegates on it.
+/// True only in dry-run split mode. Split-table writers (reroute apply, route-again) delegate there;
+/// reads and order writes serve natively through the shared adapter, which merges legacy rows.
 pub(super) async fn split_pending(
     _pool: &PgPool,
     _org: &str,

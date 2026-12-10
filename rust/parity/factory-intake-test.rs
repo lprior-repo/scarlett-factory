@@ -107,6 +107,7 @@ async fn run(storage: &ProjectReads, project: &str, query: Test<'_>) -> Result<R
             boards: &boards,
             keeps_review,
             integrations: storage.integrations,
+            github: storage.github_app.as_deref(),
         },
         query.item,
         query.event.is_some(),
@@ -118,10 +119,9 @@ async fn run(storage: &ProjectReads, project: &str, query: Test<'_>) -> Result<R
             return Ok((status, json!({"error":code,"message":message})));
         }
     };
-    let replay = if item.current.is_some() {
-        events(pool, LOCAL, project, &item.id).await?
-    } else {
-        Vec::new()
+    let replay = match (&item.current, &item.id) {
+        (Some(_), Some(id)) => events(pool, LOCAL, project, id).await?,
+        _ => Vec::new(),
     };
     let (placement, reason, trace) =
         trace_arrival(routes, active_keys, &boards, &names, &item.facts);

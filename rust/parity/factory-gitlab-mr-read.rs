@@ -5,11 +5,11 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 
-use super::super::{Original, ProjectReads, factory_request_gate, original};
+use super::super::{Original, ProjectReads, factory_request_gate};
 use super::result::{StatusResponse, fetch_failure};
 use super::{
-    LoopbackGitLab, check_linked_host, error, local_project_id, mr_result, owns_project,
-    path_segment, respond, store_failure,
+    DirectGitLab, check_linked_host, error, local_project_id, mr_result, owns_project,
+    path_segment, respond, store_failure, tenant_refusal,
 };
 
 const LOCAL: &str = "local";
@@ -55,8 +55,11 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
     else {
-        return original::proxy(State(original), request).await;
+        return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
+    if let Some(refusal) = tenant_refusal(&request) {
+        return respond(refusal, request.headers());
+    }
     let Some(factory_project_id) = local_project_id(&request) else {
         return respond(
             error(StatusCode::BAD_REQUEST, "invalid_request"),
@@ -151,7 +154,7 @@ async fn linked_target(
 }
 
 async fn project_merge_request(
-    gitlab: &LoopbackGitLab,
+    gitlab: &DirectGitLab,
     project_id: &str,
     number: u64,
     headers: &axum::http::HeaderMap,

@@ -226,7 +226,7 @@ run_case() {
       fi
       return 1
       ;;
-    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh)
+    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh|replay-factory-webhook-ingress.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
@@ -235,6 +235,12 @@ run_case() {
       dropdb -h 127.0.0.1 -p ${PG_PORT} -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
         createdb -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-intake-order-legacy.sh)
+      # Legacy (dry-run) mode needs an empty database too; this replay takes the recorder argument.
+      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+        bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
     replay-factory-intake-order-legacy.sh)
       # Legacy (dry-run) mode needs an empty database too; this replay takes the recorder argument.
@@ -256,6 +262,9 @@ run_case() {
         "$RUN_ROOT/output/provider-check-fixture" "$CANDIDATE" "$@"
       ;;
     replay-gitlab-project-identities.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$RUN_ROOT/output/gitlab-projects-fixture" "$@"
+      ;;
+    replay-gitlab-project-identities-cold.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$RUN_ROOT/output/gitlab-projects-fixture" "$@"
       ;;
     replay-gitlab-projects.sh)

@@ -8,6 +8,8 @@ use chrono::{SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
+use super::factory_intake_config::get_config;
+use super::factory_intake_init::{ensure_intake_ready, selection_enabled, selection_source_ids};
 use super::factory_metrics_storage::SplitWindow;
 use super::github_collaborator::GithubAppAuth;
 use super::{Original, ProjectReads, native_json, original};
@@ -25,8 +27,8 @@ use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata
 use mastra_contracts::gitlab_webhook_request::{
     GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
 };
-use sqlx::PgPool;
 use sqlx::types::Json;
+use sqlx::{PgConnection, PgPool};
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
 /// The whole collaborator lookup (App token, then permission) gets this long; a slow lookup
@@ -168,6 +170,11 @@ async fn github_ingress(
     if linked.is_empty() {
         return dispatch(pool, app, parsed).await;
     }
+    if parsed.event == "issues"
+        && parsed.payload.get("action").and_then(Value::as_str) == Some("opened")
+    {
+        return issue_opened(pool, window, parsed, &repository_id, &linked).await;
+    }
     // The factory's linked ingest records no row for label changes, so the webhook is acknowledged plainly.
     if parsed.event == "pull_request"
         && parsed.payload.get("action").and_then(Value::as_str) == Some("labeled")
@@ -300,6 +307,111 @@ fn linked_ingest(
     })
 }
 
+/// The original's `issueOpened` ingest for a project-linked repository, which returns before the
+/// sender gate. A new issue in a repository Work Intake does not select is ignored with no write.
+/// A selected repository, a pending split, or a work item already referencing the issue proxies.
+async fn issue_opened(
+    pool: &PgPool,
+    window: &SplitWindow,
+    parsed: &ParsedWebhook,
+    repository_id: &str,
+    linked: &[(String, String)],
+) -> Result<GithubIngress, sqlx::Error> {
+    let payload = &parsed.payload;
+    let (Some(repository), Some(number)) = (
+        field_object(payload, "repository").and_then(|repo| text(repo, "full_name")),
+        field_object(payload, "issue")
+            .and_then(|issue| issue.get("number"))
+            .and_then(Value::as_u64),
+    ) else {
+        return Ok(GithubIngress::Proxy);
+    };
+    if window.pending() || ensure_intake_ready(pool).await.is_err() {
+        return Ok(GithubIngress::Proxy);
+    }
+    for (org, _) in linked {
+        let Some(config) = get_config(pool, org, &["github"], true)
+            .await
+            .ok()
+            .flatten()
+        else {
+            return Ok(GithubIngress::Proxy);
+        };
+        if intake_selects(&config, repository) != Some(false) {
+            return Ok(GithubIngress::Proxy);
+        }
+    }
+    let needles = [
+        format!("github-issue:{number}"),
+        format!("github:{repository_id}:issue:{number}"),
+    ];
+    let mut conn = pool.acquire().await?;
+    if related_work_item_exists(&mut conn, linked, &needles).await? {
+        return Ok(GithubIngress::Proxy);
+    }
+    Ok(GithubIngress::Acknowledged(true))
+}
+
+/// `githubIssueIntakeSelected` over the stored Work Intake config: the GitHub selection is enabled
+/// and lists `repository` case-insensitively. `None` for a stored shape the original would coerce
+/// or throw on, so the delivery proxies.
+fn intake_selects(config: &Value, repository: &str) -> Option<bool> {
+    let Some(github) = config.get("github") else {
+        return Some(false);
+    };
+    if !selection_enabled(github).ok()? {
+        return Some(false);
+    }
+    let slug = repository.to_lowercase();
+    let ids = selection_source_ids(github).ok()?;
+    Some(ids.iter().any(|id| id.to_lowercase() == slug))
+}
+
+/// Whether the window is mid-migration, or a board or work item in a linked project could route
+/// the delivery to the original.
+async fn routes_elsewhere(
+    conn: &mut PgConnection,
+    window: &SplitWindow,
+    linked: &[(String, String)],
+    needles: &[String],
+) -> Result<bool, sqlx::Error> {
+    if window.pending() {
+        return Ok(true);
+    }
+    for (org, project) in linked {
+        let boards: bool = sqlx::query_scalar(BOARDS_EXIST_SQL)
+            .bind(org)
+            .bind(project)
+            .fetch_one(&mut *conn)
+            .await?;
+        if boards {
+            return Ok(true);
+        }
+    }
+    related_work_item_exists(conn, linked, needles).await
+}
+
+/// Whether a work item in a linked project already references one of `needles`. The original
+/// resolves such an item before its intake-selection gate, so it can route the delivery.
+async fn related_work_item_exists(
+    conn: &mut PgConnection,
+    linked: &[(String, String)],
+    needles: &[String],
+) -> Result<bool, sqlx::Error> {
+    for (org, project) in linked {
+        let mentioned: bool = sqlx::query_scalar(WORK_ITEM_MENTIONED_SQL)
+            .bind(org)
+            .bind(project)
+            .bind(needles)
+            .fetch_one(&mut *conn)
+            .await?;
+        if mentioned {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Writes the ingress and evaluation rows the original's ingest commits for a linked delivery.
 /// Any board, provenance subscription, split migration, or work item that could route the
 /// delivery returns `false` before a write, so the original settles it.
@@ -317,24 +429,8 @@ async fn record_linked(
     if provenance {
         return Ok(false);
     }
-    for (org, project) in linked {
-        let boards: bool = sqlx::query_scalar(BOARDS_EXIST_SQL)
-            .bind(org)
-            .bind(project)
-            .fetch_one(&mut *tx)
-            .await?;
-        if boards || window.pending() {
-            return Ok(false);
-        }
-        let mentioned: bool = sqlx::query_scalar(WORK_ITEM_MENTIONED_SQL)
-            .bind(org)
-            .bind(project)
-            .bind(&ingest.needles)
-            .fetch_one(&mut *tx)
-            .await?;
-        if mentioned {
-            return Ok(false);
-        }
+    if routes_elsewhere(&mut tx, window, linked, &ingest.needles).await? {
+        return Ok(false);
     }
     let now = Utc::now().trunc_subsecs(3);
     let result = json!({
@@ -462,7 +558,11 @@ pub(super) async fn gitlab(
                 "[GitLab Webhook] {metadata} deliveryId={}",
                 event.delivery_id
             );
-            route_to_ingress(original, parts, body).await
+            if gitlab_event_reaches_ingress(&event) {
+                route_to_ingress(original, parts, body).await
+            } else {
+                response(StatusCode::ACCEPTED, json!({"ok":true}), &parts.headers)
+            }
         }
         Ok(_) => response(
             StatusCode::ACCEPTED,
@@ -529,6 +629,22 @@ fn parse_gitlab(
 
 fn gitlab_event_supported(event: &ParsedGitLabWebhook) -> bool {
     ["Issue Hook", "Note Hook", "Merge Request Hook", "Push Hook"].contains(&event.event.as_str())
+}
+
+/// Whether Node's ingest or dispatch can act on this event. Push Hook and Note
+/// hooks on a noteable other than an Issue or MergeRequest are verified no-ops in
+/// `rules.js` (`eventName` returns undefined) and `webhook-dispatch.js`, so Node
+/// answers `{ok:true}` with no side effects and the native side need not proxy.
+fn gitlab_event_reaches_ingress(event: &ParsedGitLabWebhook) -> bool {
+    let attributes = event.payload.get("object_attributes").and_then(Value::as_object);
+    match event.event.as_str() {
+        "Issue Hook" | "Merge Request Hook" => true,
+        "Note Hook" => attributes
+            .and_then(|value| value.get("noteable_type"))
+            .and_then(Value::as_str)
+            .is_some_and(|noteable| noteable == "Issue" || noteable == "MergeRequest"),
+        _ => false,
+    }
 }
 fn normalize_github_webhook_metadata(
     event: &str,

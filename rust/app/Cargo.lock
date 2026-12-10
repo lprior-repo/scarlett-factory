@@ -539,6 +539,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cron",
+ "factory-decisions",
  "factory-github",
  "factory-live-sessions",
  "factory-rig",
@@ -700,6 +701,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "mastra-contracts",
+ "regex",
  "ryu-js",
  "serde",
  "serde_json",
@@ -736,7 +738,9 @@ dependencies = [
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
+ "factory-board-engine",
  "factory-decisions",
+ "factory-integration-core",
  "futures-util",
  "hmac 0.13.0",
  "icu_collator",
@@ -749,6 +753,14 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "factory-integration-core"
+version = "0.1.0"
+dependencies = [
+ "mastra-memory",
+ "serde_json",
 ]
 
 [[package]]
@@ -1607,6 +1619,13 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-memory"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

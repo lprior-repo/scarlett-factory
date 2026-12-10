@@ -8,8 +8,12 @@
 pub mod board;
 pub mod board_definition;
 pub mod decl;
+pub mod event_move;
 mod exit_tool;
 pub mod flow;
+pub mod intake_order;
+pub mod intake_routing;
+pub mod landing;
 mod notices;
 pub mod phase;
 pub mod project_board_cache;
@@ -25,6 +29,7 @@ mod work_seed;
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
 pub use board_definition::board_definition_of;
 pub use flow::{BoardFlow, PhaseRef, board_flow};
+pub use landing::{landing_phase, placement_takes_card, resume_landing_phase};
 pub use phase::{Outcome, Phase, PhaseKind};
 pub use project_board_cache::{
     BoardDescription, BoardDetails, BoardStorage, CodeBoard, ForProject, ProjectBoardCache,

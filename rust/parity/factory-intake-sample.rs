@@ -259,6 +259,8 @@ pub(super) enum SampleError {
     IncompleteScope,
     #[error("intake sample row has an invalid stored shape")]
     Shape,
+    #[error("GitHub intake lookup failed: {0}")]
+    GitHubLookup(String),
 }
 
 /// Returns card facts for the newest 200 rows visible through the split/legacy adapter.
