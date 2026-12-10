@@ -429,6 +429,7 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         | "/web/config/default-model"
         | "/web/config/model-packs"
         | "/web/config/custom-providers"
+        | "/web/config/providers"
         // config.js:1257-1262 registers it with requiresAuth: false; without a tenant the
         // credential lookup yields no keys (provider-credentials.js:130-137).
         | "/web/config/models"
