@@ -404,16 +404,20 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the disposable authenticated Factory catalog replay"]
     async fn matches_original_custom_provider_settings() {
-        const DATABASE: &str = "postgres://factory@127.0.0.1:54339/scarlett_rust_parity";
         const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
         assert_eq!(
             std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
             Ok("yes")
         );
-        assert_eq!(std::env::var("DATABASE_URL").as_deref(), Ok(DATABASE));
+        let database = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL names the disposable parity database");
+        assert!(
+            database.contains("127.0.0.1:54339/scarlett_rust_parity"),
+            "DATABASE_URL must name a disposable parity database"
+        );
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(2)
-            .connect(DATABASE)
+            .connect(&database)
             .await
             .expect("connect to disposable catalog PostgreSQL");
         let key = SecretKey::from_config(KEY).expect("32-byte synthetic key");

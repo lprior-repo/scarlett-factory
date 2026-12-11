@@ -2,7 +2,8 @@ BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DO $$
 BEGIN
-  IF current_database() <> 'scarlett_rust_parity'
+  IF current_database() !~ '^scarlett_rust_parity(_[0-9]+_[0-9]+)?$'
+
      OR to_regclass('source_control_sessions') IS NULL
      OR to_regclass('mastra_threads') IS NULL
      OR to_regclass('factory_run_bindings') IS NULL

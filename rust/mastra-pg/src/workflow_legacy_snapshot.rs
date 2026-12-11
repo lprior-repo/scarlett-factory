@@ -100,6 +100,31 @@ pub async fn load_workflow_snapshot_v1(
     }
 }
 
+pub async fn load_suspended_snapshots_by_run_id(
+    pool: &PgPool,
+    schema: &str,
+    run_id: &str,
+) -> Result<Vec<(String, Value)>, WorkflowLegacySnapshotError> {
+    let snapshot_type = snapshot_column_type(pool, schema).await?;
+    let table = qualified_table(schema, "mastra_workflow_snapshot");
+    let status = status_expression("snapshot", &snapshot_type);
+    let rows = sqlx::query(&format!(
+        "SELECT workflow_name, snapshot::text AS snapshot FROM {table} \
+         WHERE run_id = $1 AND {status} = 'suspended' \
+         ORDER BY \"createdAt\" ASC"
+    ))
+    .bind(run_id)
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            let workflow_name: String = row.try_get("workflow_name")?;
+            let raw: String = row.try_get("snapshot")?;
+            Ok((workflow_name, decode_snapshot(&raw)?))
+        })
+        .collect()
+}
+
 async fn run_upsert(
     pool: &PgPool,
     query: &str,
@@ -164,7 +189,7 @@ async fn snapshot_column_type(pool: &PgPool, schema: &str) -> Result<String, sql
     .await
 }
 
-fn status_expression(column: &str, snapshot_type: &str) -> String {
+pub(crate) fn status_expression(column: &str, snapshot_type: &str) -> String {
     if snapshot_type == "jsonb" {
         format!("{column} ->> 'status'")
     } else {

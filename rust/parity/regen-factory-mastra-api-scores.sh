@@ -11,7 +11,7 @@ tmp=$(mktemp "${TMPDIR:-$root}/factory-mastra-api-scores-registry.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 (
   cd "$APP"
-  DATABASE_URL=${DATABASE_URL:-postgres://factory@127.0.0.1:54339/scarlett_rust_parity} \
+  DATABASE_URL=${DATABASE_URL:-postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}} \
   FACTORY_CREDENTIAL_ENCRYPTION_KEY=${FACTORY_CREDENTIAL_ENCRYPTION_KEY:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=} \
   FACTORY_STATE_SECRET=${FACTORY_STATE_SECRET:-oracle-local-only} \
   MASTRA_TELEMETRY_DISABLED=1 \
