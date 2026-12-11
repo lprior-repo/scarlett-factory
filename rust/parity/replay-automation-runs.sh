@@ -26,32 +26,21 @@ export FACTORY_STATE_SECRET=automation-ingress-private-oracle
 unset GH_TOKEN GITHUB_TOKEN GITHUB_ACCESS_TOKEN GITLAB_TOKEN GITLAB_ACCESS_TOKEN
 unset FACTORY_API_KEY FACTORY_ACCESS_TOKEN OPENAI_API_KEY ANTHROPIC_API_KEY
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
-project=a1000000-0000-4000-8000-000000000091
 item=8c000000-0000-4000-8000-000000000001
 item2=8c000000-0000-4000-8000-000000000002
-project2=a1000000-0000-4000-8000-000000000092
 item3=8c000000-0000-4000-8000-000000000003
 req=8b000000-0000-4000-8000-000000000001
+padded_req=8b000000-0000-4000-8000-000000000007
 stale=8b000000-0000-4000-8000-000000000002
 fault=8b000000-0000-4000-8000-000000000099
 port=43891 pid=
 url=http://127.0.0.1
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 stop() { if [[ -n $pid ]]; then kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; kill -KILL -- "-$pid" 2>/dev/null || true; pid=; fi; }
-cleanup() { stop; sql <<'SQL'
-DROP TRIGGER IF EXISTS parity_hold_automation_run_claim ON factory_deferred_decisions;
-DROP FUNCTION IF EXISTS parity_hold_automation_run_claim();
-DROP TRIGGER IF EXISTS parity_abort_automation_enqueue ON factory_deferred_decisions;
-DROP FUNCTION IF EXISTS parity_abort_automation_enqueue();
-DELETE FROM audit_events WHERE metadata::jsonb->>'requestId' LIKE '8b000000-0000-4000-8000-%';
-DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'external-orchestrator:8b000000-0000-4000-8000-%';
-DELETE FROM factory_rule_evaluations WHERE ingress_id IN (SELECT id::text FROM factory_rule_ingress WHERE identity LIKE 'external-orchestrator:8b000000-0000-4000-8000-%');
-DELETE FROM factory_rule_ingress WHERE identity LIKE 'external-orchestrator:8b000000-0000-4000-8000-%';
-DELETE FROM factory_board_items WHERE id::text LIKE '8c000000-0000-4000-8000-%';
-DELETE FROM factory_work_items WHERE id::text LIKE '8d000000-0000-4000-8000-%';
-DELETE FROM factory_projects WHERE id IN ('a1000000-0000-4000-8000-000000000091','a1000000-0000-4000-8000-000000000092');
-SQL
-}
+cleanup_sql() { . "$source_dir/sql/automation-run-fixtures.sh"; automation_run_cleanup_sql; }
+cleanup() { stop; cleanup_sql | sql; }
+seed() { . "$source_dir/sql/automation-run-fixtures.sh"; automation_run_fixtures_sql | sed -e "s/@PROJECT@/$project/g" -e "s/@PROJECT2@/$project2/g"; }
+create_project() { jq -cn --arg name "$1" '{name:$name}' | curl -fsS --max-time 8 -H 'Content-Type: application/json' -H 'User-Agent: automation-run-private-parity' --data-binary @- "$url:$port/web/factory/projects" | jq -er '.project.id'; }
 trap cleanup EXIT
 start() {
   local mode=$1
@@ -102,11 +91,16 @@ normalize() {
   ' "$1"
 }
 # Warm migrations under the original, then record/replay only safe refusal requests.
-start original; stop
-sql -f <(. "$source_dir/sql/automation-run-fixtures.sh"; automation_run_fixtures_sql)
+start original
+cleanup_sql | sql
+project=$(create_project 'Automation run parity')
+project2=$(create_project 'Automation run second project')
+stop
+sed "s/a1000000-0000-4000-8000-000000000091/$project/" "$source_dir/automation-run-inputs.jsonl" >"$root/inputs.jsonl"
+sql -f <(seed)
 mkdir "$root/recording"
 PORT="$port" "$recorder" app record "$root/recording" --name automation-run-safe-refusals --http --no-traps \
-  --inputs "$source_dir/automation-run-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+  --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 native=$root/run-without-node
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native"
 chmod +x "$native"
@@ -114,17 +108,21 @@ chmod +x "$native"
 jq -e '.total == 3 and .passed == .total and .fallback.names == []' "$root/tool-replay.json"
 stop
 for mode in original native; do
-  if [[ $mode == original ]]; then sql -f <(. "$source_dir/sql/automation-run-fixtures.sh"; automation_run_fixtures_sql); else
+  if [[ $mode == original ]]; then sql -f <(seed); else
     # Keep the Work registry seeded by the original, but reset the card revisions and writes.
     sql -c "UPDATE factory_board_items SET revision=2 WHERE id='$item';
       DELETE FROM audit_events WHERE metadata::jsonb->>'requestId' LIKE '8b000000-0000-4000-8000-%';
       DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'external-orchestrator:8b000000-0000-4000-8000-%';
       DELETE FROM factory_rule_evaluations WHERE ingress_id IN (SELECT id::text FROM factory_rule_ingress WHERE identity LIKE 'external-orchestrator:8b000000-0000-4000-8000-%');
-      DELETE FROM factory_rule_ingress WHERE identity LIKE 'external-orchestrator:8b000000-0000-4000-8000-%';"
+      DELETE FROM factory_rule_ingress WHERE identity LIKE 'external-orchestrator:8b000000-0000-4000-8000-%';
+      DELETE FROM factory_board_items WHERE id='8d000000-0000-4000-8000-000000000006';
+      DELETE FROM factory_work_items WHERE id IN ('8d000000-0000-4000-8000-000000000006','8d000000-0000-4000-8000-000000000007');
+      DELETE FROM factory_work_item_split_state WHERE id='work_item_split';"
   fi
   start "$mode"
   path="/web/factory/projects/$project/work-items/$item/automation-runs"
-  valid=$(jq -cn --arg id "$req" '{requestId:("\uFEFF"+$id+" "),expectedRevision:2,role:" work ",skillName:"factory-build",arguments:" --fast "}')
+  valid=$(jq -cn --arg id "$req" '{requestId:$id,expectedRevision:2,role:"work",skillName:"factory-build",arguments:"--fast"}')
+  padded=$(jq -cn --arg id "$padded_req" '{requestId:("\uFEFF"+$id+" "),expectedRevision:2,role:" work ",skillName:"factory-build",arguments:" --fast "}')
   post "$mode.invalid-project" "/web/factory/projects/not-a-uuid/work-items/$item/automation-runs" '' malformed
   [[ $(<"$root/$mode.invalid-project.status") == 404 ]]
   jq -e '.error=="Project not found"' "$root/$mode.invalid-project.body" >/dev/null
@@ -134,6 +132,19 @@ for mode in original native; do
   [[ $(<"$root/$mode.invalid-schema.status") == 400 ]]; jq -e '.error=="invalid_automation_run_request"' "$root/$mode.invalid-schema.body" >/dev/null
   post "$mode.invalid-role" "$path" "$(jq -cn --arg id "$req" '{requestId:$id,expectedRevision:1,role:"unavailable",skillName:"factory-build",arguments:"--fast"}')"
   [[ $(<"$root/$mode.invalid-role.status") == 400 ]]
+  post "$mode.unseated-board" "/web/factory/projects/$project/work-items/8c000000-0000-4000-8000-000000000004/automation-runs" "$(jq -cn --arg id "$req" '{requestId:$id,expectedRevision:2,role:"work",skillName:"factory-build"}')"
+  [[ $(<"$root/$mode.unseated-board.status") == 400 ]]; jq -e '.error=="invalid_automation_run_request"' "$root/$mode.unseated-board.body" >/dev/null
+  post "$mode.oracle-seated" "/web/factory/projects/$project/work-items/8c000000-0000-4000-8000-000000000004/automation-runs" "$(jq -cn --arg id 8b000000-0000-4000-8000-000000000003 '{requestId:$id,expectedRevision:2,role:"oracle-role",skillName:"factory-build"}')"
+  [[ $(<"$root/$mode.oracle-seated.status") == 202 ]]; jq -e '.status=="committed"' "$root/$mode.oracle-seated.body" >/dev/null
+  post "$mode.work-item-missing" "/web/factory/projects/$project/work-items/8c000000-0000-4000-8000-000000000005/automation-runs" "$(jq -cn --arg id 8b000000-0000-4000-8000-000000000005 '{requestId:$id,expectedRevision:2,role:"work",skillName:"factory-build"}')"
+  [[ $(<"$root/$mode.work-item-missing.status") == 500 ]]
+  post "$mode.legacy-other-project" "/web/factory/projects/$project/work-items/8d000000-0000-4000-8000-000000000007/automation-runs" "$(jq -cn --arg id 8b000000-0000-4000-8000-000000000008 '{requestId:$id,expectedRevision:2,role:"oracle-role",skillName:"factory-build"}')"
+  [[ $(<"$root/$mode.legacy-other-project.status") == 404 ]]
+  [[ $(sql -c "SELECT count(*) FROM factory_work_items WHERE id='8d000000-0000-4000-8000-000000000007'") == 0 ]]
+  [[ $(sql -c "SELECT factory_project_id FROM work_items WHERE id='8d000000-0000-4000-8000-000000000007'") == "$project2" ]]
+  post "$mode.legacy-copied" "/web/factory/projects/$project/work-items/8d000000-0000-4000-8000-000000000006/automation-runs" "$(jq -cn --arg id 8b000000-0000-4000-8000-000000000004 '{requestId:$id,expectedRevision:2,role:"oracle-role",skillName:"factory-build"}')"
+  [[ $(<"$root/$mode.legacy-copied.status") == 202 ]]; jq -e '.status=="committed"' "$root/$mode.legacy-copied.body" >/dev/null
+  post "$mode.padded-role" "$path" "$padded"; [[ $(<"$root/$mode.padded-role.status") == 202 ]]; jq -e --arg id "$padded_req" '.status=="committed" and .requestId==$id' "$root/$mode.padded-role.body" >/dev/null
   post "$mode.accepted" "$path" "$valid"; [[ $(<"$root/$mode.accepted.status") == 202 ]]
   jq -e --arg id "$req" '.status=="committed" and .requestId==$id' "$root/$mode.accepted.body" >/dev/null
   scoped_path="/web/factory/projects/$project2/work-items/$item3/automation-runs"
@@ -179,7 +190,7 @@ SQL
   stop
 done
 [[ ! -s $root/native.journal ]]
-for case in invalid-project invalid-json invalid-schema invalid-role accepted project-scoped repeat conflict-item conflict-role conflict-skill conflict-arguments stale; do
+for case in invalid-project invalid-json invalid-schema invalid-role unseated-board oracle-seated work-item-missing legacy-other-project legacy-copied accepted project-scoped repeat conflict-item conflict-role conflict-skill conflict-arguments stale; do
   cmp "$root/original.$case.status" "$root/native.$case.status"
   cmp "$root/original.$case.body" "$root/native.$case.body"
 done

@@ -634,7 +634,7 @@ async fn insert_card(
     let parent = input.get("parentWorkItemId").and_then(Value::as_str);
     if let Some(parent) = parent {
         // #copyLegacyParent then validateParentRelation (base.js:1020-1025, 2780-2784).
-        copy_legacy_card_on(tx, window, LOCAL, parent).await?;
+        copy_legacy_card_on(tx, window, LOCAL, Some(request.project), parent).await?;
         match factory_work_item_parent::validate(tx, LOCAL, request.project, &id, parent).await? {
             Relation::Valid => {}
             Relation::Legacy => {
