@@ -141,6 +141,7 @@ mod tests {
             let turn = Turn {
                 events: self.events.clone(),
                 messages: Vec::new(),
+                parked: None,
             };
             async move { Ok(turn) }
         }

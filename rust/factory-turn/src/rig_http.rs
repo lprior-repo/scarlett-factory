@@ -33,6 +33,10 @@ pub struct RigHttp {
 }
 
 impl RigHttp {
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let http = reqwest::Client::builder()
             .no_proxy()
@@ -126,6 +130,11 @@ pub struct RigProvider {
 }
 
 impl RigProvider {
+    /// The base URL every request is posted under.
+    pub fn base_url(&self) -> &str {
+        self.http.base_url()
+    }
+
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

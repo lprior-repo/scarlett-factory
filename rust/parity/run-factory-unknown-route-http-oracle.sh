@@ -2,29 +2,17 @@
 set -euo pipefail
 
 run_inner() {
-<<<<<<< HEAD
   local database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-=======
-  local database_url=postgres://factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
->>>>>>> origin/port/pg-lab-test
   SERVER_PID=''
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
   cleanup() {
     if [[ -n $SERVER_PID ]]; then kill -TERM -- -"$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; fi
-<<<<<<< HEAD
     dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity >/dev/null 2>&1 || true
     pg_ctl -D "$LAB/pgdata" -m immediate stop >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-=======
-    dropdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null 2>&1 || true
-    pg_ctl -D "$LAB/pgdata" -m immediate stop >/dev/null 2>&1 || true
-  }
-  trap cleanup EXIT
-  createdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
->>>>>>> origin/port/pg-lab-test
 
 
   start_app() {
@@ -45,11 +33,7 @@ run_inner() {
   start_native() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 30))
     setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-<<<<<<< HEAD
       DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
-=======
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
->>>>>>> origin/port/pg-lab-test
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4127 \
       MASTRACODE_UI_DIST="$DIOXUS_UI_DIST" "$PROBE" >"$log" 2>&1 &

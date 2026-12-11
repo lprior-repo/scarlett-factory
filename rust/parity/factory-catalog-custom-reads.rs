@@ -423,8 +423,12 @@ mod tests {
             std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
             Ok("yes")
         );
-        let database = std::env::var("DATABASE_URL").expect("DATABASE_URL names the disposable parity database");
-        assert!(database.contains("127.0.0.1:54339/scarlett_rust_parity"), "DATABASE_URL must name a disposable parity database");
+        let database = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL names the disposable parity database");
+        assert!(
+            database.contains("127.0.0.1:54339/scarlett_rust_parity"),
+            "DATABASE_URL must name a disposable parity database"
+        );
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(2)
             .connect(&database)

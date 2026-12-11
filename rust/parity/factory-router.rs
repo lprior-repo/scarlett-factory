@@ -224,8 +224,7 @@ async fn source_control_settings_write_or_original(
     let Ok(Path(repository_id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    factory_source_control_settings_write_route::handle(storage, &repository_id, request)
-        .await
+    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
 }
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
@@ -844,6 +843,34 @@ pub fn router(
         .route(
             "/api/agents/{agent_id}/stream",
             any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/send-tool-approval",
+            any(factory_mastra_api_tool_approval::handle),
         )
         .route(
             "/api/agents/{agent_id}/generate/vnext",

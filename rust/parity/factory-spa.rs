@@ -350,7 +350,9 @@ fn serve_file(
 ) -> Result<Response, AssetError> {
     let body = if *method == Method::HEAD {
         // A stream has no known size, so hyper leaves Content-Length out as the original does.
-        Body::from_stream(futures_util::stream::empty::<Result<axum::body::Bytes, io::Error>>())
+        Body::from_stream(futures_util::stream::empty::<
+            Result<axum::body::Bytes, io::Error>,
+        >())
     } else {
         Body::from_stream(ReaderStream::new(tokio::fs::File::from_std(opened.file)))
     };

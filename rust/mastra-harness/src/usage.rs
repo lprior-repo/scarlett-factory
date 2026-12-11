@@ -1,4 +1,4 @@
-//! `usage_update` event built from the Responses API `usage` block.
+//! `usage_update` events built from the Responses API `usage` block and from Messages stream tokens.
 
 use serde_json::{Value, json};
 
@@ -46,6 +46,35 @@ pub fn usage_update(usage: &Value) -> Value {
             "cachedInputTokens": cached,
             "cacheCreationInputTokens": 0,
             "reasoningTokens": reasoning,
+            "raw": raw
+        }
+    })
+}
+
+/// Anthropic usage: `usage_update` built from a Messages stream's input and output tokens.
+pub fn anthropic_usage_update(input: u64, output: u64) -> Value {
+    let total_tokens = input + output;
+    let raw = json!({
+        "inputTokens": { "total": input, "noCache": input, "cacheRead": 0, "cacheWrite": 0 },
+        "outputTokens": { "total": output },
+        "raw": { "input_tokens": input, "output_tokens": output }
+    });
+    json!({
+        "type": "usage_update",
+        "usage": {
+            "promptTokens": input,
+            "completionTokens": output,
+            "totalTokens": total_tokens,
+            "cachedInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "raw": raw
+        },
+        "total": {
+            "promptTokens": input,
+            "completionTokens": output,
+            "totalTokens": total_tokens,
+            "cachedInputTokens": 0,
+            "cacheCreationInputTokens": 0,
             "raw": raw
         }
     })

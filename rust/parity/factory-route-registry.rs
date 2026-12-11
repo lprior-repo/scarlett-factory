@@ -93,8 +93,8 @@ fn api_root_html(request_headers: &HeaderMap) -> Response {
         .get(axum::http::header::HOST)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("localhost");
-    let html = include_str!("factory-api-root-template.html")
-        .replace("${baseUrl}", &http_origin(host));
+    let html =
+        include_str!("factory-api-root-template.html").replace("${baseUrl}", &http_origin(host));
     let mut response = (
         StatusCode::OK,
         [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
