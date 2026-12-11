@@ -131,6 +131,7 @@ else
   ln -s "$APP_SOURCE/node_modules" "$LAB/app/node_modules"
   APP="$LAB/app"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  oracle_status=0
   mkdir -p "$LAB/tmp"
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
@@ -138,5 +139,10 @@ else
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
-    /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner
+    /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner || oracle_status=$?
+  if [[ -n ${ORACLE_ARTIFACT_DIR:-} ]]; then
+    mkdir -p -- "$ORACLE_ARTIFACT_DIR"
+    cp -- "$LAB"/*.jsonl "$ORACLE_ARTIFACT_DIR"/
+  fi
+  exit "$oracle_status"
 fi

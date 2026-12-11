@@ -244,6 +244,26 @@ impl RegistrySnapshot {
         self.retired_review_in_use || self.stored.iter().any(|board| board.key == REVIEW)
     }
 
+    /// Each compiled board's working-phase roles, as `boards.load` answers `roleForPhase`.
+    pub(super) fn phase_roles(&self) -> HashMap<String, HashMap<String, String>> {
+        let mut roles: HashMap<String, HashMap<String, String>> = self
+            .work
+            .iter()
+            .chain(self.stored.iter())
+            .filter_map(|board| {
+                let compiled = compile(&board.definition)?;
+                Some((board.key.clone(), compiled.roles.into_iter().collect()))
+            })
+            .collect();
+        if self.retired_review_in_use {
+            roles.insert(
+                REVIEW.to_owned(),
+                HashMap::from([("review".to_owned(), "review".to_owned())]),
+            );
+        }
+        roles
+    }
+
     pub(super) fn compile(self) -> Vec<RegisteredBoard> {
         let mut result = Vec::with_capacity(
             self.stored.len()
@@ -265,6 +285,7 @@ impl RegistrySnapshot {
                         .collect(),
                     build: None,
                     pull_request_review: Some(REVIEW.to_owned()),
+                    completed_phase: Some("done".to_owned()),
                 },
             });
         }
@@ -572,6 +593,7 @@ fn phase_kind(kind: &str) -> Option<PhaseKind> {
 
 fn compile_board(board: StoredBoard) -> Option<RegisteredBoard> {
     let compiled = compile(&board.definition)?;
+    let completed_phase = completed_phase(&board.key, &compiled.phases);
     Some(RegisteredBoard {
         name: board.definition["name"].as_str()?.to_owned(),
         arrival: ArrivalBoard {
@@ -584,8 +606,27 @@ fn compile_board(board: StoredBoard) -> Option<RegisteredBoard> {
                 .collect(),
             build: compiled.build_phase,
             pull_request_review: compiled.pr_review_phase,
+            completed_phase,
         },
     })
+}
+
+/// `boardPhaseOutcomes`' completed phase: the work board's `sourceClosed.completed`, which the
+/// vendor applies only when its `done` and `canceled` phases are both terminal, else the first
+/// terminal phase in declared order.
+fn completed_phase(key: &str, phases: &[(String, String)]) -> Option<String> {
+    let terminal = |wanted: &str| {
+        phases
+            .iter()
+            .any(|(phase, kind)| phase == wanted && kind == "terminal")
+    };
+    if key == WORK && terminal("done") && terminal("canceled") {
+        return Some("done".to_owned());
+    }
+    phases
+        .iter()
+        .find(|(_, kind)| kind == "terminal")
+        .map(|(phase, _)| phase.clone())
 }
 
 async fn prepare(

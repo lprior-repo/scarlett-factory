@@ -62,6 +62,8 @@ mod factory_catalog_routes;
 #[path = "factory-controller-catalog-runtime.rs"]
 mod factory_controller_catalog_runtime;
 pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
+#[path = "factory-credential-writer.rs"]
+mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -100,6 +102,8 @@ mod factory_github_pat;
 mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
 mod factory_health;
+#[path = "factory-hono-query.rs"]
+mod factory_hono_query;
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
 #[path = "factory-intake-bindings.rs"]
@@ -299,9 +303,12 @@ mod factory_projects;
 mod factory_platform_connect;
 #[path = "factory-platform-jira-status.rs"]
 mod factory_platform_jira_status;
-#[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
+#[path = "factory-provider-key.rs"]
+mod factory_provider_key;
+#[path = "factory-provider-listing.rs"]
+mod factory_provider_listing;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-request-auth.rs"]
@@ -623,6 +630,11 @@ type QueryPairs<'a> = Vec<(Cow<'a, str>, Cow<'a, str>)>;
 
 fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
     Some(form_urlencoded::parse(query_bytes(request)?).collect())
+}
+
+/// Hono `c.req.query()` pairs for routes that must not fail on malformed escapes.
+fn hono_query_pairs(request: &Request) -> QueryPairs<'_> {
+    factory_hono_query::pairs(request.uri().query())
 }
 
 /// Express `qs` query parsing: a component whose percent-decoding fails keeps its

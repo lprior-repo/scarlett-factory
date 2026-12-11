@@ -141,25 +141,23 @@ pub(super) async fn handle(
             headers,
         );
     }
-    if split_requires_original() {
+    // Custom-key writes never reach the work-item store (takeReviewKey is review-only,
+    // board-writes.js:240-242), so only review keeps the dry-run fallback.
+    if split_requires_original() && board.key == "review" {
         return fallback(parts, bytes).await;
     }
-    let snapshot = match registry_snapshot(pool, LOCAL, &project).await {
-        Ok(snapshot) if snapshot.prepared => snapshot,
+    match registry_snapshot(pool, LOCAL, &project).await {
+        // A failed seed is logged and skipped by describe() (project-boards.js #seed), so a custom
+        // board is still created and served; the review key's take depends on the registry.
+        Ok(snapshot) if snapshot.prepared || board.key != "review" => {}
         Ok(_) => return fallback(parts, bytes).await,
         Err(error) => return internal(error, headers),
     };
     let created = if board.key == "review" {
         // takeReviewKey (board-writes.js:240-242) runs unless a board of the project's own holds
         // the key; the factory's untouched seed under it is replaced in place, the vendor's
-        // `over` predicate (board-writes.js:113).
-        if snapshot
-            .stored
-            .iter()
-            .any(|stored| stored.key == "review" && !stored.untouched_review())
-        {
-            return fallback(parts, bytes).await;
-        }
+        // `over` predicate (board-writes.js:113). A board of the project's own is `Exists`
+        // here: refused before any write, as base.js:167 refuses it before the `before` hook.
         match take_review_key(pool, LOCAL, &project, LOCAL, &board).await {
             Ok(ReviewTake::Written) => true,
             Ok(ReviewTake::Exists) => false,
