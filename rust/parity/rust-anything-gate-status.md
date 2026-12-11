@@ -416,7 +416,7 @@ Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/ap
 
 ## Studio SPA and dynamic tools slice merge with main (land/studio-dyntools, 2026-12-11)
 
-Merged `origin/main` `ef36c2ce` (the sessions landing, PR merges and `land/rig-core`) into `land/studio-dyntools` at `6375822c`, then `origin/main` `ebccccfd` (fleet-landing comment removal) at `1efba08f`, then `origin/main` `ac4fb835` (repository-wide Rust comment strip) at `e64b96a8`. The slice keeps its unique surface — Studio assets/SPA server, `factory-turn` `anthropic_stream`/`dyn_tools`/`turn_model`, tool-approval routes, source-control sessions, `mastra-pg` `thread_session_store` and the app session runtime — on top of main's newer integrations; shared files take main. Toolchain 1.97.1.
+Merged `origin/main` `ef36c2ce` (the sessions landing, PR merges and `land/rig-core`) into `land/studio-dyntools` at `6375822c`, then `origin/main` `ebccccfd` (fleet-landing comment removal) at `1efba08f`, then `origin/main` `ac4fb835` (repository-wide Rust comment strip) at `e64b96a8`, and `origin/main` `7d595c5e` (stale `Cargo.lock` refresh) at `1bd1cc34`; the lock merge is clean and every touched crate still builds with `--locked`. The slice keeps its unique surface — Studio assets/SPA server, `factory-turn` `anthropic_stream`/`dyn_tools`/`turn_model`, tool-approval routes, source-control sessions, `mastra-pg` `thread_session_store` and the app session runtime — on top of main's newer integrations; shared files take main. Toolchain 1.97.1.
 
 Cross-slice resolutions beyond the 19 textual conflicts:
 
@@ -435,5 +435,6 @@ Verification on the merged tree:
 | `rust/app` tests | 30 lib + 369 app passed, 0 failed, 35 ignored (`factory_work_item_split_migration` included) |
 | `rust/factory-turn` tests | 172 passed, 0 failed (`dyn_tools`, `replay_rig_boundary`, `agent_run_driver`); `sandbox_runner_cancel` needs `SCARLETT_CARGO`/`SCARLETT_RUSTC` from `rustup which` |
 | `rust/mastra-harness` tests | 1 passed (`recorded_sessions_replay_exactly`) |
+| locked builds | `cargo check --locked --all-targets` clean for all eight touched crates |
 | `mastra-pg` / `mastra-sessions` / `mastra-memory` / `mastra-agent` / `factory-live-sessions` tests | all green with the disposable PostgreSQL environment (`factory-live-sessions` 29) |
-| unit gate | PASS, 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out (seed `20261205`), `notes: []`; entry at `8e56a9f0` appended to `rust/audit.jsonl` |
+| unit gate | PASS, 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out (seed `20261205`), `notes: []`; entry at `1bd1cc34` appended to `rust/audit.jsonl` |
