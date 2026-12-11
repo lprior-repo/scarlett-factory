@@ -3,7 +3,8 @@ set -euo pipefail
 
 run_inner() {
   local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
@@ -73,7 +74,7 @@ else
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   RECORDER=${RECORDER:-$(command -v rust-anything)}
   [[ -x $BINARY ]] || { printf 'Native binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
-  for file in "$APP"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
+  for file in "$APP"/.env*; do [[ ! -e $file || ${file#
   for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
   if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \

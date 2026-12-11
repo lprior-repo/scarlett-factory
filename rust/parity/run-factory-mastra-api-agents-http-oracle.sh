@@ -4,7 +4,8 @@ set -euo pipefail
 run_inner() {
   TMPDIR=$LAB node "$ROOT/generate-mastra-listing.mjs" --lab "$APP" --check || { printf 'Listing snapshot drifted from the lab app\n' >&2; exit 2; }
   local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
@@ -55,10 +56,16 @@ run_inner() {
       [[ $path != *'@latest'* ]] || path=${path//@latest/$(version_id DESC)}
       [[ $path != *'@first'* ]] || path=${path//@first/$(version_id ASC)}
       body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 10 -D "$LAB/headers" -w '%{http_code}')
+      if [[ $method == HEAD ]]; then
+        args+=(-I -o /dev/null)
+      else
+        args+=(-X "$method" -o "$LAB/body")
+      fi
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
+      : >"$LAB/body"
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
         def norm: walk(if type == "string" and test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";"i") then "<uuid>" elif type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T") then "<timestamp>" else . end);
@@ -90,7 +97,7 @@ else
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP"/.env*; do
-    [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
+    [[ ! -e $file || ${file#
   done
   for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
@@ -111,7 +118,8 @@ else
   PROBE_PATH="$LAB/probe-bin:$PATH"
   NATIVE_PATH="$APP/node_modules/.bin:$PROBE_PATH"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
+  mkdir -p "$LAB/tmp"
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv PROBE_PATH "$PROBE_PATH" --setenv NATIVE_PATH "$NATIVE_PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \

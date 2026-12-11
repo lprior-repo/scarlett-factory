@@ -5,7 +5,7 @@ app=$(realpath -e -- "${1:?usage: run-factory-session-reads-http-oracle.sh SHIPP
 probe=$(realpath -e -- "${2:?native dev binary required}")
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 for file in "$app"/.env*; do
-  [[ ! -e $file || ${file##*/} == .env.example ]] || { echo "Refusing runtime env file: $file" >&2; exit 2; }
+  [[ ! -e $file || ${file#
 done
 for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
@@ -18,14 +18,16 @@ lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
 chmod 700 "$lab"
 mkdir -p "$lab/home" "$lab/mastra" "$lab/pgsock"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
+mkdir -p "$lab/tmp"
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$lab/tmp" \
   --ro-bind / / --bind "$lab" "$lab" --bind "$lab/mastra" "$app/.mastra" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" \
   --setenv APP "$app" --setenv PROBE "$probe" --setenv ROOT "$root" --setenv LAB "$lab" \
   /bin/bash -c '
 set -euo pipefail
 cd "$APP"
-pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
 encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 start_original() {

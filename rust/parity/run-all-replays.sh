@@ -261,6 +261,9 @@ run_case() {
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
       ;;
+    replay-session-active-run.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
     replay-factory-provider-checks.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" \

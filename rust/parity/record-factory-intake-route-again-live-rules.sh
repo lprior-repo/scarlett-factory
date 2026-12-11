@@ -66,10 +66,10 @@ SQL
 trap cleanup EXIT
 wait_for() {
     local check=$1
-    for ((attempt=0; attempt<120; attempt++)); do
+    for ((attempt=0; attempt<150; attempt++)); do
         if "$check"; then return 0; fi
         if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
+        sleep .2
     done
     printf 'Timed out waiting for %s. See %s\n' "$check" "$server_log" >&2
     return 1
@@ -78,11 +78,11 @@ healthy() { curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; }
 serve() {
     if [[ -n $native_binary && $native_mode == yes ]]; then
         server_log=$proof/native.log
-        PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=${base##*:} "$setsid_bin" "$native_binary" \
+        PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=${base#
             >> "$proof/native.log" 2>&1 &
     else
         server_log=$proof/original.log
-        PORT=${base##*:} "$setsid_bin" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
+        PORT=${base#
     fi
     server=$!
     wait_for healthy

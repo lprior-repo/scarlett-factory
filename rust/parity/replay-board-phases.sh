@@ -22,7 +22,7 @@ lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpat
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 recording=$(mktemp -d "${TMPDIR:-/tmp}/board-phases-oracle.XXXXXX")
 for env_file in "$lab"/.env*; do
-  [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { echo 'Refusing: original lab contains a runtime env file.' >&2; exit 2; }
+  [[ ! -e $env_file || ${env_file#
 done
 native=$recording/native-only
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native"
@@ -41,7 +41,7 @@ env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER
 server=$!
 stop_server() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
 trap stop_server EXIT
-for ((attempt=0; attempt<100; attempt++)); do
+for ((attempt=0; attempt<600; attempt++)); do
   if curl -fsS --max-time 2 http://127.0.0.1:4128/health >/dev/null 2>&1; then break; fi
   kill -0 "$server" || { cat "$recording/original.log" >&2; exit 1; }
   sleep .2

@@ -20,7 +20,8 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
     --setenv SCARLETT_SESSION_POLICY_RECEIPTS "$lab/receipts.jsonl" \
     /usr/bin/bash -euo pipefail -c '
         initdb -D "$TMPDIR/data" -U factory -A trust --locale=C.UTF-8 >"$TMPDIR/initdb.log"
-        pg_ctl -D "$TMPDIR/data" -w -l "$TMPDIR/pg.log" -o "-p 54339 -h 127.0.0.1 -k $TMPDIR" start >/dev/null
+        pg_ctl -D "$TMPDIR/data" -w -l "$TMPDIR/pg.log" -o "-p 54339 -h 127.0.0.1 -k $TMPDIR" start >/dev/null || exit 1
+        pg_ctl -D "$TMPDIR/data" status >/dev/null || exit 1
         trap '\''pg_ctl -D "$TMPDIR/data" -m fast -w stop >/dev/null'\'' EXIT
         createdb -h 127.0.0.1 -p 54339 -U factory scarlett_session_policy
         cp "$1/factory-session-model-context-receipts.jsonl" "$SCARLETT_SESSION_POLICY_RECEIPTS"

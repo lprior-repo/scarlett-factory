@@ -4,6 +4,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
   printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -29,7 +30,7 @@ lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
-  [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || {
+  [[ ! -e $env_file || ${env_file#
     printf 'Refusing: original lab contains a runtime env file.\n' >&2; exit 2;
   }
 done
@@ -61,13 +62,7 @@ start_server() {
   PORT=$port HOST=127.0.0.1 RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
     setsid "$@" >"$recording/$label.log" 2>&1 &
   server=$!
-  for ((attempt=0; attempt<100; attempt++)); do
-    if curl -fsS --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then return; fi
-    kill -0 "$server" || break
-    sleep .2
-  done
-  cat -- "$recording/$label.log" >&2
-  return 1
+  wait_ready "http://127.0.0.1:$port/health" "$server" || { cat -- "$recording/$label.log" >&2; return 1; }
 }
 header() {
   awk -v key="$1" 'tolower($1) == key ":" { sub(/^[^:]+:[[:space:]]*/, ""); sub(/\r$/, ""); print }' "$2"
