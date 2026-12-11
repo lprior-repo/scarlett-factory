@@ -222,8 +222,7 @@ async fn source_control_settings_write_or_original(
     let Ok(Path(repository_id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    factory_source_control_settings_write_route::handle(original, storage, &repository_id, request)
-        .await
+    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
 }
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
@@ -853,6 +852,34 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/approve-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/send-tool-approval",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/generate/vnext",
             any(factory_mastra_api_agent_generate::handle),
         )
@@ -1046,7 +1073,7 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers/{id}",
-            any(factory_web_not_found::handle)
+            any(factory_route_registry::fallback)
                 .delete(factory_custom_providers::remove)
                 .post(factory_custom_providers::check),
         )
@@ -1714,6 +1741,10 @@ pub fn router(
             any(original::proxy)
                 .get(source_control_settings_or_original)
                 .post(source_control_settings_write_or_original),
+        )
+        .route(
+            "/web/source-control/projects/{id}/sessions",
+            any(original::proxy).get(factory_source_control_sessions::source_control_sessions),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),

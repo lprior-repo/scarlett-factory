@@ -24,6 +24,7 @@ pub mod om_lifecycle;
 pub mod om_lineage;
 pub mod om_record;
 pub mod source_control_session_audit;
+pub mod thread_session_store;
 pub mod thread_state;
 pub mod thread_store;
 pub mod workflow_append;

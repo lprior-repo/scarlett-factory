@@ -1,44 +1,78 @@
 mod catalog_environment;
 mod health_mode;
 mod launch_environment;
+mod launch_root;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
+#[cfg(not(feature = "native-only"))]
 #[path = "original.rs"]
 mod generated_original;
+#[path = "../../parity/factory-host-gate.rs"]
+mod host_gate;
 #[path = "../../parity/factory-units.rs"]
 mod units;
 
 #[path = "../../parity/factory-fresh-schema.rs"]
 mod fresh_schema;
+mod http1_front;
+mod http1_serve;
 #[path = "../../parity/factory-pg-mastra-schemas.rs"]
 mod mastra_schemas;
+mod studio_assets;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::serve::ListenerExt;
 use axum::{
+    body::Body,
     extract::{Request, State},
-    http::{StatusCode, header, uri::Authority},
+    http::{Method, StatusCode, Uri, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
 use dev::environment;
 use factory_spa::UiDist;
-use original::shutdown_signal;
+use hyper::body::Incoming;
+use launch_root::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
+    if !launch_root::native_only() {
+        return Ok(None);
+    }
     let Some(path) = std::env::var_os("SCARLETT_PARITY_GITHUB_CA_FILE") else {
         return Ok(None);
     };
     Ok(Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?))
 }
 
+#[cfg(feature = "native-only")]
+fn disposable_database_url() -> Result<String, Box<dyn Error>> {
+    launch_environment::var("DATABASE_URL")
+        .filter(|url| !url.trim().is_empty())
+        .ok_or_else(|| "DATABASE_URL is required".into())
+}
+
+fn is_parity_database_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("scarlett_rust_parity") else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(ids) = rest.strip_prefix('_') else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let mut parts = ids.split('_');
+    matches!((parts.next(), parts.next(), parts.next()), (Some(pid), Some(rand), None) if digits(pid) && digits(rand))
+}
+
+#[cfg(not(feature = "native-only"))]
 fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
         return Err("the Rust front door requires the isolated Scarlett parity database".into());
@@ -54,42 +88,69 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         }
         return Ok(database_url);
     }
-    let port = database_url
+    let (port, database) = database_url
         .strip_prefix("postgres://factory:factory@127.0.0.1:")
-        .and_then(|value| value.strip_suffix("/scarlett_rust_parity"))
+        .and_then(|value| value.split_once('/'))
         .ok_or("the Rust front door requires the isolated Scarlett parity database")?;
+    if !is_parity_database_name(database) {
+        return Err("the Rust front door requires the isolated Scarlett parity database".into());
+    }
     if port.parse::<u16>().is_err() {
         return Err("the Rust front door requires a loopback parity database port".into());
     }
     Ok(database_url)
 }
 mod original {
+    #[cfg(feature = "native-only")]
+    use std::convert::Infallible;
+
     use axum::{
         extract::{Request, State},
         http::StatusCode,
         response::{IntoResponse, Response},
     };
 
+    #[cfg(not(feature = "native-only"))]
     use super::generated_original;
-    pub(super) use generated_original::{report_fallbacks, shutdown_signal};
+
+    #[cfg(not(feature = "native-only"))]
+    type ComparisonProcess = generated_original::Original;
+    #[cfg(feature = "native-only")]
+    type ComparisonProcess = Infallible;
 
     #[derive(Clone)]
     pub enum Original {
-        Comparison(generated_original::Original),
+        #[cfg_attr(feature = "native-only", allow(dead_code))]
+        Comparison(ComparisonProcess),
         Disabled,
     }
 
     pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
         match original {
-            Original::Comparison(original) => {
-                generated_original::proxy(State(original), request).await
+            Original::Comparison(process) => comparison_proxy(process, request).await,
+            Original::Disabled => {
+                drop(request);
+                (
+                    StatusCode::NOT_IMPLEMENTED,
+                    axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
+                )
+                    .into_response()
             }
-            Original::Disabled => (
-                StatusCode::NOT_IMPLEMENTED,
-                axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
-            )
-                .into_response(),
         }
+    }
+
+    #[cfg(not(feature = "native-only"))]
+    async fn comparison_proxy(
+        original: generated_original::Original,
+        mut request: Request,
+    ) -> Response {
+        super::units::restore_raw_uri(&mut request);
+        generated_original::proxy(State(original), request).await
+    }
+
+    #[cfg(feature = "native-only")]
+    async fn comparison_proxy(original: Infallible, _request: Request) -> Response {
+        match original {}
     }
 }
 
@@ -150,14 +211,44 @@ fn local_ui_request(request: &Request) -> bool {
     })
 }
 
+#[derive(Clone)]
+struct UiRoutes {
+    studio: Option<UiDist>,
+    dioxus: Option<UiDist>,
+}
+
+fn strip_dioxus_prefix(uri: &Uri) -> Option<Uri> {
+    let rest = uri.path().strip_prefix("/dioxus")?;
+    if !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    let rest = if rest.is_empty() { "/" } else { rest };
+    let path_and_query = match uri.query() {
+        Some(query) => format!("{rest}?{query}"),
+        None => rest.to_owned(),
+    };
+    Uri::builder().path_and_query(path_and_query).build().ok()
+}
+
 async fn serve_ui(
-    State((dist, mcp_discovery_mounted, mcp_enabled)): State<(UiDist, bool, bool)>,
+    State((routes, mcp_discovery_mounted, mcp_enabled)): State<(UiRoutes, bool, bool)>,
     request: Request,
     next: Next,
 ) -> Response {
     if let Some(response) = units::login_redirect(&request) {
         return response;
     }
+    let dioxus_route = match &routes.dioxus {
+        Some(dist) => strip_dioxus_prefix(request.uri()).map(|uri| (dist, uri)),
+        None => None,
+    };
+    let (dist, uri) = match dioxus_route {
+        Some(route) => route,
+        None => match &routes.studio {
+            Some(studio) => (studio, request.uri().clone()),
+            None => return next.run(request).await,
+        },
+    };
     let allow_vite_html_fallback = if mcp_enabled {
         units::should_serve_vite_html_fallback(
             request.method(),
@@ -174,7 +265,7 @@ async fn serve_ui(
     let served = dist
         .serve(
             request.method(),
-            request.uri(),
+            &uri,
             request.headers(),
             allow_vite_html_fallback,
             mcp_discovery_mounted,
@@ -184,11 +275,14 @@ async fn serve_ui(
     match served {
         Ok(Some(mut response)) => {
             if !local_ui_request(&request) {
-                response = (
-                    StatusCode::UNAUTHORIZED,
-                    axum::Json(serde_json::json!({"error": "unauthorized"})),
-                )
-                    .into_response();
+                if request.uri().path() == "/api"
+                    && matches!(*request.method(), Method::GET | Method::HEAD)
+                {
+                    return next.run(request).await;
+                }
+                if let Some(gated) = units::native_request_gate(&request) {
+                    return gated;
+                }
             }
             units::add_cors(request.headers(), response.headers_mut());
             response
@@ -205,12 +299,21 @@ fn is_js_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
+#[cfg(feature = "native-only")]
+const BUILD_MODE: &str = "scarlett-build-mode:native-only";
+#[cfg(not(feature = "native-only"))]
+const BUILD_MODE: &str = "scarlett-build-mode:node-comparison";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
+        println!("{BUILD_MODE}");
+        return Ok(());
+    }
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
     }
-    launch_environment::load(generated_original::root())?;
+    launch_environment::load(launch_root::root())?;
     let database_url = disposable_database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
         Some(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
@@ -237,9 +340,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 &["github"][..]
             }
         });
-    let ui_dist = match launch_environment::var("MASTRACODE_UI_DIST") {
-        Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
-        _ => None,
+    let ui_routes = UiRoutes {
+        studio: match launch_environment::var("MASTRACODE_UI_DIST") {
+            Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
+            Some(_) => None,
+            None => match studio_assets::default_dist(&launch_root::root()) {
+                Some(path) => Some(UiDist::open(path).await?),
+                None => None,
+            },
+        },
+        dioxus: match launch_environment::var("SCARLETT_DIOXUS_UI_DIST") {
+            Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
+            _ => None,
+        },
     };
     let pool = PgPoolOptions::new()
         .max_connections(4)
@@ -277,14 +390,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("work item split open pass copied {opened} legacy card(s)");
     }
     units::run_boot_source_migrations(&pool).await;
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-        .await?
-        .tap_io(|connection| {
-            if let Err(error) = connection.set_nodelay(true) {
-                eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
-            }
-        });
-    original::report_fallbacks();
+    let listener =
+        tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
+    launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
@@ -293,7 +401,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ));
     let integration_readiness =
         units::IntegrationReadiness::start(pool.clone(), sandbox_env_key.clone()).await;
-    let native_only = generated_original::native_only();
+    let native_only = launch_root::native_only();
     let mcp_configuration = units::mcp_metadata::discover();
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
@@ -319,6 +427,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
+    #[cfg(feature = "native-only")]
+    let original = original::Original::Disabled;
+    #[cfg(not(feature = "native-only"))]
     let original = if native_only {
         original::Original::Disabled
     } else {
@@ -327,6 +438,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let route_again_wake = units::RouteAgainWake::default();
+    let sessions = Arc::new(dev::session_runtime::SessionRegistry::new());
+    let live_runs = Arc::new(factory_live_sessions::live_runs::LiveRunRegistry::default());
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
     let backfill = (std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
@@ -417,23 +530,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.subscribe(),
     )
     .layer(axum::Extension(route_again_wake))
+    .layer(axum::Extension(sessions))
+    .layer(axum::Extension(live_runs))
     .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
-    let app = match ui_dist {
-        Some(dist) => app.layer(middleware::from_fn_with_state(
-            (dist, mcp_discovery_mounted, mcp_enabled),
+    let app = if ui_routes.studio.is_some() || ui_routes.dioxus.is_some() {
+        app.layer(middleware::from_fn_with_state(
+            (ui_routes, mcp_discovery_mounted, mcp_enabled),
             serve_ui,
-        )),
-        None => app,
+        ))
+    } else {
+        app
     };
-    let serving = axum::serve(listener, app).with_graceful_shutdown(async move {
+    let app = tower::ServiceBuilder::new()
+        .map_request(|request: Request<Incoming>| request.map(Body::new))
+        .layer(middleware::from_fn(host_gate::host_gate))
+        .map_request(units::route_on_hono_path)
+        .service(app);
+    let serving = http1_serve::serve(listener, app, async move {
         let mut shutdown = http_shutdown;
         drop(shutdown.wait_for(|stopped| *stopped).await);
     });
-    let serving = std::future::IntoFuture::into_future(serving);
     tokio::pin!(serving);
     let result = tokio::select! {
         served = &mut serving => served,
@@ -450,6 +570,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(backfill) = backfill {
         drop(backfill.await);
     }
+    #[cfg(not(feature = "native-only"))]
     if let original::Original::Comparison(process) = original {
         process.stop();
     }

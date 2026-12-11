@@ -109,7 +109,7 @@ fn parse_command(value: Option<&Value>, key: &str) -> Result<Option<Option<Strin
         Some(
             command
                 .trim_matches(|character: char| {
-                    character.is_whitespace() || character == '\u{FEFF}'
+                    (character.is_whitespace() && character != '\u{85}') || character == '\u{FEFF}'
                 })
                 .to_owned(),
         )

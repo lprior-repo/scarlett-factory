@@ -166,8 +166,34 @@ where
     L: RunLifecycle,
     W: TurnWire,
 {
+    drive_turn_seeded(
+        provider,
+        authorizer,
+        lifecycle,
+        wire,
+        prompt,
+        tools,
+        W::Transcript::default(),
+    )
+    .await
+}
+
+pub async fn drive_turn_seeded<P, A, L, W>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    prompt: &str,
+    tools: &TurnTools,
+    mut transcript: W::Transcript,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+    W: TurnWire,
+{
     let mut run = AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS);
-    let mut transcript = W::Transcript::default();
     let mut text = String::new();
     let mut finish_reason = "stop";
     let mut step_records: Vec<StepRecord> = Vec::new();

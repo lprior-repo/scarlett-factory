@@ -7,9 +7,9 @@ BEGIN;
 
 DO $$
 BEGIN
-  IF current_database() <> 'scarlett_rust_parity'
+  IF current_database() <> '${SCARLETT_PARITY_DB:-scarlett_rust_parity}'
      OR NOT EXISTS (SELECT 1 FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000001') THEN
-    RAISE EXCEPTION 'load only after project-storage-fixtures.sql in scarlett_rust_parity';
+    RAISE EXCEPTION 'load only after project-storage-fixtures.sql in ${SCARLETT_PARITY_DB:-scarlett_rust_parity}';
   END IF;
 END $$;
 

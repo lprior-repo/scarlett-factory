@@ -344,6 +344,26 @@ New parity suites from this slice: the legacy work-item read shape (`factory-leg
 - `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205`: 289/289 recorded behavior cases, 50 fresh plus 50 perturbed held-out inputs, 20/20 checks, `passed=true` (Rust Anything 5.2.0; audit line records `d7ca061c`).
 
 The work-item routes are verified by the embedded parity suites (`factory-work-item-*.rs`, `factory-legacy-work-items.rs`, `factory-card-activity-read.rs`) and the shared gate. The 134-case recorded replay has no dedicated work-item case, as with the intake, voice, and status routes; the work-item replays run through `run-all-replays.sh`.
+## Studio SPA and dynamic tools slice (land/studio-dyntools, 2026-12-10)
+
+Merged `port/studio-spa` (`56ee978c`) and `port/dyn-tools-l7` (`ac776440`) into `land/studio-dyntools` off `origin/main` `b2cf93ee`, then merged `origin/main` `83330254` on top. The SPA port carries the pinned Studio assets, the HTTP/1 front, the loopback host gate, the SPA asset server and route registry, and the native source-control sessions surface; the dynamic tools port assembles the turn's tools over the registry (`dyn_tools`, `turn_model`, `anthropic_stream`), parks a turn at the call awaiting approval (`resume`, `suspend_tools`), and adds the tool-approval routes, the suspended-run reader in `mastra-pg` (`thread_session_store`) and the `mastra-sessions` recovery modules.
+
+Resolution against main favoured main's newer factory-turn turn loop, module lists, oracle scripts and locks, and kept the ports' additions: `anthropic_stream`, `dyn_tools` and `turn_model` in `factory-turn`'s module list, `thread_session_store` in `mastra-pg` (with its `mastra-sessions` dependency), the tool-approval and source-control-sessions routes beside main's GitHub auth routes, and the SPA's fixture/scenario sets. Session rows keep main's bounded `SESSIONS` query with the port's null-session, idle-activity and uppercase handling. The harness replays the recorded failed Responses streams through `StreamReducer::push_observed`, which reports `response.failed` and `error` events to the recorder without aborting the attempt, matching the port's recorded retry and error events; production `push` keeps main's fail-fast reading.
+
+Verification on the merged tree (`f92e6bf7`), toolchain 1.97.1:
+
+| Gate | Result | Evidence |
+|---|---|---|
+| `rust/app` tests | PASS | 368 passed, 35 ignored, 0 failed (`factory_work_item_split_migration` included) |
+| `rust/factory-turn` tests | PASS | 155 passed, 0 failed (`dyn_tools`, `replay_rig_boundary`, `agent_run_driver`) |
+| `rust/mastra-harness` tests | PASS | 19 passed, 0 failed (`recorded_sessions_replay_exactly`, `..._through_kickoff`, `..._over_rig_kickoff`) |
+| `rust/mastra-pg` tests | PASS | green with `SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes` and `SCARLETT_PG_WORKFLOW_TEST_URL=postgres://factory@127.0.0.1:54339/scarlett_pg_workflow_test` (`om_lifecycle` 12, `om_record` 5) |
+| `rust/mastra-sessions` / `rust/mastra-memory` / `rust/mastra-agent` tests | PASS | 55 / 74 / 33 passed |
+| clippy `--all-targets -D warnings` | PASS for factory-turn, mastra-harness, mastra-pg, mastra-sessions, mastra-memory, mastra-agent | clean |
+| clippy `rust/app` | 2 pre-existing items only | `items_without_provider_reads` is never used (`rust/parity/factory-intake-catalog.rs:204`) and `run_target` takes 8 arguments (`rust/parity/factory-session-repository.rs:355`), both on old main and not reintroduced here |
+| fmt | no new diffs | `cargo fmt --check` flags the same 17 files as pristine `origin/main` and nothing else |
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed `20261205`, at `f92e6bf7`, Rust Anything 5.2.0: `port=4207c54c0184a376`, `passed=true`, `failed=[]`).
 
 ## Unit gate checks
 
@@ -444,3 +464,28 @@ Merge decisions: main's newer agent-generate integration wins (`WireKind` provid
 Gate fixes on the merged tree: dropped the dead `items_without_provider_reads` from `parity/factory-intake-catalog.rs`; bundled `run_target`'s card id, metadata and `copy_attempted` into `CardSeed` (8 → 6 arguments, caller in `parity/factory-manual-run-preflight.rs` updated); named the `replay_rig_boundary` captured-turn vectors; restored main's `launch_environment.rs`, `stored_board_replay.rs` and `factory-route-registry.rs`, which the port merges had picked in their older form.
 
 Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/app` (460 diff lines) and `rust/factory-turn` (53), so this branch does not reformat main's files; every file the branch edits or adds is `rustfmt`-clean.
+
+## Studio SPA and dynamic tools slice merge with main (land/studio-dyntools, 2026-12-11)
+
+Merged `origin/main` `ef36c2ce` (the sessions landing, PR merges and `land/rig-core`) into `land/studio-dyntools` at `6375822c`, then `origin/main` `ebccccfd` (fleet-landing comment removal) at `1efba08f`, then `origin/main` `ac4fb835` (repository-wide Rust comment strip) at `e64b96a8`, and `origin/main` `7d595c5e` (stale `Cargo.lock` refresh) at `1bd1cc34`; the lock merge is clean and every touched crate still builds with `--locked`. The slice keeps its unique surface — Studio assets/SPA server, `factory-turn` `anthropic_stream`/`dyn_tools`/`turn_model`, tool-approval routes, source-control sessions, `mastra-pg` `thread_session_store` and the app session runtime — on top of main's newer integrations; shared files take main. Toolchain 1.97.1.
+
+Cross-slice resolutions beyond the 19 textual conflicts:
+
+- **Harness follows main's runtime.** `mastra-harness` (`run.rs`, `stream.rs`, `lib.rs`, fixtures and recorder) is main's, including `recorded_sessions_replay_exactly` over the three recorded responses-wire cases. The port's own park/resume reducer (`resume`, `suspend_tools`, kickoff/rig fixtures) is superseded by main's live-sessions park semantics and was dropped; `factory-turn`'s dynamic-tool assembly and Anthropic wire stay because the app session runtime and parity routes use them.
+- **`factory-live-sessions::live_runs` keeps the slice's admission registry.** Main's rewrite dropped `reserve`/`blocking_run_on`/`mark_suspended`/`BlockingRun`/`Reservation`; the app's `send_message` admission needs them, so the slice's superset (which still carries every main method) is restored. Main's `live_session_controller.rs` and `live_runs` callers compile unchanged against it.
+- **Module and dependency unions**: `rust/app/src/lib.rs` keeps `live_run_lifecycle` (main) and `session_runtime` (slice); `rust/app/Cargo.toml` keeps both `mastra-harness` (main) and `mastra-contracts` (slice); `factory-turn` and `mastra-agent` keep main's module additions next to the slice's.
+- **Oracles, locks, session files**: main's newer `run-factory-session-{reads,datasets}-http-oracle.sh` port hygiene, `factory-session-rows.rs`, `factory-work-item-split-migration.rs`, `factory-session-repository.rs` and the live session controllers. `rust/app/src/session_runtime/send_message.rs` drops the harness `Turn.parked` field main removed and reads the parked state from main's live registry.
+- **Comment removal (`ebccccfd`, `ac4fb835`)**: `rig_http` takes main's comment-free file (the slice's unused `base_url` accessors go with it), the restored `live_runs` superset keeps main's comment-free style, and every Rust file the slice adds is stripped of comments too, so the branch matches main's zero-comment convention. Two adaptations followed from the strip: the separating comment in `parity/factory-board-reads.rs` had been suppressing clippy's `collapsible_if`, so the nested review-board read is now a let chain; and `review-approval-rs` keeps its five `// SAFETY:` notes, which the unit gate's unsafe check requires.
+
+Verification on the merged tree:
+
+| Gate | Result |
+|---|---|
+| `cargo fmt --check` | no new diffs over pristine `origin/main` `ebccccfd`: `rust/app` flags 20 of its 21 baseline files, `mastra-harness` and `factory-live-sessions` match baseline, and `factory-turn`, `app/src/lib.rs` and `app/src/live_run_lifecycle.rs` are cleaner than main |
+| clippy `--all-targets -D warnings` | clean for `app`, `factory-turn`, `mastra-harness`, `mastra-pg`, `mastra-sessions`, `mastra-memory`, `mastra-agent`, `factory-live-sessions` (the two old main items stay gone) |
+| `rust/app` tests | 30 lib + 369 app passed, 0 failed, 35 ignored (`factory_work_item_split_migration` included) |
+| `rust/factory-turn` tests | 172 passed, 0 failed (`dyn_tools`, `replay_rig_boundary`, `agent_run_driver`); `sandbox_runner_cancel` needs `SCARLETT_CARGO`/`SCARLETT_RUSTC` from `rustup which` |
+| `rust/mastra-harness` tests | 1 passed (`recorded_sessions_replay_exactly`) |
+| locked builds | `cargo check --locked --all-targets` clean for all eight touched crates |
+| `mastra-pg` / `mastra-sessions` / `mastra-memory` / `mastra-agent` / `factory-live-sessions` tests | all green with the disposable PostgreSQL environment (`factory-live-sessions` 29) |
+| unit gate | PASS, 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out (seed `20261205`), `notes: []`; entry at `1bd1cc34` appended to `rust/audit.jsonl` |

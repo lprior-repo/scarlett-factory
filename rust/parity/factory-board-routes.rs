@@ -63,7 +63,7 @@ async fn match_board_path(
     response
 }
 
-fn explicitly_accepts_json(headers: &HeaderMap) -> bool {
+pub(super) fn explicitly_accepts_json(headers: &HeaderMap) -> bool {
     let mut values = headers
         .get_all(header::ACCEPT)
         .iter()

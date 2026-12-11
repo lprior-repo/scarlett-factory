@@ -1,30 +1,96 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockingRun {
+    pub run_id: String,
+    pub suspended: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Run {
     thread_id: String,
     blocking: bool,
+    suspended: bool,
+    token: u64,
 }
 
 #[derive(Debug, Default)]
 pub struct LiveRunRegistry {
     runs: Mutex<HashMap<String, Run>>,
+    reservations: AtomicU64,
+    tokens: AtomicU64,
 }
 
 impl LiveRunRegistry {
     pub fn register_run(&self, thread_id: &str, run_id: &str, blocking: bool) {
+        self.insert_run(thread_id, run_id, blocking);
+    }
+
+    fn insert_run(&self, thread_id: &str, run_id: &str, blocking: bool) -> u64 {
+        let token = self.tokens.fetch_add(1, Ordering::Relaxed);
         self.runs().insert(
             run_id.to_owned(),
             Run {
                 thread_id: thread_id.to_owned(),
                 blocking,
+                suspended: false,
+                token,
             },
         );
+        token
+    }
+
+    pub fn mark_suspended(&self, run_id: &str) {
+        if let Some(run) = self.runs().get_mut(run_id) {
+            run.suspended = true;
+        }
+    }
+
+    fn mark_suspended_if(&self, run_id: &str, token: u64) {
+        if let Some(run) = self.runs().get_mut(run_id).filter(|run| run.token == token) {
+            run.suspended = true;
+        }
+    }
+
+    pub fn blocking_run_on(&self, thread_id: &str) -> Option<BlockingRun> {
+        blocking_run_in(&self.runs(), thread_id)
+    }
+
+    pub fn reserve(self: &Arc<Self>, thread_id: &str) -> Result<Reservation, BlockingRun> {
+        let mut runs = self.runs();
+        if let Some(blocking) = blocking_run_in(&runs, thread_id) {
+            return Err(blocking);
+        }
+        let run_id = format!(
+            "pending:{}",
+            self.reservations.fetch_add(1, Ordering::Relaxed)
+        );
+        runs.insert(
+            run_id.clone(),
+            Run {
+                thread_id: thread_id.to_owned(),
+                blocking: true,
+                suspended: false,
+                token: self.tokens.fetch_add(1, Ordering::Relaxed),
+            },
+        );
+        Ok(Reservation {
+            registry: Arc::clone(self),
+            run_id,
+        })
     }
 
     pub fn finish_run(&self, run_id: &str) {
         self.runs().remove(run_id);
+    }
+
+    fn finish_run_if(&self, run_id: &str, token: u64) {
+        let mut runs = self.runs();
+        if runs.get(run_id).is_some_and(|run| run.token == token) {
+            runs.remove(run_id);
+        }
     }
 
     pub fn finish_thread(&self, thread_id: &str) {
@@ -32,10 +98,11 @@ impl LiveRunRegistry {
     }
 
     pub fn begin_run(self: &Arc<Self>, thread_id: &str, run_id: &str, blocking: bool) -> RunGuard {
-        self.register_run(thread_id, run_id, blocking);
+        let token = self.insert_run(thread_id, run_id, blocking);
         RunGuard {
             registry: Arc::clone(self),
             run_id: run_id.to_owned(),
+            token,
             parked: false,
         }
     }
@@ -64,17 +131,42 @@ impl LiveRunRegistry {
 }
 
 #[derive(Debug)]
+pub struct Reservation {
+    registry: Arc<LiveRunRegistry>,
+    run_id: String,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.registry.finish_run(&self.run_id);
+    }
+}
+
+fn blocking_run_in(runs: &HashMap<String, Run>, thread_id: &str) -> Option<BlockingRun> {
+    runs.iter()
+        .filter(|(_, run)| run.blocking && run.thread_id == thread_id)
+        .min_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(run_id, run)| BlockingRun {
+            run_id: run_id.clone(),
+            suspended: run.suspended,
+        })
+}
+
+#[derive(Debug)]
 pub struct RunGuard {
     registry: Arc<LiveRunRegistry>,
     run_id: String,
+    token: u64,
     parked: bool,
 }
 
 impl RunGuard {
     pub fn agent_end(&mut self, suspended: bool) {
         self.parked = suspended;
-        if !suspended {
-            self.registry.finish_run(&self.run_id);
+        if suspended {
+            self.registry.mark_suspended_if(&self.run_id, self.token);
+        } else {
+            self.registry.finish_run_if(&self.run_id, self.token);
         }
     }
 }
@@ -82,7 +174,7 @@ impl RunGuard {
 impl Drop for RunGuard {
     fn drop(&mut self) {
         if !self.parked {
-            self.registry.finish_run(&self.run_id);
+            self.registry.finish_run_if(&self.run_id, self.token);
         }
     }
 }
@@ -103,6 +195,17 @@ mod tests {
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn stale_guard_does_not_end_a_reregistered_run() {
+        let registry = Arc::new(LiveRunRegistry::default());
+        let stale = registry.begin_run("thread-a", "run-1", true);
+        let current = registry.begin_run("thread-a", "run-1", true);
+        drop(stale);
+        assert!(registry.any_blocking_run(&ids(&["thread-a"])));
+        drop(current);
+        assert!(!registry.any_blocking_run(&ids(&["thread-a"])));
     }
 
     #[test]

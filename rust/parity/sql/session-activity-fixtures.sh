@@ -7,7 +7,7 @@ BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DO $$
 BEGIN
-  IF current_database() <> 'scarlett_rust_parity'
+  IF current_database() <> '${SCARLETT_PARITY_DB:-scarlett_rust_parity}'
      OR NOT EXISTS (SELECT 1 FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000012')
      OR NOT EXISTS (SELECT 1 FROM factory_project_repositories WHERE id = 'e1000000-0000-4000-8000-000000000014') THEN
     RAISE EXCEPTION 'load project-storage-fixtures.sql and session-rows-fixtures.sql first';
