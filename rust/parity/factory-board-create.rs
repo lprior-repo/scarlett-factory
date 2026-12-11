@@ -138,22 +138,15 @@ pub(super) async fn handle(
             headers,
         );
     }
-    if split_requires_original() {
+    if split_requires_original() && board.key == "review" {
         return fallback(parts, bytes).await;
     }
-    let snapshot = match registry_snapshot(pool, LOCAL, &project).await {
-        Ok(snapshot) if snapshot.prepared => snapshot,
+    match registry_snapshot(pool, LOCAL, &project).await {
+        Ok(snapshot) if snapshot.prepared || board.key != "review" => {}
         Ok(_) => return fallback(parts, bytes).await,
         Err(error) => return internal(error, headers),
     };
     let created = if board.key == "review" {
-        if snapshot
-            .stored
-            .iter()
-            .any(|stored| stored.key == "review" && !stored.untouched_review())
-        {
-            return fallback(parts, bytes).await;
-        }
         match take_review_key(pool, LOCAL, &project, LOCAL, &board).await {
             Ok(ReviewTake::Written) => true,
             Ok(ReviewTake::Exists) => false,

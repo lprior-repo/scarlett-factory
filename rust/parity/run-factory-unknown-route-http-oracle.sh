@@ -172,7 +172,11 @@ else
   PGSOCK=$(mktemp -d "${TMPDIR:-/tmp}/pgs.XXXXXX")
   chmod 700 "$PGSOCK"
   trap 'rm -rf "$LAB" "$PGSOCK"' EXIT
-  mkdir -p "$LAB/home" "$LAB/mastra"
+  mkdir -p "$LAB/home" "$LAB/mastra" "$LAB/app"
+  cp -as -- "$APP/." "$LAB/app/"
+  APP="$LAB/app"
+  [[ ! -L $APP/.mastra ]] || unlink "$APP/.mastra"
+  mkdir -p "$APP/.mastra" "$APP/src/mastra/public"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   mkdir -p "$LAB/tmp"
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" \

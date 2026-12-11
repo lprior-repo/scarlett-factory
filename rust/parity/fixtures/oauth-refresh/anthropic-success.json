@@ -1,0 +1,38 @@
+{
+  "name": "anthropic-success",
+  "provider": "anthropic",
+  "nowMs": 1800000000000,
+  "credential": {
+    "type": "oauth",
+    "access": "old",
+    "refresh": "rt-old",
+    "expires": 1799999999999
+  },
+  "upstream": {
+    "url": "https://console.anthropic.com/v1/oauth/token",
+    "method": "POST",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"grant_type\":\"refresh_token\",\"client_id\":\"9d1c250a-e61b-44d9-88ed-5944d1962f5e\",\"refresh_token\":\"rt-old\"}"
+  },
+  "response": {
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "access_token": "at-new",
+      "refresh_token": "rt-new",
+      "expires_in": 3600
+    },
+    "raw": null
+  },
+  "timeoutMs": 15000,
+  "outcome": {
+    "ok": true,
+    "value": {
+      "refresh": "rt-new",
+      "access": "at-new",
+      "expires": 1800003300000
+    }
+  }
+}

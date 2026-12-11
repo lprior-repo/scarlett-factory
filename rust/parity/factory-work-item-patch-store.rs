@@ -61,7 +61,7 @@ pub(super) async fn patch(
             return Ok(outcome);
         }
     } else {
-        copy_legacy_card(pool, window, org, None, id).await?;
+        copy_legacy_card(pool, window, org, id).await?;
     }
     let assignment = if let Some(key) = patch.get("board").and_then(Value::as_str) {
         let row = sqlx::query(
@@ -197,7 +197,7 @@ pub(super) async fn patch(
         match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent).await? {
             Relation::Valid => {}
             Relation::Legacy => {
-                copy_legacy_card_on(&mut tx, window, org, Some(&project), parent).await?;
+                copy_legacy_card_on(&mut tx, window, org, parent).await?;
                 match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent)
                     .await?
                 {

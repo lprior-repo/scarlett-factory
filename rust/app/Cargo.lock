@@ -602,9 +602,11 @@ dependencies = [
  "chrono-tz",
  "cron",
  "factory-board-engine",
+ "factory-decisions",
  "factory-github",
  "factory-live-sessions",
  "factory-rig",
+ "factory-run-start",
  "factory-sandbox",
  "factory-stream",
  "factory-turn",
@@ -850,6 +852,16 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "factory-run-start"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "mastra-contracts",
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

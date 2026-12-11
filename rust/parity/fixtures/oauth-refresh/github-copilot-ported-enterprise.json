@@ -1,0 +1,44 @@
+{
+  "name": "github-copilot-ported-enterprise",
+  "provider": "github-copilot",
+  "nowMs": 1800000000000,
+  "credential": {
+    "type": "oauth",
+    "access": "old",
+    "refresh": "gho_token",
+    "expires": 1799999999999,
+    "enterpriseUrl": "company.ghe.com"
+  },
+  "upstream": {
+    "url": "https://api.company.ghe.com/copilot_internal/v2/token",
+    "method": "GET",
+    "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer gho_token",
+      "copilot-integration-id": "vscode-chat",
+      "editor-plugin-version": "copilot-chat/0.35.0",
+      "editor-version": "vscode/1.107.0",
+      "user-agent": "GitHubCopilotChat/0.35.0"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "token": "tid=ent",
+      "expires_at": 1800007200
+    },
+    "raw": null
+  },
+  "timeoutMs": null,
+  "outcome": {
+    "ok": true,
+    "value": {
+      "refresh": "gho_token",
+      "access": "tid=ent",
+      "expires": 1800006900000,
+      "enterpriseUrl": "company.ghe.com"
+    }
+  }
+}

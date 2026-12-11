@@ -37,18 +37,6 @@ fn native(storage: &ProjectReads, original: &Original, request: &Request) -> boo
         && local_mutation_request(request)
 }
 
-pub(in crate::units) async fn create_connection(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    Path(project_id): Path<String>,
-    request: Request,
-) -> Response {
-    if !native(&storage, &original, &request) {
-        return original::proxy(State(original), request).await;
-    }
-    source_control::create_connection(&storage, &project_id, request).await
-}
-
 async fn delete_connection(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
