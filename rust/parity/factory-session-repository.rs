@@ -352,6 +352,11 @@ pub(super) struct StoredRunCard {
 // picker, ambiguity keeps that link rather than choosing the environment's first.
 // After the lookup has tried copying a legacy card, a still-missing card is new
 // (cards.js:215-219 re-reads once).
+pub(super) struct NewRunCard<'a> {
+    pub(super) metadata: Option<&'a Value>,
+    pub(super) copy_attempted: bool,
+}
+
 pub(super) async fn run_target(
     conn: &mut PgConnection,
     window: &SplitWindow,
@@ -359,8 +364,7 @@ pub(super) async fn run_target(
     provider: &str,
     bound_link: &str,
     card_id: &str,
-    new_card_metadata: Option<&Value>,
-    copy_attempted: bool,
+    new: NewRunCard<'_>,
 ) -> Result<RunTarget, sqlx::Error> {
     let mut card = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
@@ -381,11 +385,11 @@ pub(super) async fn run_target(
     let card = match card {
         Some(card) if card.joined => card,
         Some(_) => return Ok(RunTarget::Orphan),
-        None if !copy_attempted && needs_legacy_card(conn, LOCAL, card_id).await? => {
+        None if !new.copy_attempted && needs_legacy_card(conn, LOCAL, card_id).await? => {
             return Ok(RunTarget::Legacy);
         }
         None => Card {
-            source_metadata: new_card_metadata.cloned(),
+            source_metadata: new.metadata.cloned(),
             ..Card::default()
         },
     };

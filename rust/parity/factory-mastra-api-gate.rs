@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use axum::{
-    body::{Body, to_bytes},
+    body::{Body, HttpBody, to_bytes},
     extract::Request,
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::Next,
@@ -60,7 +60,19 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
         }
     };
     if is_head {
-        let (parts, _) = response.into_parts();
+        let (mut parts, body) = response.into_parts();
+        match body.size_hint().exact() {
+            Some(length) => {
+                parts
+                    .headers
+                    .insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+            }
+            None => {
+                parts
+                    .headers
+                    .insert(header::CONNECTION, HeaderValue::from_static("close"));
+            }
+        }
         response = Response::from_parts(parts, Body::empty());
     }
     apply_cors(&headers, response, is_options)

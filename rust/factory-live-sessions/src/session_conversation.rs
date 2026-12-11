@@ -175,10 +175,15 @@ mod bind_thread_metadata_tests {
         json!({ "categories": categories, "tools": tools })
     }
 
+    fn bind(store: &Threads, thread: &str, factory: bool, tools: &[&str]) {
+        let outcome = bind_thread_metadata(store, thread, factory, tools);
+        assert!(outcome.is_ok());
+    }
+
     #[test]
     fn fresh_factory_thread_writes_cumulative_grants_without_thresholds() {
         let store = Threads::default();
-        bind_thread_metadata(&store, "t", true, &["a", "b"]).expect("bind");
+        bind(&store, "t", true, &["a", "b"]);
         let writes = store.writes.borrow().clone();
         assert_eq!(
             writes,
@@ -210,14 +215,14 @@ mod bind_thread_metadata_tests {
             PERMISSION_RULES_KEY.to_owned(),
             rules(json!({}), json!({ "a": "ask" })),
         );
-        bind_thread_metadata(&store, "t", true, &["a"]).expect("bind");
+        bind(&store, "t", true, &["a"]);
         assert!(store.writes.borrow().is_empty());
     }
 
     #[test]
     fn non_factory_thread_writes_nothing() {
         let store = Threads::default();
-        bind_thread_metadata(&store, "t", false, &["a"]).expect("bind");
+        bind(&store, "t", false, &["a"]);
         assert!(store.writes.borrow().is_empty());
     }
 
@@ -228,7 +233,7 @@ mod bind_thread_metadata_tests {
             PERMISSION_RULES_KEY.to_owned(),
             rules(json!({ "mcp": "ask" }), json!({})),
         );
-        bind_thread_metadata(&store, "t", true, &["a"]).expect("bind");
+        bind(&store, "t", true, &["a"]);
         let keys: Vec<String> = store
             .writes
             .borrow()

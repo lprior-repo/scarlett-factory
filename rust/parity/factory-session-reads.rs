@@ -21,7 +21,6 @@ pub(super) enum Read {
     UseOriginal,
 }
 
-
 #[derive(sqlx::FromRow)]
 struct Session {
     org_id: String,
@@ -80,7 +79,6 @@ const PAGE_SQL: &str = "SELECT id, content::text AS content, role, type AS kind,
     (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
     FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
     ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT $3 OFFSET $4";
-
 
 pub(super) async fn get<'a>(
     pool: &PgPool,
@@ -224,7 +222,6 @@ fn digits(value: &str) -> Option<u64> {
         .ok()
         .filter(|number| *number <= MAX_SAFE_INTEGER)
 }
-
 
 /// The body-addressed controller create's guard (`session-access.js` `addressed` with
 /// `canReachSession` for the session and `canReachResource` for the resource). Each id is `None`

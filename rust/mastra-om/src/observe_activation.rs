@@ -50,7 +50,7 @@ pub fn decide(
     let config = input.config;
     let ttl = resolve_activation_ttl(&config.activate_after_idle, input.actor);
     let ttl_expired = match (ttl, last_activity(input.messages)?) {
-        (Some(ttl), Some(last)) => (input.now_ms as f64 - activity_ms(&last)?) >= ttl as f64,
+        (Some(ttl), Some(last)) => (input.now_ms as f64 - activity_ms(&last)?) >= ttl,
         _ => false,
     };
     let actor_model = format_model_context(input.actor.provider, input.actor.model_id);

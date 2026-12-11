@@ -71,7 +71,9 @@ fn push_approval_call(payload: &Value, calls: &mut Vec<ApprovalCall>) {
     let (call, tool_name) = match payload.get("requireToolApproval") {
         Some(call) if is_truthy(call) => (
             call,
-            call.get("toolName").and_then(Value::as_str).map(str::to_owned),
+            call.get("toolName")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         ),
         _ if payload.get("type").and_then(Value::as_str) == Some("approval") => (
             payload,
@@ -156,7 +158,9 @@ pub fn belongs_to_thread(
         return false;
     }
     let info = memory_info(snapshot);
-    let run_thread = info.and_then(|info| info.get("threadId")).and_then(Value::as_str);
+    let run_thread = info
+        .and_then(|info| info.get("threadId"))
+        .and_then(Value::as_str);
     let run_resource = row_resource_id.or_else(|| {
         info.and_then(|info| info.get("resourceId"))
             .and_then(Value::as_str)
@@ -279,13 +283,55 @@ mod tests {
     #[test]
     fn runs_match_by_agent_thread_and_resource_like_the_listing() {
         let snapshot = parked("oracle", json!({}));
-        assert!(belongs_to_thread(&snapshot, None, "oracle", Some("t1"), Some("r1")));
-        assert!(belongs_to_thread(&snapshot, Some("r1"), "oracle", None, None));
-        assert!(belongs_to_thread(&snapshot, None, "oracle", Some(""), Some("")));
-        assert!(!belongs_to_thread(&snapshot, None, "other", Some("t1"), None));
-        assert!(!belongs_to_thread(&snapshot, None, "oracle", Some("t2"), None));
-        assert!(!belongs_to_thread(&snapshot, None, "oracle", None, Some("r2")));
-        assert!(!belongs_to_thread(&snapshot, Some("r9"), "oracle", None, Some("r1")));
+        assert!(belongs_to_thread(
+            &snapshot,
+            None,
+            "oracle",
+            Some("t1"),
+            Some("r1")
+        ));
+        assert!(belongs_to_thread(
+            &snapshot,
+            Some("r1"),
+            "oracle",
+            None,
+            None
+        ));
+        assert!(belongs_to_thread(
+            &snapshot,
+            None,
+            "oracle",
+            Some(""),
+            Some("")
+        ));
+        assert!(!belongs_to_thread(
+            &snapshot,
+            None,
+            "other",
+            Some("t1"),
+            None
+        ));
+        assert!(!belongs_to_thread(
+            &snapshot,
+            None,
+            "oracle",
+            Some("t2"),
+            None
+        ));
+        assert!(!belongs_to_thread(
+            &snapshot,
+            None,
+            "oracle",
+            None,
+            Some("r2")
+        ));
+        assert!(!belongs_to_thread(
+            &snapshot,
+            Some("r9"),
+            "oracle",
+            None,
+            Some("r1")
+        ));
     }
 
     #[test]

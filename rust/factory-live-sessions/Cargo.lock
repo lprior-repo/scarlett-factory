@@ -348,6 +348,7 @@ dependencies = [
  "icu_collator",
  "icu_locale",
  "regex",
+ "ryu-js",
  "serde",
  "serde_json",
 ]
@@ -370,6 +371,9 @@ dependencies = [
 [[package]]
 name = "mastra-sessions"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "mastra-workspace"
