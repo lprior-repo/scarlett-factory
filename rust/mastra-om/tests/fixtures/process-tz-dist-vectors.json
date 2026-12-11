@@ -1,0 +1,240 @@
+{
+  "instantMs": 1783166400000,
+  "hostTimeZone": "America/Chicago",
+  "cases": [
+    {
+      "tz": null,
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": "Etc/Unknown"
+    },
+    {
+      "tz": ":",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": "Etc/Unknown"
+    },
+    {
+      "tz": "Invalid/Zone",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": ":America/New_York",
+      "date": "Jul 4 2026",
+      "time": "8:00 AM",
+      "resolved": "America/New_York"
+    },
+    {
+      "tz": "America/New_York",
+      "date": "Jul 4 2026",
+      "time": "8:00 AM",
+      "resolved": "America/New_York"
+    },
+    {
+      "tz": "US/Eastern",
+      "date": "Jul 4 2026",
+      "time": "8:00 AM",
+      "resolved": "America/New_York"
+    },
+    {
+      "tz": "america/new_york",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "Europe/Paris ",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "::America/New_York",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "America/New_York:",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "UTC",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": "UTC"
+    },
+    {
+      "tz": "Etc/GMT-14",
+      "date": "Jul 5 2026",
+      "time": "2:00 AM",
+      "resolved": "Etc/GMT-14"
+    },
+    {
+      "tz": "EST5EDT",
+      "date": "Jul 4 2026",
+      "time": "8:00 AM",
+      "resolved": "America/New_York"
+    },
+    {
+      "tz": "EST5",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": null
+    },
+    {
+      "tz": "EST23",
+      "date": "Jul 3 2026",
+      "time": "1:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "EST+24",
+      "date": "Jul 3 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "EST-23",
+      "date": "Jul 5 2026",
+      "time": "11:00 AM",
+      "resolved": null
+    },
+    {
+      "tz": "EST25",
+      "date": "Jul 3 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "EST99",
+      "date": "Jul 3 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "UTC+3",
+      "date": "Jul 4 2026",
+      "time": "9:00 AM",
+      "resolved": null
+    },
+    {
+      "tz": "UTC+3:30",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "GMT-5",
+      "date": "Jul 4 2026",
+      "time": "5:00 PM",
+      "resolved": "-05:00"
+    },
+    {
+      "tz": "AEST-10",
+      "date": "Jul 4 2026",
+      "time": "10:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "XYZ",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "+03",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "+05:30",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "<+03>-3",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "EST5EDT,M3.2.0,M11.1.0",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "EST166",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "EST000",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "EST9999999999999999999999",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "UTC+99999999999999999999",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    },
+    {
+      "tz": "EST-25",
+      "date": "Jul 5 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "UTC+25",
+      "date": "Jul 3 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "GMT+99",
+      "date": "Jul 3 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "EST-24",
+      "date": "Jul 5 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "EST00",
+      "date": "Jul 4 2026",
+      "time": "12:00 PM",
+      "resolved": null
+    },
+    {
+      "tz": "EST100",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
+    }
+  ]
+}

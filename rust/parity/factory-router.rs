@@ -427,7 +427,11 @@ async fn work_items_or_original(
             );
         }
         Ok(WorkItemRead::Delegate) => {}
-        Err(error @ WorkItemReadError::MissingWorkItem { .. }) => {
+        Err(
+            error @ (WorkItemReadError::MissingWorkItem { .. }
+            | WorkItemReadError::Js(_)
+            | WorkItemReadError::LegacyChangedAt),
+        ) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -678,13 +682,7 @@ async fn intake_rules_or_original(
     use factory_intake_rules::IntakeRouteList;
 
     if request.method() == Method::POST {
-        return factory_intake_route_edit::create(
-            State(original),
-            Extension(storage),
-            path,
-            request,
-        )
-        .await;
+        return factory_intake_route_edit::create(Extension(storage), path, request).await;
     }
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
@@ -841,6 +839,26 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/generate/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/streamVNext",
+            any(factory_mastra_api_agent_generate::gone_stream_vnext),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
             "/api/auth/capabilities",
             any(factory_mastra_api_auth::capabilities),
         )
@@ -848,6 +866,14 @@ pub fn router(
         .route(
             "/auth/me",
             any(factory_mastra_api_auth::deployer_current_user),
+        )
+        .route(
+            "/auth/github/connect",
+            any(factory_mastra_api_auth::github_connect),
+        )
+        .route(
+            "/auth/github/callback",
+            any(factory_mastra_api_auth::github_callback),
         )
         .route(
             "/api/background-tasks/stream",

@@ -1,0 +1,9 @@
+{"name":"order-legacy-get","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order"}
+{"name":"order-legacy-put-bad-json","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order","body":"{bad"}
+{"name":"order-legacy-put-not-object","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order","body":"[]"}
+{"name":"order-legacy-put-board-keys","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order","body":"{\"boardKeys\":[\"work\"],\"evaluator\":\"route-list\"}"}
+{"name":"order-legacy-get-after-put","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order"}
+{"name":"order-legacy-put-evaluator-only","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order","body":"{\"evaluator\":\"intake-order\"}"}
+{"name":"order-legacy-reroute-preview","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/reroute"}
+{"name":"order-legacy-unknown-project","method":"GET","path":"/web/factory/projects/9ca62a47-c80d-4abe-ad03-18ea370f6ca5/intake-order"}
+{"name":"order-legacy-unknown-project-put","method":"PUT","path":"/web/factory/projects/9ca62a47-c80d-4abe-ad03-18ea370f6ca5/intake-order","body":"{\"boardKeys\":[\"work\"]}"}

@@ -43,10 +43,11 @@ pub(super) fn generate_result(
         .rev()
         .find(|turn| turn.role != "system")
         .filter(|turn| turn.role == "assistant")
-        .map(|turn| turn.text);
+        .map(|turn| turn.text());
     let prior_at = timestamp - 1;
     let with_prior = |prior_part: fn(&str, i64) -> Value, own: Value| -> Vec<Value> {
         prior
+            .as_deref()
             .map(|text| prior_part(text, prior_at))
             .into_iter()
             .chain([own])
@@ -86,7 +87,7 @@ pub(super) fn generate_result(
     let mut messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
-        .map(|turn| stored_message(turn.role, turn.text, timestamp - 1))
+        .map(|turn| stored_message(turn, timestamp - 1))
         .collect();
     if prior.is_some() {
         messages.pop();
@@ -155,23 +156,17 @@ fn stream_step(
         stream_output(ctx, response_id, text, success, provider_metadata.as_ref());
     let model_metadata =
         json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":"openai"});
-    let mut all_messages = ctx.input_messages.clone();
-    all_messages.extend_from_slice(&non_user);
-    let messages = json!({
-        "all":all_messages,
-        "user":ctx.input_messages,
-        "nonUser":non_user
-    });
-    let mut metadata = json!({
-        "id":response_id,
-        "timestamp":ctx.timestamp_string,
-        "modelId":ctx.model_id,
-        "headers":ctx.provider_headers,
-        "modelMetadata":model_metadata
-    });
+    let messages = ctx.messages(&non_user);
+    // Key order is part of the wire bytes: providerMetadata leads the object.
+    let mut metadata = json!({});
     if let Some(provider_metadata) = provider_metadata {
         metadata["providerMetadata"] = provider_metadata;
     }
+    metadata["id"] = json!(response_id);
+    metadata["timestamp"] = json!(ctx.timestamp_string);
+    metadata["modelId"] = json!(ctx.model_id);
+    metadata["headers"] = ctx.provider_headers.clone();
+    metadata["modelMetadata"] = model_metadata;
     json!({
         "messageId":STABLE_UUID,
         "stepResult":step_result,
@@ -193,14 +188,13 @@ fn stream_output(
         success.map_or_else(|| (None, json!({})), |(id, usage)| (Some(id), usage));
     let mut content = Vec::new();
     if !text.is_empty() || item_id.is_some() {
-        let mut text_part = json!({
-            "type":"text",
-            "text":text,
-            "providerOptions":{"mastra":{"createdAt":ctx.timestamp}}
-        });
+        // Key order is part of the wire bytes: openai precedes mastra.
+        let mut provider_options = json!({});
         if let Some(item_id) = item_id {
-            text_part["providerOptions"]["openai"] = json!({"itemId":item_id});
+            provider_options["openai"] = json!({"itemId":item_id});
         }
+        provider_options["mastra"] = json!({"createdAt":ctx.timestamp});
+        let text_part = json!({"type":"text","text":text,"providerOptions":provider_options});
         content.push(text_part);
     }
     let non_user = if content.is_empty() {

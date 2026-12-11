@@ -1,0 +1,47 @@
+[
+ {
+  "reflectedTokens": 100,
+  "targetThreshold": 40000,
+  "output": true
+ },
+ {
+  "reflectedTokens": 4000,
+  "targetThreshold": 40000,
+  "output": true
+ },
+ {
+  "reflectedTokens": 40000,
+  "targetThreshold": 40000,
+  "output": false
+ },
+ {
+  "reflectedTokens": 40001,
+  "targetThreshold": 40000,
+  "output": false
+ },
+ {
+  "reflectedTokens": 51200,
+  "targetThreshold": 40000,
+  "output": false
+ },
+ {
+  "reflectedTokens": 1,
+  "targetThreshold": 40000,
+  "output": true
+ },
+ {
+  "reflectedTokens": 0,
+  "targetThreshold": 40000,
+  "output": true
+ },
+ {
+  "reflectedTokens": 3,
+  "targetThreshold": 40000,
+  "output": true
+ },
+ {
+  "reflectedTokens": 2,
+  "targetThreshold": 40000,
+  "output": true
+ }
+]

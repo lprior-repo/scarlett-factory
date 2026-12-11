@@ -10,8 +10,10 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
+use super::factory_work_item_split_migration::copy_legacy_card_owned;
 use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -36,7 +38,10 @@ const CARD: &str = "\
            (coalesce(s.metadata::jsonb -> 'authorTrusted', b.metadata::jsonb -> 'authorTrusted')
                 IS NOT DISTINCT FROM 'true'::jsonb
             OR coalesce(s.metadata::jsonb -> 'factoryAuthored', b.metadata::jsonb -> 'factoryAuthored')
-                IS NOT DISTINCT FROM 'true'::jsonb) AS trusted_author
+                IS NOT DISTINCT FROM 'true'::jsonb) AS trusted_author,
+           CASE WHEN b.metadata IS NULL AND s.metadata IS NULL THEN NULL
+                ELSE coalesce(b.metadata::jsonb, '{}'::jsonb) || coalesce(s.metadata::jsonb, '{}'::jsonb)
+           END AS merged_metadata
     FROM factory_board_items b
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id
         AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id
@@ -88,6 +93,8 @@ struct Card {
     external_author: bool,
     has_pull_request: bool,
     trusted_author: bool,
+    /// The card's metadata as the shipped join reads it (cards.js:75-78).
+    merged_metadata: Option<Value>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -264,7 +271,7 @@ impl Card {
             joined: true,
             repository,
             repository_choice,
-            source_metadata: legacy.metadata,
+            source_metadata: legacy.metadata.clone(),
             source_url: legacy.source_url,
             stored_project: None,
             board: None,
@@ -275,6 +282,7 @@ impl Card {
                     && legacy.source_type.as_deref() != Some("dependabot-alert"),
             has_pull_request: false,
             trusted_author,
+            merged_metadata: legacy.metadata.clone(),
         }
     }
 }
@@ -284,10 +292,50 @@ pub(super) struct RunRejection {
 }
 
 pub(super) enum RunTarget {
-    Ready(Option<StoredRunCard>),
+    Ready(RunCard),
     Conflict(RunRejection),
     BoundRepositoryMissing,
-    Delegate,
+    /// The card is still a legacy row; the shipped lookup copies it before using it.
+    Legacy,
+    /// A placement without its work item; cards.js:57 throws on the join.
+    Orphan,
+}
+
+pub(super) struct RunCard {
+    pub(super) stored: Option<StoredRunCard>,
+    pub(super) repository: RunRepository,
+}
+
+/// The resolved run repository (work-item-repository.js:133-177) and the slug the
+/// session is filed under (start-coordinator.js:151).
+pub(super) struct RunRepository {
+    pub(super) slug: String,
+    pub(super) own_slug: String,
+    pub(super) unnamed: Option<Vec<String>>,
+}
+
+impl RunRepository {
+    /// `runRepositoryInstruction` (work-item-repository.js:205-209).
+    pub(super) fn instruction(&self) -> String {
+        let own = &self.own_slug;
+        if let Some(repositories) = &self.unnamed {
+            return format!(
+                "This card names no repository. This session's sandbox holds {}. Before editing files, determine from the card which of them it belongs to and work in that repository's checkout; pass it as `repository` to the source_control_* tools (they default to {own}). The first push or change request records it on the card. If the card belongs to none of them, stop and say so.",
+                repositories.join(", ")
+            );
+        }
+        let slug = &self.slug;
+        let elsewhere = if slug == own {
+            String::new()
+        } else {
+            format!(
+                " This session is filed under {own}, so pass `repository: {slug}` to the source_control_* tools."
+            )
+        };
+        format!(
+            "Target repository: {slug}. Before editing files or creating a pull request, verify this session's checkout matches the target repository.{elsewhere}"
+        )
+    }
 }
 
 pub(super) struct StoredRunCard {
@@ -297,30 +345,47 @@ pub(super) struct StoredRunCard {
     pub(super) primary_pull_request: bool,
     pub(super) has_pull_request: bool,
     pub(super) externally_authored: bool,
+    pub(super) metadata: Option<Value>,
 }
 
 // A manually started run is already filed under a source session. Unlike the
 // picker, ambiguity keeps that link rather than choosing the environment's first.
+// After the lookup has tried copying a legacy card, a still-missing card is new
+// (cards.js:215-219 re-reads once).
 pub(super) async fn run_target(
     conn: &mut PgConnection,
+    window: &SplitWindow,
     project: &str,
     provider: &str,
     bound_link: &str,
     card_id: &str,
-    new_card_metadata: Option<Value>,
+    new_card_metadata: Option<&Value>,
+    copy_attempted: bool,
 ) -> Result<RunTarget, sqlx::Error> {
-    let card = sqlx::query_as::<_, Card>(CARD)
+    let mut card = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
         .bind(None::<&str>)
         .bind(card_id)
         .fetch_optional(&mut *conn)
         .await?;
+    if card.is_none() && needs_legacy_card(conn, LOCAL, card_id).await? {
+        // cards.js:143-164: a lookup that misses copies the legacy card, then reads again.
+        copy_legacy_card_owned(conn, window, LOCAL, card_id).await?;
+        card = sqlx::query_as::<_, Card>(CARD)
+            .bind(LOCAL)
+            .bind(None::<&str>)
+            .bind(card_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    }
     let card = match card {
         Some(card) if card.joined => card,
-        Some(_) => return Ok(RunTarget::Delegate),
-        None if needs_legacy_card(conn, LOCAL, card_id).await? => return Ok(RunTarget::Delegate),
+        Some(_) => return Ok(RunTarget::Orphan),
+        None if !copy_attempted && needs_legacy_card(conn, LOCAL, card_id).await? => {
+            return Ok(RunTarget::Legacy);
+        }
         None => Card {
-            source_metadata: new_card_metadata,
+            source_metadata: new_card_metadata.cloned(),
             ..Card::default()
         },
     };
@@ -330,47 +395,81 @@ pub(super) async fn run_target(
         .bind(&[provider][..])
         .fetch_all(&mut *conn)
         .await?;
-    let bound_repository_exists = || {
-        links.iter().any(|link| {
+    let bound_slug = links
+        .iter()
+        .find(|link| {
             link.id == bound_link
                 && link.integration_id == provider
                 && link.owned_connection
                 && link.slug.is_some()
         })
-    };
-    match resolve(conn, &card, &links, provider).await? {
+        .and_then(|link| link.slug.clone());
+    let repository = match resolve(conn, &card, &links, provider).await? {
         Resolution::Unlinked(message) => {
             return Ok(RunTarget::Conflict(RunRejection {
                 code: "repository_unlinked",
                 message,
             }));
         }
-        Resolution::Ambiguous if !bound_repository_exists() => {
-            return Ok(RunTarget::Conflict(RunRejection {
-                code: "repository_unlinked",
-                message: "The existing session repository is not linked to this Factory.".into(),
-            }));
+        Resolution::Ambiguous => {
+            let Some(slug) = bound_slug else {
+                return Ok(RunTarget::Conflict(RunRejection {
+                    code: "repository_unlinked",
+                    message: "The existing session repository is not linked to this Factory."
+                        .into(),
+                }));
+            };
+            RunRepository {
+                own_slug: slug.clone(),
+                slug,
+                unnamed: Some(environment_slugs(&links, provider)),
+            }
         }
         Resolution::Resolved(link) if link.id != bound_link => {
             if let Some(rejection) = card.bound_link_rejection(bound_link, link) {
                 return Ok(RunTarget::Conflict(rejection));
             }
-            if !bound_repository_exists() {
+            let Some(own_slug) = bound_slug else {
                 return Ok(RunTarget::BoundRepositoryMissing);
+            };
+            RunRepository {
+                slug: link.slug.clone().unwrap_or_default(),
+                own_slug,
+                unnamed: None,
             }
         }
-        _ => {}
-    }
-    Ok(RunTarget::Ready(card.stored_project.map(|project| {
-        StoredRunCard {
+        Resolution::Resolved(link) => {
+            let slug = link.slug.clone().unwrap_or_default();
+            RunRepository {
+                own_slug: slug.clone(),
+                slug,
+                unnamed: None,
+            }
+        }
+    };
+    Ok(RunTarget::Ready(RunCard {
+        stored: card.stored_project.map(|project| StoredRunCard {
             project,
             board: card.board,
             stage: card.stage,
             primary_pull_request: card.primary_pull_request,
             has_pull_request: card.has_pull_request,
             externally_authored: card.external_author && !card.trusted_author,
-        }
-    })))
+            metadata: card.merged_metadata,
+        }),
+        repository,
+    }))
+}
+
+/// `resolveEnvironmentRepositories` (environment-repositories.js:8-40) in environment order.
+fn environment_slugs(links: &[Link], integration: &str) -> Vec<String> {
+    let mut candidates = links
+        .iter()
+        .filter(|link| link.integration_id == integration && link.in_environment)
+        .filter_map(|link| Some((link.position, link.created_ms, link.slug.clone()?)))
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|(position, created_ms, _)| (*position, *created_ms));
+    candidates.into_iter().map(|(_, _, slug)| slug).collect()
 }
 
 impl Card {

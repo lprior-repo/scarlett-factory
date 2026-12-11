@@ -20,8 +20,15 @@ use serde_json::{Map, Value, json};
 
 use crate::FactoryError;
 use crate::provider::WireRequest;
-use crate::turn_messages::{Message, Part, Role, ToolOutput};
+use crate::turn_messages::{Message, Part, Role, ToolOutput, upsert};
 use crate::turn_tools::ToolSet;
+
+/// The provider wire a turn speaks.
+#[derive(Clone, Copy)]
+pub enum WireKind {
+    OpenAi,
+    Anthropic,
+}
 
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// Sent whenever a request carries tools. Every captured tool scenario has it.
@@ -37,12 +44,41 @@ const TOP_LEVEL_ORDER: [&str; 6] = [
 ];
 
 /// The model a turn calls. `api_key` is `None` when no key resolves.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ModelConfig {
     pub model: String,
     pub max_tokens: u64,
     pub instructions: Option<String>,
     pub api_key: Option<String>,
+}
+
+impl std::fmt::Debug for ModelConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModelConfig")
+            .field("model", &self.model)
+            .field("max_tokens", &self.max_tokens)
+            .field("instructions", &self.instructions)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_never_contains_the_api_key() {
+        let config = ModelConfig {
+            model: "claude-test".to_owned(),
+            max_tokens: 8,
+            instructions: None,
+            api_key: Some("sk-ant-secret-value".to_owned()),
+        };
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("sk-ant-secret-value"));
+        assert!(debug.contains("<redacted>"));
+    }
 }
 
 /// Builds the request for the next step: the prompt, then the messages so far.
@@ -194,6 +230,7 @@ fn output_text(output: &ToolOutput) -> String {
     match output {
         ToolOutput::Json(value) => value.to_string(),
         ToolOutput::ErrorText(text) => text.clone(),
+        ToolOutput::Denied(reason) => reason.clone(),
     }
 }
 
@@ -225,7 +262,7 @@ fn restore_tool_results(body: &mut Value, history: &[Message]) {
             continue;
         };
         *block = match output {
-            ToolOutput::Json(_) => json!({
+            ToolOutput::Json(_) | ToolOutput::Denied(_) => json!({
                 "type": "tool_result",
                 "tool_use_id": id,
                 "content": output_text(output),
@@ -329,5 +366,95 @@ fn parse_block(block: &Value) -> Result<Part, FactoryError> {
         other => Err(FactoryError::new(format!(
             "unported content block: {other:?}"
         ))),
+    }
+}
+
+/// One provider's wire for a turn: how the transcript becomes a request, how a
+/// reply becomes a model step, and how the step and its results are kept.
+pub trait TurnWire {
+    /// What the turn accumulates across its steps.
+    type Transcript: Default;
+
+    fn request(
+        &self,
+        transcript: &Self::Transcript,
+        tools: &ToolSet,
+    ) -> Result<WireRequest, FactoryError>;
+
+    fn read(&self, reply: &Value) -> Result<ModelStep, FactoryError>;
+
+    /// Records a step: the request sent, the reply read, and the step's parts.
+    fn record_step(
+        &self,
+        transcript: &mut Self::Transcript,
+        request: &WireRequest,
+        reply: &Value,
+        step: ModelStep,
+    );
+
+    /// Records a step's tool results, in the order its calls were answered.
+    fn record_results(&self, transcript: &mut Self::Transcript, results: Vec<Part>);
+
+    /// The messages the caller checkpoints after each step.
+    fn messages(transcript: &Self::Transcript) -> &[Message];
+}
+
+/// The Anthropic Messages wire of one turn.
+pub struct AnthropicWire<'a> {
+    pub config: &'a ModelConfig,
+    pub api_key: &'a str,
+    pub prompt: &'a str,
+}
+
+impl TurnWire for AnthropicWire<'_> {
+    type Transcript = Vec<Message>;
+
+    fn request(
+        &self,
+        messages: &Self::Transcript,
+        tools: &ToolSet,
+    ) -> Result<WireRequest, FactoryError> {
+        build_request(
+            self.config,
+            self.api_key,
+            self.prompt,
+            messages,
+            tools,
+            Mode::Unary,
+        )
+    }
+
+    fn read(&self, reply: &Value) -> Result<ModelStep, FactoryError> {
+        parse_step(reply)
+    }
+
+    fn record_step(
+        &self,
+        messages: &mut Self::Transcript,
+        _request: &WireRequest,
+        _reply: &Value,
+        step: ModelStep,
+    ) {
+        upsert(
+            messages,
+            Message {
+                role: Role::Assistant,
+                parts: step.parts,
+            },
+        );
+    }
+
+    fn record_results(&self, messages: &mut Self::Transcript, results: Vec<Part>) {
+        upsert(
+            messages,
+            Message {
+                role: Role::Tool,
+                parts: results,
+            },
+        );
+    }
+
+    fn messages(transcript: &Self::Transcript) -> &[Message] {
+        transcript
     }
 }

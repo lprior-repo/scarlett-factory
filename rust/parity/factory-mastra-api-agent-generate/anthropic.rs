@@ -52,10 +52,11 @@ pub(super) fn anthropic_generate_body(
         .rev()
         .find(|turn| turn.role != "system")
         .filter(|turn| turn.role == "assistant")
-        .map(|turn| turn.text);
+        .map(|turn| turn.text());
     let prior_at = timestamp - 1;
     let with_prior = |prior_part: fn(&str, i64) -> Value, own: Value| -> Vec<Value> {
         prior
+            .as_deref()
             .map(|text| prior_part(text, prior_at))
             .into_iter()
             .chain([own])
@@ -95,7 +96,7 @@ pub(super) fn anthropic_generate_body(
     let mut messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
-        .map(|turn| stored_message(turn.role, turn.text, timestamp - 1))
+        .map(|turn| stored_message(turn, timestamp - 1))
         .collect();
     if prior.is_some() {
         messages.pop();
@@ -135,6 +136,7 @@ pub(super) fn anthropic_stream_payload(
     text: &str,
 ) -> Value {
     let response_id = provider_response["id"].as_str().unwrap_or(STABLE_UUID);
+    let terminal = provider_response["stop_reason"].as_str();
     let usage = anthropic_usage(provider_response);
     let model_metadata =
         json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":"anthropic"});
@@ -150,50 +152,61 @@ pub(super) fn anthropic_stream_payload(
     } else {
         vec![json!({"role":"assistant","content":content})]
     };
-    let response_data = json!({
+    let mut response_data = json!({
         "id":response_id,
         "timestamp":ctx.timestamp_string,
         "modelId":ctx.model_id,
-        "modelVersion":"v2",
-        "modelProvider":"anthropic",
         "headers":ctx.provider_headers,
         "messages":assistant_messages
     });
-    let output_step = json!({
+    if terminal.is_none() {
+        response_data["modelVersion"] = json!("v2");
+        response_data["modelProvider"] = json!("anthropic");
+    }
+    let mut output_step = json!({
         "content":content,
         "usage":usage,
         "warnings":[],
         "response":response_data
     });
+    let mut step_result = json!({"isContinued":false});
+    let provider_metadata = terminal.map(|_| anthropic_provider_metadata(provider_response));
+    if let Some(reason) = terminal {
+        step_result["reason"] = json!(match reason {
+            "end_turn" | "stop_sequence" => "stop",
+            "max_tokens" | "model_context_window_exceeded" => "length",
+            "tool_use" => "tool-calls",
+            "refusal" => "content-filter",
+            _ => "other",
+        });
+        step_result["rawReason"] = json!(reason);
+    }
+    if let Some(metadata) = &provider_metadata {
+        output_step["providerMetadata"] = metadata.clone();
+    }
     let output = json!({
         "text":text,
         "toolCalls":[],
         "usage":usage,
         "steps":[output_step]
     });
-    let all_messages: Vec<Value> = ctx
-        .input_messages
-        .iter()
-        .cloned()
-        .chain(assistant_messages.iter().cloned())
-        .collect();
-    let messages = json!({
-        "all":all_messages,
-        "user":ctx.input_messages,
-        "nonUser":assistant_messages
-    });
-    let metadata = json!({
+    let messages = ctx.messages(&assistant_messages);
+    let mut metadata = json!({
         "id":response_id,
         "timestamp":ctx.timestamp_string,
         "modelId":ctx.model_id,
-        "modelVersion":"v2",
-        "modelProvider":"anthropic",
         "headers":ctx.provider_headers,
         "modelMetadata":model_metadata
     });
+    if let Some(value) = provider_metadata {
+        metadata["providerMetadata"] = value;
+    } else {
+        metadata["modelVersion"] = json!("v2");
+        metadata["modelProvider"] = json!("anthropic");
+    }
     json!({
         "messageId":STABLE_UUID,
-        "stepResult":{"isContinued":false},
+        "stepResult":step_result,
         "metadata":metadata,
         "output":output,
         "messages":messages,

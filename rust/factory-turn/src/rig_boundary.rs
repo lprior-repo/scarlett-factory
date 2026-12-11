@@ -6,8 +6,10 @@
 //! `turn_wire`; the Responses body restores the shapes the shipped original
 //! sends that rig's encoder does not.
 
+use std::borrow::Cow;
+
 use rig_core::completion::CompletionRequest;
-use rig_core::completion::message::Message as RigMessage;
+use rig_core::completion::message::{Message as RigMessage, UserContent};
 use rig_core::operation::Completion;
 use rig_core::providers::anthropic::streaming::{MessagesDecoder, MessagesEvent};
 use rig_core::providers::anthropic::wire::Quirks;
@@ -31,7 +33,18 @@ pub enum Speaker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Turn<'a> {
     pub speaker: Speaker,
-    pub text: &'a str,
+    /// The turn's content parts in order. A user turn sends each part as one
+    /// text block of its message; a system or assistant turn is their concatenation.
+    pub parts: &'a [&'a str],
+}
+
+impl Turn<'_> {
+    fn text(&self) -> Cow<'_, str> {
+        match self.parts {
+            [only] => Cow::Borrowed(only),
+            parts => Cow::Owned(parts.concat()),
+        }
+    }
 }
 
 /// One model call: the model, its output cap if any, and the turns it sends.
@@ -52,11 +65,11 @@ pub fn anthropic_body(
     mode: Mode,
 ) -> Result<WireRequest, FactoryError> {
     let wire = anthropic_wire(api_key, false, exchange.model);
-    let system: Vec<&str> = exchange
+    let system: Vec<Cow<'_, str>> = exchange
         .turns
         .iter()
         .filter(|turn| turn.speaker == Speaker::System)
-        .map(|turn| turn.text)
+        .map(Turn::text)
         .collect();
     let conversation: Vec<Turn<'_>> = exchange
         .turns
@@ -64,13 +77,13 @@ pub fn anthropic_body(
         .copied()
         .filter(|turn| turn.speaker != Speaker::System)
         .collect();
-    let blanks = BlankUsers::new(exchange.turns);
+    let marks = Marks::new(exchange.turns);
     // Rig needs a prompt. A system-only exchange has no conversation, so its
     // system turns are the prompt; rig then encodes `messages: []` as the original does.
     let messages = if conversation.is_empty() {
         exchange.turns.iter().map(to_rig).collect()
     } else {
-        merged_messages(&conversation, &blanks)
+        merged_messages(&conversation, |turn| marks.message(turn), UserTurns::Join)
     };
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
@@ -82,7 +95,7 @@ pub fn anthropic_body(
                     .collect(),
             );
         }
-        blanks.restore(body);
+        marks.restore(body);
     })
 }
 
@@ -97,16 +110,12 @@ pub fn responses_body(
         OpenAIConfig::new(api_key).with_system_instructions_as_messages(),
         exchange.model,
     );
-    let blanks = BlankUsers::new(exchange.turns);
-    let messages = exchange
-        .turns
-        .iter()
-        .map(|turn| blanks.message(turn))
-        .collect();
+    let marks = Marks::new(exchange.turns);
+    let messages = merged_messages(exchange.turns, |turn| marks.delimited(turn), UserTurns::Keep);
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
         restore_responses_items(body);
-        blanks.restore(body);
+        marks.split_user_items(body);
     })
 }
 
@@ -143,14 +152,28 @@ fn completion_request(
         .max_tokens(max_tokens))
 }
 
-/// The conversation as Messages takes it: consecutive turns of one speaker
-/// become one message with a text part per turn, as the shipped original sends.
-/// Rig sends each turn as its own message, so the merge is ours.
-fn merged_messages(turns: &[Turn<'_>], blanks: &BlankUsers) -> Vec<RigMessage> {
+/// How consecutive user turns are sent. Messages joins them, since its converter
+/// merges them into one user message; Responses keeps each user turn apart.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UserTurns {
+    Join,
+    Keep,
+}
+
+/// The conversation with consecutive turns of one speaker combined, as the
+/// shipped original sends. Rig sends each turn as its own message, so the merge
+/// is ours.
+fn merged_messages(
+    turns: &[Turn<'_>],
+    message: impl Fn(&Turn<'_>) -> RigMessage,
+    user_turns: UserTurns,
+) -> Vec<RigMessage> {
     let mut messages: Vec<RigMessage> = Vec::with_capacity(turns.len());
     for turn in turns {
-        match (messages.last_mut(), blanks.message(turn)) {
-            (Some(RigMessage::User { content }), RigMessage::User { content: more }) => {
+        match (messages.last_mut(), message(turn)) {
+            (Some(RigMessage::User { content }), RigMessage::User { content: more })
+                if user_turns == UserTurns::Join =>
+            {
                 content.extend(more);
             }
             (Some(RigMessage::Assistant(previous)), RigMessage::Assistant(more)) => {
@@ -162,20 +185,19 @@ fn merged_messages(turns: &[Turn<'_>], blanks: &BlankUsers) -> Vec<RigMessage> {
     messages
 }
 
-/// Rig drops a user text block whose `trim()` is empty, in any position. Each
-/// blank user turn goes to rig prefixed with `tag`, a marker no turn's text
-/// contains, so it is non-blank; `restore` strips the marker back off wherever
-/// rig put the text.
-struct BlankUsers {
+/// Markers that keep rig's text intact. Rig drops a user text block whose
+/// `trim()` is empty, and its Responses encoder sends each user part as its own
+/// item. `tag` is a marker no turn's text contains.
+struct Marks {
     tag: String,
 }
 
-impl BlankUsers {
+impl Marks {
     fn new(turns: &[Turn<'_>]) -> Self {
         let mut n = 0_u64;
         let tag = loop {
             let tag = format!("\u{E000}{n}\u{E000}");
-            if turns.iter().all(|turn| !turn.text.contains(tag.as_str())) {
+            if turns.iter().all(|turn| turn.parts.iter().all(|part| !part.contains(tag.as_str()))) {
                 break tag;
             }
             n += 1;
@@ -183,38 +205,69 @@ impl BlankUsers {
         Self { tag }
     }
 
+    /// Messages sends a user turn as one message with a text block per part.
+    /// A blank part gets the marker, so rig keeps it; `restore` strips it.
     fn message(&self, turn: &Turn<'_>) -> RigMessage {
         match turn.speaker {
-            Speaker::User if turn.text.trim().is_empty() => {
-                RigMessage::user(format!("{}{}", self.tag, turn.text))
+            Speaker::User => RigMessage::User {
+                content: turn
+                    .parts
+                    .iter()
+                    .map(|part| UserContent::text(self.mark(part)))
+                    .collect(),
+            },
+            _ => to_rig(turn),
+        }
+    }
+
+    fn mark<'p>(&self, part: &'p str) -> Cow<'p, str> {
+        if part.trim().is_empty() {
+            Cow::Owned(format!("{}{part}", self.tag))
+        } else {
+            Cow::Borrowed(part)
+        }
+    }
+
+    /// Responses sends a user turn as one message. Its parts go in one text,
+    /// each behind the marker, so rig keeps the turn whole and never drops a blank
+    /// part; `split_user_items` turns them back into parts.
+    fn delimited(&self, turn: &Turn<'_>) -> RigMessage {
+        match turn.speaker {
+            Speaker::User => {
+                let text: String = turn
+                    .parts
+                    .iter()
+                    .map(|part| format!("{}{part}", self.tag))
+                    .collect();
+                RigMessage::User {
+                    content: std::iter::once(UserContent::text(text)).collect(),
+                }
             }
             _ => to_rig(turn),
         }
     }
 
-    /// Strips the marker from user text in a conversation array (`messages` or
-    /// `input`). Only user text can carry a marker, so the rest of the body,
-    /// such as the model id or tool input, is left as it is.
+    /// Strips the marker from user text in a conversation array (`messages`).
+    /// Only user text can carry a marker, so the rest of the body, such as the
+    /// model id or tool input, is left as it is.
     fn restore(&self, body: &mut Value) {
-        for key in ["messages", "input"] {
-            let Some(items) = body.get_mut(key).and_then(Value::as_array_mut) else {
+        let Some(items) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+            return;
+        };
+        for item in items {
+            if item.get("role").and_then(Value::as_str) != Some("user") {
                 continue;
-            };
-            for item in items {
-                if item.get("role").and_then(Value::as_str) != Some("user") {
-                    continue;
-                }
-                match item.get_mut("content") {
-                    Some(Value::String(text)) => self.strip(text),
-                    Some(Value::Array(parts)) => {
-                        for part in parts {
-                            if let Some(Value::String(text)) = part.get_mut("text") {
-                                self.strip(text);
-                            }
+            }
+            match item.get_mut("content") {
+                Some(Value::String(text)) => self.strip(text),
+                Some(Value::Array(parts)) => {
+                    for part in parts {
+                        if let Some(Value::String(text)) = part.get_mut("text") {
+                            self.strip(text);
                         }
                     }
-                    _ => {}
                 }
+                _ => {}
             }
         }
     }
@@ -224,23 +277,55 @@ impl BlankUsers {
             text.drain(..self.tag.len());
         }
     }
+
+    /// Each Responses user item holds one text: its parts, each behind the
+    /// marker. Splits that text into one `input_text` block per part.
+    fn split_user_items(&self, body: &mut Value) {
+        let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
+            return;
+        };
+        for item in items {
+            if item.get("role").and_then(Value::as_str) != Some("user") {
+                continue;
+            }
+            let Some(Value::Array(parts)) = item.get("content") else {
+                continue;
+            };
+            let [part] = parts.as_slice() else {
+                continue;
+            };
+            let Some(text) = part.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            let blocks: Vec<Value> = text
+                .split(self.tag.as_str())
+                .skip(1)
+                .map(|piece| json!({"type": "input_text", "text": piece}))
+                .collect();
+            item["content"] = Value::Array(blocks);
+        }
+    }
 }
 
 fn to_rig(turn: &Turn<'_>) -> RigMessage {
     match turn.speaker {
         Speaker::System => RigMessage::System {
-            content: turn.text.to_owned(),
+            content: turn.text().into_owned(),
         },
-        Speaker::User => RigMessage::user(turn.text),
-        Speaker::Assistant => RigMessage::assistant(turn.text),
+        Speaker::User => RigMessage::User {
+            content: turn.parts.iter().map(|part| UserContent::text(*part)).collect(),
+        },
+        Speaker::Assistant => RigMessage::assistant(turn.text()),
     }
 }
 
-/// Rig sends system and assistant `content` as a list of typed parts, and adds
-/// `type`, `id` and `status` to items. The original sends a plain string for
-/// system and assistant content, and none of those three keys.
+/// Rig adds `type`, `id` and `status` to items. The original sends a plain
+/// string for system and assistant content, and none of those three keys.
 fn restore_responses_items(body: &mut Value) {
-    let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
+    let Some(input) = body.get_mut("input") else {
+        return;
+    };
+    let Some(items) = input.as_array_mut() else {
         return;
     };
     for item in items {

@@ -2,3 +2,4 @@
 //! GitHub and GitLab integration handlers consume.
 
 pub mod environment;
+pub mod workflow;

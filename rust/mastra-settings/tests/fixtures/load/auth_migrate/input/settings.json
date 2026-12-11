@@ -1,0 +1,11 @@
+{
+  "models": {
+    "modeDefaults": {
+      "build": "kept"
+    },
+    "subagentModels": {}
+  },
+  "modelUseCounts": {
+    "m": 2
+  }
+}

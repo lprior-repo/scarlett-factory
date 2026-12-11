@@ -1,0 +1,15 @@
+[Unit]
+Description=Scarlett (local Mastra Factory) on 127.0.0.1:4111
+After=network-online.target llama-5090.service llama-3090.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/Scarlett
+EnvironmentFile=%h/.config/scarlett/env
+ExecStart=%h/.local/share/mise/installs/node/24.14.0/bin/npm run dev
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target
