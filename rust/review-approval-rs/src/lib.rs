@@ -68,11 +68,13 @@ pub fn rust_anything_wire_init(
     WIRE.with(|w| {
         let mut w = w.borrow_mut();
         if let Some((_, _, old)) = w.as_mut() {
+            // SAFETY: the napi Uint8Array buffers are registered in this thread's WIRE cell and are only borrowed through a mutable WIRE guard, so no other reference to this buffer is live here.
             let old = unsafe { old.as_mut() };
             if let Some(owner) = old.get_mut(1) {
                 *owner = 0;
             }
         }
+        // SAFETY: the napi Uint8Array buffers are registered in this thread's WIRE cell and are only borrowed through a mutable WIRE guard, so no other reference to this buffer is live here.
         if let Some(owner) = unsafe { len.as_mut() }.get_mut(1) {
             *owner = 1;
         }
@@ -88,6 +90,7 @@ pub fn rust_anything_wire_flush() -> f64 {
         let Some((_, output, _)) = w.as_mut() else {
             return -1.0;
         };
+        // SAFETY: the napi Uint8Array buffers are registered in this thread's WIRE cell and are only borrowed through a mutable WIRE guard, so no other reference to this buffer is live here.
         let out = unsafe { output.as_mut() };
         let n = bytes.len().min(out.len());
         out[..n].copy_from_slice(&bytes[..n]);
@@ -119,6 +122,7 @@ fn wire_io(
                 keep(w);
                 let mut m = wire::Writer::default();
                 m.string16(&e.reason);
+                // SAFETY: the napi Uint8Array buffers are registered in this thread's WIRE cell and are only borrowed through a mutable WIRE guard, so no other reference to this buffer is live here.
                 let out = unsafe { output.as_mut() };
                 if m.0.len() > out.len() {
                     return Err(e);
@@ -128,6 +132,7 @@ fn wire_io(
             }
             Ok(()) => {}
         }
+        // SAFETY: the napi Uint8Array buffers are registered in this thread's WIRE cell and are only borrowed through a mutable WIRE guard, so no other reference to this buffer is live here.
         let out = unsafe { output.as_mut() };
         let n = w.0.len();
         if n > out.len() {
