@@ -29,3 +29,6 @@ unsafe_code = "forbid"
 expect_used = "deny"
 panic = "deny"
 unwrap_used = "deny"
+
+[patch.crates-io]
+rquickjs-sys = { path = "vendor/rquickjs-sys" }

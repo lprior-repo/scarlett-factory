@@ -50,6 +50,17 @@ const cases = [
   { name: "package_subpath_hint_json", files: { "node_modules/pkg/data.json": "{}" }, base: "entry.mjs", specifier: "pkg/data" },
   { name: "package_subpath_hint_node", files: { "node_modules/pkg/addon.node": "" }, base: "entry.mjs", specifier: "pkg/addon" },
   { name: "package_no_manifest_no_index", files: { "node_modules/pkg/other.js": "" }, base: "entry.mjs", specifier: "pkg" },
+  { name: "builtin_bare_fs", files: {}, base: "entry.mjs", specifier: "fs" },
+  { name: "builtin_prefixed_fs", files: {}, base: "entry.mjs", specifier: "node:fs" },
+  { name: "builtin_bare_underscore", files: {}, base: "entry.mjs", specifier: "_http_agent" },
+  { name: "builtin_bare_subpath", files: {}, base: "entry.mjs", specifier: "path/posix" },
+  { name: "builtin_prefixed_subpath", files: {}, base: "entry.mjs", specifier: "node:fs/promises" },
+  { name: "builtin_prefixed_scheme_only_test", files: {}, base: "entry.mjs", specifier: "node:test" },
+  { name: "builtin_prefixed_scheme_only_sqlite", files: {}, base: "entry.mjs", specifier: "node:sqlite" },
+  { name: "builtin_bare_scheme_only_test", files: {}, base: "entry.mjs", specifier: "test" },
+  { name: "builtin_bare_scheme_only_sea", files: {}, base: "entry.mjs", specifier: "sea" },
+  { name: "builtin_prefixed_unknown_subpath", files: {}, base: "entry.mjs", specifier: "node:fs/nope" },
+  { name: "builtin_prefixed_double_scheme", files: {}, base: "entry.mjs", specifier: "node:node:fs" },
 ];
 
 const PINNED_MTIME = new Date(1767225600500);

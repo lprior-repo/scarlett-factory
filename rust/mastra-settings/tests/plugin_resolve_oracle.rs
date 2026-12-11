@@ -24,10 +24,8 @@ fn substitute(template: &str, root: &Path) -> String {
 }
 
 fn scratch_root(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "mastra-settings-resolve-{}-{name}",
-        process::id()
-    ));
+    let root =
+        std::env::temp_dir().join(format!("mastra-settings-resolve-{}-{name}", process::id()));
     let _ = fs::remove_dir_all(&root);
     root
 }
@@ -65,7 +63,10 @@ fn check(vector: &Value) -> Result<(), String> {
 fn check_in(vector: &Value, name: &str, root: &Path) -> Result<(), String> {
     write_files(root, vector.get("files").unwrap_or(&Value::Null))
         .map_err(|err| format!("{name}: writing fixture files: {err}"))?;
-    let base = root.join(text(vector, "base")?).to_string_lossy().into_owned();
+    let base = root
+        .join(text(vector, "base")?)
+        .to_string_lossy()
+        .into_owned();
     let specifier = substitute(text(vector, "specifier")?, root);
     let expected: Result<String, String> = match (vector.get("ok"), vector.get("error")) {
         (Some(_), _) => Ok(substitute(text(vector, "ok")?, root)),
@@ -76,7 +77,9 @@ fn check_in(vector: &Value, name: &str, root: &Path) -> Result<(), String> {
     if got == expected {
         Ok(())
     } else {
-        Err(format!("{name}: Node gives {expected:?}, resolver gives {got:?}"))
+        Err(format!(
+            "{name}: Node gives {expected:?}, resolver gives {got:?}"
+        ))
     }
 }
 

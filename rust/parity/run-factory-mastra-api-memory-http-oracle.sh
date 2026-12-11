@@ -142,11 +142,7 @@ else
   for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
   done
-  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
-    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
-      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
-  fi
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-memory.XXXXXX")
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null

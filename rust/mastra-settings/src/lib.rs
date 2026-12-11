@@ -9,12 +9,15 @@ pub mod js;
 pub mod load;
 pub mod migrate;
 pub mod model;
+pub mod node_builtins;
+pub mod node_host;
 pub mod om_packs;
 /// Model-pack resolution and activation for `--pack` and /models → Activate (`pack-activation.js`).
 pub mod pack_activation;
 pub mod packs;
 pub mod parse;
 /// Plugin registry parsing and global/project merge (`plugins/registry.js`).
+pub mod plugin_driver;
 pub mod plugin_entry;
 pub mod plugin_modules;
 pub mod plugin_registry;

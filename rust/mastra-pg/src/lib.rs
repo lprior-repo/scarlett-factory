@@ -34,6 +34,7 @@ mod om_swap_plan;
 mod om_swap_result;
 mod om_time;
 pub mod source_control_session_audit;
+pub mod thread_state;
 pub mod thread_store;
 pub mod workflow_append;
 pub mod workflow_delete;

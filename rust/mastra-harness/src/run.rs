@@ -163,7 +163,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                 ProviderResponse::Ok { body } => {
                     let mut reducer = StreamReducer::new();
                     reducer.push(body.as_bytes(), self.recorder)?;
-                    let completed = reducer.finish(self.recorder);
+                    let completed = reducer.finish()?;
                     if let Some(error) = self.recorder.take_error() {
                         return Err(error);
                     }

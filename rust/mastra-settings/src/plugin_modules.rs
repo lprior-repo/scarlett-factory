@@ -7,20 +7,159 @@ use std::path::{Path, PathBuf};
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
-use rquickjs::{Context, Ctx, Exception, Function, Module, Promise, Runtime};
+use rquickjs::{Context, Ctx, Exception, Function, Module, Persistent, Promise, Runtime};
 use serde_json::{Map, Value};
 
+use super::node_host::{HOST_MODULE, NodeHost, install_promise_dispatcher, prepare_host_slots};
+use super::plugin_driver;
 use super::plugin_entry::normalize;
 use super::plugin_transform::strip_types;
 use super::plugin_url::{FILE_PREFIX, file_href, module_path};
 
 const PATH_SPECIFIER: &str = "node:path";
+const INTERNAL_PREFIX: &str = "scarlett-internal:";
+const LOADER_MODULE: &str = "scarlett-internal:node-loader";
+const NODE_LOADER_SOURCE: &str = include_str!("plugin_node_loader.js");
+const EVENTS_SPECIFIER: &str = "node:events";
+const ASYNC_HOOKS_SPECIFIER: &str = "node:async_hooks";
+const TIMERS_SPECIFIER: &str = "node:timers";
+const TIMERS_PROMISES_SPECIFIER: &str = "node:timers/promises";
+/// Declared by `start_plugin` to reach `runNodeTick` and `runNodeClose`; its `scarlett-internal:` name passes the resolver.
+const TIMER_BRIDGE_NAME: &str = "scarlett-internal:timer-bridge";
+const TIMER_BRIDGE_SOURCE: &str =
+    "export { runNodeClose, runNodeTick } from \"scarlett-internal:node-loader\";\n";
+/// Named exports of `node:async_hooks` in Node 24.14.0: its ES namespace keys besides `default`.
+const ASYNC_HOOKS_EXPORTS: [&str; 7] = [
+    "AsyncLocalStorage",
+    "AsyncResource",
+    "asyncWrapProviders",
+    "createHook",
+    "executionAsyncId",
+    "executionAsyncResource",
+    "triggerAsyncId",
+];
+/// Named exports of `node:events` in Node 24.14.0: its ES namespace keys besides `default`.
+const EVENTS_EXPORTS: [&str; 15] = [
+    "EventEmitter",
+    "EventEmitterAsyncResource",
+    "addAbortListener",
+    "captureRejectionSymbol",
+    "captureRejections",
+    "defaultMaxListeners",
+    "errorMonitor",
+    "getEventListeners",
+    "getMaxListeners",
+    "init",
+    "listenerCount",
+    "on",
+    "once",
+    "setMaxListeners",
+    "usingDomains",
+];
+/// Named exports of `node:timers` in Node 24.14.0: its ES namespace keys besides `default`.
+const TIMERS_EXPORTS: [&str; 7] = [
+    "clearImmediate",
+    "clearInterval",
+    "clearTimeout",
+    "promises",
+    "setImmediate",
+    "setInterval",
+    "setTimeout",
+];
+/// Named exports of `node:timers/promises` in Node 24.14.0: its ES namespace keys besides `default`.
+const TIMERS_PROMISES_EXPORTS: [&str; 4] =
+    ["scheduler", "setImmediate", "setInterval", "setTimeout"];
+/// Built-in modules Node 24.14.0 resolves without a scheme: `module.builtinModules` minus its
+/// literal `node:` entries. Each is also importable as `node:<name>`.
+const BUILTIN_MODULES: [&str; 68] = [
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_stream_duplex",
+    "_stream_passthrough",
+    "_stream_readable",
+    "_stream_transform",
+    "_stream_wrap",
+    "_stream_writable",
+    "_tls_common",
+    "_tls_wrap",
+    "assert",
+    "assert/strict",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "events",
+    "fs",
+    "fs/promises",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "module",
+    "net",
+    "os",
+    "path",
+    "path/posix",
+    "path/win32",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
+    "string_decoder",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
+];
+/// Built-ins Node 24.14.0 resolves only with the `node:` scheme.
+const SCHEME_ONLY_BUILTINS: [&str; 4] = ["sea", "sqlite", "test", "test/reporters"];
 const PATH_SOURCE: &str = include_str!("plugin_path.js");
 const LOADER_SOURCE: &str = include_str!("plugin_loader.js");
 /// Conditions a package `exports` or `imports` target may match, in object key order.
 const CONDITIONS: [&str; 4] = ["node", "import", "module-sync", "default"];
 /// Extensions Node probes for legacy `main` and subpath hints.
 const MODULE_EXTENSIONS: [&str; 3] = ["js", "json", "node"];
+
+/// Facade for a vendored Node built-in: `module.exports` as `default`, plus one named export per key.
+fn node_facade_source(id: &str, names: &[&str]) -> String {
+    let mut source = format!(
+        "import {{ loadNodeBuiltin }} from \"{LOADER_MODULE}\";\nconst builtin = loadNodeBuiltin(\"{id}\");\nexport default builtin;\n"
+    );
+    for name in names {
+        source.push_str(&format!("export const {name} = builtin.{name};\n"));
+    }
+    source
+}
 
 struct NodeResolver;
 
@@ -32,6 +171,12 @@ impl Resolver for NodeResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
+        // Internal modules are imported only by the Node facades, never by plugin files.
+        if name.starts_with(INTERNAL_PREFIX)
+            && (base.starts_with("node:") || base.starts_with(INTERNAL_PREFIX))
+        {
+            return Ok(name.to_owned());
+        }
         let base = module_path(base).to_string_lossy().into_owned();
         resolve_specifier(&base, name).map_err(|message| Exception::throw_message(ctx, &message))
     }
@@ -46,8 +191,49 @@ impl Loader for NodeLoader {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
+        if name == LOADER_MODULE {
+            return Module::declare(ctx.clone(), name, NODE_LOADER_SOURCE);
+        }
+        if name == HOST_MODULE {
+            return Module::declare_def::<NodeHost, _>(ctx.clone(), name);
+        }
+        if name == EVENTS_SPECIFIER {
+            return Module::declare(
+                ctx.clone(),
+                name,
+                node_facade_source("events", &EVENTS_EXPORTS),
+            );
+        }
+        if name == ASYNC_HOOKS_SPECIFIER {
+            return Module::declare(
+                ctx.clone(),
+                name,
+                node_facade_source("async_hooks", &ASYNC_HOOKS_EXPORTS),
+            );
+        }
+        if name == TIMERS_SPECIFIER {
+            return Module::declare(
+                ctx.clone(),
+                name,
+                node_facade_source("timers", &TIMERS_EXPORTS),
+            );
+        }
+        if name == TIMERS_PROMISES_SPECIFIER {
+            return Module::declare(
+                ctx.clone(),
+                name,
+                node_facade_source("timers/promises", &TIMERS_PROMISES_EXPORTS),
+            );
+        }
         if name == PATH_SPECIFIER {
             return Module::declare(ctx.clone(), name, PATH_SOURCE);
+        }
+        if name.starts_with("node:") {
+            // Node loads this built-in; the native runtime has no implementation for it.
+            return Err(Exception::throw_message(
+                ctx,
+                &format!("Built-in module {name} is not provided by the native plugin runtime"),
+            ));
         }
         let path = module_path(name);
         let source = fs::read_to_string(&path)
@@ -87,11 +273,15 @@ fn path_text(path: &Path) -> String {
 /// Node's ESM resolution for the specifier forms plugins use. `base` is the importing module's
 /// file path. Returns the module name the loader receives: `node:path` or a `file:` href.
 pub fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
-    if name == "path" || name == "node:path" {
-        return Ok(PATH_SPECIFIER.to_owned());
+    if let Some(builtin) = name.strip_prefix("node:") {
+        return if is_builtin(builtin, true) {
+            Ok(name.to_owned())
+        } else {
+            Err(format!("No such built-in module: {name}"))
+        };
     }
-    if name.starts_with("node:") {
-        return Err(format!("No such built-in module: {name}"));
+    if is_builtin(name, false) {
+        return Ok(format!("node:{name}"));
     }
     if name.starts_with(FILE_PREFIX) {
         return resolve_file(base, &module_path(name));
@@ -106,6 +296,12 @@ pub fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
         return resolve_imports(base, name);
     }
     resolve_package(base, name)
+}
+
+/// Whether Node 24.14.0 resolves `name` as a built-in. `scheme` is true for the `node:`-prefixed form,
+/// which also covers the scheme-only built-ins.
+fn is_builtin(name: &str, scheme: bool) -> bool {
+    BUILTIN_MODULES.contains(&name) || (scheme && SCHEME_ONLY_BUILTINS.contains(&name))
 }
 
 /// An existing file, as its `file:` href. Directories and missing paths are errors.
@@ -256,7 +452,10 @@ fn resolve_in_package(
     } else {
         format!(".{subpath}")
     };
-    if let Some(exports) = manifest.as_ref().and_then(|manifest| manifest.get("exports")) {
+    if let Some(exports) = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("exports"))
+    {
         let has_subpath_keys = exports
             .as_object()
             .is_some_and(|map| map.keys().any(|k| k.starts_with('.')));
@@ -291,7 +490,8 @@ fn resolve_in_package(
         .and_then(Value::as_str);
     legacy_main(package_dir, main).map_or_else(
         || {
-            let missing = main.map_or_else(|| package_dir.join("index.js"), |m| package_dir.join(m));
+            let missing =
+                main.map_or_else(|| package_dir.join("index.js"), |m| package_dir.join(m));
             Err(format!(
                 "Cannot find package '{}' imported from {base}",
                 path_text(&normalize(&missing))
@@ -347,15 +547,36 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(text)
 }
 
-/// Runs `loader.js`'s post-import steps for one plugin entry. `input_json` is the object
-/// `plugin_loader.js` reads; the returned text is its JSON result.
+/// Runs `loader.js`'s post-import steps for one plugin entry on the plugin driver, which keeps the
+/// plugin's runtime alive for the app's lifetime. `input_json` is the object `plugin_loader.js` reads;
+/// the returned text is its JSON result, once the load settles.
 pub fn load_plugin(input_json: &str) -> Result<String, String> {
+    plugin_driver::load(input_json.to_owned())
+}
+
+/// A plugin's runtime after its entry was started: the `load` promise, Node's `runNodeTick`, and `runNodeClose`,
+/// which drains the tick queue and microtasks as Node's callback scope does.
+/// Fields drop in declaration order, so the persistent values go before the context they belong to.
+pub(crate) struct PluginRuntime {
+    pub(crate) run_tick: Persistent<Function<'static>>,
+    pub(crate) close: Persistent<Function<'static>>,
+    pub(crate) load: Persistent<Promise<'static>>,
+    pub(crate) context: Context,
+    pub(crate) _runtime: Runtime,
+}
+
+/// Creates the plugin's runtime and evaluates its entry through the loader, leaving the load
+/// promise pending.
+pub(crate) fn start_plugin(input_json: &str) -> Result<PluginRuntime, String> {
     let runtime = Runtime::new().map_err(|err| err.to_string())?;
     runtime.set_loader(NodeResolver, NodeLoader);
+    install_promise_dispatcher(&runtime);
     let context = Context::full(&runtime).map_err(|err| err.to_string())?;
-    context.with(|ctx| {
+    let (run_tick, close, load) = context.with(|ctx| {
+        prepare_host_slots(&ctx)?;
         ctx.eval::<(), _>(LOADER_SOURCE)
             .map_err(|err| describe(&ctx, err))?;
+        let (run_tick, close) = node_bridge(&ctx)?;
         let load: Function = ctx
             .globals()
             .get("__scarlettLoadPlugin")
@@ -363,18 +584,77 @@ pub fn load_plugin(input_json: &str) -> Result<String, String> {
         let promise: Promise = load
             .call((input_json.to_owned(),))
             .map_err(|err| describe(&ctx, err))?;
-        promise
-            .finish::<String>()
-            .map_err(|err| describe(&ctx, err))
+        Ok::<_, String>((
+            Persistent::save(&ctx, run_tick),
+            Persistent::save(&ctx, close),
+            Persistent::save(&ctx, promise),
+        ))
+    })?;
+    Ok(PluginRuntime {
+        run_tick,
+        close,
+        load,
+        context,
+        _runtime: runtime,
     })
 }
 
+/// The loader's `runNodeTick` and `runNodeClose`, reached through the bridge module.
+fn node_bridge<'js>(ctx: &Ctx<'js>) -> Result<(Function<'js>, Function<'js>), String> {
+    let bridge = Module::declare(ctx.clone(), TIMER_BRIDGE_NAME, TIMER_BRIDGE_SOURCE)
+        .map_err(|err| describe(ctx, err))?;
+    let (evaluated, eval_promise) = bridge.eval().map_err(|err| describe(ctx, err))?;
+    eval_promise
+        .finish::<()>()
+        .map_err(|err| describe(ctx, err))?;
+    let namespace = evaluated.namespace().map_err(|err| describe(ctx, err))?;
+    let run_tick: Function<'js> = namespace
+        .get("runNodeTick")
+        .map_err(|err| describe(ctx, err))?;
+    let close: Function<'js> = namespace
+        .get("runNodeClose")
+        .map_err(|err| describe(ctx, err))?;
+    Ok((run_tick, close))
+}
+
 /// Text of a pending JavaScript exception, or the Rust error when none is pending.
-fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
+pub(crate) fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
+    if !matches!(err, rquickjs::Error::Exception) {
+        return err.to_string();
+    }
+    describe_thrown(ctx.catch())
+}
+
+/// Like `describe`, but a thrown error reports its JavaScript stack, as Node prints an uncaught exception.
+pub(crate) fn describe_stack(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     if !matches!(err, rquickjs::Error::Exception) {
         return err.to_string();
     }
     let thrown = ctx.catch();
+    let Some(object) = thrown.as_object() else {
+        return describe_thrown(thrown);
+    };
+    let Ok(stack) = object.get::<_, String>("stack") else {
+        return describe_thrown(thrown);
+    };
+    // QuickJS's `stack` lists only frames; V8 leads with `name: message`, which Node prints.
+    let name = object
+        .get::<_, String>("name")
+        .unwrap_or_else(|_| "Error".to_owned());
+    let message = object.get::<_, String>("message").unwrap_or_default();
+    let header = if message.is_empty() {
+        name
+    } else {
+        format!("{name}: {message}")
+    };
+    if stack.starts_with(&header) {
+        stack
+    } else {
+        format!("{header}\n{stack}")
+    }
+}
+
+fn describe_thrown(thrown: rquickjs::Value<'_>) -> String {
     if let Some(object) = thrown.as_object()
         && let Ok(message) = object.get::<_, String>("message")
     {
